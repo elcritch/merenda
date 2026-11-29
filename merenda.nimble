@@ -17,7 +17,7 @@ requires "crunchy >= 0.1.11"
 requires "gh:elcritch/figdraw >= 0.49.0 [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
 # Sigils 0.39.0 with the Binny feature, pending release of elcritch/sigils#82.
-requires "gh:elcritch/sigils#ca19a1a511603fe091b8bba6ed6c26d6ce2436b2 [sigNameAsString, closures, siwin, binny]"
+requires "gh:elcritch/sigils#58c7b2d0f039700f1d05244cd5fbe34ee55bcc1e [sigNameAsString, closures, siwin, binny]"
 requires "gh:elcritch/variant#fix/ic-type-ids"
 requires "kiwiberry ^= 0.6.1"
 requires "cborious"
@@ -32,7 +32,8 @@ requires "libbacktrace"
 requires "zippy >= 0.10.20"
 requires "gh:elcritch/dmon-nim >= 0.5.2"
 requires "stylus == 0.1.5"
-requires "gh:elcritch/binny >= 0.9.0"
+# Binny 0.10.0 facade projection, pending release of elcritch/binny#21.
+requires "gh:elcritch/binny#e4de36d2e10c079296218e9bad364e19634fb53e"
 
 feature "nifDemo":
   requires "gh:openpeeps/openparser >= 0.4.1"
