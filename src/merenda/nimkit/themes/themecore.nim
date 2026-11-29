@@ -5,7 +5,8 @@ import figdraw except CornerRadii
 from sigils/selectors import DynamicAgent
 
 import ../core/types
-import ./[stylevalues]
+import ./[appearancevalues, stylevalues]
+export ThemeGeneration, Theme, Appearance
 import ./private/[cssproperties, cssvalues]
 from ./private/csstokens import CssDiagnostic
 
@@ -43,9 +44,7 @@ type
 
   Chrome* = ref object of DynamicAgent
 
-  ThemeGeneration* = distinct uint64
-
-  ThemeSnapshot = ref object
+  ThemeSnapshot = ref object of ThemeSnapshotStorage
     xTokens: StyleTokenStore
     xRules: seq[StyleRule]
     xChromes: Table[string, Chrome]
@@ -57,10 +56,6 @@ type
     xSourceOrder: int
     xHasLayoutRules: bool
 
-  Theme* = object
-    ## A value handle sharing one immutable snapshot across views and caches.
-    xSnapshot: ThemeSnapshot
-
   ThemeBuilder* = object
     xTokens: StyleTokenStore
     xRules: seq[StyleRule]
@@ -70,9 +65,6 @@ type
     xWriteOrigin: StyleRuleOrigin
     xTokenPriorities: Table[string, TokenPriority]
     xSourceOrder: int
-
-  Appearance* = object
-    theme*: Theme
 
   FontFaceSet* = object ## Exact local faces for the common styles in one font family.
     regular*: SystemTypeface
@@ -224,6 +216,9 @@ var
   themeInstallers: seq[ThemeInstaller]
   themeGenerationCounter: Atomic[uint64]
 
+func xSnapshot(theme: Theme): ThemeSnapshot {.inline.} =
+  ThemeSnapshot(theme.snapshotStorage)
+
 proc clone(selector: StyleSelector): StyleSelector =
   result.role = selector.role
   result.states = selector.states
@@ -314,7 +309,7 @@ proc finish*(builder: ThemeBuilder, diagnostics: var seq[CssDiagnostic]): Theme 
     xTokenPriorities: builder.xTokenPriorities,
     xSourceOrder: builder.xSourceOrder,
   )
-  result.xSnapshot = snapshot
+  result = themeWithSnapshot(snapshot)
   var
     previousCssPatch, compiledCss: StylePatch
     invalidCss: StyleValue

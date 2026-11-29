@@ -7,7 +7,7 @@ export rect
 export abi except
   newWindow, newView, newStackView, newButton, newCheckBox, newRadioButton,
   newTextField, newLabel, newTitleLabel, newStatusLabel, runWindow, contentLayoutGuide,
-  pinEdges
+  pinEdges, initViewFields
 
 const AllLayoutEdges* = {leTop, leLeft, leBottom, leRight}
 
@@ -19,6 +19,9 @@ proc newWindow*(
     title = "KNutella Window", frame: Rect = defaultWindowFrame(), transparent = false
 ): Window =
   abi.newWindow(title, frame, transparent)
+
+proc initViewFields*(view: View, frame: Rect = AutoRect) =
+  abi.initViewFields(view, frame)
 
 proc newView*(frame: Rect = AutoRect): View =
   abi.newView(frame)

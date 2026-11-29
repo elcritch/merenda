@@ -3,6 +3,8 @@
 import std/[math, strutils, tables]
 import figdraw
 import ../core/types
+import ./appearancevalues
+export EdgeInsets, BoxShadowKind, BoxShadow, CssLayoutDiagnostic
 
 export
   figdraw.FillGradientAxis, figdraw.FillKind, figdraw.Linear2, figdraw.Linear3,
@@ -10,29 +12,11 @@ export
   figdraw.centerColorRgba, figdraw.centerColor, figdraw.`==`
 
 type
-  EdgeInsets* = object
-    top*: float32
-    left*: float32
-    bottom*: float32
-    right*: float32
-
   CornerRadii* = object
     topLeft*: float32
     topRight*: float32
     bottomLeft*: float32
     bottomRight*: float32
-
-  BoxShadowKind* = enum
-    bskDrop
-    bskInset
-
-  BoxShadow* = object
-    kind*: BoxShadowKind
-    color*: Color
-    x*: float32
-    y*: float32
-    blur*: float32
-    spread*: float32
 
   StyleRole* = enum
     srView
@@ -101,10 +85,6 @@ type
     multiplier*: float32 = 1
     constant*: float32
     priority*: LayoutPriority = LayoutPriorityRequired
-
-  CssLayoutDiagnostic* = object
-    ## One runtime constraint rejection in the latest layout or fitting attempt.
-    viewId*, property*, message*: string
 
   StyleValueKind* = enum
     svMissing

@@ -31,6 +31,21 @@ suite "Granular NimKit dynlib imports":
       check not (linked of Button)
     check nextResponder(base).isNil
 
+  test "a native parent retains a consumer view and returns its concrete subtype":
+    type InspectorPanel = ref object of View
+      labels: seq[string]
+
+    let parent = newView()
+    block:
+      let panel = InspectorPanel(labels: @["Tools"])
+      panel.initViewFields()
+      parent.addSubview(panel)
+    let children = parent.subviews()
+    check children.len == 1
+    check children[0] of InspectorPanel
+    check InspectorPanel(children[0]).labels == @["Tools"]
+    check not (children[0] of Button)
+
   test "keyed buttons retain their identity and state across a reorder":
     let host = newDirectView()
     var buttons: array[2, Button]

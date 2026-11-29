@@ -11,6 +11,7 @@ import ../debug/viewprofiling
 import ../themes
 import ../core/types
 import ../view/views
+from ../view/viewclasses import ViewRenderCache
 
 const ZeroPoint = types.Point(x: 0.0'f32, y: 0.0'f32)
 
@@ -354,49 +355,50 @@ proc collectRenderFrames(
       child, appearance, frames, revisions, viewId, level, contentOrigin, excluded
     )
 
-proc updateRenderScene(root: View, appearance: Appearance): RenderScene =
+type DrawingCache = ref object of ViewRenderCache
+  scene: RenderScene
+  renders: Renders
+  resources: RenderResourceManifest
+  appearanceGeneration: ThemeGeneration
+
+proc updateDrawingCache(root: View, appearance: Appearance): DrawingCache =
   root.layoutSubtreeIfNeeded()
-  if not root.xCachedRenderScene.isNil and root.xCachedRenderScene.frameGeneration() > 0 and
-      vipNeedsDisplay notin root.xPrivProps and
-      root.xCachedAppearanceGeneration == appearance.theme.generation():
-    return root.xCachedRenderScene
-  if root.xCachedRenderScene.isNil:
-    root.xCachedRenderScene = newRenderScene()
+  if root.xRenderCache.isNil:
+    root.xRenderCache = DrawingCache(scene: newRenderScene())
+  result = DrawingCache(root.xRenderCache)
+  if result.scene.frameGeneration() > 0 and vipNeedsDisplay notin root.xPrivProps and
+      result.appearanceGeneration == appearance.theme.generation():
+    return
 
   var
     frames: seq[RenderViewFrame]
     revisions: seq[DisplayRevisionSnapshot]
-  root.xCachedRenderScene.collectRenderFrames(
-    root, unsafeAddr appearance, frames, revisions
-  )
-  let changed = root.xCachedRenderScene.reconcile(frames, DefaultDrawLevel)
+  result.scene.collectRenderFrames(root, unsafeAddr appearance, frames, revisions)
+  let changed = result.scene.reconcile(frames, DefaultDrawLevel)
   for snapshot in revisions:
     snapshot.view.acknowledgeDisplayRevision(snapshot.revision)
   root.refreshDisplayStateSubtree()
 
   if changed:
-    root.xCachedRenders = nil
+    result.renders = nil
     root.xPrivProps.excl vipHasCachedRenders
-  root.xCachedRenderResources = root.xCachedRenderScene.renderResources()
-  root.xCachedAppearanceGeneration = appearance.theme.generation()
-  root.xCachedRenderScene
+  result.resources = result.scene.renderResources()
+  result.appearanceGeneration = appearance.theme.generation()
 
 proc invalidateRenderCache*(root: View) =
   if root.isNil:
     return
-  root.xCachedRenders = nil
-  root.xCachedRenderResources = nil
-  root.xCachedRenderScene = nil
+  root.xRenderCache = nil
   root.xPrivProps.excl vipHasCachedRenders
 
 proc buildRenders*(root: View, appearance: Appearance): Renders =
   profileViewPhase(vppRenderBuild)
-  let scene = root.updateRenderScene(appearance)
+  let cache = root.updateDrawingCache(appearance)
   if vipHasCachedRenders notin root.xPrivProps:
-    root.xCachedRenders = scene.materialize()
+    cache.renders = cache.scene.materialize()
     root.xPrivProps.incl vipHasCachedRenders
-  scene.acknowledgeRenderGeneration(scene.frameGeneration())
-  result = root.xCachedRenders
+  cache.scene.acknowledgeRenderGeneration(cache.scene.frameGeneration())
+  cache.renders
 
 proc buildRenders*(root: View, theme: Theme): Renders =
   buildRenders(root, initAppearance(theme))
@@ -407,7 +409,7 @@ proc buildRenders*(root: View): Renders =
 proc buildRenderScene*(root: View, appearance: Appearance): RenderScene =
   ## Builds or incrementally updates `root`'s scene-local per-view render cache.
   ## Clean view contributions retain their fragments and do not invoke `draw`.
-  root.updateRenderScene(appearance)
+  root.updateDrawingCache(appearance).scene
 
 proc buildRenderScene*(root: View, theme: Theme): RenderScene =
   root.buildRenderScene(initAppearance(theme))
@@ -416,9 +418,8 @@ proc buildRenderScene*(root: View): RenderScene =
   root.buildRenderScene(root.effectiveAppearance())
 
 proc renderResources*(root: View): RenderResourceManifest =
-  if root.isNil:
-    return nil
-  root.xCachedRenderResources
+  if not root.isNil and not root.xRenderCache.isNil:
+    result = DrawingCache(root.xRenderCache).resources
 
 proc captureRenderScene*(
     root: View, appearance: Appearance, excluded: seq[View] = @[]

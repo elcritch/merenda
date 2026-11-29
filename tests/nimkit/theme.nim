@@ -1,11 +1,10 @@
-import std/[importutils, os, strutils, tables, unittest]
+import std/[os, strutils, tables, unittest]
 import sigils/core
 import figdraw
 
 import merenda/nimkit
+from merenda/nimkit/themes/appearancevalues import snapshotStorage
 import ./fixtures/[rendergeometry, widgetflows]
-
-privateAccess(Theme)
 
 const CustomChromeName = "custom-widget-chrome"
 
@@ -227,10 +226,10 @@ suite "nimkit theme":
     let copied = snapshot
     var appearance = initAppearance(snapshot.clone())
 
-    check copied.xSnapshot == snapshot.xSnapshot
-    check appearance.theme.xSnapshot == snapshot.xSnapshot
+    check copied.snapshotStorage == snapshot.snapshotStorage
+    check appearance.theme.snapshotStorage == snapshot.snapshotStorage
     appearance[srButton, StyleTextColor] = replacement
-    check appearance.theme.xSnapshot != snapshot.xSnapshot
+    check appearance.theme.snapshotStorage != snapshot.snapshotStorage
     check appearance.resolveColor(context, StyleTextColor, accent) == replacement
     check copied.resolveColor(context, StyleTextColor, replacement) == accent
     check snapshot.resolveColor(context, StyleTextColor, replacement) == accent

@@ -22,12 +22,11 @@ import std/[hashes, tables]
 import figdraw
 
 import ./renderresources
+import ./renderids
+export renderids
 import ../core/types
 
 type
-  RenderViewId* = distinct uint64
-    ## Stable application-thread identity for a NimKit view.
-
   RenderViewCacheKey* = object
     ## Drawing and placement inputs for one stable view identity.
     displayRevision*: uint64
@@ -163,9 +162,6 @@ var
 
 proc `=copy`*(destination: var RenderSceneUpdate, source: RenderSceneUpdate) {.error.}
 proc `=dup`*(source: RenderSceneUpdate): RenderSceneUpdate {.error.}
-
-func `==`*(a, b: RenderViewId): bool {.borrow.}
-func hash*(id: RenderViewId): Hash {.borrow.}
 
 proc advance(value: var uint64) =
   inc value

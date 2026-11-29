@@ -19,6 +19,7 @@
     "merenda/nimkit/bindings/view": ["../view.nim", "viewproducer.nim"]
   },
   "includeProcs": [
+    {"source": "$pkg/merenda/nimkit/view/views.nim", "name": "initViewFields"},
     {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "initResponder"},
     {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "newResponder"},
     {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "nextResponder"},
@@ -243,6 +244,9 @@
     {"source": "$pkg/merenda/nimkit/themes/stylevalues.nim", "name": "insets"}
   ],
   "typeImports": [
+    {"name": "View", "module": "merenda/nimkit/view/viewclasses", "source": "$pkg/merenda/nimkit/view/viewclasses.nim", "subclassable": true},
+    {"name": "LayoutConstraint", "module": "merenda/nimkit/view/viewclasses", "source": "$pkg/merenda/nimkit/view/viewclasses.nim"},
+    {"name": "EdgeInsets", "module": "merenda/nimkit/themes/appearancevalues", "source": "$pkg/merenda/nimkit/themes/appearancevalues.nim"},
     {"name": "Responder", "module": "merenda/nimkit/responder/responders", "source": "$pkg/merenda/nimkit/responder/responders.nim", "subclassable": true},
     {"name": "CallbackContext", "module": "merenda/nimkit/bindings/callbackerrors", "source": "$pkg/merenda/nimkit/bindings/callbackerrors.nim", "export": false},
     {"name": "CallbackFailure", "module": "merenda/nimkit/bindings/callbackerrors", "source": "$pkg/merenda/nimkit/bindings/callbackerrors.nim"},
@@ -296,8 +300,6 @@
     {"source": "$pkg/merenda/nimkit/view/viewbindings.nim", "name": "BindingScope"},
     {"source": "$pkg/merenda/nimkit/app/application.nim", "name": "Application"},
     {"source": "$pkg/merenda/nimkit/app/windows.nim", "name": "Window"},
-    {"source": "$pkg/merenda/nimkit/view/viewbase.nim", "name": "View"},
-    {"source": "$pkg/merenda/nimkit/view/viewbase.nim", "name": "LayoutConstraint"},
     {"source": "$pkg/merenda/nimkit/controls/buttons.nim", "name": "Button"},
     {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "TextField"},
     {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "Label"},

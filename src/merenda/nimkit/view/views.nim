@@ -19,11 +19,11 @@ import ../accessibility/accessibilityprotocols
 
 export responders
 export viewbase except
-  AutoresizingState, LayoutInputKind, LayoutTerm, LayoutEquation, LayoutInput,
-  LayoutInputCache, LayoutSolveMode, LayoutSolveFailure, LayoutTransactionState,
-  PersistentSolverView, PersistentLayoutCache, activeLayoutTransaction,
-  markLocalNeedsDisplay, markRenderSlotNeedsDisplay, nextLayoutGeneration,
-  noteLayoutInvalidation, hasBlockedLayoutAncestor
+  ViewRenderCache, AutoresizingState, LayoutInputKind, LayoutTerm, LayoutEquation,
+  LayoutInput, LayoutInputCache, LayoutSolveMode, LayoutSolveFailure,
+  LayoutTransactionState, PersistentSolverView, PersistentLayoutCache,
+  activeLayoutTransaction, markLocalNeedsDisplay, markRenderSlotNeedsDisplay,
+  nextLayoutGeneration, noteLayoutInvalidation, hasBlockedLayoutAncestor
 export viewconstraints except
   generatedLayoutInputs, solveBlocked, applyConstraintsForSubtree
 export viewgeometry except
