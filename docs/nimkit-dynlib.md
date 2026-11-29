@@ -21,12 +21,12 @@ surface for windows, stacks, labels, buttons, target/action callbacks and
 edge constraints. Handle exceptions within action callbacks, which execute
 in the demo when the library dispatches an action.
 
-The build writes `merenda_nimkit_abi.nim` under `.nimcache/merenda-native/` and
-the shared library under its `c/` directory. By default the generated binding
-loads that library by absolute path, so you can start the demo from another
-directory. To deploy the library elsewhere, set `-d:nativeLibrary=/path/to/library`
-when compiling the demo. Rebuild the library and its bindings together after
-changing the producer, compiler or dependencies.
+The build places the shared library and `merenda_nimkit_abi.nim` together in
+`build/` at the root of the Merenda checkout. On macOS the library is
+`build/libmerenda_nimkit.dylib`. The generated binding loads it by absolute path,
+so you can start the demo from another directory. To deploy the library elsewhere,
+set `-d:nativeLibrary=/path/to/library` when compiling the demo. Rebuild the
+library and its bindings together after changing the producer, compiler or dependencies.
 
 To inspect a running demo, pass `-d:merenda.devControl` when building the
 **library**, then launch the demo with `MERENDA_DEV_CONTROL=1`.
@@ -43,7 +43,8 @@ include "merenda/build/tasks.nims"
 
 Run `nim buildDynlib` from that project. The include also configures the
 generated module path and ABI settings for `nim c -d:merenda.nimkitDynlib`.
-The library and bindings live under the Merenda checkout that Atlas resolved.
+The library and bindings live in the `build/` directory of the Merenda checkout
+that Atlas resolved.
 
 To publish the build as a package task, declare it in your project's
 `.nimble` file so Atlas can discover it:

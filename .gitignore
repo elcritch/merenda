@@ -6,6 +6,7 @@
 !.githooks/pre-commit
 nim.cfg
 nimcache
+/build/
 *.out
 
 

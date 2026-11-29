@@ -3,8 +3,8 @@ import std/[compilesettings, os]
 
 const
   buildSources = currentSourcePath.parentDir
-  nimkitDynlibDir* =
-    buildSources.parentDir.parentDir.parentDir / ".nimcache/merenda-native"
+  merendaRoot = buildSources.parentDir.parentDir.parentDir
+  nimkitDynlibDir* = merendaRoot / "build"
 
 proc buildNimkitDynlib*() =
   ## Run Binny with the compiler and package paths of the calling project.
@@ -31,7 +31,7 @@ when isMainModule:
   var config = initNativeDynlibBuildConfig(
     bindingSources / "producer.nim",
     "libmerenda_nimkit",
-    buildRoot = nimkitDynlibDir,
+    buildRoot = merendaRoot / ".nimcache/merenda-native",
     bindingsPath = nimkitDynlibDir / "merenda_nimkit_abi.nim",
     exportConfigPath = bindingSources / "native_dynlib.json",
   )
@@ -70,4 +70,5 @@ when isMainModule:
   let producerCache = config.nativeBuildDir / "producer"
   if dirExists(producerCache):
     rmDir(producerCache)
-  config.buildNativeDynlibAndBindings()
+  config.buildNativeDynlib()
+  config.stageNativeDynlib(nimkitDynlibDir)
