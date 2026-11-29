@@ -10,10 +10,9 @@ import ../../foundation/sourcedispatch
 import ../text/fieldeditors
 import ./[bindings, runtime]
 
-type
-  CollectionRowBuilder* =
-    proc(row: DirectView, controller: ArrayController, identifier: string) {.closure.}
+include private/rowcallback
 
+type
   CollectionRows* = ref object of Responder
     controller: ArrayController
     collection: BackRef[CollectionView]

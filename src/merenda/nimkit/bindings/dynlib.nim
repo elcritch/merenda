@@ -5,8 +5,9 @@ import merenda_nimkit_abi as abi
 
 export bumpy.rect
 export abi except
-  newWindow, newView, newStackView, newButton, newCheckBox, newRadioButton, newLabel,
-  newTitleLabel, newStatusLabel, runWindow, contentLayoutGuide, pinEdges
+  newWindow, newView, newStackView, newButton, newCheckBox, newRadioButton,
+  newTextField, newLabel, newTitleLabel, newStatusLabel, runWindow, contentLayoutGuide,
+  pinEdges
 
 const
   AutoMetric* = NaN.float32
@@ -40,6 +41,9 @@ proc newCheckBox*(title = "Check Box", frame: Rect = AutoRect): Button =
 
 proc newRadioButton*(title = "Radio", frame: Rect = AutoRect): Button =
   abi.newRadioButton(title, frame)
+
+proc newTextField*(value = "", frame: Rect = AutoRect): TextField =
+  abi.newTextField(value, frame)
 
 proc newLabel*(value = "", style = lsBody, frame: Rect = AutoRect): Label =
   abi.newLabel(value, style, frame)

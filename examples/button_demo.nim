@@ -1,28 +1,22 @@
 import merenda/nimkit
-
-import sigils/selectors
+import merenda/nimkit/directviews
 
 let
   app = sharedApplication()
   window = newWindow("Nimkit Button Demo", frame = rect(100, 100, 360, 220))
   root = newView()
-  layout = newStackView(laVertical)
-  label = newStatusLabel("Ready")
-  button = newButton("Click")
-  action = actionSelector("buttonClicked")
+  layout = newDirectView()
 
-proc onClicked(sender: DynamicAgent) =
-  if not sender.isNil:
-    label.text = "Clicked"
-
-let target = newActionTarget(action, onClicked)
-
-button.target = target
-button.action = action
+var status: Label
 
 layout.spacing = 12.0
 layout.alignment = svaFill
-layout.addArrangedSubview(label, button)
+layout.viewBody:
+  Label("Ready", lsStatus):
+    status = this
+  Button("Click"):
+    this.onAction(status) do(sender: Button, label: Label):
+      label.text = "Clicked"
 
 root.addSubview(layout)
 layout.pinEdges(

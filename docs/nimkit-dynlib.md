@@ -1,28 +1,29 @@
 # Run demos with the NimKit shared library
 
 Build NimKit once, then compile individual demos against its generated Nim
-bindings. Each demo keeps its usual `import merenda/nimkit`. The library owns
-the windows, widgets, event loop and FigDraw renderer. The demo owns its
-application code and handles button actions.
+bindings. The library owns the windows, widgets, DirectView composition state,
+event loop and FigDraw renderer. The demo owns its application code and handles
+button actions.
 
-From the Merenda checkout, use Nim 2.4.2 and Binny 0.5.25 or later. The
+From the Merenda checkout, use Nim 2.4.2 and Binny 0.6.0 or later. The
 producer and its consumers must use the same Nim compiler and ABI settings.
 The project config supplies ARC, `useMalloc` and goto exceptions.
 
 ```sh
 atlas install -tuk
 nim buildDynlib
-nim c -d:merenda.nimkitDynlib -r examples/quick_start.nim
+nim c -d:merenda.nimkitDynlib -r examples/button_demo.nim
 ```
 
-The same build command works for `hello`, `button_demo`, `button_counter`,
+The same build command works for `quick_start`, `hello`, `button_counter`,
 `checkbox_demo` and `radio_demo`. These demos exercise the current binding
 surface for windows, stacks, labels, buttons, target/action callbacks and
 edge constraints. Handle exceptions within action callbacks, which execute
 in the demo when the library dispatches an action.
 
 The build places the shared library and `merenda_nimkit_abi.nim` together in
-`build/` at the root of the Merenda checkout. On macOS the library is
+`build/` at the root of the Merenda checkout. The generated per-module bindings live
+in `build/merenda/nimkit/bindings/`. On macOS the library is
 `build/libmerenda_nimkit.dylib`. The generated binding loads it by absolute path,
 so you can start the demo from another directory. To deploy the library elsewhere,
 set `-d:nativeLibrary=/path/to/library` when compiling the demo. Rebuild the
@@ -31,6 +32,41 @@ library and its bindings together after changing the producer, compiler or depen
 To inspect a running demo, pass `-d:merenda.devControl` when building the
 **library**, then launch the demo with `MERENDA_DEV_CONTROL=1`.
 See the [development control guide](dev-control.md).
+
+## Import NimKit modules
+
+Use the same imports for native and dynlib builds. The public modules share
+the generated widget types, so a button created through `controls` can be added
+to a stack created through `containers`.
+
+```nim
+import merenda/nimkit/[containers, controls, text]
+
+let stack = newStackView()
+stack.addArrangedSubview(newLabel("Ready"), newButton("Continue"))
+```
+
+DirectViews is a separate import. The `viewBody` macro expands in the consumer.
+Widget creation, keyed reuse and layout run in the shared library.
+
+```nim
+import merenda/nimkit
+import merenda/nimkit/directviews
+
+let content = newDirectView()
+content.viewBody:
+  HStack:
+    Label("Ready")
+    Button("Continue")
+
+sharedApplication().runWindow(newWindow("Example"), content)
+```
+
+The build generates a binding for each public NimKit module. Use the public
+import paths, such as `merenda/nimkit/accessibility` for accessibility queries
+and notifications or `merenda/nimkit/tables` for table operations. Each module
+exposes the types and routines selected for the shared library. The native
+build also supports defining new Nim subclasses of `View` and `Responder`.
 
 ## Use the task in another project
 

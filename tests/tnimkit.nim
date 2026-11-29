@@ -2,7 +2,9 @@
 import std/exitprocs
 import merenda/nimkit
 
-when defined(nimkitOwnershipTests):
+when defined(merendaNimkitDynlib):
+  import nimkit/dynlibimports
+elif defined(nimkitOwnershipTests):
   import nimkit/backrefs_arc
   import nimkit/modals
   import nimkit/gaptextbuffers

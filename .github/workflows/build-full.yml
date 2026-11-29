@@ -7,6 +7,36 @@ on:
     - "**"
 
 jobs:
+  dynlib:
+    name: NimKit dynlib imports
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v5
+    - name: Set up Atlas and Nim 2.4.2
+      run: |
+        bash .github/scripts/install-atlas.sh
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        "$HOME/.local/bin/atlas" env 2.4.2 --binary --github-path
+    - name: Install dependencies
+      run: bash .github/scripts/install-deps.sh -tu
+    - name: Build the library and exercise its consumers
+      run: |
+        nim buildDynlib
+        nim c -d:merenda.nimkitDynlib -r tests/tnimkit.nim
+        nim c -d:merenda.nimkitDynlib examples/button_demo.nim
+    - name: Check that consumers import the bindings and leave the runtime in the library
+      run: |
+        cache="$RUNNER_TEMP/nimkit-imports"
+        nim c --genScript:on --nimcache:"$cache" -d:merenda.nimkitDynlib examples/button_demo.nim
+        for module in app core directviews; do
+          grep -F "/build/merenda/nimkit/bindings/$module.nim" "$cache/button_demo.deps"
+        done
+        grep -F '/build/merenda_nimkit_abi.nim' "$cache/button_demo.deps"
+        if grep -E '/deps/figdraw/|/nimkit/(app/application|view/viewbase|directviews/runtime)\.nim$' "$cache/button_demo.deps"; then
+          exit 1
+        fi
+
   tests:
     name: tests (${{ matrix.os }}, ${{ matrix.nimversion }}, ${{ matrix.display }})
     runs-on: ${{ matrix.os }}

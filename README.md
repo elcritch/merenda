@@ -68,8 +68,9 @@ nim c -d:merenda.nimkitDynlib -r examples/quick_start.nim
 ```
 
 `nim buildDynlib` places the library and its Nim bindings together in `build/`.
-The demo uses the usual `import merenda/nimkit`. For the list of supported demos
-and instructions for using the library in your own project, see the
+Demos can import `merenda/nimkit`, choose modules such as `merenda/nimkit/controls`,
+or add `merenda/nimkit/directviews` for declarative widget composition. For
+supported APIs, demos, and downstream project setup, see the
 [NimKit dynlib guide](docs/nimkit-dynlib.md).
 
 ## A few small apps

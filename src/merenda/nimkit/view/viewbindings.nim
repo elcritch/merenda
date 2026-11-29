@@ -323,6 +323,28 @@ proc createValueBinding[R: Responder, C; V: Responder, T](
   if not scope.suspended:
     result.pending = false
 
+proc subscribe(binding: Binding, source: Responder, name: SigilName) =
+  let packed = invalidate(Binding)
+  let direct = invalidate(LocalSignalTypes, Binding)
+  source.addSubscription(name, binding, packed, direct)
+
+proc disconnectWhenRetired(
+    source: Responder, name: SigilName
+): proc(owned: Binding) {.closure.} =
+  var weakSource: BackRef[Responder]
+  weakSource.target = source
+  result = proc(owned: Binding) =
+    let current = weakSource{}
+    if not current.isNil:
+      if sourceDispatchActive(Agent(current)):
+        discard deferSourceWork(
+          Agent(current),
+          proc() =
+            current.delSubscription(name, owned, invalidate(Binding)),
+        )
+      else:
+        current.delSubscription(name, owned, invalidate(Binding))
+
 template bindValueImpl(
     scope: BindingScope,
     id: string,
@@ -334,6 +356,13 @@ template bindValueImpl(
 ) =
   block:
     let bindingInput = source
+    # A library consumer supplies the signal name after expanding its template.
+    let name =
+      when compiles(SigilName(signal)):
+        SigilName(signal)
+      else:
+        checkSignalTypes(bindingInput, signal, Binding(nil), invalidate(Binding), true)
+        signalName(signal)
     let binding = createValueBinding(
       scope,
       id,
@@ -343,27 +372,10 @@ template bindValueImpl(
       target,
       setter,
       cast[pointer](bindingInput),
-      astToStr(signal),
+      $name,
       textBinding,
     )
     if binding.needsConnect and not scope.preview and not bindingInput.isNil:
-      proc makeDisconnect(
-          input: typeof(bindingInput)
-      ): proc(owned: Binding) {.closure.} =
-        var sourceRef: BackRef[typeof(bindingInput)]
-        sourceRef{} = input
-        result = proc(owned: Binding) =
-          let current = sourceRef{}
-          if not current.isNil:
-            if sourceDispatchActive(Agent(current)):
-              discard deferSourceWork(
-                Agent(current),
-                proc() =
-                  current.disconnect(signal, owned, invalidate),
-              )
-            else:
-              current.disconnect(signal, owned, invalidate)
-
       binding.needsConnect = false
       if sourceDispatchActive(Agent(bindingInput)):
         let pending = Binding(binding)
@@ -371,12 +383,12 @@ template bindValueImpl(
           Agent(bindingInput),
           proc() =
             if pending.active:
-              bindingInput.connect(signal, pending, invalidate, true)
+              pending.subscribe(bindingInput, name)
           ,
         )
       else:
-        bindingInput.connect(signal, Binding(binding), invalidate, true)
-      binding.disconnectSource = makeDisconnect(bindingInput)
+        Binding(binding).subscribe(bindingInput, name)
+      binding.disconnectSource = disconnectWhenRetired(bindingInput, name)
     if initialApply:
       binding.applyOrDefer()
 
@@ -393,38 +405,6 @@ template bindValue*(
     scope, id, source, signal, receiver, context, getter, target, setter, initialApply,
     false,
   )
-
-proc readWithGetter[R: Responder, T](
-    receiver: R, getter: proc(receiver: R): T {.nimcall.}
-): T {.nimcall.} =
-  getter(receiver)
-
-template bindValue*(
-    scope: BindingScope,
-    id: string,
-    controller: Responder,
-    signal: untyped,
-    getter, target, setter: untyped,
-    initialApply: bool = true,
-) =
-  ## Observe a controller signal and read from that controller without extra context.
-  block:
-    let owner = controller
-    type Receiver = typeof(owner)
-    type Value = typeof(getter(owner))
-    let read: proc(receiver: Receiver): Value {.nimcall.} = getter
-    bindValue(
-      scope,
-      id,
-      owner,
-      signal,
-      owner,
-      read,
-      readWithGetter[Receiver, Value],
-      target,
-      setter,
-      initialApply,
-    )
 
 template bindSigilValueImpl(
     scope: BindingScope,
@@ -478,46 +458,6 @@ proc hasPendingBindings*(scope: BindingScope): bool =
     for binding in scope.bindings.values:
       if binding.pending:
         return true
-
-proc bindValue*[T; V: Responder](
-    scope: BindingScope,
-    id: string,
-    input: Sigil[T],
-    target: V,
-    apply: proc(target: V, value: T) {.nimcall.},
-) =
-  ## Bind a Sigil directly to a weak widget target. The scope retains the input;
-  ## callers need no extra receiver, context, or forwarding getter.
-  proc readInput(target: V, input: Sigil[T]): T {.nimcall.} =
-    unBindSigilEvents:
-      result = input{}
-
-  bindSigilValue(scope, id, input, target, input, readInput, target, apply)
-
-proc bindValue*[T; V: Responder](
-    scope: BindingScope,
-    id: string,
-    input: CollectionValue[T],
-    target: V,
-    apply: proc(target: V, value: T) {.nimcall.},
-) =
-  ## Read-only collection projection, sharing the normal binding lifetime.
-  proc readInput(target: V, input: CollectionValue[T]): T {.nimcall.} =
-    input.snapshot()
-
-  bindSigilValue(scope, id, input, target, input, readInput, target, apply)
-
-proc bindValue*[K, T; V: Responder](
-    scope: BindingScope,
-    id: string,
-    input: CollectionSigil[K, T],
-    target: V,
-    apply: proc(target: V, value: seq[T]) {.nimcall.},
-) =
-  proc readInput(target: V, input: CollectionSigil[K, T]): seq[T] {.nimcall.} =
-    input.snapshot()
-
-  bindSigilValue(scope, id, input, target, input, readInput, target, apply)
 
 proc installTextEdit[R: Responder, C](
     binding: ValueBinding[R, C, TextField, string],
@@ -585,10 +525,10 @@ template bindTextField*(
   ## Common MVC case: the controller both emits changes and owns edit commands.
   bindTextField(scope, id, controller, signal, controller, context, getter, field, edit)
 
-template bindTextField*[T](
+template bindTextField*(
     scope: BindingScope,
     id: string,
-    input: Sigil[T] | CollectionValue[T],
+    input: SigilBase,
     receiver, context, getter, field, edit: untyped,
 ) =
   ## Observe a Sigil snapshot while routing edits through a weak controller.
@@ -605,62 +545,7 @@ template bindTextField*[T](
       installTextEdit(binding, receiver, context, field, edit)
     binding.applyOrDefer()
 
-type TextCallbacks[R] = object
-  read: proc(receiver: R): string {.nimcall.}
-  write: proc(receiver: R, text: string) {.nimcall.}
-
-proc readReceiverText[R](receiver: R, callbacks: TextCallbacks[R]): string {.nimcall.} =
-  callbacks.read(receiver)
-
-proc editReceiverText[R](
-    receiver: R, callbacks: TextCallbacks[R], text: string
-) {.nimcall.} =
-  callbacks.write(receiver, text)
-
-template bindTextField*(
-    scope: BindingScope,
-    id: string,
-    controller: Responder,
-    signal: untyped,
-    getter, field, edit: untyped,
-) =
-  ## Use a controller's change signal and read and edit procs without extra context.
-  block:
-    let owner = controller
-    type Receiver = typeof(owner)
-    let callbacks = TextCallbacks[Receiver](read: getter, write: edit)
-    bindTextField(
-      scope,
-      id,
-      owner,
-      signal,
-      callbacks,
-      readReceiverText[Receiver],
-      field,
-      editReceiverText[Receiver],
-    )
-
-template bindTextField*[T](
-    scope: BindingScope,
-    id: string,
-    input: Sigil[T] | CollectionValue[T],
-    receiver, getter, field, edit: untyped,
-) =
-  ## Observe a Sigil and use read and edit procs without extra context.
-  block:
-    let owner = receiver
-    type Receiver = typeof(owner)
-    let callbacks = TextCallbacks[Receiver](read: getter, write: edit)
-    bindTextField(
-      scope,
-      id,
-      input,
-      owner,
-      callbacks,
-      readReceiverText[Receiver],
-      field,
-      editReceiverText[Receiver],
-    )
+include private/bindingfrontend
 
 proc bindTextField*(
     scope: BindingScope, id: string, source: Sigil[string], field: TextField

@@ -231,7 +231,7 @@ proc endUpdate*(session: DirectViewSession) =
 proc endUpdate*(view: DirectView) =
   view.root.endUpdate()
 
-proc interruptUpdate(node: DirectNode) =
+proc interruptUpdate*(node: DirectNode) =
   # Keep unvisited mounts reachable by clear(). Arranging a partial
   # component here can mask the body error with a root-count error.
   for id, child in node.previous:
@@ -240,49 +240,52 @@ proc interruptUpdate(node: DirectNode) =
   node.previous.clear()
   node.applying = false
 
-template composeBody*(receiver, context, body: untyped) =
-  ## Finish a streamed body on normal exit, including an early return.
-  block:
-    let host = receiver
-    let context = beginUpdate(host)
-    try:
-      body
-    except CatchableError:
-      interruptUpdate(context)
-      raise
-    finally:
-      if context.applying:
-        endUpdate(host)
+proc finishUpdate*(node: DirectNode) =
+  if node.applying:
+    node.endUpdate()
+
+include ./private/composition
 
 proc abortUpdate*(session: DirectViewSession) =
   ## Complete a partially streamed update; this is not a rollback.
   session.endUpdate()
 
-proc child*[T: View](
-    parent: DirectNode, id, widgetType: string, factory: proc(): T {.closure.}
-): DirectNode =
+proc reuseChild*(parent: DirectNode, id, widgetType: string): DirectNode =
+  ## Claim this identity for the update and return its matching retained mount.
   if id in parent.seen:
     raise newException(ValueError, "duplicate direct view sibling identity: " & id)
   parent.seen.incl id
   result = parent.previous.getOrDefault(id)
-  if not result.isNil and result.widgetType != widgetType:
-    result.retire()
-    result = nil
-  if result.isNil:
-    result = DirectNode(
-      ownedView: factory(),
-      identity: id,
-      widgetType: widgetType,
-      compositionOwner: parent.compositionOwner,
-      bindings:
-        newBindingScope(preview = parent.detached, owner = parent.compositionOwner),
-      detached: parent.detached,
-    )
-    result.parent.target = parent
-    if not result.ownedView.isNil:
-      result.ownedView.xDirectNode.target = result
+  if not result.isNil:
+    if result.widgetType != widgetType:
+      result.retire()
+      return nil
+    parent.children.add result
+    result.sizing = svspAutomatic
+
+proc mountChild*(parent: DirectNode, id, widgetType: string, widget: View): DirectNode =
+  ## Install a newly constructed widget after reuseChild found no matching mount.
+  result = DirectNode(
+    ownedView: widget,
+    identity: id,
+    widgetType: widgetType,
+    compositionOwner: parent.compositionOwner,
+    bindings:
+      newBindingScope(preview = parent.detached, owner = parent.compositionOwner),
+    detached: parent.detached,
+  )
+  result.parent.target = parent
+  if not widget.isNil:
+    widget.xDirectNode.target = result
   parent.children.add result
   result.sizing = svspAutomatic
+
+proc child*[T: View](
+    parent: DirectNode, id, widgetType: string, factory: proc(): T {.closure.}
+): DirectNode =
+  result = parent.reuseChild(id, widgetType)
+  if result.isNil:
+    result = parent.mountChild(id, widgetType, factory())
 
 proc componentChild*(parent: DirectNode, id, widgetType: string): DirectNode =
   ## A metadata-only identity boundary; components add no wrapper widgets.
@@ -325,7 +328,7 @@ proc directNodeFor(view: View): DirectNode =
       if node.ownedView == view and node.bindings.isActive:
         return node
 
-proc bindingScopeFor(view: View): BindingScope =
+proc bindingScopeFor*(view: View): BindingScope =
   let node = view.directNodeFor()
   if node.isNil:
     raise newException(ValueError, "View has no active DirectView binding scope")
@@ -343,129 +346,11 @@ proc `arrangedSizing=`*(view: View, policy: StackViewSizingPolicy) =
 proc setAction*(button: Button, action: ViewAction) =
   button.composingNodeFor().setAction(button, action)
 
-template bindTextField*(view: View, args: varargs[untyped]): untyped =
-  ## Bind a text field using this widget's active DirectView scope.
-  bindTextField(bindingScopeFor(view), args)
-
 proc bindTextField*(widget: TextField, id: string, source: Sigil[string]) =
   ## Display and edit the Sigil using this field's DirectView scope.
   bindTextField(bindingScopeFor(widget), id, source, widget)
 
-template bindTextField*[T; R: Responder](
-    widget: TextField,
-    id: string,
-    input: Sigil[T] | CollectionValue[T],
-    receiver: R,
-    getter: proc(receiver: R): string {.nimcall.},
-    edit: untyped,
-) =
-  let target = widget
-  bindTextField(bindingScopeFor(target), id, input, receiver, getter, target, edit)
-
-template bindTextField*[T, C; R: Responder](
-    widget: TextField,
-    id: string,
-    input: Sigil[T] | CollectionValue[T],
-    receiver: R,
-    context: C,
-    getter: proc(receiver: R, context: C): string {.nimcall.},
-    edit: untyped,
-) =
-  let target = widget
-  bindTextField(
-    bindingScopeFor(target), id, input, receiver, context, getter, target, edit
-  )
-
-template bindTextField*[R: Responder](
-    widget: TextField,
-    id: string,
-    controller: R,
-    signal: untyped,
-    getter: proc(receiver: R): string {.nimcall.},
-    edit: untyped,
-) =
-  let target = widget
-  bindTextField(bindingScopeFor(target), id, controller, signal, getter, target, edit)
-
-template bindTextField*[C; R: Responder](
-    widget: TextField,
-    id: string,
-    controller: R,
-    signal: untyped,
-    context: C,
-    getter: proc(receiver: R, context: C): string {.nimcall.},
-    edit: untyped,
-) =
-  let target = widget
-  bindTextField(
-    bindingScopeFor(target), id, controller, signal, context, getter, target, edit
-  )
-
-template bindTextField*[C; R: Responder](
-    widget: TextField,
-    id: string,
-    source: Responder,
-    signal: untyped,
-    receiver: R,
-    context: C,
-    getter: proc(receiver: R, context: C): string {.nimcall.},
-    edit: untyped,
-) =
-  let target = widget
-  bindTextField(
-    bindingScopeFor(target), id, source, signal, receiver, context, getter, target, edit
-  )
-
-template bindValue*(view: View, args: varargs[untyped]): untyped =
-  ## Bind a value using this widget's active DirectView scope.
-  bindValue(bindingScopeFor(view), args)
-
-template bindValue*[V: View](widget: V, id: string, input, apply: untyped) =
-  ## Apply values to this widget within its active DirectView scope.
-  let target = widget
-  bindValue(bindingScopeFor(target), id, input, target, apply)
-
-template bindValue*[V: View](
-    widget: V,
-    id: string,
-    controller: Responder,
-    signal, getter, setter: untyped,
-    initialApply: bool = true,
-) =
-  let target = widget
-  bindValue(
-    bindingScopeFor(target),
-    id,
-    controller,
-    signal,
-    getter,
-    target,
-    setter,
-    initialApply,
-  )
-
-template bindValue*[V: View](
-    widget: V,
-    id: string,
-    source: Responder,
-    signal: untyped,
-    receiver: Responder,
-    context, getter, setter: untyped,
-    initialApply: bool = true,
-) =
-  let target = widget
-  bindValue(
-    bindingScopeFor(target),
-    id,
-    source,
-    signal,
-    receiver,
-    context,
-    getter,
-    target,
-    setter,
-    initialApply,
-  )
+include private/widgetbindings
 
 proc patchText*(node: DirectNode, field: TextField, value: string) =
   ## Preserve provisional editing when an unrelated composition repeats a value.
@@ -586,6 +471,14 @@ proc flushBindings*(session: DirectViewSession) =
 proc flushBindings*(view: DirectView) =
   view.root.flushBindings()
 
+proc bodyBindingScope*(node: DirectNode): BindingScope =
+  if node.bodyBindings.isNil:
+    node.bodyBindings =
+      newBindingScope(preview = node.detached, owner = node.compositionOwner)
+    if node.collectingBody:
+      node.bodyBindings.beginBindings()
+  result = node.bodyBindings
+
 proc bindBody*[S; R: Responder, T](
     node: DirectNode,
     input: S,
@@ -594,11 +487,6 @@ proc bindBody*[S; R: Responder, T](
 ) =
   ## A component-owned structural binding. The body may update its own child
   ## bindings without removing this subscription. Receiver and context are weak.
-  if node.bodyBindings.isNil:
-    node.bodyBindings =
-      newBindingScope(preview = node.detached, owner = node.compositionOwner)
-    if node.collectingBody:
-      node.bodyBindings.beginBindings()
   type Input = tuple[source: S, draw: typeof(draw)]
   proc read(owner: R, input: Input): BodyValue[R, T] =
     result.owner.target = owner
@@ -612,5 +500,5 @@ proc bindBody*[S; R: Responder, T](
       value.draw(node, owner, value.value)
 
   bindSigilValue(
-    node.bodyBindings, "body", input, owner, (input, draw), read, node, apply
+    node.bodyBindingScope(), "body", input, owner, (input, draw), read, node, apply
   )

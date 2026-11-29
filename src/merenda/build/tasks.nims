@@ -1,7 +1,9 @@
 ## Include this file from a project config.nims to register Merenda's build tasks.
 import ./dynlib
 
-when defined(merenda.nimkitDynlib):
+# Nim's incremental import scanner resolves single-identifier feature guards.
+when defined(merenda.nimkitDynlib) or defined(merendaNimkitDynlib):
+  switch("define", "merendaNimkitDynlib")
   switch("path", nimkitDynlibDir)
   switch("mm", "arc")
   switch("exceptions", "goto")

@@ -4,6 +4,9 @@ import figdraw
 export bumpy
 export chroma
 import sigils/features
+import ../accessibility/values
+export
+  AccessibilityRole, AccessibilityTrait, AccessibilityTraits, AccessibilityNotification
 
 when defined(macosx):
   {.passc: "-Wno-incompatible-function-pointer-types".}
@@ -125,64 +128,6 @@ type
     btToggle
     btCheckBox
     btRadio
-
-  AccessibilityRole* = enum
-    arUnknown = "unknown"
-    arApplication = "application"
-    arWindow = "window"
-    arGroup = "group"
-    arStaticText = "staticText"
-    arButton = "button"
-    arCheckBox = "checkBox"
-    arRadioButton = "radioButton"
-    arTextField = "textField"
-    arTextArea = "textArea"
-    arList = "list"
-    arListItem = "listItem"
-    arTable = "table"
-    arCell = "cell"
-    arOutline = "outline"
-    arOutlineRow = "outlineRow"
-    arDisclosureButton = "disclosureButton"
-    arImage = "image"
-    arLink = "link"
-    arMenu = "menu"
-    arMenuItem = "menuItem"
-    arPopupButton = "popupButton"
-    arComboBox = "comboBox"
-    arSlider = "slider"
-    arProgressIndicator = "progressIndicator"
-    arScrollArea = "scrollArea"
-    arTabGroup = "tabGroup"
-    arTab = "tab"
-    arSeparator = "separator"
-
-  AccessibilityTrait* = enum
-    atButton = "button"
-    atImage = "image"
-    atLink = "link"
-    atHeader = "header"
-    atSelected = "selected"
-    atFocused = "focused"
-    atDisabled = "disabled"
-    atAdjustable = "adjustable"
-    atEditable = "editable"
-    atSelectable = "selectable"
-    atModal = "modal"
-    atUpdatesFrequently = "updatesFrequently"
-    atInvalid = "invalid"
-
-  AccessibilityTraits* = set[AccessibilityTrait]
-
-  AccessibilityNotification* = enum
-    anCreated = "created"
-    anDestroyed = "destroyed"
-    anLayoutChanged = "layoutChanged"
-    anFocusedUIElementChanged = "focusedUIElementChanged"
-    anValueChanged = "valueChanged"
-    anSelectionChanged = "selectionChanged"
-    anExpandedChanged = "expandedChanged"
-    anLiveRegionChanged = "liveRegionChanged"
 
   PopupPresentation* = enum
     ppAutomatic ## Use popup windows when available and inline rendering otherwise.

@@ -1,0 +1,118 @@
+import std/unittest
+import sigils/reactive
+import merenda/nimkit/[controls, directviews, text, view]
+
+static:
+  doAssert not compiles(controls.newWindow("unrelated"))
+  doAssert not declared(sharedApplication)
+
+proc newBadge(_: typedesc[Label]): Label =
+  newLabel("Status")
+
+proc newBadge(_: typedesc[Button]): Button =
+  newButton("Action")
+
+suite "Granular NimKit dynlib imports":
+  test "keyed buttons retain their identity and state across a reorder":
+    let host = newDirectView()
+    var buttons: array[2, Button]
+
+    proc render(order: openArray[int]) =
+      host.viewBody:
+        HStack:
+          for id in order:
+            keyed(id):
+              Button($id):
+                buttons[id] = this
+
+    render([0, 1])
+    let
+      original = buttons
+      firstView: View = buttons[0]
+    check not firstView.isNil
+    buttons[0].state = bsOn
+
+    render([1, 0])
+    check buttons[0] == original[0]
+    check buttons[1] == original[1]
+    check buttons[0].state == bsOn
+
+  test "a retained widget cannot be read as an incompatible opaque type":
+    let host = newDirectView()
+    host.viewBody:
+      Badge(Label):
+        this.text = "Ready"
+    expect ValueError:
+      host.viewBody:
+        Badge(Button):
+          this.state = bsOn
+
+  test "a native button dispatches a typed action to the client":
+    let
+      host = newDirectView()
+      status = newLabel("Ready")
+    var button: Button
+    host.viewBody:
+      Button("Click"):
+        button = this
+        this.onAction(status) do(sender: Button, receiver: Label):
+          receiver.text = "Clicked"
+
+    check button.sendAction()
+    check status.text == "Clicked"
+
+  test "a failed client body leaves the library ready for another update":
+    let host = newDirectView()
+    var button: Button
+    expect ValueError:
+      host.viewBody:
+        Button("First"):
+          button = this
+          raise newException(ValueError, "stop composing")
+
+    host.viewBody:
+      Button("Recovered"):
+        check this == button
+
+  test "a failing client setter preserves its exception and can apply the next value":
+    let scope = newBindingScope()
+    defer:
+      scope.dispose()
+    let count = newSigil(1)
+    let field = newTextField()
+    proc showCount(field: TextField, value: int) =
+      if value < 0:
+        raise newException(ValueError, "negative count")
+      field.stringValue = $value
+
+    scope.bindValue("count", count, field, showCount)
+    check field.stringValue == "1"
+    count <- -1
+    expect ValueError:
+      scope.flushBindings()
+    count <- 2
+    scope.flushBindings()
+    check field.stringValue == "2"
+
+  test "registering the same editor binding preserves a provisional edit":
+    let scope = newBindingScope()
+    defer:
+      scope.dispose()
+    let
+      changes = newSigil(0)
+      model = newTextField("committed")
+      editor = newTextField()
+    proc modelText(field: TextField): string =
+      field.stringValue
+
+    proc keepDraft(field: TextField, value: string) =
+      discard
+
+    proc register() =
+      scope.bindTextField("draft", changes, model, modelText, editor, keepDraft)
+
+    register()
+    check editor.stringValue == "committed"
+    editor.stringValue = "draft in progress"
+    register()
+    check editor.stringValue == "draft in progress"
