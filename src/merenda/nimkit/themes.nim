@@ -1,8 +1,11 @@
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/themes as wrapper
   from ./themes/appearancevalues import
-    BoxShadow, BoxShadowKind, initBoxShadow, dropShadow, insetShadow
-  export wrapper, BoxShadow, BoxShadowKind, initBoxShadow, dropShadow, insetShadow
+    BoxShadow, BoxShadowKind, StyleContext, StyleRole, controlStyle, initStyleContext,
+    initBoxShadow, dropShadow, insetShadow
+  export
+    wrapper, BoxShadow, BoxShadowKind, StyleContext, StyleRole, controlStyle,
+    initStyleContext, initBoxShadow, dropShadow, insetShadow
 else:
   import ./themes/contentthemepalettes
   import ./themes/themecore

@@ -7,7 +7,8 @@ import ../core/types
 import ./appearancevalues
 export
   EdgeInsets, BoxShadowKind, BoxShadow, CssLayoutDiagnostic, initBoxShadow, dropShadow,
-  insetShadow, insets, horizontal, vertical, StyleKey, styleKey, keyName
+  insetShadow, insets, horizontal, vertical, StyleKey, styleKey, keyName, StyleRole,
+  StyleContext, initStyleContext, controlStyle
 
 export
   figdraw.FillGradientAxis, figdraw.FillKind, figdraw.Linear2, figdraw.Linear3,
@@ -20,51 +21,6 @@ type
     topRight*: float32
     bottomLeft*: float32
     bottomRight*: float32
-
-  StyleRole* = enum
-    srView
-    srBox
-    srScrollView
-    srScroller
-    srButton
-    srStepper
-    srCheckBox
-    srRadioButton
-    srSwitch
-    srSlider
-    srProgressIndicator
-    srTab
-    srTabPanel
-    srDocumentTab
-    srDocumentTabBar
-    srDocumentTabButton
-    srTextField
-    srTextView
-    srMonoTextView
-    srComboBox
-    srDatePicker
-    srComboBoxItem
-    srSplitView
-    srTableView
-    srCascadingView
-    srCascadingColumn
-    srCascadingScrollView
-    srCascadingScroller
-    srTableHeader
-    srTableHeaderCell
-    srRowItem
-    srCascadingRowItem
-    srTooltip
-    srMenuBar
-    srMenuBarItem
-    srStackView
-    srGridView
-
-  StyleContext* = object
-    role*: StyleRole
-    states*: set[WidgetState]
-    id*: string
-    classes*: seq[string]
 
   StyleSelector* = object
     role*: StyleRole
@@ -356,16 +312,6 @@ func initStyleSelector*(
     role: StyleRole, states: set[WidgetState] = {}, id = "", classes: seq[string] = @[]
 ): StyleSelector =
   StyleSelector(role: role, states: states, id: id, classes: classes)
-
-func initStyleContext*(
-    role: StyleRole, states: set[WidgetState] = {}, id = "", classes: seq[string] = @[]
-): StyleContext =
-  StyleContext(role: role, states: states, id: id, classes: classes)
-
-func controlStyle*(
-    role: StyleRole, states: set[WidgetState] = {}, id = "", classes: seq[string] = @[]
-): StyleContext =
-  initStyleContext(role, states, id, classes)
 
 func inset*(rect: Rect, insets: EdgeInsets): Rect =
   rect(

@@ -1,5 +1,6 @@
 ## Types retained by views independently of the theme engine and renderer.
 from chroma import Color
+from ../core/types import WidgetState
 
 type
   ThemeSnapshotStorage* = ref object of RootObj
@@ -14,6 +15,51 @@ type
     theme*: Theme
 
   StyleKey*[T] = distinct string
+
+  StyleRole* = enum
+    srView
+    srBox
+    srScrollView
+    srScroller
+    srButton
+    srStepper
+    srCheckBox
+    srRadioButton
+    srSwitch
+    srSlider
+    srProgressIndicator
+    srTab
+    srTabPanel
+    srDocumentTab
+    srDocumentTabBar
+    srDocumentTabButton
+    srTextField
+    srTextView
+    srMonoTextView
+    srComboBox
+    srDatePicker
+    srComboBoxItem
+    srSplitView
+    srTableView
+    srCascadingView
+    srCascadingColumn
+    srCascadingScrollView
+    srCascadingScroller
+    srTableHeader
+    srTableHeaderCell
+    srRowItem
+    srCascadingRowItem
+    srTooltip
+    srMenuBar
+    srMenuBarItem
+    srStackView
+    srGridView
+
+  StyleContext* = object
+    role*: StyleRole
+    states*: set[WidgetState]
+    id*: string
+    classes*: seq[string]
 
   EdgeInsets* = object
     top*: float32
@@ -36,6 +82,16 @@ type
   CssLayoutDiagnostic* = object
     ## One runtime constraint rejection in the latest layout or fitting attempt.
     viewId*, property*, message*: string
+
+func initStyleContext*(
+    role: StyleRole, states: set[WidgetState] = {}, id = "", classes: seq[string] = @[]
+): StyleContext =
+  StyleContext(role: role, states: states, id: id, classes: classes)
+
+func controlStyle*(
+    role: StyleRole, states: set[WidgetState] = {}, id = "", classes: seq[string] = @[]
+): StyleContext =
+  initStyleContext(role, states, id, classes)
 
 func themeWithSnapshot*(snapshot: ThemeSnapshotStorage): Theme =
   Theme(storage: snapshot)

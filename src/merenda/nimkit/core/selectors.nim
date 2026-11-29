@@ -5,7 +5,7 @@ import sigils/selectors
 from figdraw import ZLevel
 
 import ../drawing/drawing
-from ../themes/themecore import StyleContext
+from ../themes/appearancevalues import StyleContext
 import ../../foundation/undomanagers
 import ./events
 import ../text/texttypes
@@ -13,57 +13,9 @@ import ../text/textstorage
 import ./types
 import ../../foundation/sigilnames
 
-export selectors, sigilnames
+import ./selectorvalues
 
-type
-  EmptyArgs* = tuple[]
-
-  MouseEventArgs* = object
-    event*: MouseEvent
-
-  ScrollEventArgs* = object
-    event*: ScrollEvent
-
-  KeyEventArgs* = object
-    event*: KeyEvent
-
-  MouseHitPolicyArgs* = object
-    target*: DynamicAgent
-    event*: MouseEvent
-
-  ActionArgs* = object
-    sender*: DynamicAgent
-
-  CommandArgs* = object
-    sender*: DynamicAgent
-
-  ValidRequestorArgs* = object
-    sendType*: string
-    returnType*: string
-
-  ValidationArgs* = object
-    item*: DynamicAgent
-    action*: Selector[ActionArgs, EmptyArgs]
-
-  TerminationReply* = enum
-    trCancel
-    trNow
-    trLater
-
-  MouseEventSelector* = Selector[MouseEvent, bool]
-  ScrollEventSelector* = Selector[ScrollEvent, bool]
-  KeyEventSelector* = Selector[KeyEvent, bool]
-  ActionSelector* = Selector[ActionArgs, EmptyArgs]
-  CommandSelector* = ActionSelector
-  ValidationSelector* = Selector[ValidationArgs, bool]
-  ScrollEventForwardingSelector* = Selector[ScrollEvent, bool]
-  KeyEquivalentSelector* = Selector[KeyEvent, bool]
-  ValidRequestorSelector* = Selector[ValidRequestorArgs, Option[DynamicAgent]]
-  UndoManagerSelector* = Selector[EmptyArgs, Option[UndoManager]]
-
-  TryToPerformArgs* = object
-    selector*: CommandSelector
-    sender*: DynamicAgent
+export selectors, sigilnames, selectorvalues
 
 ## Event handler return contract:
 ## returning ``true`` means the handler consumed the event and bubbling should stop;

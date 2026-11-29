@@ -3,8 +3,8 @@
 when defined(merendaNimkitDynlib):
   import sigils/selectors as sigilSelectors
   import merenda/nimkit/bindings/core as wrapper
-  import ./core/[events, types]
-  export events, sigilSelectors, types, wrapper
+  import ./core/[events, selectorvalues, types]
+  export events, selectorvalues, sigilSelectors, types, wrapper
 else:
   import ./core/[events, objectvalues, selectors, types]
 
