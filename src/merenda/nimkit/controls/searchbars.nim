@@ -12,7 +12,7 @@ from ../core/selectors import performKeyEquivalent
 import ../responder/keybindings
 import ../text/textfields
 import ../themes
-import ../view/[viewgeometry, views]
+import ../view/views
 import ./[buttons, searchbuttons]
 
 const

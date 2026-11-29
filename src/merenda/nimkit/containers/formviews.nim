@@ -4,7 +4,7 @@ import ../core/selectors
 import ../core/objectvalues
 import ../themes
 import ../core/types
-import ../view/viewgeometry
+from ../view/viewgeometry import applyLayoutFrame
 import ../view/views
 
 export views

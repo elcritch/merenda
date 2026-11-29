@@ -15,7 +15,6 @@ import ../containers/scrollviews
 import ../core/events
 import ../core/selectors
 import ../themes
-import ../themes/themecore as themeCore
 import ../core/types
 import ../../foundation/undomanagers
 from ../view/viewgeometry import setFrameFromLayout
@@ -250,12 +249,12 @@ proc visibleTableColumns(tableView: TableView): seq[TableColumn] =
   for column in tableView.visibleColumns():
     result.add column
 
-func tableHeaderCornerRadii(chrome: TableHeaderChrome): themeCore.CornerRadii =
+func tableHeaderCornerRadii(chrome: TableHeaderChrome): themes.CornerRadii =
   initCornerRadii(chrome.cornerRadius, chrome.cornerRadius, 0.0'f32, 0.0'f32)
 
 func tableHeaderCellCornerRadii(
     chrome: TableHeaderChrome, firstVisible, lastVisible: bool
-): themeCore.CornerRadii =
+): themes.CornerRadii =
   initCornerRadii(
     if firstVisible: chrome.cornerRadius else: 0.0'f32,
     if lastVisible: chrome.cornerRadius else: 0.0'f32,
@@ -1008,9 +1007,7 @@ proc tableFocusRingBox(box: ControlBoxStyle): ControlBoxStyle =
 func tableBodyRowTouchesEdge(rowEdge, viewportEdge: float32): bool =
   abs(rowEdge - viewportEdge) <= 0.5'f32
 
-proc tableBodyRowCornerRadii(
-    tableView: TableView, row: RowState
-): themeCore.CornerRadii =
+proc tableBodyRowCornerRadii(tableView: TableView, row: RowState): themes.CornerRadii =
   if row.index < 0:
     return
   let

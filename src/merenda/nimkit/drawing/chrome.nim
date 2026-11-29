@@ -7,7 +7,6 @@ import sigils/selectors
 
 import ./drawing
 import ../themes
-import ../themes/themecore as themeCore
 import ../core/types
 
 type
@@ -55,7 +54,7 @@ type
     parent*: FigIdx
     rect*: Rect
     cornerRadius*: float32
-    cornerRadii*: themeCore.CornerRadii
+    cornerRadii*: themes.CornerRadii
     edge*: ChromeEdge
     seamFill*: Fill
     highlightFill*: Fill

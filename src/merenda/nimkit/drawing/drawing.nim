@@ -15,7 +15,6 @@ import ./images
 import ./renderresources
 import ./svgimages
 import ../themes
-import ../themes/themecore as themeCore
 import ../text/textstorage
 import ../text/textsnapshots
 import ../text/texttypes
@@ -273,7 +272,7 @@ proc uniformCornerRadii(
     if corner in roundedCorners:
       result[corner] = clamped.round().uint16
 
-proc figCornerRadii(radii: themeCore.CornerRadii): array[DirectionCorners, uint16] =
+proc figCornerRadii(radii: themes.CornerRadii): array[DirectionCorners, uint16] =
   result[dcTopLeft] = radii.topLeft.round().uint16
   result[dcTopRight] = radii.topRight.round().uint16
   result[dcBottomLeft] = radii.bottomLeft.round().uint16
