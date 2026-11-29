@@ -31,9 +31,3 @@ else:
     newRenderSceneUpdate, reconcile, renderFrame, renderRoot, sceneIdentity,
     takeResources, traversalNodeCount, viewCount
   export chrome, aquachrome, flattransparentchrome
-
-  when defined(binnyNativeDynlibProducer):
-    import binny/native_dynlib/declarations
-    nativeNim:
-      client:
-        type ZLevel* = int8

@@ -19,11 +19,3 @@ else:
     tablecore.TableViewColumnProtocol, tablecore.TableViewSelectionProtocol,
     tablecore.TableViewDraggingProtocol, tablecore.TableViewPersistenceProtocol,
     tablecore.TableViewStateProtocol, tablecore.TableViewStateStorageProtocol
-
-  when defined(binnyNativeDynlibProducer):
-    import binny/native_dynlib/declarations
-    nativeNim:
-      client:
-        from merenda/nimkit/containers/rowstates import RowState
-        from merenda/nimkit/core/events import MouseEvent
-        from merenda/nimkit/core/types import CellHitPolicy, Point, Rect

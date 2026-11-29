@@ -9,9 +9,3 @@ else:
   import ./core/[events, objectvalues, selectors, types]
 
   export events, objectvalues, selectors, types
-
-  when defined(binnyNativeDynlibProducer):
-    import binny/native_dynlib/declarations
-    nativeNim:
-      client:
-        import merenda/nimkit/core/events
