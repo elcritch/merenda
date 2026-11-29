@@ -27,7 +27,8 @@ from merenda/nimkit/tables import
   TableView, TableColumn, TableViewDataSource, numberOfRows, textForCell, newTableView,
   newTableColumn, `dataSource=`, addColumn, rowCount, rowTextForSummary,
   TableViewDelegate, shouldSelectTableRow, `delegate=`, `selectionMode=`,
-  TableSelectionMode, activateItemAtIndex, selectedIndex
+  TableSelectionMode, activateItemAtIndex, selectedIndex, TableViewState, captureState,
+  restoreState
 from merenda/nimkit/themes import
   fill, initAppearance, initStyleSelector, srRowItem, StyleFill, StyleTextColor, `[]=`
 
@@ -200,6 +201,16 @@ suite "Granular NimKit dynlib imports":
     check table.selectedIndex() == -1
     table.activateItemAtIndex(1)
     check table.selectedIndex() == 1
+
+  test "the public table state protocol round-trips native column records":
+    let table = newTableView()
+    table.addColumn(newTableColumn("title", "Title"))
+    var state: TableViewState = asDynamicAgent(table).captureState()
+    require state.columns.len == 1
+    check state.columns[0].identifier == "title"
+    state.columns[0].width = 173.0
+    asDynamicAgent(table).restoreState(state)
+    check asDynamicAgent(table).captureState().columns[0].width == 173.0
 
   test "native animation applies view properties and calls an opaque widget slot":
     let button = newButton("Animate")
