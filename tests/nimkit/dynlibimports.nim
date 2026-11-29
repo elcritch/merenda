@@ -13,6 +13,24 @@ proc newBadge(_: typedesc[Button]): Button =
   newButton("Action")
 
 suite "Granular NimKit dynlib imports":
+  test "native responder links preserve consumer subtypes and expire with the controller":
+    type Controller = ref object of Responder
+      labels: seq[string]
+
+    let button = newButton("Run")
+    let base: Responder = button
+    check base of Button
+    check toOpaque(base, Button) == button
+    block:
+      let controller = Controller(labels: @["Ready"])
+      initResponder(controller)
+      setNextResponder(base, controller)
+      let linked = nextResponder(base)
+      check linked of Controller
+      check Controller(linked).labels == @["Ready"]
+      check not (linked of Button)
+    check nextResponder(base).isNil
+
   test "keyed buttons retain their identity and state across a reorder":
     let host = newDirectView()
     var buttons: array[2, Button]

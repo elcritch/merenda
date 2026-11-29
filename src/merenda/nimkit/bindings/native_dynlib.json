@@ -19,6 +19,12 @@
     "merenda/nimkit/bindings/view": ["../view.nim", "viewproducer.nim"]
   },
   "includeProcs": [
+    {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "initResponder"},
+    {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "newResponder"},
+    {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "nextResponder"},
+    {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "setNextResponder"},
+    {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "clearNextResponder"},
+
     {"source": "$pkg/merenda/nimkit/debug/selectionrings.nim", "name": "initSelectionRingStyle"},
     {"source": "$pkg/merenda/nimkit/debug/selectionrings.nim", "name": "installSelectionRing"},
     {"source": "$pkg/merenda/nimkit/debug/selectionrings.nim", "name": "installed"},
@@ -238,6 +244,7 @@
     {"source": "$pkg/merenda/nimkit/themes/stylevalues.nim", "name": "insets"}
   ],
   "typeImports": [
+    {"name": "Responder", "module": "merenda/nimkit/responder/responders", "source": "$pkg/merenda/nimkit/responder/responders.nim", "subclassable": true},
     {"name": "CallbackContext", "module": "merenda/nimkit/bindings/callbackerrors", "source": "$pkg/merenda/nimkit/bindings/callbackerrors.nim", "export": false},
     {"name": "CallbackFailure", "module": "merenda/nimkit/bindings/callbackerrors", "source": "$pkg/merenda/nimkit/bindings/callbackerrors.nim"},
     {"name": "SigilBase", "module": "sigils/reactive", "source": "$pkg/sigils/reactive.nim"},
@@ -290,7 +297,6 @@
     {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "Label"},
     {"source": "$pkg/merenda/nimkit/controls/controls.nim", "name": "Control"},
     {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "StackView"},
-    {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "Responder"},
     {"source": "$pkg/merenda/nimkit/responder/actiontargets.nim", "name": "ClosureTarget"},
     {"source": "$pkg/merenda/nimkit/responder/actiontargets.nim", "name": "ActionAdapter"}
   ]

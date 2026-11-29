@@ -5,7 +5,7 @@ bindings. The library owns the windows, widgets, DirectView composition state,
 event loop and FigDraw renderer. The demo owns its application code and handles
 button actions.
 
-From the Merenda checkout, use Nim 2.4.2 and Binny 0.6.0 or later. The
+From the Merenda checkout, use Nim 2.4.2 and Binny 0.7.0 or later. The
 producer and its consumers must use the same Nim compiler and ABI settings.
 The project config supplies ARC, `useMalloc` and goto exceptions.
 
@@ -65,8 +65,9 @@ sharedApplication().runWindow(newWindow("Example"), content)
 The build generates a binding for each public NimKit module. Use the public
 import paths, such as `merenda/nimkit/accessibility` for accessibility queries
 and notifications or `merenda/nimkit/tables` for table operations. Each module
-exposes the types and routines selected for the shared library. The native
-build also supports defining new Nim subclasses of `View` and `Responder`.
+exposes the types and routines selected for the shared library. Applications can subclass `Responder` in the consumer and pass the result
+to native widgets. See [the signal-driven text editor](../examples/direct_text_binding/direct_text_binding_signal_demo.nim)
+for a controller that owns the model and updates a native text field.
 
 ## Use the task in another project
 
