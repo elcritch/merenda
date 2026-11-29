@@ -3,10 +3,9 @@
 when defined(merendaNimkitDynlib):
   import sigils/selectors as sigilSelectors
   import merenda/nimkit/bindings/core as wrapper
-  from merenda/nimkit/bindings/dynlib import
-    rect, AutoRect, AutoMetric, LayoutPriorityRequired, nativeLibrary
-  export rect, AutoRect, AutoMetric, LayoutPriorityRequired, nativeLibrary
-  export wrapper, sigilSelectors
+  import ./core/types
+  from merenda/nimkit/bindings/dynlib import nativeLibrary
+  export nativeLibrary, sigilSelectors, types, wrapper
 else:
   import ./core/[events, objectvalues, selectors, types]
 

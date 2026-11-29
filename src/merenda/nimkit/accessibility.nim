@@ -3,11 +3,10 @@
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/accessibility as wrapper
   import merenda/nimkit/bindings/accessibilityclient
-  from ./core import rect
-  export accessibilityclient, rect
+  from ./core/types import initPoint, rect
+  export accessibilityclient, initPoint, rect
   export wrapper except
-    initPoint, orderedAccessibilityElements, asDynamicAgent,
-    defaultAccessibilityImplementation
+    orderedAccessibilityElements, asDynamicAgent, defaultAccessibilityImplementation
 else:
   import ./accessibility/protocols
   export protocols

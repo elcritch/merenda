@@ -3,7 +3,6 @@ import merenda_nimkit_abi as abi
 import ../accessibility/[events, requirements, values]
 import ./sigilresponders
 from sigils/selectors import ProtocolImplementation
-from ../core import AutoMetric
 
 export events, requirements, values, sigilresponders
 
@@ -19,6 +18,3 @@ proc orderedAccessibilityElements*(view: abi.View, includeRoot = false): seq[abi
 iterator accessibilityDescendants*(view: abi.View): abi.View =
   for element in abi.orderedAccessibilityDescendants(view):
     yield element
-
-proc initPoint*(x = AutoMetric, y = AutoMetric): abi.Point =
-  abi.initPoint(x, y)

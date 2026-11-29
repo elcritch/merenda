@@ -1,19 +1,15 @@
 ## NimKit defaults for procedures exposed by the shared library.
 
-import bumpy
+from ../core/types import rect, Rect, AutoRect, LayoutPriorityRequired
 import merenda_nimkit_abi as abi
 
-export bumpy.rect
+export rect
 export abi except
   newWindow, newView, newStackView, newButton, newCheckBox, newRadioButton,
   newTextField, newLabel, newTitleLabel, newStatusLabel, runWindow, contentLayoutGuide,
   pinEdges
 
-const
-  AutoMetric* = NaN.float32
-  AutoRect* = Rect(x: AutoMetric, y: AutoMetric, w: AutoMetric, h: AutoMetric)
-  AllLayoutEdges* = {leTop, leLeft, leBottom, leRight}
-  LayoutPriorityRequired* = LayoutPriority(1000)
+const AllLayoutEdges* = {leTop, leLeft, leBottom, leRight}
 
 type
   LayoutEdges* = set[LayoutEdge]
