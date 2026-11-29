@@ -56,6 +56,22 @@ The default Markdown downloader supports HTTPS when you build with `-d:ssl`
 and OpenSSL is available at runtime. Run `atlas install --feature:chronos` to
 select the Chronos backend in this checkout.
 
+### Run demos with the NimKit dynlib
+
+Build NimKit and its FigDraw renderer once as a shared library, then recompile
+just the demo as you edit it. With Nim 2.4.2 and the Atlas dependencies installed,
+run the button counter from the Merenda checkout.
+
+```sh
+nim buildDynlib
+nim c -d:merenda.nimkitDynlib -r examples/quick_start.nim
+```
+
+`nim buildDynlib` places the library and its Nim bindings together in `build/`.
+The demo uses the usual `import merenda/nimkit`. For the list of supported demos
+and instructions for using the library in your own project, see the
+[NimKit dynlib guide](docs/nimkit-dynlib.md).
+
 ## A few small apps
 
 ### Hello, Merenda
@@ -566,7 +582,6 @@ The [examples directory](examples/) has complete apps you can run and change:
   [table-based to-do list](examples/todo/todo_table.nim).
 - Arrange controls: [layout showcase](examples/layout_showcase.nim) and
   [layout guide](docs/layout.md).
-- [Run the button and layout demos with the NimKit shared library](docs/nimkit-dynlib.md).
 - Work with text: [Markdown reader](examples/markdown_viewer_demo.nim),
   [text editor](examples/texteditor_demo.nim), and [terminal](examples/terminal_demo.nim).
   Run `atlas install -tk --feature:terminal` before building the terminal example.
