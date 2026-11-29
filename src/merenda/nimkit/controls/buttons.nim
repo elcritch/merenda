@@ -974,3 +974,27 @@ proc newRadioButton*(title = "Radio", frame: Rect = AutoRect): Button =
   result = newButton(title, frame)
   result.buttonType = btRadio
   result.applyInitialFrame(frame)
+
+when defined(binnyNativeDynlibProducer):
+  from ./switchbuttons import nil
+
+  proc `title=`*(button: Button, title: string) =
+    discard button.send(`title=`(), title)
+
+  proc state*(button: Button): ButtonState =
+    button.send(state(), ())
+
+  proc `state=`*(button: Button, state: ButtonState) =
+    discard button.send(`state=`(), state)
+
+  proc `buttonType=`*(button: Button, kind: ButtonType) =
+    discard button.send(`buttonType=`(), kind)
+
+  proc `allowsMixedState=`*(button: Button, enabled: bool) =
+    discard button.send(`allowsMixedState=`(), enabled)
+
+  proc state*(item: switchbuttons.SwitchButton): ButtonState =
+    switchbuttons.state(item)
+
+  proc `state=`*(item: switchbuttons.SwitchButton, value: ButtonState) =
+    switchbuttons.`state=`(item, value)

@@ -2,13 +2,12 @@
 
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/text as wrapper
-  import ./bindings/textdefaults
-  export textdefaults
   import ./[responder, view]
   from merenda/nimkit/bindings/dynlib import nil
   export
     responder, view, dynlib.newTextField, dynlib.newLabel, dynlib.newTitleLabel,
-    dynlib.newStatusLabel, dynlib.sendAction, dynlib.`action=`, dynlib.`target=`
+    dynlib.newStatusLabel, dynlib.newHeadingLabel, dynlib.newFormLabel,
+    dynlib.sendAction, dynlib.`action=`, dynlib.`target=`
   export wrapper except
     initViewFields, addSubviews, newHeadingLabel, newFormLabel, newTextField, newLabel,
     newTitleLabel, newStatusLabel, newView, pinEdges, contentLayoutGuide,

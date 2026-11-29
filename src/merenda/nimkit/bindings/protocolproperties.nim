@@ -1,7 +1,9 @@
-## Concrete procedure signatures for properties implemented by NimKit's Sigils protocols.
+## Concrete ABI entry points for Sigils properties.
+import sigils/selectors
+
 template nativeProperty*(receiver, valueType: typedesc, getter, setter: untyped) =
   proc getter*(item: receiver): valueType =
-    kit.getter(item)
+    item.send(getter(), ())
 
   proc setter*(item: receiver, value: valueType) =
-    kit.setter(item, value)
+    discard item.send(setter(), value)

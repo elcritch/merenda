@@ -2,11 +2,12 @@
 
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/containers as wrapper
-  import ./bindings/containersdefaults
-  export containersdefaults
   import ./view
   from merenda/nimkit/bindings/dynlib import nil
-  export view, dynlib.newStackView, dynlib.initStackViewFields
+  export
+    view, dynlib.newStackView, dynlib.initStackViewFields, dynlib.newBox,
+    dynlib.newGroupBox, dynlib.newHorizontalSeparator, dynlib.newVerticalSeparator,
+    dynlib.newFormView
   export wrapper except
     initViewFields, addSubviews, newBox, newGroupBox, newHorizontalSeparator,
     newVerticalSeparator, newFormView, initStackViewFields, newStackView, newView,

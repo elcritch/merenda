@@ -1,8 +1,4 @@
-## Import the umbrella and opt-in modules so Binny sees every public interface.
+## Import each public interface for Binny's native library build.
 import ../../nimkit
 import ../[devcontrol, directviews]
-import
-  ./[
-    accessibilityproducer, controlproducer, directproducer, drawingproducer,
-    stackproducer, terminalproducer, textproducer, viewproducer,
-  ]
+import ./[directproducer, drawingproducer, sigilresponders, terminalproducer]

@@ -763,3 +763,13 @@ when not defined(merendaNimkitDynlib):
   proc newStackView*(orientation = laVertical, frame: Rect = AutoRect): StackView =
     result = StackView()
     initStackViewFields(result, orientation, frame)
+
+  when defined(binnyNativeDynlibProducer):
+    proc `spacing=`*(stack: StackView, spacing: float32) =
+      discard stack.send(`spacing=`(), spacing)
+
+    proc `distribution=`*(stack: StackView, distribution: StackViewDistribution) =
+      discard stack.send(`distribution=`(), distribution)
+
+    proc `edgeInsets=`*(stack: StackView, insets: EdgeInsets) =
+      discard stack.send(`edgeInsets=`(), insets)

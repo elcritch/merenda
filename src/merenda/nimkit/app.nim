@@ -5,12 +5,13 @@ when defined(merendaNimkitDynlib):
   import
     ./app/
       [animations, documentcontrollers, documents, viewcontrollers, windowcontrollers]
-  import ./bindings/appdefaults
-  export
-    animations, appdefaults, documentcontrollers, documents, viewcontrollers,
-    windowcontrollers
+  export animations, documentcontrollers, documents, viewcontrollers, windowcontrollers
   from merenda/nimkit/bindings/dynlib import nil
-  export dynlib.newWindow, dynlib.runWindow
+  export
+    dynlib.newWindow, dynlib.runWindow, dynlib.showWindow, dynlib.newAnimation,
+    dynlib.newFrameAnimation, dynlib.newAlphaValueAnimation, dynlib.initViewController,
+    dynlib.newViewController, dynlib.initWindowController, dynlib.newWindowController,
+    dynlib.initDocumentController, dynlib.newDocumentController
   export wrapper except
     newWindow, runWindow, showWindow, newAnimation, newFrameAnimation,
     newAlphaValueAnimation, initViewController, newViewController, initWindowController,

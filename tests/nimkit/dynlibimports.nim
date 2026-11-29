@@ -255,6 +255,16 @@ suite "Granular NimKit dynlib imports":
     check button.sendAction()
     check status.text == "Clicked"
 
+  test "native control bindings dispatch to the matching widget type":
+    let switchButton = newSwitchButton()
+    check switchButton.state == bsOff
+    switchButton.state = bsOn
+    check switchButton.state == bsOn
+
+    let indicator = newProgressIndicator()
+    indicator.value = 0.25'f32
+    check indicator.value == 0.25'f32
+
   test "native accessibility queries and notifications use the generated declarations":
     let
       root = newView()

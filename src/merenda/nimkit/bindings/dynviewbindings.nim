@@ -1,23 +1,15 @@
 ## Public lifetime and text-binding operations on a library-owned binding scope.
-import merenda_nimkit_abi as abi
-from merenda/foundation/backrefs import BackRef
-import sigils/[collections, reactive]
+import merenda/nimkit/bindings/viewbindings as abi
+from merenda/nimkit/bindings/text import TextField
+from ../responder/responders import Responder
+import sigils/reactive
 import ./callbackerrors
 
 export
   abi.BindingScope, abi.isActive, abi.onSchedule, abi.flushBindings,
   abi.suspendBindings, abi.removeBinding, abi.beginBindings, abi.endBindings,
   abi.ownsText, abi.relinquishText, abi.dispose, abi.hasPendingBindings,
-  abi.bindTextField
-
-proc newBindingScope*(preview = false): BindingScope =
-  abi.newBindingScope(preview)
-
-proc newBindingScope*(owner: BackRef[Responder], preview = false): BindingScope =
-  abi.newBindingScope(owner, preview)
-
-proc resumeBindings*(scope: BindingScope, flush = true) =
-  abi.resumeBindings(scope, flush)
+  abi.bindTextField, abi.newBindingScope, abi.resumeBindings
 
 type ApplyValue =
   proc(target, owner: Responder, failure: var CallbackFailure) {.closure.}
@@ -172,5 +164,3 @@ template bindTextField*[R, C](
     field, edit: untyped,
 ) =
   bindTextField(scope, id, controller, signal, controller, context, getter, field, edit)
-
-include ../view/private/bindingfrontend

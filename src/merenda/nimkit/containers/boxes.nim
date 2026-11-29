@@ -389,3 +389,8 @@ proc newHorizontalSeparator*(frame: Rect = AutoRect): Box =
 
 proc newVerticalSeparator*(frame: Rect = AutoRect): Box =
   newSeparatorBox(laVertical, frame)
+
+when defined(binnyNativeDynlibProducer):
+  import ../bindings/protocolproperties
+
+  nativeProperty(Box, View, contentView, `contentView=`)

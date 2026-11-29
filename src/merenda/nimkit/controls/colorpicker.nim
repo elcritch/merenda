@@ -1093,3 +1093,8 @@ proc newPopupColorWell*(
     selectedColor = color(0.08, 0.09, 0.11, 1.0), frame = AutoRect
 ): PopupColorWell =
   newPopupColorWell(defaultPopupColorChoices(), selectedColor, frame)
+
+when defined(binnyNativeDynlibProducer):
+  import ../bindings/protocolproperties
+
+  nativeProperty(ColorWell, Color, color, `color=`)

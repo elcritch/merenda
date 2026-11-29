@@ -225,3 +225,10 @@ when not defined(merendaNimkitDynlib):
       responder: Responder, selector: Selector[A, R], args: sink A
   ): Option[R] =
     responder.trySend(selector, ensureMove args)
+
+  when defined(binnyNativeDynlibProducer):
+    proc focusable*(responder: Responder): bool =
+      responder.send(focusable(), ())
+
+    proc `focusable=`*(responder: Responder, value: bool) =
+      discard responder.send(`focusable=`(), value)

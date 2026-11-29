@@ -2,14 +2,14 @@
 
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/controls as wrapper
-  import ./bindings/controlsdefaults
-  export controlsdefaults
   import ./[responder, view]
   from merenda/nimkit/bindings/dynlib import nil
   from ./core import ButtonType, ButtonState
   export
     responder, view, ButtonType, ButtonState, dynlib.newButton, dynlib.newCheckBox,
-    dynlib.newRadioButton, dynlib.newStackView
+    dynlib.newRadioButton, dynlib.newStackView, dynlib.newComboBox, dynlib.newSlider,
+    dynlib.newProgressIndicator, dynlib.newColorWell, dynlib.newPopupColorWell,
+    dynlib.newStepper, dynlib.newSwitchButton
   export wrapper except
     initViewFields, addSubviews, newComboBox, newSlider, newProgressIndicator,
     newColorWell, newPopupColorWell, newStepper, newSwitchButton, newButton,

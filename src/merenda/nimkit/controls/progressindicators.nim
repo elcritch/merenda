@@ -404,3 +404,29 @@ proc newProgressIndicator*(
 ): ProgressIndicator =
   result = ProgressIndicator()
   initProgressIndicatorFields(result, minValue, maxValue, value, frame)
+
+when defined(binnyNativeDynlibProducer):
+  import ../bindings/protocolproperties
+
+  nativeProperty(ProgressIndicator, float32, value, `value=`)
+  nativeProperty(ProgressIndicator, float32, minValue, `minValue=`)
+  nativeProperty(ProgressIndicator, float32, maxValue, `maxValue=`)
+  nativeProperty(ProgressIndicator, bool, indeterminate, `indeterminate=`)
+  nativeProperty(ProgressIndicator, bool, displayedWhenStopped, `displayedWhenStopped=`)
+  nativeProperty(
+    ProgressIndicator, ProgressIndicatorStyle, progressIndicatorStyle,
+    `progressIndicatorStyle=`,
+  )
+  nativeProperty(ProgressIndicator, float32, animationPhase, `animationPhase=`)
+
+  proc incrementBy*(indicator: ProgressIndicator, amount: float32) =
+    discard indicator.send(incrementBy(), amount)
+
+  proc animating*(indicator: ProgressIndicator): bool =
+    indicator.send(animating(), ())
+
+  proc startAnimation*(indicator: ProgressIndicator) =
+    discard indicator.send(startAnimation(), ())
+
+  proc stopAnimation*(indicator: ProgressIndicator) =
+    discard indicator.send(stopAnimation(), ())

@@ -1821,3 +1821,16 @@ proc initComboBoxFields*(
 proc newComboBox*(items: openArray[string] = [], frame: Rect = AutoRect): ComboBox =
   result = ComboBox()
   initComboBoxFields(result, items, frame)
+
+when defined(binnyNativeDynlibProducer):
+  import ../bindings/protocolproperties
+
+  nativeProperty(ComboBox, int, selectedIndex, `selectedIndex=`)
+  nativeProperty(ComboBox, int, maxVisibleItems, `maxVisibleItems=`)
+  nativeProperty(ComboBox, float32, itemHeight, `itemHeight=`)
+  nativeProperty(ComboBox, PopupPresentation, popupPresentation, `popupPresentation=`)
+  nativeProperty(ComboBox, string, stringValue, `stringValue=`)
+  nativeProperty(ComboBox, bool, popupOpen, `popupOpen=`)
+
+  proc selectItemAtIndex*(combo: ComboBox, index: int) =
+    discard combo.send(selectItemAtIndex(), index)

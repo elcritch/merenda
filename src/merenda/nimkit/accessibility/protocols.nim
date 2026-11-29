@@ -596,3 +596,7 @@ proc `accessibilityTraits=`*(view: View, traits: AccessibilityTraits) =
   view.setAccessibilityTraits(traits)
 
 export DefaultAccessibilityProtocol
+
+when defined(binnyNativeDynlibProducer):
+  proc defaultAccessibilityImplementation*(): ProtocolImplementation =
+    DefaultAccessibilityProtocol.init()

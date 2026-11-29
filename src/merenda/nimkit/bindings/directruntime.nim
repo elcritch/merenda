@@ -1,27 +1,24 @@
 ## DirectView client defaults and callbacks. Composition state lives in NimKit.
 import merenda_nimkit_abi as abi
-from merenda/nimkit/bindings/directviews import composeBody, CollectionRowBuilder
+from merenda/nimkit/bindings/directviews import
+  composeBody, CollectionRowBuilder, bindTextField, bindValue
 from ../core import AutoRect
-from sigils/reactive import unBindSigilEvents, `{}`, Sigil
-from sigils/collections import CollectionValue
+from sigils/reactive import unBindSigilEvents, `{}`
 import ./callbackerrors
 import ./dynviewbindings
-export dynviewbindings, composeBody, CollectionRowBuilder
+export dynviewbindings, composeBody, CollectionRowBuilder, bindTextField, bindValue
 
 export
   abi.DirectNode, abi.DirectView, abi.DirectViewSession, abi.BindingScope, abi.view,
   abi.bindingScope, abi.beginChildren, abi.endChildren, abi.clear, abi.close,
   abi.beginUpdate, abi.endUpdate, abi.abortUpdate, abi.componentChild, abi.endComponent,
   abi.takeDetachedRoot, abi.patchText, abi.`arrangedSizing=`, abi.retireEffects,
-  abi.flushBindings, abi.suspendUpdates, abi.resumeUpdates, abi.CollectionRows,
-  abi.newCollectionRows, abi.bindCollectionModel, abi.bindTableModel, abi.isNil,
-  abi.`==`
+  abi.newDirectViewSession, abi.flushBindings, abi.suspendUpdates, abi.resumeUpdates,
+  abi.CollectionRows, abi.newCollectionRows, abi.bindCollectionModel,
+  abi.bindTableModel, abi.isNil, abi.`==`
 
 proc newDirectView*(frame = AutoRect, detached = false): DirectView =
   abi.newDirectView(frame, detached)
-
-proc newDirectViewSession*(host: StackView, detached = false): DirectViewSession =
-  abi.newDirectViewSession(host, detached)
 
 proc child*[T](
     parent: DirectNode, id, widgetType: string, factory: proc(): T {.closure.}
@@ -65,8 +62,6 @@ template directHandlers(T, event, attach: untyped) =
 
 directHandlers(Button, onAction, abi.setDirectAction)
 directHandlers(TextField, onChange, abi.setDirectChange)
-
-include ../directviews/private/widgetbindings
 
 proc bindBody*[S, R, T](
     node: DirectNode,

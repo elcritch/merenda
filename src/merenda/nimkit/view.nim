@@ -4,7 +4,6 @@ when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/view as wrapper
   import merenda/nimkit/bindings/dynviewbindings
   from merenda/nimkit/bindings/dynlib import nil
-  import merenda/nimkit/bindings/canvasdefaults
   import ./view/[layoutanchors, layoutdsl]
   from ./drawing import
     DrawContext, ZLevel, ViewDrawingProtocol, drawsStyledBackground, drawLevel,
@@ -12,7 +11,8 @@ when defined(merendaNimkitDynlib):
   export
     DrawContext, ZLevel, ViewDrawingProtocol, drawsStyledBackground, drawLevel,
     drawUnderlay, draw, drawOverlay
-  export canvasdefaults, layoutdsl, dynlib.addSubviews
+  export
+    layoutdsl, dynlib.addSubviews, dynlib.initCanvasViewFields, dynlib.newCanvasView
   export layoutanchors except contentLayoutGuide, LayoutEdges
   export
     dynviewbindings, dynlib.initViewFields, dynlib.newView, dynlib.pinEdges,

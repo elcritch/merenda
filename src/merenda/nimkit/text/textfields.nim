@@ -1273,3 +1273,18 @@ proc newStatusLabel*(value = "", frame: Rect = AutoRect): Label =
 
 proc newFormLabel*(value = "", frame: Rect = AutoRect): Label =
   newLabel(value, lsForm, frame)
+
+when defined(binnyNativeDynlibProducer):
+  import ../bindings/protocolproperties
+
+  proc stringValue*(field: TextField): string =
+    field.send(stringValue(), ())
+
+  proc `stringValue=`*(field: TextField, value: string) =
+    discard field.send(`stringValue=`(), value)
+
+  nativeProperty(TextField, Color, textColor, `textColor=`)
+  nativeProperty(TextField, bool, editable, `editable=`)
+  nativeProperty(TextField, bool, selectable, `selectable=`)
+  nativeProperty(TextField, TextAlignment, alignment, `alignment=`)
+  nativeProperty(TextField, string, placeholder, `placeholder=`)

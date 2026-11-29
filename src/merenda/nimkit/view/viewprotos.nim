@@ -729,3 +729,24 @@ proc addSubviews*(view: View, subviews: openArray[NamedSubview], override = fals
     if not subview.view.isNil and (override or subview.view.xIdentifier.len == 0):
       subview.view.xIdentifier = subview.name
     view.addSubview(subview.view)
+
+when defined(binnyNativeDynlibProducer):
+  import ../bindings/protocolproperties
+
+  proc addSubview*(view, child: View) =
+    discard view.send(addSubview(), child)
+
+  proc subviews*(view: View): seq[View] =
+    view.send(subviews(), ())
+
+  nativeProperty(View, Rect, frame, `frame=`)
+  nativeProperty(View, Rect, bounds, `bounds=`)
+  nativeProperty(View, float32, alphaValue, `alphaValue=`)
+  nativeProperty(View, Color, backgroundColor, `backgroundColor=`)
+  nativeProperty(View, bool, clipsToBounds, `clipsToBounds=`)
+  nativeProperty(View, seq[BoxShadow], shadow, `shadow=`)
+  nativeProperty(View, string, identifier, `identifier=`)
+  nativeProperty(View, bool, hidden, `hidden=`)
+  nativeProperty(View, bool, needsDisplay, `needsDisplay=`)
+  nativeProperty(View, string, toolTip, `toolTip=`)
+  nativeProperty(View, set[ViewProperty], properties, `properties=`)
