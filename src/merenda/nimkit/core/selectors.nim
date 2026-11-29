@@ -1,5 +1,6 @@
 import std/options
 
+import binny/native_dynlib/declarations
 import sigils/selectors
 
 from figdraw import ZLevel
@@ -7,13 +8,13 @@ from figdraw import ZLevel
 import ../drawing/drawing
 from ../themes/themecore import StyleContext
 import ../../foundation/undomanagers
-import ./[events, responderevents]
+import ./events
 import ../text/texttypes
 import ../text/textstorage
 import ./types
 import ../../foundation/sigilnames
 
-export responderevents, selectors, sigilnames
+export selectors, sigilnames
 
 type
   EmptyArgs* = tuple[]
@@ -64,6 +65,39 @@ type
   TryToPerformArgs* = object
     selector*: CommandSelector
     sender*: DynamicAgent
+
+nativeNim("merenda/nimkit/bindings/core"):
+  client:
+    import sigils/selectors
+    import merenda/nimkit/core/events
+  shared:
+    ## Event handler return contract:
+    ## returning ``true`` means the handler consumed the event and bubbling should stop;
+    ## returning ``false`` means the event was not handled and should continue to the
+    ## next responder in the chain.
+    protocol ResponderEventProtocol:
+      method mouseCancelled*() {.optional.}
+      method mouseDown*(event: MouseEvent): bool {.optional.}
+      method mouseUp*(event: MouseEvent): bool {.optional.}
+      method rightMouseDown*(event: MouseEvent): bool {.optional.}
+      method rightMouseDragged*(event: MouseEvent): bool {.optional.}
+      method rightMouseUp*(event: MouseEvent): bool {.optional.}
+      method otherMouseDown*(event: MouseEvent): bool {.optional.}
+      method otherMouseDragged*(event: MouseEvent): bool {.optional.}
+      method otherMouseUp*(event: MouseEvent): bool {.optional.}
+      method mouseEntered*(event: MouseEvent): bool {.optional.}
+      method mouseExited*(event: MouseEvent): bool {.optional.}
+      method mouseMoved*(event: MouseEvent): bool {.optional.}
+      method mouseDragged*(event: MouseEvent): bool {.optional.}
+      method mouseTrackingTick*(event: MouseEvent): bool {.optional.}
+      method cursorUpdate*(event: MouseEvent): bool {.optional.}
+      method updateTrackingAreas*(event: MouseEvent): bool {.optional.}
+      method wantsForwardedScrollEvents*(event: ScrollEvent): bool {.optional.}
+      method scrollWheel*(event: ScrollEvent): bool {.optional.}
+      method keyDown*(event: KeyEvent): bool {.optional.}
+      method keyUp*(event: KeyEvent): bool {.optional.}
+      method flagsChanged*(event: KeyEvent): bool {.optional.}
+      method helpRequested*(event: MouseEvent): bool {.optional.}
 
 protocol ResponderCommandDispatchProtocol:
   method dispatchCommand*(args: TryToPerformArgs): bool {.optional.}
@@ -208,7 +242,17 @@ protocol CollectionCommandProtocol:
   method insertNewItem*(args: ActionArgs) {.optional.}
   method deleteSelection*(args: ActionArgs) {.optional.}
 
-include ./private/viewdrawing
+nativeNim("merenda/nimkit/bindings/drawing"):
+  client:
+    import sigils/selectors
+    type ZLevel* = int8
+  shared:
+    protocol ViewDrawingProtocol:
+      method drawsStyledBackground*(): bool {.optional.}
+      method drawLevel*(): ZLevel {.optional.}
+      method drawUnderlay*(context: DrawContext) {.optional.}
+      method draw*(context: DrawContext) {.optional.}
+      method drawOverlay*(context: DrawContext) {.optional.}
 
 protocol ViewLayoutProtocol:
   method layoutStyleContext*(): StyleContext {.optional.}

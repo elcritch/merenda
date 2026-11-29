@@ -12,10 +12,9 @@ when defined(merendaNimkitDynlib):
   from merenda/nimkit/bindings/dynlib import nil
   export dynlib.newWindow, dynlib.runWindow
   export wrapper except
-    newWindow, runWindow, showWindow, newAnimation, stopAnimation, newFrameAnimation,
-    newAlphaValueAnimation, initDocument, newDocument, initViewController,
-    newViewController, initWindowController, newWindowController,
-    initDocumentController, newDocumentController
+    newWindow, runWindow, showWindow, newAnimation, newFrameAnimation,
+    newAlphaValueAnimation, initViewController, newViewController, initWindowController,
+    newWindowController, initDocumentController, newDocumentController
 else:
   import
     ./app/[

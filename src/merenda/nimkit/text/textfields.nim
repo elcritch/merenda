@@ -1,5 +1,6 @@
 import std/unicode
 
+import binny/native_dynlib/declarations
 import sigils/core
 
 import ../accessibility/accessibility
@@ -88,7 +89,19 @@ proc postSelectionChanged(textField: TextField, before: TextRange) =
     textField.postAccessibilityNotification(anSelectionChanged)
 
 type TextFieldSignalSource = TextField
-include ./private/textfieldevents
+nativeNim("merenda/nimkit/bindings/text"):
+  client:
+    import sigils/[core, selectors]
+    type TextFieldSignalSource = DynamicAgent
+  shared:
+    protocol TextFieldEvents:
+      proc textDidChange*(
+        textField: TextFieldSignalSource, sender: DynamicAgent
+      ) {.signal.}
+
+      proc dropdownIndicatorPressed*(
+        textField: TextFieldSignalSource, sender: DynamicAgent
+      ) {.signal.}
 
 protocol TextFieldProtocol {.setterStyle: nim.} from TextField:
   property stringValue -> string

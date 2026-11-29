@@ -2,8 +2,8 @@
 
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/tables as wrapper
-  import ./bindings/tableclient
-  export tableclient
+  import ./bindings/tabledefaults
+  export tabledefaults
   export wrapper except newTableView, newTableColumn, reloadData
 else:
   import ./tables/[tablecore, tableviews]

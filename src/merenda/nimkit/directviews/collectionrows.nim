@@ -1,5 +1,6 @@
 ## Experimental CollectionView adapter for DirectView rows.
 ## Row builders must use the model identifier as their durable edit context.
+import binny/native_dynlib/declarations
 import sigils/[core, selectors]
 import ../../foundation/backrefs
 import ../accessibility/accessibilityprotocols
@@ -10,7 +11,10 @@ import ../../foundation/sourcedispatch
 import ../text/fieldeditors
 import ./[bindings, runtime]
 
-include private/rowcallback
+nativeNim("merenda/nimkit/bindings/directviews"):
+  shared:
+    type CollectionRowBuilder* =
+      proc(row: DirectView, controller: ArrayController, identifier: string) {.closure.}
 
 type
   CollectionRows* = ref object of Responder

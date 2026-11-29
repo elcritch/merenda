@@ -7,6 +7,6 @@ proc addText*(
     rect: kit.Rect,
     text: string,
     color: kit.Color,
-    alignment: kit.TextAlignment,
+    alignment: kit.TextAlignment = kit.taLeft,
 ): FigIdx {.discardable.} =
   kit.addText(context, rect, text, color, alignment)

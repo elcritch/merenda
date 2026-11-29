@@ -2,8 +2,8 @@
 
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/text as wrapper
-  import ./bindings/[textdefaults, textsignals]
-  export textdefaults, textsignals
+  import ./bindings/textdefaults
+  export textdefaults
   import ./[responder, view]
   from merenda/nimkit/bindings/dynlib import nil
   export

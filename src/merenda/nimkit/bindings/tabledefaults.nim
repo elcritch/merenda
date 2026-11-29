@@ -1,11 +1,6 @@
-## Table data source protocol and constructors for dynlib clients.
-import sigils/[core, selectors]
+## Table constructors with defaults that depend on Nim values.
 import merenda_nimkit_abi as abi
-from ../core/types import AutoRect, CellHitPolicy, Point, Rect
-from ../core/events import MouseEvent
-from ../containers/rowstates import RowState
-
-include ../tables/private/[tabledatasource, tabledelegate]
+from ../core/types import AutoRect, Rect
 
 proc newTableView*(frame: Rect = AutoRect): TableView =
   abi.newTableView(frame)

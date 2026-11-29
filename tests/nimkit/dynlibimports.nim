@@ -1,6 +1,8 @@
 import std/unittest
 import sigils/[core, reactive, selectors]
 import merenda/nimkit/[controls, directviews, text, view]
+from merenda/nimkit/accessibility import nil
+from merenda/nimkit/bindings/dynlib import asDynamicAgent
 
 static:
   doAssert not compiles(controls.newWindow("unrelated"))
@@ -252,6 +254,44 @@ suite "Granular NimKit dynlib imports":
 
     check button.sendAction()
     check status.text == "Clicked"
+
+  test "native accessibility queries and notifications use the generated declarations":
+    let
+      root = newView()
+      child = newView()
+      status = newLabel("Ready")
+    proc noteNotification(
+        label: Label, notification: accessibility.AccessibilityNotification
+    ) {.slot.} =
+      label.text = $notification
+
+    root.addSubview(child)
+    accessibility.`accessibilityLabel=`(child, "Tools")
+    check accessibility.accessibilityLabel(child) == "Tools"
+    check accessibility.orderedAccessibilityElements(root) == @[child]
+    var descendants: seq[View]
+    for view in accessibility.accessibilityDescendants(root):
+      descendants.add view
+    check descendants == @[child]
+
+    connect(
+      child, accessibility.accessibilityNotificationPosted, status, noteNotification
+    )
+    accessibility.postAccessibilityNotification(child, accessibility.anValueChanged)
+    check status.text == $accessibility.anValueChanged
+
+  test "a native text edit emits the generated text field signal":
+    let
+      field = newTextField()
+      status = newLabel("Ready")
+    proc noteChange(label: Label, sender: DynamicAgent) {.slot.} =
+      label.text = "Changed"
+
+    connect(field, textDidChange, status, noteChange)
+    let insertText = selector[string, tuple[]]("insertText")
+    discard asDynamicAgent(field).send(insertText, "x")
+    check field.stringValue == "x"
+    check status.text == "Changed"
 
   test "a failed client body leaves the library ready for another update":
     let host = newDirectView()

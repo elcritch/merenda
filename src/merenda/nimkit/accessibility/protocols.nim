@@ -1,3 +1,4 @@
+import binny/native_dynlib/declarations
 import sigils/core
 import sigils/selectors
 
@@ -6,10 +7,159 @@ import ../view/viewbase
 import ../view/viewgeometry
 import ../view/viewprotos
 
-import ./[attributevalues, events, requirements, values]
+import ./values
 
-export attributevalues, events, requirements, values, types
+export values, types
 export viewbase.View
+
+type AccessibilityValue* = object
+  case kind*: AccessibilityValueKind
+  of avNone:
+    discard
+  of avString:
+    stringValue*: string
+  of avBool:
+    boolValue*: bool
+  of avInt:
+    intValue*: int
+  of avFloat:
+    floatValue*: float32
+  of avRect:
+    rectValue*: Rect
+  of avView:
+    viewValue*: View
+  of avViews:
+    viewValues*: seq[View]
+  of avTextRange:
+    textRangeValue*: AccessibilityTextRange
+  of avTextRanges:
+    textRangeValues*: seq[AccessibilityTextRange]
+  of avRects:
+    rectValues*: seq[Rect]
+  of avAttributedString:
+    attributedStringValue*: AccessibilityAttributedString
+
+func initAccessibilityValue*(): AccessibilityValue =
+  AccessibilityValue(kind: avNone)
+
+func initAccessibilityValue*(value: string): AccessibilityValue =
+  AccessibilityValue(kind: avString, stringValue: value)
+
+func initAccessibilityValue*(value: bool): AccessibilityValue =
+  AccessibilityValue(kind: avBool, boolValue: value)
+
+func initAccessibilityValue*(value: int): AccessibilityValue =
+  AccessibilityValue(kind: avInt, intValue: value)
+
+func initAccessibilityValue*(value: float32): AccessibilityValue =
+  AccessibilityValue(kind: avFloat, floatValue: value)
+
+func initAccessibilityValue*(value: Rect): AccessibilityValue =
+  AccessibilityValue(kind: avRect, rectValue: value)
+
+func initAccessibilityValue*(value: View): AccessibilityValue =
+  AccessibilityValue(kind: avView, viewValue: value)
+
+func initAccessibilityValue*(value: openArray[View]): AccessibilityValue =
+  AccessibilityValue(kind: avViews, viewValues: @value)
+
+func initAccessibilityValue*(value: AccessibilityTextRange): AccessibilityValue =
+  AccessibilityValue(kind: avTextRange, textRangeValue: value)
+
+func initAccessibilityValue*(
+    value: openArray[AccessibilityTextRange]
+): AccessibilityValue =
+  AccessibilityValue(kind: avTextRanges, textRangeValues: @value)
+
+func initAccessibilityValue*(value: openArray[Rect]): AccessibilityValue =
+  AccessibilityValue(kind: avRects, rectValues: @value)
+
+func initAccessibilityValue*(value: AccessibilityAttributedString): AccessibilityValue =
+  AccessibilityValue(kind: avAttributedString, attributedStringValue: value)
+
+type AccessibilitySignalSource = View
+
+nativeNim("merenda/nimkit/bindings/accessibility"):
+  client:
+    import sigils/[core, selectors]
+
+    type AccessibilitySignalSource = DynamicAgent
+
+    type DefaultAccessibilityProtocol* = object
+      ## The native implementation installed by default on a view.
+
+    proc init*(_: typedesc[DefaultAccessibilityProtocol]): ProtocolImplementation =
+      defaultAccessibilityImplementation()
+
+  shared:
+    protocol AccessibilityEvents:
+      proc accessibilityNotificationPosted*(
+        view: AccessibilitySignalSource, notification: AccessibilityNotification
+      ) {.signal.}
+
+    protocol AccessibilityProtocol:
+      method accessibilityElement*(): bool {.optional.}
+      method setAccessibilityElement*(value: bool) {.optional.}
+      method accessibilityIgnored*(): bool {.optional.}
+      method setAccessibilityIgnored*(value: bool) {.optional.}
+      method accessibilityRole*(): AccessibilityRole {.optional.}
+      method setAccessibilityRole*(role: AccessibilityRole) {.optional.}
+      method accessibilityLabel*(): string {.optional.}
+      method setAccessibilityLabel*(label: string) {.optional.}
+      method accessibilityValue*(): string {.optional.}
+      method setAccessibilityValue*(value: string) {.optional.}
+      method accessibilityHelp*(): string {.optional.}
+      method setAccessibilityHelp*(value: string) {.optional.}
+      method accessibilityIdentifier*(): string {.optional.}
+      method setAccessibilityIdentifier*(value: string) {.optional.}
+      method accessibilityTraits*(): AccessibilityTraits {.optional.}
+      method setAccessibilityTraits*(traits: AccessibilityTraits) {.optional.}
+      method isAccessibilityElement*(): bool {.optional.}
+      method isAccessibilityIgnored*(): bool {.optional.}
+      method accessibilityFrame*(): Rect {.optional.}
+      method accessibilityParent*(): View {.optional.}
+      method accessibilityChildren*(): seq[View] {.optional.}
+      method accessibilityAttributeNames*(): seq[string] {.optional.}
+      method accessibilityAttributeValue*(
+        attribute: string
+      ): AccessibilityValue {.optional.}
+
+      method accessibilityIsAttributeSettable*(attribute: string): bool {.optional.}
+      method accessibilitySetAttributeValue*(
+        attribute: string, value: AccessibilityValue
+      ): bool {.optional.}
+
+      method accessibilityTextLength*(): int {.optional.}
+      method accessibilitySelectedTextRange*(): AccessibilityTextRange {.optional.}
+      method accessibilitySelectedTextRanges*(): seq[AccessibilityTextRange] {.
+        optional
+      .}
+
+      method accessibilityVisibleCharacterRange*(): AccessibilityTextRange {.optional.}
+      method setAccessibilitySelectedTextRange*(
+        range: AccessibilityTextRange
+      ): bool {.optional.}
+
+      method accessibilityInsertionPoint*(): int {.optional.}
+      method accessibilityInsertionPointLine*(): int {.optional.}
+      method setAccessibilityInsertionPoint*(index: int): bool {.optional.}
+      method accessibilityAttributedStringForRange*(
+        range: AccessibilityTextRange
+      ): AccessibilityAttributedString {.optional.}
+
+      method accessibilityBoundsForTextRange*(
+        range: AccessibilityTextRange
+      ): seq[Rect] {.optional.}
+
+      method accessibilityBoundsForCharacter*(index: int): Rect {.optional.}
+      method accessibilityCharacterIndexAtPoint*(point: Point): int {.optional.}
+      method accessibilityLineRange*(line: int): AccessibilityTextRange {.optional.}
+      method accessibilityLineForCharacter*(index: int): int {.optional.}
+      method accessibilityBoundsForLine*(line: int): Rect {.optional.}
+
+      method accessibilityActionNames*(): seq[string] {.optional.}
+      method accessibilityActionDescription*(action: string): string {.optional.}
+      method accessibilityPerformAction*(action: string): bool {.optional.}
 
 proc hasHiddenAncestor(view: View): bool =
   var current = view
@@ -393,9 +543,11 @@ proc orderedAccessibilityElements*(view: View, includeRoot = false): seq[View] =
 proc orderedAccessibilityDescendants*(view: View): seq[View] =
   view.orderedAccessibilityElements(includeRoot = false)
 
-iterator accessibilityDescendants*(view: View): View =
-  for element in view.orderedAccessibilityDescendants():
-    yield element
+nativeNim("merenda/nimkit/bindings/accessibility"):
+  shared:
+    iterator accessibilityDescendants*(view: View): View =
+      for element in view.orderedAccessibilityDescendants():
+        yield element
 
 proc validateAccessibilityTree*(view: View): AccessibilityValidationResult =
   for element in view.orderedAccessibilityElements(includeRoot = true):

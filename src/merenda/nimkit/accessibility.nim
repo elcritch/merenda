@@ -2,11 +2,11 @@
 
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/accessibility as wrapper
-  import merenda/nimkit/bindings/accessibilityclient
+  import ./accessibility/values
+  import ./bindings/sigilresponders
   from ./core/types import initPoint, rect
-  export accessibilityclient, initPoint, rect
-  export wrapper except
-    orderedAccessibilityElements, asDynamicAgent, defaultAccessibilityImplementation
+  export values, sigilresponders, initPoint, rect
+  export wrapper except asDynamicAgent, defaultAccessibilityImplementation
 else:
   import ./accessibility/protocols
   export protocols

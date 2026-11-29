@@ -1,5 +1,6 @@
 ## Retained real-view composition; mutation and flushing belong to the GUI thread.
 import std/[sets, tables]
+import binny/native_dynlib/declarations
 import sigils/[collections, core, reactive, selectors]
 import ../../foundation/backrefs
 import ../view/views
@@ -244,7 +245,20 @@ proc finishUpdate*(node: DirectNode) =
   if node.applying:
     node.endUpdate()
 
-include ./private/composition
+nativeNim("merenda/nimkit/bindings/directviews"):
+  shared:
+    template composeBody*(receiver, context, body: untyped) =
+      ## Finish a streamed body on normal exit, including an early return.
+      block:
+        let host = receiver
+        let context = beginUpdate(host)
+        try:
+          body
+        except CatchableError:
+          interruptUpdate(context)
+          raise
+        finally:
+          finishUpdate(context)
 
 proc abortUpdate*(session: DirectViewSession) =
   ## Complete a partially streamed update; this is not a rollback.

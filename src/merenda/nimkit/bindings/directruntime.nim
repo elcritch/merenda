@@ -1,11 +1,12 @@
 ## DirectView client defaults and callbacks. Composition state lives in NimKit.
 import merenda_nimkit_abi as abi
+from merenda/nimkit/bindings/directviews import composeBody, CollectionRowBuilder
 from ../core import AutoRect
 from sigils/reactive import unBindSigilEvents, `{}`, Sigil
 from sigils/collections import CollectionValue
 import ./callbackerrors
 import ./dynviewbindings
-export dynviewbindings
+export dynviewbindings, composeBody, CollectionRowBuilder
 
 export
   abi.DirectNode, abi.DirectView, abi.DirectViewSession, abi.BindingScope, abi.view,
@@ -21,8 +22,6 @@ proc newDirectView*(frame = AutoRect, detached = false): DirectView =
 
 proc newDirectViewSession*(host: StackView, detached = false): DirectViewSession =
   abi.newDirectViewSession(host, detached)
-
-include ../directviews/private/[composition, rowcallback]
 
 proc child*[T](
     parent: DirectNode, id, widgetType: string, factory: proc(): T {.closure.}

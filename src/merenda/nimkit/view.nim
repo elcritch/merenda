@@ -18,8 +18,8 @@ when defined(merendaNimkitDynlib):
     dynviewbindings, dynlib.initViewFields, dynlib.newView, dynlib.pinEdges,
     dynlib.contentLayoutGuide, dynlib.rect, dynlib.LayoutEdges, dynlib.AllLayoutEdges
   export wrapper except
-    initCanvasViewFields, newCanvasView, fill, arc, ellipse, initViewFields, newView,
-    pinEdges, contentLayoutGuide, newBindingScope, resumeBindings, addSubviews
+    initCanvasViewFields, newCanvasView, initViewFields, newView, pinEdges,
+    contentLayoutGuide, newBindingScope, resumeBindings, addSubviews
 else:
   import sigils/selectors as sigilSelectors
   from figdraw import ZLevel

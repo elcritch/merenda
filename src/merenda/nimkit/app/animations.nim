@@ -1,4 +1,5 @@
 import std/[monotimes, times]
+import binny/native_dynlib/declarations
 import sigils/[reactive, selectors, threadProxies, threads]
 import ../../foundation/timerthreads
 import ../core/types
@@ -481,7 +482,23 @@ when not defined(merendaNimkitDynlib):
     transaction.registerTransactionAnimation(target, selector, animation)
     true
 
-  include ./private/animationgroup
+  nativeNim("merenda/nimkit/bindings/app"):
+    client:
+      from std/times import Duration, initDuration
+    shared:
+      template animationGroup*(
+          duration: Duration = initDuration(milliseconds = 250),
+          curve: AnimationCurve = acLinear,
+          body: untyped,
+      ): ParallelAnimationGroup =
+        block:
+          discard beginAnimationTransaction(duration, curve)
+          try:
+            body
+            commitAnimationTransaction()
+          except:
+            discard cancelAnimationTransaction()
+            raise
 
   proc rawState(animation: Animation): AnimationState =
     if animation.state.isNil:
