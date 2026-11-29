@@ -1,7 +1,6 @@
 import merenda/nimkit
 
 import sigils/core
-import sigils/selectors
 
 type DocumentTabsDemo = ref object of Responder
   tabs: DocumentTabs

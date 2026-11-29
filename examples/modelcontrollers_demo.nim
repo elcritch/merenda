@@ -1,7 +1,5 @@
 import merenda/nimkit
 
-import sigils/selectors
-
 type ModelControllersDemo* = ref object
   app*: Application
   window*: Window

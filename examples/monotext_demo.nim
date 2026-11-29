@@ -2,8 +2,6 @@ import std/strutils
 
 import merenda/nimkit
 
-import sigils/selectors
-
 let
   app = sharedApplication()
   window = newWindow("Nimkit Mono Text Demo", frame = rect(160, 140, 760, 520))

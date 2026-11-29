@@ -2,8 +2,6 @@ import std/os
 
 import merenda/nimkit
 
-import sigils/selectors
-
 let
   app = sharedApplication()
   window = newWindow("Nimkit Menu Demo", frame = rect(120, 120, 520, 300))

@@ -1,7 +1,5 @@
 import merenda/nimkit
 
-import sigils/selectors
-
 let
   app = sharedApplication()
   window = newWindow("Counter", frame = rect(100, 100, 320, 220))

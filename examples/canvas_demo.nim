@@ -2,8 +2,6 @@ import std/[math, os]
 
 import merenda/nimkit
 
-import sigils/selectors
-
 const
   CanvasDemoWidth = 960.0'f32
   CanvasDemoHeight = 680.0'f32

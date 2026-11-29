@@ -3,7 +3,6 @@ import std/[os, strutils]
 import merenda/nimkit
 
 import sigils/core
-import sigils/selectors
 
 type
   DemoDocument = ref object of Document

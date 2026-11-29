@@ -1,9 +1,6 @@
 import std/strutils
 
 import merenda/nimkit
-import merenda/nimkit/text/syneditviews
-
-import sigils/selectors
 
 const SampleCode = """
 import std/[strutils, tables]

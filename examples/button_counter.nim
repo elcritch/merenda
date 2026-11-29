@@ -1,7 +1,5 @@
 import merenda/nimkit
 
-import sigils/selectors
-
 let
   app = sharedApplication()
   window = newWindow("Nimkit Button Counter", frame = rect(100, 100, 300, 300))

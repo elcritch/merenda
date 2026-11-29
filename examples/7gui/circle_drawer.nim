@@ -2,8 +2,6 @@ import std/math
 
 import merenda/nimkit
 
-import sigils/selectors
-
 const
   DefaultDiameter = 36.0'f32
   MinDiameter = 12.0'f32

@@ -1,7 +1,6 @@
 import merenda/nimkit
 
 import sigils/core
-import sigils/selectors
 
 type TabDemoDelegate = ref object of Responder
   status: TextField

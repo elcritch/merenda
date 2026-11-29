@@ -1,7 +1,5 @@
 import merenda/nimkit
 
-import sigils/selectors
-
 proc paneStack(): StackView =
   result = newStackView(laVertical)
   result.spacing = 10.0

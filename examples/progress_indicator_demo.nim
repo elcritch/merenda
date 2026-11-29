@@ -1,7 +1,5 @@
 import merenda/nimkit
 
-import sigils/selectors
-
 let
   app = sharedApplication()
   window = newWindow("Nimkit Progress Indicator Demo", frame = rect(120, 120, 460, 280))

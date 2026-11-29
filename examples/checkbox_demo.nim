@@ -1,7 +1,5 @@
 import merenda/nimkit
 
-import sigils/selectors
-
 proc stateName(state: ButtonState): string =
   case state
   of bsOff: "Off"

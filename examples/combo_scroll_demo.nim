@@ -1,7 +1,5 @@
 import merenda/nimkit
 
-import sigils/selectors
-
 let
   app = sharedApplication()
   window = newWindow("Nimkit Combo Scroll Demo", frame = rect(180, 160, 520, 360))

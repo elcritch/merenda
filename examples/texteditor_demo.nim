@@ -3,7 +3,6 @@ import merenda/nimkit
 import std/[strutils, unicode]
 
 import sigils/core
-import sigils/selectors
 
 type
   DemoTextDelegate* = ref object of DynamicAgent

@@ -1,7 +1,5 @@
 import merenda/nimkit
 
-import sigils/selectors
-
 const DemoWindowWidth = 640.0'f32
 
 proc boxStack(): StackView =

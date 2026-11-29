@@ -2,8 +2,6 @@ import std/strutils
 
 import merenda/nimkit
 
-import sigils/selectors
-
 const EffectNames = [
   "Blur", "Material: Default", "Material: Light", "Material: Dark",
   "Material: Titlebar", "Material: Sidebar", "Material: HUD", "Material: Popover",

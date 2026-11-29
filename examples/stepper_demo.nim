@@ -3,7 +3,6 @@ import std/strutils
 import merenda/nimkit
 
 import sigils/core
-import sigils/selectors
 
 let
   app = sharedApplication()

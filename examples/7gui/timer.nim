@@ -2,8 +2,6 @@ import std/[math, times]
 
 import merenda/nimkit
 
-import sigils/selectors
-
 type TimerController = ref object of Responder
   app: Application
   elapsedGauge: ProgressIndicator

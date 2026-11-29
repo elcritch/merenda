@@ -2,7 +2,6 @@ import std/[math, os, strformat]
 
 from pkg/vmath import x, y
 import merenda/nimkit
-import sigils/selectors
 
 const DefaultSvg =
   """

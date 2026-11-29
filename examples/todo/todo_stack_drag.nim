@@ -2,8 +2,6 @@ import std/[algorithm, strutils]
 
 import merenda/nimkit
 
-import sigils/selectors
-
 import ./todo_common
 
 type TodoItemView = ref object of View

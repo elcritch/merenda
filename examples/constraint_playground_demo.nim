@@ -1,7 +1,5 @@
 import merenda/nimkit
 
-import sigils/selectors
-
 const
   SpacingValues = [4.0'f32, 8.0'f32, 14.0'f32, 22.0'f32]
   ToolbarHeights = [26.0'f32, 34.0'f32, 44.0'f32, 56.0'f32]

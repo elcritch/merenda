@@ -2,8 +2,6 @@ import std/strutils
 
 import merenda/nimkit
 
-import sigils/selectors
-
 import ./todo_common
 
 let

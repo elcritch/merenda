@@ -2,8 +2,6 @@
 
 import merenda/nimkit
 
-import sigils/selectors
-
 from figdraw/common/fonttypes import figdrawTextBackend
 
 const AutomaticFallbackEnabled =

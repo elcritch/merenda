@@ -1,7 +1,6 @@
 import std/[math, parseutils, sets, strutils, tables]
 
 import merenda/nimkit
-import sigils/selectors
 
 const
   RowCount = 100

@@ -1,7 +1,5 @@
 import merenda/nimkit
 
-import sigils/selectors
-
 type
   PaneController = ref object of ViewController
     title: string

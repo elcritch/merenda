@@ -3,7 +3,6 @@ import std/[algorithm, strutils]
 import merenda/nimkit
 
 import sigils/core
-import sigils/selectors
 
 type
   FeatureRow = object
