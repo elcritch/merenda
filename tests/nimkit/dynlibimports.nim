@@ -16,9 +16,13 @@ from merenda/nimkit/app import
   Document, DocumentController, ViewController, ViewControllerLoading, makeView,
   initDocument, initDocumentController, addDocument, documentForFileUrl,
   initViewController, view, animationGroup, ms, acEaseInOut, start, stop, finished
-from merenda/nimkit/core import color
+from merenda/nimkit/core import atLeft, color
 from merenda/nimkit/containers import
   newStackView, StackView, initStackViewFields, addArrangedSubview
+
+from merenda/nimkit/tables import
+  TableView, TableColumn, TableViewDataSource, numberOfRows, textForCell, newTableView,
+  newTableColumn, `dataSource=`, addColumn, rowCount, rowTextForSummary
 
 type ConsumerViewController = ref object of ViewController
   loaded: View
@@ -26,6 +30,18 @@ type ConsumerViewController = ref object of ViewController
 protocol ConsumerViewLoading of ViewControllerLoading:
   method makeView(controller: ConsumerViewController): View =
     controller.loaded
+
+type ConsumerTableSource = ref object of Responder
+  labels: seq[string]
+
+protocol ConsumerTableData of TableViewDataSource:
+  method numberOfRows(source: ConsumerTableSource, table: TableView): int =
+    source.labels.len
+
+  method textForCell(
+      source: ConsumerTableSource, table: TableView, row: int, column: TableColumn
+  ): string =
+    source.labels[row]
 
 proc enableOnCompletion(button: Button) {.slot.} =
   button.enabled = true
@@ -117,6 +133,29 @@ suite "Granular NimKit dynlib imports":
     check restored of Sketch
     check Sketch(restored).title == "Draft"
     check Sketch(restored).getContext2D().len == 1
+
+  test "a constraint built by the consumer is activated by the native layout engine":
+    let parent = newView()
+    let child = newView()
+    parent.addSubviews(autoNames(child))
+    check child.identifier == "child"
+
+    activateConstraints:
+      child[atLeft] == parent[atLeft] + 12.0
+    let activeConstraints = parent.constraints()
+    check activeConstraints.len == 1
+    deactivateConstraints(activeConstraints)
+    check parent.constraints().len == 0
+
+  test "a native table reads rows through the consumer data source protocol":
+    let source = ConsumerTableSource(labels: @["One", "Two"])
+    initResponder(source)
+    discard source.withProtocol(ConsumerTableData)
+    let table = newTableView()
+    table.addColumn(newTableColumn("title", "Title"))
+    table.dataSource = source
+    check table.rowCount() == 2
+    check table.rowTextForSummary(1) == "Two"
 
   test "native animation applies view properties and calls an opaque widget slot":
     let button = newButton("Animate")

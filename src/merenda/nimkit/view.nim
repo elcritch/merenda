@@ -5,13 +5,15 @@ when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/dynviewbindings
   from merenda/nimkit/bindings/dynlib import nil
   import merenda/nimkit/bindings/canvasdefaults
-  export canvasdefaults
+  import ./view/[layoutanchors, layoutdsl]
+  export canvasdefaults, layoutdsl, dynlib.addSubviews
+  export layoutanchors except contentLayoutGuide, LayoutEdges
   export
     dynviewbindings, dynlib.initViewFields, dynlib.newView, dynlib.pinEdges,
     dynlib.contentLayoutGuide, dynlib.rect, dynlib.LayoutEdges, dynlib.AllLayoutEdges
   export wrapper except
     initCanvasViewFields, newCanvasView, fill, arc, ellipse, initViewFields, newView,
-    pinEdges, contentLayoutGuide, newBindingScope, resumeBindings
+    pinEdges, contentLayoutGuide, newBindingScope, resumeBindings, addSubviews
 else:
   import sigils/selectors as sigilSelectors
   from figdraw import ZLevel

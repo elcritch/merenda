@@ -1,13 +1,14 @@
 ## NimKit defaults for procedures exposed by the shared library.
 
 from ../core/types import rect, Rect, AutoRect, LayoutPriorityRequired
+from ../view/layoutdsl import NamedSubview
 import merenda_nimkit_abi as abi
 
 export rect
 export abi except
   newWindow, newView, newStackView, initStackViewFields, newButton, newCheckBox,
   newRadioButton, newTextField, newLabel, newTitleLabel, newStatusLabel, runWindow,
-  contentLayoutGuide, pinEdges, initViewFields
+  contentLayoutGuide, pinEdges, initViewFields, addSubviews
 
 const AllLayoutEdges* = {leTop, leLeft, leBottom, leRight}
 
@@ -82,3 +83,6 @@ proc pinEdges*(
     priority = LayoutPriorityRequired,
 ): seq[LayoutConstraint] {.discardable.} =
   abi.pinEdges(view, toView, insets, edges, priority)
+
+proc addSubviews*(view: View, subviews: openArray[NamedSubview], override = false) =
+  abi.addSubviews(view, subviews, override)

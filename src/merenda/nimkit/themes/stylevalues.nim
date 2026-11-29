@@ -6,7 +6,7 @@ import ../core/types
 import ./appearancevalues
 export
   EdgeInsets, BoxShadowKind, BoxShadow, CssLayoutDiagnostic, initBoxShadow, dropShadow,
-  insetShadow
+  insetShadow, insets, horizontal, vertical
 
 export
   figdraw.FillGradientAxis, figdraw.FillKind, figdraw.Linear2, figdraw.Linear3,
@@ -253,15 +253,6 @@ const
   LabelFormStyleClass* = "label-form"
   IconLabelStyleClass* = "icon-label"
 
-func insets*(top, left, bottom, right: float32): EdgeInsets =
-  EdgeInsets(top: top, left: left, bottom: bottom, right: right)
-
-func insets*(vertical, horizontal: float32): EdgeInsets =
-  insets(vertical, horizontal, vertical, horizontal)
-
-func insets*(all: float32): EdgeInsets =
-  insets(all, all, all, all)
-
 func initCornerRadii*(
     topLeft, topRight, bottomLeft, bottomRight: float32
 ): CornerRadii =
@@ -286,12 +277,6 @@ func inset*(radii: CornerRadii, amount: float32): CornerRadii =
     max(radii.bottomLeft - amount, 0.0'f32),
     max(radii.bottomRight - amount, 0.0'f32),
   )
-
-func horizontal*(insets: EdgeInsets): float32 =
-  insets.left + insets.right
-
-func vertical*(insets: EdgeInsets): float32 =
-  insets.top + insets.bottom
 
 func fill*(color: Color): Fill =
   figdraw.fill(color.rgba)

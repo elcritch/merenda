@@ -8,12 +8,6 @@ protocol ToolbarFocusProtocol:
     ## Toggle focus between a tool's content and toolbar. Return `some` with
     ## the focus result to claim the request, or `none` to defer.
 
-proc `target=`*[T: Responder](backRef: var BackRef[T], target: T) {.inline.} =
-  if target.isNil:
-    backRef.clear()
-  else:
-    backRef.set(target, target.xBackRefs)
-
 proc `target=`*(backRef: var BackRef[Responder], target: Responder) =
   # Keep nil responders out of the DynamicAgent upcast on Nim 2.2.
   if target.isNil:

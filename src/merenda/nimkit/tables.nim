@@ -2,7 +2,9 @@
 
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/tables as wrapper
-  export wrapper
+  import ./bindings/tableclient
+  export tableclient
+  export wrapper except newTableView, newTableColumn, reloadData
 else:
   import ./tables/[tablecore, tableviews]
 

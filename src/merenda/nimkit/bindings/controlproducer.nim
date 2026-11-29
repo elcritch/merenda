@@ -62,3 +62,5 @@ proc stopAnimation*(indicator: kit.ProgressIndicator) =
   kit.stopAnimation(indicator)
 
 nativeProperty(kit.SwitchButton, kit.ButtonState, state, `state=`)
+
+nativeProperty(kit.ColorWell, kit.Color, color, `color=`)

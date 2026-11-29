@@ -1,4 +1,4 @@
-import std/[algorithm, macros]
+import std/algorithm
 from sigils/hom import findFirst, get
 
 import ../../foundation/backrefs
@@ -9,6 +9,8 @@ import ../drawing/drawing
 import ../core/types
 import ./viewgeometry
 import ./viewbase
+import ./layoutdsl
+export layoutdsl
 import sigils/core
 
 proc propagateNeedsDisplayInRect(view: View, rect: Rect)
@@ -719,28 +721,6 @@ proc sortSubviews*(view: View, compare: proc(a, b: View): int) =
   view.xSubviews.sort(compare)
   emit view.layoutInputChanged(lirHierarchy)
   view.needsDisplay = true
-
-type NamedSubview* = tuple[view: View, name: string]
-
-func inferredSubviewIdentifier(node: NimNode): string =
-  case node.kind
-  of nnkIdent:
-    $node
-  of nnkAccQuoted:
-    node.repr
-  else:
-    ""
-
-macro autoNames*(rest: varargs[untyped]): untyped =
-  ## Builds named subview tuples using each simple argument's variable name.
-  let viewType = bindSym"View"
-  result = newTree(nnkBracket)
-  for child in rest:
-    result.add newTree(
-      nnkTupleConstr,
-      newColonExpr(ident"view", newCall(viewType, child)),
-      newColonExpr(ident"name", newLit(child.inferredSubviewIdentifier())),
-    )
 
 proc addSubviews*(view: View, subviews: openArray[NamedSubview], override = false) =
   ## Adds several subviews and assigns provided names as identifiers.

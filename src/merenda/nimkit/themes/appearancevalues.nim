@@ -60,3 +60,18 @@ func insetShadow*(
     color: Color, x = 0.0'f32, y = 1.0'f32, blur = 2.0'f32, spread = 0.0'f32
 ): BoxShadow =
   initBoxShadow(bskInset, color, x, y, blur, spread)
+
+func insets*(top, left, bottom, right: float32): EdgeInsets =
+  EdgeInsets(top: top, left: left, bottom: bottom, right: right)
+
+func insets*(vertical, horizontal: float32): EdgeInsets =
+  insets(vertical, horizontal, vertical, horizontal)
+
+func insets*(all: float32): EdgeInsets =
+  insets(all, all, all, all)
+
+func horizontal*(insets: EdgeInsets): float32 =
+  insets.left + insets.right
+
+func vertical*(insets: EdgeInsets): float32 =
+  insets.top + insets.bottom
