@@ -6,7 +6,7 @@ import ../core/selectors
 import ../debug/viewprofiling
 import ../themes
 import ../core/types
-import ../view/viewgeometry
+from ../view/viewgeometry import applyLayoutFrame, releaseContainerFrame
 import ../view/views
 
 export views

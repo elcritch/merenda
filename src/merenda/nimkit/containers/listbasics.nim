@@ -4,7 +4,6 @@ import std/options
 import ../drawing
 import ./scrollergeometry
 import ../themes
-import ../themes/themecore as themeCore
 import ../core/events
 import ../core/types
 
@@ -20,7 +19,7 @@ type
   RowStyle* = object
     fill*: Option[Fill]
     textColor*: Option[Color]
-    cornerRadii*: Option[themeCore.CornerRadii]
+    cornerRadii*: Option[themes.CornerRadii]
     textInsets*: Option[EdgeInsets] ## Override text padding for accessory columns.
 
 func normalizedRowHeight*(rowHeight: float32): float32 =
@@ -170,7 +169,7 @@ func initRowState*(index: int, text: string, states: set[WidgetState] = {}): Row
 func initRowStyle*(
     fill = none(Fill),
     textColor = none(Color),
-    cornerRadii = none(themeCore.CornerRadii),
+    cornerRadii = none(themes.CornerRadii),
     textInsets = none(EdgeInsets),
 ): RowStyle =
   RowStyle(

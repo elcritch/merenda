@@ -17,6 +17,10 @@ import ../view/views
 
 export cells, objectvalues, views, actiontargets
 
+# Protocol implementations pass the bare selector to Sigils. Give that expression
+# a typed value alongside the Cell and Matrix overloads used for calls.
+let cellSize* = cells.cellSize()
+
 type Control* = ref object of View
   xCell: Cell
   xTarget: ActionTarget

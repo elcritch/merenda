@@ -13,7 +13,7 @@ import ../text/textfields
 import ../view/views
 from ../view/viewgeometry import setFrameFromLayout
 import ./stackviews
-import ../tables/tableviews
+import ../tables as tableviews
 
 export tableviews
 

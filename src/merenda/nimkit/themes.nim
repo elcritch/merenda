@@ -1,3 +1,4 @@
+import ./themes/contentthemepalettes
 import ./themes/themecore
 import ./themes/defaulttheme
 import ./themes/darkbsdtheme
@@ -9,6 +10,7 @@ import ./themes/punchtheme
 import ./themes/synthwave83theme
 import ./themes/cssthemes
 
+export contentthemepalettes
 export themecore except
   LayoutStyleSelection, layoutStyleSelection, constraintCount, validStyleConstraint,
   layoutAttributeCategory

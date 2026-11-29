@@ -1,11 +1,11 @@
 ## Optional built-in categories for intrinsic measurement diagnostics.
 ## Subclasses are grouped under the first matching category; applications can
 ## install their own classifier to distinguish additional widget types.
-import ./controls/buttons
-import ./containers/[collectionviews, formviews, scrollviews, stackviews]
-import ./directviews/runtime
-import ./text/[textfields, textviews]
-import ./view/viewgeometry
+import ../controls/buttons
+import ../containers/[collectionviews, formviews, scrollviews, stackviews]
+import ../directviews/runtime
+import ../text/[textfields, textviews]
+import ../view/viewgeometry
 
 proc defaultIntrinsicProfileCategory*(view: View): string {.nimcall, raises: [].} =
   if view of Label:

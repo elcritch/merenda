@@ -9,7 +9,7 @@ import ../core/events
 import ../core/selectors
 import ../core/types
 import ../themes
-import ../view/viewgeometry
+from ../view/viewgeometry import applyLayoutFrame
 import ../view/views
 
 export views

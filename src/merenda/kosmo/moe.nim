@@ -74,9 +74,16 @@ import ../services/textsearch
 import ./matterworkers
 import ./moelogging
 import ./cli
-import ../nimkit/contentthemes
+import ../nimkit/themes/contentthemepalettes
+from ../nimkit/text/markdownviews import applyContentTheme, `contentTheme=`
+from ../nimkit/text/syneditviews import toSynEditTheme, `contentTheme=`
+from ../nimkit/terminal/terminalpalettes import toTerminalPalette
+when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
+  from ../nimkit/terminal/terminalviews import `contentTheme=`
 from ../services/assetcache import assetCacheDirectory
-export contentthemes
+export
+  contentthemepalettes, applyContentTheme, toSynEditTheme, toTerminalPalette,
+  `contentTheme=`
 import ./vscodegrammars
 
 when not defined(moe.embedded):

@@ -8,7 +8,6 @@ import moepkg/highlight as moeHighlight
 import moepkg/syntax/matter_backend as moeMatter
 import merenda/kosmo/kosmo
 import merenda/kosmo/matterworkers
-import merenda/nimkit/contentthemes
 import merenda/nimkit
 from merenda/foundation/mainthreadwork import
   drainMainThreadWork, hasPendingMainThreadWork

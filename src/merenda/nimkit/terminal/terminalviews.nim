@@ -14,6 +14,7 @@ import ../../foundation/mainthreadwork
 import ../responder/responders
 from ../text/textviews import isInsertableText
 import ../text/monotextviews
+import ../themes/contentthemepalettes
 import ../view/views
 import ./[terminalfilelinks, terminalpalettes, terminalsessions, terminalwatch]
 
@@ -329,6 +330,9 @@ proc `palette=`*(view: TerminalView, palette: TerminalPalette) =
   view.backgroundColor = palette.background
   view.xLastGeneration = high(uint64)
   view.syncTerminalScreen()
+
+proc `contentTheme=`*(view: TerminalView, theme: ContentTheme) =
+  view.palette = theme.toTerminalPalette()
 
 func allowsClipboardWrites*(view: TerminalView): bool =
   view.xAllowsClipboardWrites

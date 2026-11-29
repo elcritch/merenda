@@ -8,7 +8,7 @@ import ../controls/searchbars
 import ../core/[events, types]
 import ../responder/keybindings
 import ./[textfields, textlayout, textviews]
-import ../view/[viewconstraints, views]
+import ../view/views
 import ./searchmatching
 
 export searchbars, searchmatching

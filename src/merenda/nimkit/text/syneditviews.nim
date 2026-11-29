@@ -1407,6 +1407,31 @@ proc `theme=`*(view: SynEditView, theme: SynEditTheme) =
   view.applySyntaxHighlighting()
   view.needsDisplay = true
 
+proc toSynEditTheme*(theme: ContentTheme): SynEditTheme =
+  ## Build the built-in editor's colors from a shared palette.
+  let p = theme.palette
+  for token in SyntaxTokenClass:
+    result.foreground[token] = p.foreground.toColor()
+  result.foreground[stcKeyword] = p.keyword.toColor()
+  result.foreground[stcIdentifier] = p.functionName.toColor()
+  result.foreground[stcString] = p.stringLiteral.toColor()
+  result.foreground[stcNumber] = p.yellow.toColor()
+  result.foreground[stcComment] = p.comment.toColor()
+  result.foreground[stcOperator] = p.cyan.toColor()
+  result.foreground[stcPreprocessor] = p.keyword.toColor()
+  result.background = p.background.toColor()
+  result.selectionBackground = p.selection.toColor()
+  result.bracketBackground = p.selection.toColor()
+  result.cursorColor = p.foreground.toColor()
+  result.lineNumberColor = p.comment.toColor()
+  result.markerBackground = p.selection.toColor()
+  result.scrollBarColor = p.comment.toColor()
+  result.scrollBarActiveColor = p.foreground.toColor()
+  result.scrollTrackColor = p.background.toColor()
+
+proc `contentTheme=`*(view: SynEditView, theme: ContentTheme) =
+  view.theme = theme.toSynEditTheme()
+
 proc showLineNumbers*(view: SynEditView): bool =
   view.xShowLineNumbers
 

@@ -4204,6 +4204,36 @@ proc `markdownStyle=`*(view: MarkdownView, style: MarkdownStyle) =
   view.applyMarkdownStyle()
   view.renderCurrentMarkdownDocument()
 
+proc applyContentTheme*(style: var MarkdownStyle, theme: ContentTheme) =
+  ## Apply colors while preserving the reader's fonts and layout settings.
+  let p = theme.palette
+  style.backgroundColor = p.background.toColor()
+  style.textColor = p.foreground.toColor()
+  style.headingColor = p.functionName.toColor()
+  style.strongColor = p.foreground.toColor()
+  style.emphasisColor = p.keyword.toColor()
+  style.linkColor = p.cyan.toColor()
+  style.codeColor = p.stringLiteral.toColor()
+  style.quoteColor = p.comment.toColor()
+  style.mutedColor = p.comment.toColor()
+  style.ruleColor = p.comment.toColor()
+  style.codeBlockStyle.backgroundColor = p.background.toColor()
+  style.codeBlockStyle.outlineColor = p.comment.toColor()
+  for token in SyntaxTokenClass:
+    style.syntaxTokenColors[token] = style.textColor
+  style.syntaxTokenColors[stcKeyword] = p.keyword.toColor()
+  style.syntaxTokenColors[stcIdentifier] = p.functionName.toColor()
+  style.syntaxTokenColors[stcString] = p.stringLiteral.toColor()
+  style.syntaxTokenColors[stcNumber] = p.yellow.toColor()
+  style.syntaxTokenColors[stcComment] = p.comment.toColor()
+  style.syntaxTokenColors[stcOperator] = p.cyan.toColor()
+  style.syntaxTokenColors[stcPreprocessor] = p.keyword.toColor()
+
+proc `contentTheme=`*(view: MarkdownView, theme: ContentTheme) =
+  var style = view.markdownStyle()
+  style.applyContentTheme(theme)
+  view.markdownStyle = style
+
 proc markdownConfig*(view: MarkdownView): MarkdownParserConfig =
   ## Returns the active parser configuration.
   view.xMarkdownConfig

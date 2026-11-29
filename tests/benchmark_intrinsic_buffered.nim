@@ -4,7 +4,7 @@ import std/[hashes, monotimes, os, tables, times]
 import merenda/nimkit
 import merenda/nimkit/directviews
 import merenda/nimkit/debug/viewprofiling
-import merenda/nimkit/intrinsicprofiling
+import merenda/nimkit/debug/intrinsicprofiling
 import ./intrinsic_collection_fixture
 from merenda/nimkit/view/viewconstraints import solveBlocked
 

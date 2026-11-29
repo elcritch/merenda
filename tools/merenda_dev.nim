@@ -1,6 +1,6 @@
 ## Small command-line client; no GUI dependencies or window-system permissions.
 import std/[base64, json, os, strutils]
-import merenda/nimkit/devcontrol/[protocol, transport]
+import merenda/nimkit/devcontrol
 
 const Usage = """Usage: merenda-dev (--pid PID | --socket PATH) COMMAND [options]
 Commands: info, windows, screenshot, pointer, key, text, theme-load, theme-reload
