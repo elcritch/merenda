@@ -17,7 +17,7 @@ requires "crunchy >= 0.1.11"
 requires "gh:elcritch/figdraw >= 0.49.0 [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
 # Sigils 0.39.0 with the Binny feature, pending release of elcritch/sigils#82.
-requires "gh:elcritch/sigils#cee5e2162f54e1fb1056e2099403556388a50da6 [sigNameAsString, closures, siwin, binny]"
+requires "gh:elcritch/sigils#b46d9d5de3fe3c36e7b83adec23fc6a5e74417d4 [sigNameAsString, closures, siwin, binny]"
 requires "gh:elcritch/variant#fix/ic-type-ids"
 requires "kiwiberry ^= 0.6.1"
 requires "cborious"
