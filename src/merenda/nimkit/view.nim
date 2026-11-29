@@ -3,11 +3,10 @@
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/view as wrapper
   import merenda/nimkit/bindings/dynviewbindings
-  from merenda/nimkit/bindings/dynlib import
-    newView, pinEdges, contentLayoutGuide, rect, LayoutEdges, AllLayoutEdges
+  from merenda/nimkit/bindings/dynlib import nil
   export
-    dynviewbindings, newView, pinEdges, contentLayoutGuide, rect, LayoutEdges,
-    AllLayoutEdges
+    dynviewbindings, dynlib.newView, dynlib.pinEdges, dynlib.contentLayoutGuide,
+    dynlib.rect, dynlib.LayoutEdges, dynlib.AllLayoutEdges
   export wrapper except
     newView, pinEdges, contentLayoutGuide, newBindingScope, resumeBindings
 else:

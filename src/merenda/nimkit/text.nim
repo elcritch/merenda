@@ -3,12 +3,10 @@
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/text as wrapper
   import ./[responder, view]
-  from merenda/nimkit/bindings/dynlib import
-    newTextField, newLabel, newTitleLabel, newStatusLabel, sendAction, `action=`,
-    `target=`
+  from merenda/nimkit/bindings/dynlib import nil
   export
-    responder, view, newTextField, newLabel, newTitleLabel, newStatusLabel, sendAction,
-    `action=`, `target=`
+    responder, view, dynlib.newTextField, dynlib.newLabel, dynlib.newTitleLabel,
+    dynlib.newStatusLabel, dynlib.sendAction, dynlib.`action=`, dynlib.`target=`
   export wrapper except
     newTextField, newLabel, newTitleLabel, newStatusLabel, newView, pinEdges,
     contentLayoutGuide, newBindingScope, resumeBindings

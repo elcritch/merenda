@@ -162,12 +162,14 @@ template bindTextField*(
     scope, id, source, bindingSignal(signal), receiver, context, getter, field, edit
   )
 
-template bindTextField*(
+template bindTextField*[R, C](
     scope: BindingScope,
     id: string,
-    controller: typed,
+    controller: R,
     signal: untyped,
-    context, getter, field, edit: untyped,
+    context: C,
+    getter: proc(receiver: R, context: C): string {.nimcall.},
+    field, edit: untyped,
 ) =
   bindTextField(scope, id, controller, signal, controller, context, getter, field, edit)
 

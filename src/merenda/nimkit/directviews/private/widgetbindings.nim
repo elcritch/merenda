@@ -95,13 +95,15 @@ template bindValue*[V](
     initialApply,
   )
 
-template bindValue*[V](
+template bindValue*[V, R, C, T](
     widget: V,
     id: string,
     source: Responder,
     signal: untyped,
-    receiver: typed,
-    context, getter, setter: untyped,
+    receiver: R,
+    context: C,
+    getter: proc(receiver: R, context: C): T {.nimcall.},
+    setter: proc(target: V, value: T) {.nimcall.},
     initialApply: bool = true,
 ) =
   let target = widget

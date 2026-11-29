@@ -3,11 +3,14 @@
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/controls as wrapper
   import ./[responder, view]
-  from merenda/nimkit/bindings/dynlib import newButton, newCheckBox, newRadioButton
-  export responder, view, newButton, newCheckBox, newRadioButton
+  from merenda/nimkit/bindings/dynlib import nil
+  from ./core import ButtonType, ButtonState
+  export
+    responder, view, ButtonType, ButtonState, dynlib.newButton, dynlib.newCheckBox,
+    dynlib.newRadioButton, dynlib.newStackView
   export wrapper except
-    newButton, newCheckBox, newRadioButton, newView, pinEdges, contentLayoutGuide,
-    newBindingScope, resumeBindings
+    newButton, newCheckBox, newRadioButton, newStackView, newView, pinEdges,
+    contentLayoutGuide, newBindingScope, resumeBindings
 else:
   import ./controls/controls as controlBase
   import
