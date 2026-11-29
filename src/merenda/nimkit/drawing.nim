@@ -31,5 +31,3 @@ else:
     nativeNim:
       client:
         type ZLevel* = int8
-    from sigils/binny import exportProtocols
-    exportProtocols(ViewDrawingProtocol)

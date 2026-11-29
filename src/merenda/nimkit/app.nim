@@ -30,11 +30,3 @@ else:
         from merenda/nimkit/app/controllerclasses import
           DocumentCloseReviewAction, DefaultMaximumRecentDocumentCount
         export DocumentCloseReviewAction, DefaultMaximumRecentDocumentCount
-    from sigils/binny import exportProtocols
-    exportProtocols(
-      UserDefaultsProvider, ViewControllerLoading, ViewControllerDelegate,
-      ViewControllerEvents, DocumentControllerFactory, DocumentControllerReview,
-      DocumentControllerEvents, DocumentFileProtocol, DocumentWindowProtocol,
-      DocumentDelegate, DocumentEvents, WindowControllerLoading,
-      WindowControllerDelegate, WindowControllerEvents,
-    )

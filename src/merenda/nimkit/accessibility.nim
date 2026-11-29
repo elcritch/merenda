@@ -15,8 +15,7 @@ else:
   export protocols
 
   when defined(binnyNativeDynlibProducer):
-    from sigils/binny import exportProtocols, exportProtocolImplementation
-    exportProtocols(AccessibilityEvents, AccessibilityProtocol)
+    from sigils/binny import exportProtocolImplementation
     exportProtocolImplementation(
       DefaultAccessibilityProtocol, defaultAccessibilityImplementation
     )

@@ -15,5 +15,3 @@ else:
     nativeNim:
       client:
         import merenda/nimkit/core/events
-    from sigils/binny import exportProtocols
-    exportProtocols(ResponderEventProtocol)

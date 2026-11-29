@@ -151,8 +151,9 @@ native application code or Binny’s generated procedures. The export configurat
 can select a single overload by its parameter types. Binny reads defaults from
 the selected Nim declarations and uses `defaultImports` for client-side helpers.
 
-Declare a Sigils protocol normally in its owning module. Merenda enables the
-optional `sigils[binny]` feature. During a producer build, the public facade
-calls `exportProtocols` to select contracts for its generated module. For
-example, the text facade exports `TextFieldEvents`, and applications receive
-the native text field's signals through `import merenda/nimkit/text`.
+With the optional `sigils[binny]` feature, each binding exposes the protocol
+contracts its public Nim module exports. Re-exporting a protocol from two modules
+gives consumers the same contract through either import. For example, an app can
+import `TextFieldEvents` through `merenda/nimkit/text` and connect to a native
+text field's signals. To expose a named implementation, use
+`exportProtocolImplementation` with its native factory.

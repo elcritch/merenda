@@ -28,7 +28,3 @@ else:
     textviewintegrations.saveSelectedTextDocument,
     textviewintegrations.selectedTextDraggingItems,
     textviewintegrations.beginDraggingSelectedText
-
-  when defined(binnyNativeDynlibProducer):
-    from sigils/binny import exportProtocols
-    exportProtocols(TextFieldEvents)
