@@ -747,4 +747,5 @@ when defined(binnyNativeDynlibProducer):
   nativeProperty(View, bool, hidden, `hidden=`)
   nativeProperty(View, bool, needsDisplay, `needsDisplay=`)
   nativeProperty(View, string, toolTip, `toolTip=`)
+  nativeProperty(View, seq[string], styleClasses, `styleClasses=`)
   nativeProperty(View, set[ViewProperty], properties, `properties=`)

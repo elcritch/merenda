@@ -465,6 +465,10 @@
     {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "needsDisplay="},
     {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "toolTip"},
     {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "toolTip="},
+    {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "styleClasses"},
+    {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "styleClasses="},
+    {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "appearance"},
+    {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "appearance="},
     {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "properties"},
     {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "properties="},
     {"source": "$pkg/merenda/nimkit/accessibility/protocols.nim", "name": "defaultAccessibilityImplementation"},
@@ -553,7 +557,22 @@
     {"source": "$pkg/merenda/nimkit/core/selectors.nim", "name": "actionSelector"},
     {"source": "$pkg/merenda/nimkit/responder/actiontargets.nim", "name": "newActionTarget"},
     {"source": "$pkg/merenda/nimkit/view/viewconstraints.nim", "name": "pinEdges"},
-    {"source": "$pkg/merenda/nimkit/themes/appearancevalues.nim", "name": "insets"}
+    {"source": "$pkg/merenda/nimkit/themes/appearancevalues.nim", "name": "insets"},
+    {"source": "$pkg/merenda/nimkit/themes/defaulttheme.nim", "name": "initAppearance"},
+    {"source": "$pkg/merenda/nimkit/themes/stylevalues.nim", "name": "fill", "paramTypes": ["$pkg/chroma/colortypes.nim:Color"]},
+    {"source": "$pkg/merenda/nimkit/themes/stylevalues.nim", "name": "initStyleSelector"},
+    {"source": "$pkg/merenda/nimkit/themes/themecore.nim", "name": "[]=", "paramTypes": [
+      "var $pkg/merenda/nimkit/themes/appearancevalues.nim:Appearance",
+      "$pkg/merenda/nimkit/themes/stylevalues.nim:StyleSelector",
+      "$pkg/merenda/nimkit/themes/appearancevalues.nim:StyleKey[$pkg/figdraw/common/filltypes.nim:Fill]",
+      "$pkg/figdraw/common/filltypes.nim:Fill"
+    ]},
+    {"source": "$pkg/merenda/nimkit/themes/themecore.nim", "name": "[]=", "paramTypes": [
+      "var $pkg/merenda/nimkit/themes/appearancevalues.nim:Appearance",
+      "$pkg/merenda/nimkit/themes/stylevalues.nim:StyleSelector",
+      "$pkg/merenda/nimkit/themes/appearancevalues.nim:StyleKey[$pkg/chroma/colortypes.nim:Color]",
+      "$pkg/chroma/colortypes.nim:Color"
+    ]}
   ],
   "defaultImports": [
     {"name": "AutoRect", "source": "$pkg/merenda/nimkit/core/types.nim", "module": "merenda/nimkit/core/types"},
@@ -563,6 +582,11 @@
   ],
   "typeImports": [
     {"name": "UndoManager", "module": "merenda/foundation/undomanagers", "source": "$pkg/merenda/foundation/undomanagers.nim"},
+    {"name": "Appearance", "module": "merenda/nimkit/themes/appearancevalues", "source": "$pkg/merenda/nimkit/themes/appearancevalues.nim"},
+    {"name": "Theme", "module": "merenda/nimkit/themes/appearancevalues", "source": "$pkg/merenda/nimkit/themes/appearancevalues.nim"},
+    {"name": "StyleKey", "module": "merenda/nimkit/themes/appearancevalues", "source": "$pkg/merenda/nimkit/themes/appearancevalues.nim"},
+    {"name": "WidgetState", "module": "merenda/nimkit/core/types", "source": "$pkg/merenda/nimkit/core/types.nim"},
+    {"name": "ColorRGBA", "module": "chroma", "source": "$pkg/chroma/colortypes.nim"},
     {"name": "TextAlignment", "source": "$pkg/merenda/nimkit/core/types.nim", "module": "merenda/nimkit/core/types"},
     {"name": "LayoutEdge", "module": "merenda/nimkit/view/layoutanchors", "source": "$pkg/merenda/nimkit/view/layoutanchors.nim"},
     {"name": "LayoutGuide", "module": "merenda/nimkit/view/layoutanchors", "source": "$pkg/merenda/nimkit/view/layoutanchors.nim"},

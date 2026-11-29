@@ -28,4 +28,4 @@ else:
         from merenda/nimkit/core/events import MouseEvent
         from merenda/nimkit/core/types import CellHitPolicy, Point, Rect
     from sigils/binny import exportProtocols
-    exportProtocols(TableViewDataSource, TableViewDelegate)
+    exportProtocols(TableViewDataSource, TableViewDelegate, TableViewSelectionProtocol)

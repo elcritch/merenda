@@ -1,12 +1,13 @@
 ## Plain theme values, selectors and property normalization shared by Nim and CSS.
 
 import std/[math, strutils, tables]
+import binny/native_dynlib/declarations
 import figdraw
 import ../core/types
 import ./appearancevalues
 export
   EdgeInsets, BoxShadowKind, BoxShadow, CssLayoutDiagnostic, initBoxShadow, dropShadow,
-  insetShadow, insets, horizontal, vertical
+  insetShadow, insets, horizontal, vertical, StyleKey, styleKey, keyName
 
 export
   figdraw.FillGradientAxis, figdraw.FillKind, figdraw.Linear2, figdraw.Linear3,
@@ -133,13 +134,21 @@ type
     parent*: StyleTokenStore
     values*: Table[string, StyleValue]
 
-  StyleKey*[T] = distinct string
-
   StylePatch* = ref object
     values*: Table[string, StyleValue]
 
+nativeNim("merenda/nimkit/bindings/themes"):
+  client:
+    from merenda/nimkit/themes/appearancevalues import StyleKey, styleKey, keyName
+    export StyleKey, styleKey, keyName
+  shared:
+    const
+      StyleFill* = StyleKey[Fill]("fill")
+      StyleColumnSelectionFill* = StyleKey[Fill]("column.selection.fill")
+      StyleColumnHoverFill* = StyleKey[Fill]("column.hover.fill")
+      StyleTextColor* = StyleKey[Color]("text.color")
+
 const
-  StyleFill* = StyleKey[Fill]("fill")
   StyleBackgroundColor* = StyleKey[Color]("background.color")
   StyleBackgroundFill* = StyleKey[Fill]("background.fill")
   StyleBackgroundPinstripeColor* = StyleKey[Color]("background.pinstripe.color")
@@ -158,9 +167,6 @@ const
   StyleFocusRingInset* = StyleKey[float32]("focus.ring.inset")
   StyleFocusRingColor* = StyleKey[Color]("focus.ring.color")
   StyleBoxShadows* = StyleKey[seq[BoxShadow]]("box.shadows")
-  StyleColumnSelectionFill* = StyleKey[Fill]("column.selection.fill")
-  StyleColumnHoverFill* = StyleKey[Fill]("column.hover.fill")
-  StyleTextColor* = StyleKey[Color]("text.color")
   StyleFontName* = StyleKey[string]("font.name")
   StyleFontFace* = StyleKey[SystemTypeface]("font.face")
   StyleItalicFontFace* = StyleKey[SystemTypeface]("font.face.italic")
@@ -345,12 +351,6 @@ func fontSlant*(keyword: string): FontSlant =
   of "italic": fsItalic
   of "oblique": fsOblique
   else: fsUpright
-
-func styleKey*[T](name: string): StyleKey[T] =
-  StyleKey[T](name)
-
-func keyName*[T](key: StyleKey[T]): string =
-  string(key)
 
 func initStyleSelector*(
     role: StyleRole, states: set[WidgetState] = {}, id = "", classes: seq[string] = @[]

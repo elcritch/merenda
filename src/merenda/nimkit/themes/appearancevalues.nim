@@ -13,6 +13,8 @@ type
   Appearance* = object
     theme*: Theme
 
+  StyleKey*[T] = distinct string
+
   EdgeInsets* = object
     top*: float32
     left*: float32
@@ -40,6 +42,12 @@ func themeWithSnapshot*(snapshot: ThemeSnapshotStorage): Theme =
 
 func snapshotStorage*(theme: Theme): ThemeSnapshotStorage =
   theme.storage
+
+func styleKey*[T](name: string): StyleKey[T] =
+  StyleKey[T](name)
+
+func keyName*[T](key: StyleKey[T]): string =
+  string(key)
 
 func initBoxShadow*(
     kind: BoxShadowKind,

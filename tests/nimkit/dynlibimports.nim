@@ -19,7 +19,7 @@ from merenda/nimkit/app import
   initDocument, initDocumentController, addDocument, documentForFileUrl, undoManagerFor,
   registerValueChange, performUndo, documentEdited, initViewController, view,
   animationGroup, ms, acEaseInOut, start, stop, finished
-from merenda/nimkit/core import atLeft, color
+from merenda/nimkit/core import atLeft, color, ssSelected
 from merenda/nimkit/containers import
   newStackView, StackView, initStackViewFields, addArrangedSubview
 
@@ -28,6 +28,8 @@ from merenda/nimkit/tables import
   newTableColumn, `dataSource=`, addColumn, rowCount, rowTextForSummary,
   TableViewDelegate, shouldSelectTableRow, `delegate=`, `selectionMode=`,
   TableSelectionMode, activateItemAtIndex, selectedIndex
+from merenda/nimkit/themes import
+  fill, initAppearance, initStyleSelector, srRowItem, StyleFill, StyleTextColor, `[]=`
 
 type ConsumerViewController = ref object of ViewController
   loaded: View
@@ -396,3 +398,20 @@ suite "Granular NimKit dynlib imports":
     editor.stringValue = "draft in progress"
     register()
     check editor.stringValue == "draft in progress"
+
+  test "typed appearance rules can be installed on a native table":
+    let table = newTableView()
+    let classes = @["native-table"]
+    let rowStyle = initStyleSelector(srRowItem, {ssSelected}, classes = classes)
+    var appearance = initAppearance()
+    let originalTheme = appearance.theme
+    appearance[rowStyle, StyleFill] = fill(color(0.1, 0.2, 0.3, 0.4))
+    check appearance.theme != originalTheme
+    let fillTheme = appearance.theme
+    appearance[rowStyle, StyleTextColor] = color(1, 1, 1, 1)
+    check appearance.theme != fillTheme
+
+    table.styleClasses = classes
+    table.appearance = appearance
+    check table.styleClasses == classes
+    check table.appearance.theme == appearance.theme
