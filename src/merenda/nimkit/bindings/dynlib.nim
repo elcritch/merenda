@@ -1,35 +1,12 @@
-## NimKit conveniences over the Binny-generated native ABI.
+## NimKit defaults for procedures exposed by the shared library.
 
 import bumpy
 import merenda_nimkit_abi as abi
 
-export bumpy.Rect, bumpy.rect
-export
-  abi.LayoutAxis, abi.LayoutEdge, abi.LayoutPriority, abi.EdgeInsets, abi.LabelStyle,
-  abi.StackViewAlignment, abi.ButtonType, abi.ButtonState, abi.DynamicAgent,
-  abi.sharedApplication, abi.runWindow, abi.addSubview, abi.`text=`, abi.`title=`,
-  abi.`spacing=`, abi.`alignment=`, abi.`target=`, abi.`buttonType=`,
-  abi.`allowsMixedState=`, abi.state, abi.`state=`
-
-type
-  Application* = abi.NativeApplication
-  Window* = abi.NativeWindow
-  View* = abi.NativeView
-  StackView* = abi.NativeStackView
-  Label* = abi.NativeLabel
-  Button* = abi.NativeButton
-  ClosureTarget* = abi.NativeClosureTarget
-  LayoutConstraint* = abi.NativeLayoutConstraint
-  LayoutEdges* = set[LayoutEdge]
-
-  LayoutGuide* = object
-    owner: View
-    insets: EdgeInsets
-
-  ActionProc* = proc(sender: DynamicAgent) {.closure.}
-
-  ActionSelector* = object
-    name*: string
+export bumpy.rect
+export abi except
+  newWindow, newView, newStackView, newButton, newCheckBox, newRadioButton, newLabel,
+  newTitleLabel, newStatusLabel, runWindow, contentLayoutGuide, pinEdges
 
 const
   AutoMetric* = NaN.float32
@@ -37,13 +14,20 @@ const
   AllLayoutEdges* = {leTop, leLeft, leBottom, leRight}
   LayoutPriorityRequired* = LayoutPriority(1000)
 
+type
+  LayoutEdges* = set[LayoutEdge]
+  ActionProc* = proc(sender: DynamicAgent) {.closure.}
+
 proc newWindow*(
-    title = "KNutella Window", frame: Rect = AutoRect, transparent = false
+    title = "KNutella Window", frame: Rect = defaultWindowFrame(), transparent = false
 ): Window =
   abi.newWindow(title, frame, transparent)
 
 proc newView*(frame: Rect = AutoRect): View =
   abi.newView(frame)
+
+proc newView*(name: string, frame: Rect = AutoRect): View =
+  abi.newView(name, frame)
 
 proc newStackView*(orientation = laVertical, frame: Rect = AutoRect): StackView =
   abi.newStackView(orientation, frame)
@@ -61,36 +45,18 @@ proc newLabel*(value = "", style = lsBody, frame: Rect = AutoRect): Label =
   abi.newLabel(value, style, frame)
 
 proc newTitleLabel*(value = "", frame: Rect = AutoRect): Label =
-  newLabel(value, lsTitle, frame)
+  abi.newTitleLabel(value, frame)
 
 proc newStatusLabel*(value = "", frame: Rect = AutoRect): Label =
-  newLabel(value, lsStatus, frame)
+  abi.newStatusLabel(value, frame)
 
-# Upcasts preserve the identity of the underlying NimKit view.
-converter toView*(view: StackView): View =
-  abi.asView(view)
-
-converter toView*(view: Label): View =
-  abi.asView(view)
-
-converter toView*(view: Button): View =
-  abi.asView(view)
-
-proc addArrangedSubview*(stack: StackView, children: varargs[View]) =
-  for child in children:
-    abi.addArrangedSubview(stack, child)
-
-func insets*(top, left, bottom, right: float32): EdgeInsets =
-  EdgeInsets(top: top, left: left, bottom: bottom, right: right)
-
-func insets*(vertical, horizontal: float32): EdgeInsets =
-  insets(vertical, horizontal, vertical, horizontal)
-
-func insets*(all: float32): EdgeInsets =
-  insets(all, all, all, all)
+proc runWindow*(
+    app: Application, window: Window, contentView: View, firstResponder: Responder = nil
+) =
+  abi.runWindow(app, window, contentView, firstResponder)
 
 proc contentLayoutGuide*(view: View, insets = insets(0)): LayoutGuide =
-  LayoutGuide(owner: view, insets: insets)
+  abi.contentLayoutGuide(view, insets)
 
 proc pinEdges*(
     view: View,
@@ -99,13 +65,12 @@ proc pinEdges*(
     edges = AllLayoutEdges,
     priority = LayoutPriorityRequired,
 ): seq[LayoutConstraint] {.discardable.} =
-  abi.pinToContentGuide(view, toGuide.owner, toGuide.insets, insets, edges, priority)
+  abi.pinEdges(view, toGuide, insets, edges, priority)
 
-proc actionSelector*(name: string): ActionSelector =
-  ActionSelector(name: name)
-
-proc newActionTarget*(action: ActionSelector, callback: ActionProc): ClosureTarget =
-  abi.newClosureTarget(action.name, callback)
-
-proc `action=`*(button: Button, action: ActionSelector) =
-  abi.setButtonAction(button, action.name)
+proc pinEdges*(
+    view, toView: View,
+    insets = insets(0),
+    edges = AllLayoutEdges,
+    priority = LayoutPriorityRequired,
+): seq[LayoutConstraint] {.discardable.} =
+  abi.pinEdges(view, toView, insets, edges, priority)

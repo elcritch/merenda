@@ -5,7 +5,7 @@ bindings. Each demo keeps its usual `import merenda/nimkit`. The library owns
 the windows, widgets, event loop and FigDraw renderer. The demo owns its
 application code and handles button actions.
 
-From the Merenda checkout, use Nim 2.4.2 and Binny 0.5.24 or later. The
+From the Merenda checkout, use Nim 2.4.2 and Binny 0.5.25 or later. The
 producer and its consumers must use the same Nim compiler and ABI settings.
 The project config supplies ARC, `useMalloc` and goto exceptions.
 
@@ -59,10 +59,14 @@ Run the manifest task with `atlas-run task buildDynlib`.
 
 ## Extend the binding
 
-For a new widget, wrap its NimKit reference in a plain object in
-[producer.nim](../src/merenda/nimkit/bindings/producer.nim) and list the
-object in [the export configuration](../src/merenda/nimkit/bindings/native_dynlib.json)
-under `opaqueTypes`. Binny generates the copy and destruction hooks so that
-widget lifetime stays with NimKit. Public producer procedures are selected
-automatically. The [consumer module](../src/merenda/nimkit/bindings/dynlib.nim)
-exposes NimKit names, default arguments and view upcasts to application code.
+Select an ordinary NimKit procedure by its declaring module and name in
+[the Binny export configuration](../src/merenda/nimkit/bindings/native_dynlib.json).
+List each widget reference and the base classes you want callers to use under
+`opaqueTypes`. For example, listing `Button` and `View` lets a demo pass a
+button directly to a procedure taking a view. Copies and upcasts retain the
+same widget, and the producer supplies its concrete destructor.
+
+[The producer](../src/merenda/nimkit/bindings/producer.nim) supplies concrete
+entry points for Sigils protocol calls such as `button.title = "Save"`.
+[The consumer module](../src/merenda/nimkit/bindings/dynlib.nim) supplies Nim
+default arguments for the generated procedures.

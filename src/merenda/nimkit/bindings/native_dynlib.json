@@ -1,19 +1,45 @@
 {
   "includeProcs": [
-    {"source": "producer.nim", "name": "*"}
+    {"source": "producer.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/app/application.nim", "name": "sharedApplication"},
+    {"source": "$pkg/merenda/nimkit/app/application.nim", "name": "runWindow"},
+    {"source": "$pkg/merenda/nimkit/app/windows.nim", "name": "newWindow"},
+    {"source": "$pkg/merenda/nimkit/app/windows.nim", "name": "defaultWindowFrame"},
+    {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "newStackView"},
+    {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "alignment="},
+    {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "addArrangedSubview"},
+    {"source": "$pkg/merenda/nimkit/controls/buttons.nim", "name": "newButton"},
+    {"source": "$pkg/merenda/nimkit/controls/buttons.nim", "name": "newRadioButton"},
+    {"source": "$pkg/merenda/nimkit/controls/buttons.nim", "name": "newCheckBox"},
+    {"source": "$pkg/merenda/nimkit/view/views.nim", "name": "newView"},
+    {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "newLabel"},
+    {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "newTitleLabel"},
+    {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "newStatusLabel"},
+    {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "text="},
+    {"source": "$pkg/merenda/nimkit/controls/controls.nim", "name": "target="},
+    {"source": "$pkg/merenda/nimkit/controls/controls.nim", "name": "action="},
+    {"source": "$pkg/merenda/nimkit/core/selectors.nim", "name": "actionSelector"},
+    {"source": "$pkg/merenda/nimkit/responder/actiontargets.nim", "name": "newActionTarget"},
+    {"source": "$pkg/merenda/nimkit/view/viewconstraints.nim", "name": "pinEdges"},
+    {"source": "$pkg/merenda/nimkit/view/viewconstraints.nim", "name": "contentLayoutGuide"},
+    {"source": "$pkg/merenda/nimkit/themes/stylevalues.nim", "name": "insets"}
   ],
   "typeImports": [
     {"name": "Rect", "module": "bumpy", "source": "$pkg/bumpy.nim"},
     {"name": "DynamicAgent", "module": "sigils/selectors", "source": "$pkg/sigils/selectors.nim"}
   ],
   "opaqueTypes": [
-    {"source": "producer.nim", "name": "NativeApplication"},
-    {"source": "producer.nim", "name": "NativeWindow"},
-    {"source": "producer.nim", "name": "NativeView"},
-    {"source": "producer.nim", "name": "NativeStackView"},
-    {"source": "producer.nim", "name": "NativeLabel"},
-    {"source": "producer.nim", "name": "NativeButton"},
-    {"source": "producer.nim", "name": "NativeClosureTarget"},
-    {"source": "producer.nim", "name": "NativeLayoutConstraint"}
+    {"source": "$pkg/merenda/nimkit/app/application.nim", "name": "Application"},
+    {"source": "$pkg/merenda/nimkit/app/windows.nim", "name": "Window"},
+    {"source": "$pkg/merenda/nimkit/view/viewbase.nim", "name": "View"},
+    {"source": "$pkg/merenda/nimkit/view/viewbase.nim", "name": "LayoutConstraint"},
+    {"source": "$pkg/merenda/nimkit/controls/buttons.nim", "name": "Button"},
+    {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "TextField"},
+    {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "Label"},
+    {"source": "$pkg/merenda/nimkit/controls/controls.nim", "name": "Control"},
+    {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "StackView"},
+    {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "Responder"},
+    {"source": "$pkg/merenda/nimkit/responder/actiontargets.nim", "name": "ClosureTarget"},
+    {"source": "$pkg/merenda/nimkit/responder/actiontargets.nim", "name": "ActionAdapter"}
   ]
 }
