@@ -1,0 +1,19 @@
+{
+  "includeProcs": [
+    {"source": "producer.nim", "name": "*"}
+  ],
+  "typeImports": [
+    {"name": "Rect", "module": "bumpy", "source": "$pkg/bumpy.nim"},
+    {"name": "DynamicAgent", "module": "sigils/selectors", "source": "$pkg/sigils/selectors.nim"}
+  ],
+  "opaqueTypes": [
+    {"source": "producer.nim", "name": "NativeApplication"},
+    {"source": "producer.nim", "name": "NativeWindow"},
+    {"source": "producer.nim", "name": "NativeView"},
+    {"source": "producer.nim", "name": "NativeStackView"},
+    {"source": "producer.nim", "name": "NativeLabel"},
+    {"source": "producer.nim", "name": "NativeButton"},
+    {"source": "producer.nim", "name": "NativeClosureTarget"},
+    {"source": "producer.nim", "name": "NativeLayoutConstraint"}
+  ]
+}

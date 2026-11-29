@@ -566,6 +566,7 @@ The [examples directory](examples/) has complete apps you can run and change:
   [table-based to-do list](examples/todo/todo_table.nim).
 - Arrange controls: [layout showcase](examples/layout_showcase.nim) and
   [layout guide](docs/layout.md).
+- [Run the button and layout demos with the NimKit shared library](docs/nimkit-dynlib.md).
 - Work with text: [Markdown reader](examples/markdown_viewer_demo.nim),
   [text editor](examples/texteditor_demo.nim), and [terminal](examples/terminal_demo.nim).
   Run `atlas install -tk --feature:terminal` before building the terminal example.

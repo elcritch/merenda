@@ -31,6 +31,7 @@ requires "libbacktrace"
 requires "zippy >= 0.10.20"
 requires "gh:elcritch/dmon-nim >= 0.5.2"
 requires "stylus == 0.1.5"
+requires "gh:elcritch/binny >= 0.5.24"
 
 feature "nifDemo":
   requires "gh:openpeeps/openparser >= 0.4.1"
@@ -53,3 +54,8 @@ feature "references":
   requires "https://github.com/ravynsoft/ravynos"
   requires "https://github.com/elcritch/figuro"
   requires "https://github.com/treeform/windy"
+
+import ./src/merenda/build/dynlib
+
+task buildDynlib, "Build the NimKit shared library and Nim bindings":
+  buildNimkitDynlib()
