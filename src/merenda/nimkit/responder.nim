@@ -2,10 +2,8 @@
 
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/responder as wrapper
-  from merenda/nimkit/bindings/dynlib import ActionProc, focusable, `focusable=`
-  import ./bindings/sigilresponders
-  export ActionProc, focusable, `focusable=`, sigilresponders
-  export wrapper
+  from ./responder/responderclasses import `target=`
+  export wrapper, `target=`
 else:
   import ./responder/[actiontargets, keybindingjson, keybindings, responders]
 

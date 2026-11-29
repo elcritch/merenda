@@ -1095,6 +1095,4 @@ proc newPopupColorWell*(
   newPopupColorWell(defaultPopupColorChoices(), selectedColor, frame)
 
 when defined(binnyNativeDynlibProducer):
-  import ../bindings/protocolproperties
-
   nativeProperty(ColorWell, Color, color, `color=`)

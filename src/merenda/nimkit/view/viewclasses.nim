@@ -5,7 +5,7 @@ when defined(merendaPersistentLayout):
 else:
   from pkg/kiwiberry import Variable
 
-import ../responder/responders
+from ../responder/responderclasses import Responder
 import ../../foundation/backrefs
 import ../core/types
 import ../themes/appearancevalues

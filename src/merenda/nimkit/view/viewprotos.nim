@@ -731,8 +731,6 @@ proc addSubviews*(view: View, subviews: openArray[NamedSubview], override = fals
     view.addSubview(subview.view)
 
 when defined(binnyNativeDynlibProducer):
-  import ../bindings/protocolproperties
-
   proc addSubview*(view, child: View) =
     discard view.send(addSubview(), child)
 

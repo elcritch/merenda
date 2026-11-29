@@ -78,9 +78,7 @@ type
 
   CssLayoutGeometryError = object of CatchableError
 
-const
-  AllLayoutEdges* = {leLeft, leTop, leRight, leBottom}
-  GeneratedLayoutSources = {lisAutoresizingMask, lisIntrinsic, lisContainer}
+const GeneratedLayoutSources = {lisAutoresizingMask, lisIntrinsic, lisContainer}
 
 proc initLayoutTerm(
     item: View, attribute: LayoutAttribute, multiplier = 1.0'f32

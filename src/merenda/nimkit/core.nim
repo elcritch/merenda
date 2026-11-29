@@ -4,9 +4,16 @@ when defined(merendaNimkitDynlib):
   import sigils/selectors as sigilSelectors
   import merenda/nimkit/bindings/core as wrapper
   import ./core/[events, types]
-  from merenda/nimkit/bindings/dynlib import nativeLibrary
-  export events, nativeLibrary, sigilSelectors, types, wrapper
+  export events, sigilSelectors, types, wrapper
 else:
   import ./core/[events, objectvalues, selectors, types]
 
   export events, objectvalues, selectors, types
+
+  when defined(binnyNativeDynlibProducer):
+    import binny/native_dynlib/declarations
+    nativeNim:
+      client:
+        import merenda/nimkit/core/events
+    from sigils/binny import exportProtocols
+    exportProtocols(ResponderEventProtocol)

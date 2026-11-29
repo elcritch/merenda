@@ -587,8 +587,6 @@ proc `target=`*(control: Control, target: typeof(nil)) =
   control.target = DynamicAgent(target)
 
 when defined(binnyNativeDynlibProducer):
-  import ../bindings/protocolproperties
-
   proc sendAction*(control: Control): bool =
     control.send(sendAction(), ())
 

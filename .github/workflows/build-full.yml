@@ -32,8 +32,8 @@ jobs:
         for module in app core directviews; do
           grep -F "/build/merenda/nimkit/bindings/$module.nim" "$cache/button_demo.deps"
         done
-        grep -F '/build/merenda_nimkit_abi.nim' "$cache/button_demo.deps"
-        if grep -E '/deps/figdraw/|/nimkit/(app/application|view/viewbase|directviews/runtime)\.nim$' "$cache/button_demo.deps"; then
+        grep -F '/build/merenda_nimkit_abi_parts/runtime.nim' "$cache/button_demo.deps"
+        if grep -E '/deps/figdraw/|/nimkit/(app/(application|animations|documentcontrollers|documents|viewcontrollers|windowcontrollers)|view/viewbase|directviews/runtime)\.nim$' "$cache/button_demo.deps"; then
           exit 1
         fi
 

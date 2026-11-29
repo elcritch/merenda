@@ -1,5 +1,5 @@
 ## Layout anchors and constraint expressions shared by apps and the solver.
-from ../responder/responders import `target=`
+from ../responder/responderclasses import `target=`
 import ../core/types
 from ../themes/appearancevalues import EdgeInsets, insets, horizontal, vertical
 from ./viewclasses import View, LayoutConstraint
@@ -41,6 +41,8 @@ type
   LayoutGuide* = object
     xOwningView: View
     xInsets: EdgeInsets
+
+const AllLayoutEdges* = {leLeft, leTop, leRight, leBottom}
 
 proc item*(anchor: LayoutXAxisAnchor): View =
   anchor.xItem

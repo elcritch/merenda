@@ -1823,8 +1823,6 @@ proc newComboBox*(items: openArray[string] = [], frame: Rect = AutoRect): ComboB
   initComboBoxFields(result, items, frame)
 
 when defined(binnyNativeDynlibProducer):
-  import ../bindings/protocolproperties
-
   nativeProperty(ComboBox, int, selectedIndex, `selectedIndex=`)
   nativeProperty(ComboBox, int, maxVisibleItems, `maxVisibleItems=`)
   nativeProperty(ComboBox, float32, itemHeight, `itemHeight=`)

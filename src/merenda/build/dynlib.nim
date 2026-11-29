@@ -26,14 +26,15 @@ when isMainModule:
     from figdraw/build/tasks import
       pkgConfigFlags, XorgDependencies, WaylandDependencies, AuxDependencies
 
-  const bindingSources = buildSources.parentDir / "nimkit/bindings"
+  const kitSources = buildSources.parentDir / "nimkit"
 
   var config = initNativeDynlibBuildConfig(
-    bindingSources / "producer.nim",
+    buildSources.parentDir / "nimkit.nim",
     "libmerenda_nimkit",
+    sourceRoot = kitSources / "bindings",
     buildRoot = merendaRoot / ".nimcache/merenda-native",
     bindingsPath = nimkitDynlibDir / "merenda_nimkit_abi.nim",
-    exportConfigPath = bindingSources / "native_dynlib.json",
+    exportConfigPath = kitSources / "bindings/native_dynlib.json",
   )
   # Binny matches the Nim C backend's names when it promotes archive symbols.
   config.nimArgs =

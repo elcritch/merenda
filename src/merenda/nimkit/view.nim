@@ -2,8 +2,9 @@
 
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/view as wrapper
-  import merenda/nimkit/bindings/dynviewbindings
-  from merenda/nimkit/bindings/dynlib import nil
+  from merenda/nimkit/bindings/viewbindings import
+    bindTextField, bindValue, bindSigilValue
+  from ./core/types import rect
   import ./view/[layoutanchors, layoutdsl]
   from ./drawing import
     DrawContext, ZLevel, ViewDrawingProtocol, drawsStyledBackground, drawLevel,
@@ -11,15 +12,8 @@ when defined(merendaNimkitDynlib):
   export
     DrawContext, ZLevel, ViewDrawingProtocol, drawsStyledBackground, drawLevel,
     drawUnderlay, draw, drawOverlay
-  export
-    layoutdsl, dynlib.addSubviews, dynlib.initCanvasViewFields, dynlib.newCanvasView
-  export layoutanchors except contentLayoutGuide, LayoutEdges
-  export
-    dynviewbindings, dynlib.initViewFields, dynlib.newView, dynlib.pinEdges,
-    dynlib.contentLayoutGuide, dynlib.rect, dynlib.LayoutEdges, dynlib.AllLayoutEdges
-  export wrapper except
-    initCanvasViewFields, newCanvasView, initViewFields, newView, pinEdges,
-    contentLayoutGuide, newBindingScope, resumeBindings, addSubviews
+  export layoutanchors, layoutdsl, rect, bindTextField, bindValue, bindSigilValue
+  export wrapper except bindDirectValue, bindDirectText
 else:
   import sigils/selectors as sigilSelectors
   from figdraw import ZLevel

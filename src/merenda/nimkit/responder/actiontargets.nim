@@ -1,13 +1,16 @@
 ## Action receivers with explicit weak or retained ownership.
 
 import std/macros
+import binny/native_dynlib/declarations
 import ../../foundation/backrefs
 import ./responders
 import ../core/selectors
 
-type
-  ActionProc* = proc(sender: DynamicAgent) {.closure.}
+nativeNim("merenda/nimkit/bindings/responder"):
+  shared:
+    type ActionProc* = proc(sender: DynamicAgent) {.closure.}
 
+type
   ActionAdapter* = ref object of Responder
     ## An action adapter explicitly owned by its control or item model.
 

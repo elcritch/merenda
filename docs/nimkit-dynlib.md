@@ -5,7 +5,7 @@ bindings. The library owns the windows, widgets, DirectView composition state,
 event loop and FigDraw renderer. The demo owns its application code and handles
 button actions.
 
-From the Merenda checkout, use Nim 2.4.2 and Binny 0.7.0 or later. The
+From the Merenda checkout, use Nim 2.4.2 and Binny 0.9.0 or later. The
 producer and its consumers must use the same Nim compiler and ABI settings.
 Build the library and compile its consumers with the C backend (`nim c`).
 The project config supplies ARC, `useMalloc` and goto exceptions.
@@ -145,7 +145,14 @@ the original type or `opaqueTypes` for a handle. For example, `View` is shared
 and `Button` is opaque. Upcasting a button to a view retains the same widget,
 including its native destructor. Consumer-defined subclasses need no entry.
 
-[The producer](../src/merenda/nimkit/bindings/producer.nim) supplies concrete
-entry points for Sigils protocol calls such as `button.title = "Save"`.
-[The consumer module](../src/merenda/nimkit/bindings/dynlib.nim) supplies Nim
-default arguments for the generated procedures.
+The top-level NimKit modules select the implementation for each import. For
+example, `merenda/nimkit/app` exposes the shared animation types and either the
+native application code or Binny’s generated procedures. The export configuration
+can select a single overload by its parameter types. Binny reads defaults from
+the selected Nim declarations and uses `defaultImports` for client-side helpers.
+
+Declare a Sigils protocol normally in its owning module. Merenda enables the
+optional `sigils[binny]` feature. During a producer build, the public facade
+calls `exportProtocols` to select contracts for its generated module. For
+example, the text facade exports `TextFieldEvents`, and applications receive
+the native text field's signals through `import merenda/nimkit/text`.

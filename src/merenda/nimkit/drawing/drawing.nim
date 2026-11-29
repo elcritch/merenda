@@ -82,7 +82,7 @@ type
     usesBounds*: bool
     usesVisibleRect*: bool
 
-  DrawContext* = ref object of RootObj
+  DrawContext* = ref object
     xRenders: Renders
     xLayer: ZLevel
     xParent: FigIdx

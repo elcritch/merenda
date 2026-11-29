@@ -46,11 +46,6 @@ type
     root: DirectNode
     lifetimeOwner: Responder
 
-  BodyValue[R, T] = object
-    owner: BackRef[R]
-    value: T
-    draw: proc(context: DirectNode, owner: R, value: T) {.nimcall.}
-
 let DirectAction = actionSelector(sig"directViewAction")
 
 proc view*(node: DirectNode): View =
@@ -294,12 +289,14 @@ proc mountChild*(parent: DirectNode, id, widgetType: string, widget: View): Dire
   parent.children.add result
   result.sizing = svspAutomatic
 
-proc child*[T: View](
-    parent: DirectNode, id, widgetType: string, factory: proc(): T {.closure.}
-): DirectNode =
-  result = parent.reuseChild(id, widgetType)
-  if result.isNil:
-    result = parent.mountChild(id, widgetType, factory())
+nativeNim("merenda/nimkit/bindings/directviews"):
+  shared:
+    proc child*[T](
+        parent: DirectNode, id, widgetType: string, factory: proc(): T {.closure.}
+    ): DirectNode =
+      result = parent.reuseChild(id, widgetType)
+      if result.isNil:
+        result = parent.mountChild(id, widgetType, factory())
 
 proc componentChild*(parent: DirectNode, id, widgetType: string): DirectNode =
   ## A metadata-only identity boundary; components add no wrapper widgets.
@@ -368,7 +365,7 @@ nativeNim("merenda/nimkit/bindings/directviews"):
   client:
     import sigils/[collections, reactive]
     from merenda/nimkit/bindings/view import bindTextField, bindValue
-    from merenda/nimkit/bindings/dynviewbindings import bindTextField, bindValue
+    from merenda/nimkit/bindings/viewbindings import bindTextField, bindValue
   shared:
     template bindTextField*(view: View, args: varargs[untyped]): untyped =
       ## Bind a text field using this widget's active DirectView scope.
@@ -629,26 +626,105 @@ proc bodyBindingScope*(node: DirectNode): BindingScope =
       node.bodyBindings.beginBindings()
   result = node.bodyBindings
 
-proc bindBody*[S; R: Responder, T](
-    node: DirectNode,
-    input: S,
-    owner: R,
-    draw: proc(context: DirectNode, owner: R, value: T) {.nimcall.},
-) =
-  ## A component-owned structural binding. The body may update its own child
-  ## bindings without removing this subscription. Receiver and context are weak.
-  type Input = tuple[source: S, draw: typeof(draw)]
-  proc read(owner: R, input: Input): BodyValue[R, T] =
-    result.owner.target = owner
-    result.draw = input.draw
-    unBindSigilEvents:
-      result.value = input.source{}
+nativeNim("merenda/nimkit/bindings/directviews"):
+  client:
+    import merenda/foundation/backrefs
+    from merenda/nimkit/responder/responderclasses import `target=`
+    from merenda/nimkit/bindings/viewbindings import bindSigilValue
+  shared:
+    type BodyValue[R, T] = object
+      owner: BackRef[R]
+      value: T
+      draw: proc(context: DirectNode, owner: R, value: T) {.nimcall.}
 
-  proc apply(node: DirectNode, value: BodyValue[R, T]) =
-    let owner = value.owner{}
-    if not owner.isNil:
-      value.draw(node, owner, value.value)
+    proc bindBody*[S; R: Responder, T](
+        node: DirectNode,
+        input: S,
+        owner: R,
+        draw: proc(context: DirectNode, owner: R, value: T) {.nimcall.},
+    ) =
+      ## A component-owned structural binding. The body may update its own child
+      ## bindings without removing this subscription. Receiver and context are weak.
+      type Input = tuple[source: S, draw: typeof(draw)]
+      proc read(owner: R, input: Input): BodyValue[R, T] =
+        result.owner.target = owner
+        result.draw = input.draw
+        unBindSigilEvents:
+          result.value = input.source{}
 
-  bindSigilValue(
-    node.bodyBindingScope(), "body", input, owner, (input, draw), read, node, apply
-  )
+      proc apply(node: DirectNode, value: BodyValue[R, T]) =
+        let owner = value.owner{}
+        if not owner.isNil:
+          value.draw(node, owner, value.value)
+
+      bindSigilValue(
+        node.bodyBindingScope(), "body", input, owner, (input, draw), read, node, apply
+      )
+
+when defined(binnyNativeDynlibProducer):
+  proc setDirectAction*(button: Button, receiver: Responder, action: ActionSelector) =
+    button.setAction(initViewAction(action, receiver))
+
+  proc setDirectChange*(field: TextField, receiver: Responder, action: ActionSelector) =
+    field.setChange(initViewAction(action, receiver))
+
+  # The native action adapter holds the receiver weakly and checks the sender
+  # before calling back into the consumer with the typed widget handle.
+  proc typedAction[T: View](
+      receiver: Responder, handler: proc(widget: T, receiver: Responder) {.closure.}
+  ): ViewAction =
+    proc invoke(receiver: Responder, handler: typeof(handler), sender: DynamicAgent) =
+      if sender of T and not handler.isNil:
+        handler(T(sender), receiver)
+
+    viewAction(receiver, handler, invoke)
+
+  proc setDirectAction*(
+      button: Button,
+      receiver: Responder,
+      handler: proc(widget: Button, receiver: Responder) {.closure.},
+  ) =
+    button.setAction(typedAction(receiver, handler))
+
+  proc setDirectChange*(
+      field: TextField,
+      receiver: Responder,
+      handler: proc(widget: TextField, receiver: Responder) {.closure.},
+  ) =
+    field.setChange(typedAction(receiver, handler))
+
+nativeNim("merenda/nimkit/bindings/directviews"):
+  client:
+    template directHandlers(T, event, attach: untyped) =
+      proc event*(widget: T, receiver: Responder, action: ActionSelector) =
+        attach(widget, receiver, action)
+
+      proc event*[R](
+          widget: T, receiver: R, handler: proc(sender: T, receiver: R) {.nimcall.}
+      ) =
+        # The producer keeps a weak link to receiver and passes it back only while
+        # alive. Its concrete type is the type supplied at registration.
+        attach(
+          widget,
+          receiver,
+          proc(sender: T, owner: Responder) =
+            handler(sender, R(owner)),
+        )
+
+      proc event*[R, C](
+          widget: T,
+          receiver: R,
+          context: C,
+          handler: proc(sender: T, receiver: R, context: C) {.nimcall.},
+      ) =
+        attach(
+          widget,
+          receiver,
+          proc(sender: T, owner: Responder) =
+            handler(sender, R(owner), context),
+        )
+
+    directHandlers(Button, onAction, setDirectAction)
+    directHandlers(TextField, onChange, setDirectChange)
+
+include ./viewbody

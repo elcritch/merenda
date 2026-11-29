@@ -12,6 +12,7 @@ else:
   import ./drawing/chromes/aquachrome
   import ./drawing/chromes/flattransparentchrome
   from ./themes/stylevalues import fill, linear
+  from ./core/selectors import ViewDrawingProtocol
 
   export drawing except drawingDependsOnVisibleRect
   export rendering, images, svgimages
@@ -24,3 +25,11 @@ else:
     newRenderSceneUpdate, reconcile, renderFrame, renderRoot, sceneIdentity,
     takeResources, traversalNodeCount, viewCount
   export chrome, aquachrome, flattransparentchrome
+
+  when defined(binnyNativeDynlibProducer):
+    import binny/native_dynlib/declarations
+    nativeNim:
+      client:
+        type ZLevel* = int8
+    from sigils/binny import exportProtocols
+    exportProtocols(ViewDrawingProtocol)

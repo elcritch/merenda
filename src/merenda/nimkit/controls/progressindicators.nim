@@ -406,8 +406,6 @@ proc newProgressIndicator*(
   initProgressIndicatorFields(result, minValue, maxValue, value, frame)
 
 when defined(binnyNativeDynlibProducer):
-  import ../bindings/protocolproperties
-
   nativeProperty(ProgressIndicator, float32, value, `value=`)
   nativeProperty(ProgressIndicator, float32, minValue, `minValue=`)
   nativeProperty(ProgressIndicator, float32, maxValue, `maxValue=`)

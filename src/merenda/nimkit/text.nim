@@ -3,15 +3,7 @@
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/text as wrapper
   import ./[responder, view]
-  from merenda/nimkit/bindings/dynlib import nil
-  export
-    responder, view, dynlib.newTextField, dynlib.newLabel, dynlib.newTitleLabel,
-    dynlib.newStatusLabel, dynlib.newHeadingLabel, dynlib.newFormLabel,
-    dynlib.sendAction, dynlib.`action=`, dynlib.`target=`
-  export wrapper except
-    initViewFields, addSubviews, newHeadingLabel, newFormLabel, newTextField, newLabel,
-    newTitleLabel, newStatusLabel, newView, pinEdges, contentLayoutGuide,
-    newBindingScope, resumeBindings
+  export responder, view, wrapper
 else:
   import
     ./text/[
@@ -36,3 +28,7 @@ else:
     textviewintegrations.saveSelectedTextDocument,
     textviewintegrations.selectedTextDraggingItems,
     textviewintegrations.beginDraggingSelectedText
+
+  when defined(binnyNativeDynlibProducer):
+    from sigils/binny import exportProtocols
+    exportProtocols(TextFieldEvents)

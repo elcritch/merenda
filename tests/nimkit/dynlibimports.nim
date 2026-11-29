@@ -2,7 +2,7 @@ import std/unittest
 import sigils/[core, reactive, selectors]
 import merenda/nimkit/[controls, directviews, text, view]
 from merenda/nimkit/accessibility import nil
-from merenda/nimkit/bindings/dynlib import asDynamicAgent
+from merenda/nimkit/responder import asDynamicAgent
 
 static:
   doAssert not compiles(controls.newWindow("unrelated"))
@@ -16,8 +16,9 @@ proc newBadge(_: typedesc[Button]): Button =
 
 from merenda/nimkit/app import
   Document, DocumentController, ViewController, ViewControllerLoading, makeView,
-  initDocument, initDocumentController, addDocument, documentForFileUrl,
-  initViewController, view, animationGroup, ms, acEaseInOut, start, stop, finished
+  initDocument, initDocumentController, addDocument, documentForFileUrl, undoManagerFor,
+  registerValueChange, performUndo, documentEdited, initViewController, view,
+  animationGroup, ms, acEaseInOut, start, stop, finished
 from merenda/nimkit/core import atLeft, color
 from merenda/nimkit/containers import
   newStackView, StackView, initStackViewFields, addArrangedSubview
@@ -104,6 +105,22 @@ suite "Granular NimKit dynlib imports":
     let found = controller.documentForFileUrl(path)
     check found of Notes
     check Notes(found).paragraphs == @["draft"]
+
+  test "undo on a native document applies a client edit and updates its edited state":
+    let document = Document()
+    document.initDocument()
+    let history = document.undoManagerFor()
+    var text = "edited"
+    history.registerValueChange(
+      proc(value: string) =
+        text = value,
+      "original",
+      "Edit",
+    )
+    check document.documentEdited
+    check history.performUndo()
+    check text == "original"
+    check not document.documentEdited
 
   test "native lazy view loading dispatches to a consumer controller":
     let controller = ConsumerViewController(loaded: newView())
@@ -231,6 +248,25 @@ suite "Granular NimKit dynlib imports":
     check buttons[1] == original[1]
     check buttons[0].state == bsOn
 
+  test "DirectViews retains an app-defined view without a native widget adapter":
+    type InspectorPanel = ref object of View
+      visits: int
+
+    proc newInspectorPanel(): InspectorPanel =
+      result = InspectorPanel()
+      result.initViewFields()
+
+    let host = newDirectView()
+    var panel: InspectorPanel
+    for i in 1 .. 2:
+      host.viewBody:
+        InspectorPanel:
+          inc this.visits
+          if panel.isNil:
+            panel = this
+          check this == panel
+          check this.visits == i
+
   test "a retained widget cannot be read as an incompatible opaque type":
     let host = newDirectView()
     host.viewBody:
@@ -276,6 +312,8 @@ suite "Granular NimKit dynlib imports":
       label.text = $notification
 
     root.addSubview(child)
+    discard
+      child.withProtocol(accessibility.init(accessibility.DefaultAccessibilityProtocol))
     accessibility.`accessibilityLabel=`(child, "Tools")
     check accessibility.accessibilityLabel(child) == "Tools"
     check accessibility.orderedAccessibilityElements(root) == @[child]
