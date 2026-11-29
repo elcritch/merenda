@@ -63,7 +63,15 @@ proc responderLinkTarget(self: DynamicAgent, selector: SigilName): DynamicAgent 
 
 protocol ResponderProtocol {.setterStyle: nim.} from Responder:
   ## `focusable` controls whether a responder can become the first responder.
-  property focusable -> bool {.field: xFocusable.}
+  property focusable -> bool
+
+  method focusable(self: Responder): bool =
+    privateAccess(Responder)
+    self.xFocusable
+
+  method `focusable=`(self: Responder, value: bool) =
+    privateAccess(Responder)
+    self.xFocusable = value
 
   method shouldBecomeFirstResponder*(self: Responder): bool =
     self.focusable()
