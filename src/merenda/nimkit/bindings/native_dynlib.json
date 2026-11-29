@@ -243,6 +243,7 @@
     {"name": "SigilBase", "module": "sigils/reactive", "source": "$pkg/sigils/reactive.nim"},
     {"name": "SigilName", "module": "sigils/protocol", "source": "$pkg/sigils/protocol.nim"},
     {"name": "JsonNode", "module": "std/json"},
+    {"name": "Option", "module": "std/options"},
     {"name": "DevRequest", "module": "merenda/nimkit/devcontrol/values", "source": "$pkg/merenda/nimkit/devcontrol/values.nim"},
     {"name": "DevResponse", "module": "merenda/nimkit/devcontrol/values", "source": "$pkg/merenda/nimkit/devcontrol/values.nim"},
     {"name": "DevCommand", "module": "merenda/nimkit/devcontrol/values", "source": "$pkg/merenda/nimkit/devcontrol/values.nim"},
