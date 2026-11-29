@@ -1,5 +1,5 @@
 ## Accessibility roles, attributes, actions, notifications, and view-tree queries.
 
-import ./accessibility/accessibilityprotocols
+import ./accessibility/protocols
 
-export accessibilityprotocols
+export protocols

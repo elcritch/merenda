@@ -16,7 +16,7 @@ import ../themes
 import ../view/views
 import ./listbasics
 import ./scrollviews
-import ../tables/tableviews
+import ../tables as tableviews
 
 export controls, scrollviews, tableviews
 

@@ -4,6 +4,9 @@
 
 - Import NimKit by area, for example `merenda/nimkit/[controls, text, view]`.
   The full toolkit remains available from `merenda/nimkit`.
+- Code that uses table setup helpers such as `installTableDrawingProtocols`
+  can import `merenda/nimkit/tables/tableviews`. View layout internals such
+  as `markLocalNeedsDisplay` are available from `merenda/nimkit/view/viewbase`.
 - For direct imports, use `merenda/nimkit/view` for view bindings and
   `merenda/nimkit/debug/intrinsicprofiling` for intrinsic profiling. Import
   `merenda/nimkit/themes` for content palettes and `merenda/nimkit/text` or

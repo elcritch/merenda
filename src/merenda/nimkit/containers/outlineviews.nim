@@ -4,7 +4,7 @@ import sigils/core
 
 import ./listbasics
 import ./scrollviews
-import ../tables/tableviews
+import ../tables as tableviews
 import ../accessibility/accessibilityprotocols
 import ../app/dragging
 import ../app/pasteboards
