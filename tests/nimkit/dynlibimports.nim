@@ -58,6 +58,16 @@ protocol ConsumerTableSelection of TableViewDelegate:
   ): bool =
     row == 1
 
+type MeasuredView = ref object of View
+  preferredWidth: float32
+
+protocol ConsumerLayout of ViewLayoutProtocol:
+  method layoutStyleContext(panel: MeasuredView): StyleContext =
+    controlStyle(srView, classes = @["measured"])
+
+  method layoutIntrinsicContentSize(panel: MeasuredView): IntrinsicSize =
+    initIntrinsicSize(panel.preferredWidth, 24.0)
+
 proc enableOnCompletion(button: Button) {.slot.} =
   button.enabled = true
 
@@ -429,16 +439,6 @@ suite "Granular NimKit dynlib imports":
     check table.appearance.theme == appearance.theme
 
   test "the public layout protocol measures a consumer view":
-    type MeasuredView = ref object of View
-      preferredWidth: float32
-
-    protocol ConsumerLayout of ViewLayoutProtocol:
-      method layoutStyleContext(panel: MeasuredView): StyleContext =
-        controlStyle(srView, classes = @["measured"])
-
-      method layoutIntrinsicContentSize(panel: MeasuredView): IntrinsicSize =
-        initIntrinsicSize(panel.preferredWidth, 24.0)
-
     let panel = MeasuredView(preferredWidth: 132.0)
     panel.initViewFields()
     discard panel.withProtocol(ConsumerLayout)

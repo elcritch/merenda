@@ -581,6 +581,8 @@
     {"name": "linearTiming", "source": "$pkg/merenda/nimkit/app/animationtypes.nim", "module": "merenda/nimkit/app/animationtypes"}
   ],
   "typeImports": [
+    {"name": "DocumentCloseReviewAction", "source": "$pkg/merenda/nimkit/app/controllerclasses.nim", "module": "merenda/nimkit/app/controllerclasses"},
+    {"name": "AnimationDeadline", "source": "$pkg/merenda/nimkit/app/animationtypes.nim", "module": "merenda/nimkit/app/animationtypes"},
     {"name": "Key", "module": "merenda/nimkit/core/events", "source": "$pkg/merenda/nimkit/core/events.nim"},
     {"name": "KeyEvent", "module": "merenda/nimkit/core/events", "source": "$pkg/merenda/nimkit/core/events.nim"},
     {"name": "KeyModifier", "module": "merenda/nimkit/core/events", "source": "$pkg/merenda/nimkit/core/events.nim"},

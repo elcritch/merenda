@@ -6,12 +6,6 @@ when defined(merendaNimkitDynlib):
     bindTextField, bindValue, bindSigilValue
   from ./core/types import rect
   import ./view/[layoutanchors, layoutdsl]
-  from ./drawing import
-    DrawContext, ZLevel, ViewDrawingProtocol, drawsStyledBackground, drawLevel,
-    drawUnderlay, draw, drawOverlay
-  export
-    DrawContext, ZLevel, ViewDrawingProtocol, drawsStyledBackground, drawLevel,
-    drawUnderlay, draw, drawOverlay
   export layoutanchors, layoutdsl, rect, bindTextField, bindValue, bindSigilValue
   export wrapper except bindDirectValue, bindDirectText
 else:

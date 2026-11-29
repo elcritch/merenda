@@ -155,5 +155,7 @@ With the optional `sigils[binny]` feature, each binding exposes the protocol
 contracts its public Nim module exports. Re-exporting a protocol from two modules
 gives consumers the same contract through either import. For example, an app can
 import `TextFieldEvents` through `merenda/nimkit/text` and connect to a native
-text field's signals. To expose a named implementation, use
-`exportProtocolImplementation` with its native factory.
+text field's signals. Use `exportProtocolImplementation` with a native factory
+to expose a named implementation. If a facade needs to omit a public contract
+from the dynlib, add an `excludeDeclarations` entry with its `name` and
+`bindingModule` in the Binny configuration.

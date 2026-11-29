@@ -6,8 +6,9 @@ when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/app as wrapper
   import ../foundation/undomanagers
   import ./app/animationtypes
+  from ./app/controllerclasses import DefaultMaximumRecentDocumentCount
   export undomanagers except newUndoManager
-  export animationtypes, wrapper
+  export animationtypes, DefaultMaximumRecentDocumentCount, wrapper
 else:
   import
     ./app/[
@@ -22,11 +23,3 @@ else:
     documents, dragging, modelcontrollers, notifications, panels, pasteboards, settings,
     undonotifications, userdefaults, viewcontrollers, windowcontrollers, windoweffects,
     windows, workspaces
-
-  when defined(binnyNativeDynlibProducer):
-    import binny/native_dynlib/declarations
-    nativeNim:
-      client:
-        from merenda/nimkit/app/controllerclasses import
-          DocumentCloseReviewAction, DefaultMaximumRecentDocumentCount
-        export DocumentCloseReviewAction, DefaultMaximumRecentDocumentCount
