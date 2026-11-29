@@ -10,9 +10,9 @@ when defined(merendaNimkitDynlib):
     responder, view, dynlib.newTextField, dynlib.newLabel, dynlib.newTitleLabel,
     dynlib.newStatusLabel, dynlib.sendAction, dynlib.`action=`, dynlib.`target=`
   export wrapper except
-    newHeadingLabel, newFormLabel, newTextField, newLabel, newTitleLabel,
-    newStatusLabel, newView, pinEdges, contentLayoutGuide, newBindingScope,
-    resumeBindings
+    initViewFields, addSubviews, newHeadingLabel, newFormLabel, newTextField, newLabel,
+    newTitleLabel, newStatusLabel, newView, pinEdges, contentLayoutGuide,
+    newBindingScope, resumeBindings
 else:
   import
     ./text/[

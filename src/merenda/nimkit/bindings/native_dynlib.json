@@ -8,7 +8,7 @@
     "merenda/nimkit/bindings/debug": ["../debug.nim"],
     "merenda/nimkit/bindings/devcontrol": ["../devcontrol.nim"],
     "merenda/nimkit/bindings/directviews": ["../directviews.nim"],
-    "merenda/nimkit/bindings/drawing": ["../drawing.nim"],
+    "merenda/nimkit/bindings/drawing": ["../drawing.nim", "drawingproducer.nim"],
     "merenda/nimkit/bindings/interaction": ["../interaction.nim"],
     "merenda/nimkit/bindings/resources": ["../resources.nim"],
     "merenda/nimkit/bindings/responder": ["../responder.nim"],
@@ -19,6 +19,15 @@
     "merenda/nimkit/bindings/view": ["../view.nim", "viewproducer.nim"]
   },
   "includeProcs": [
+    {"source": "drawingproducer.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/app/dragging.nim", "name": "withDropTarget"},
+    {"source": "$pkg/merenda/nimkit/core/objectvalues.nim", "name": "initObjectParseResult"},
+    {"source": "$pkg/merenda/nimkit/core/objectvalues.nim", "name": "requireString"},
+    {"source": "$pkg/merenda/nimkit/core/objectvalues.nim", "name": "requireInt"},
+    {"source": "$pkg/merenda/nimkit/core/objectvalues.nim", "name": "requireBool"},
+    {"source": "$pkg/merenda/nimkit/drawing/drawing.nim", "name": "bounds"},
+    {"source": "$pkg/merenda/nimkit/view/viewgeometry.nim", "name": "huggingPriority"},
+    {"source": "$pkg/merenda/nimkit/view/viewgeometry.nim", "name": "compressionPriority"},
     {"source": "$pkg/merenda/nimkit/tables/tablecore.nim", "name": "columnAt"},
     {"source": "$pkg/merenda/nimkit/tables/tablecore.nim", "name": "columnCount"},
     {"source": "$pkg/merenda/nimkit/tables/tablecore.nim", "name": "columnWithIdentifier"},
@@ -444,6 +453,7 @@
     {"source": "$pkg/merenda/nimkit/themes/appearancevalues.nim", "name": "insets"}
   ],
   "typeImports": [
+    {"name": "TextAlignment", "source": "$pkg/merenda/nimkit/core/types.nim", "module": "merenda/nimkit/core/types"},
     {"name": "LayoutEdge", "module": "merenda/nimkit/view/layoutanchors", "source": "$pkg/merenda/nimkit/view/layoutanchors.nim"},
     {"name": "LayoutGuide", "module": "merenda/nimkit/view/layoutanchors", "source": "$pkg/merenda/nimkit/view/layoutanchors.nim"},
     {"name": "AnimationSchedulerClock", "module": "merenda/nimkit/app/animations", "source": "$pkg/merenda/nimkit/app/animations.nim", "export": false},
@@ -514,6 +524,7 @@
     {"name": "DynamicAgent", "module": "sigils/selectors", "source": "$pkg/sigils/selectors.nim"}
   ],
   "opaqueTypes": [
+    {"name": "DrawContext", "source": "$pkg/merenda/nimkit/drawing/drawing.nim"},
     {"name": "ColorWell", "source": "$pkg/merenda/nimkit/controls/colorpicker.nim"},
     {"name": "PopupColorWell", "source": "$pkg/merenda/nimkit/controls/colorpicker.nim"},
     {"name": "Stepper", "source": "$pkg/merenda/nimkit/controls/steppers.nim"},

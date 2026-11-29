@@ -2,7 +2,9 @@ from figdraw import FigIdx
 import std/options
 
 import ../drawing
-import ./scrollergeometry
+import ./[rowstates, scrollergeometry]
+
+export rowstates
 import ../themes
 import ../core/events
 import ../core/types
@@ -10,11 +12,6 @@ import ../core/types
 type
   RowViewport* = object
     rows: ScrollViewport
-
-  RowState* = object
-    index*: int
-    text*: string
-    states*: set[WidgetState]
 
   RowStyle* = object
     fill*: Option[Fill]

@@ -3,6 +3,6 @@ import ../../nimkit
 import ../[devcontrol, directviews]
 import
   ./[
-    accessibilityproducer, controlproducer, directproducer, stackproducer,
-    terminalproducer, textproducer, viewproducer,
+    accessibilityproducer, controlproducer, directproducer, drawingproducer,
+    stackproducer, terminalproducer, textproducer, viewproducer,
   ]

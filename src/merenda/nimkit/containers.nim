@@ -8,9 +8,9 @@ when defined(merendaNimkitDynlib):
   from merenda/nimkit/bindings/dynlib import nil
   export view, dynlib.newStackView, dynlib.initStackViewFields
   export wrapper except
-    newBox, newGroupBox, newHorizontalSeparator, newVerticalSeparator, newFormView,
-    initStackViewFields, newStackView, newView, pinEdges, contentLayoutGuide,
-    newBindingScope, resumeBindings
+    initViewFields, addSubviews, newBox, newGroupBox, newHorizontalSeparator,
+    newVerticalSeparator, newFormView, initStackViewFields, newStackView, newView,
+    pinEdges, contentLayoutGuide, newBindingScope, resumeBindings
 else:
   import
     ./containers/[

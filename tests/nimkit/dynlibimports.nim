@@ -22,7 +22,9 @@ from merenda/nimkit/containers import
 
 from merenda/nimkit/tables import
   TableView, TableColumn, TableViewDataSource, numberOfRows, textForCell, newTableView,
-  newTableColumn, `dataSource=`, addColumn, rowCount, rowTextForSummary
+  newTableColumn, `dataSource=`, addColumn, rowCount, rowTextForSummary,
+  TableViewDelegate, shouldSelectTableRow, `delegate=`, `selectionMode=`,
+  TableSelectionMode, activateItemAtIndex, selectedIndex
 
 type ConsumerViewController = ref object of ViewController
   loaded: View
@@ -42,6 +44,12 @@ protocol ConsumerTableData of TableViewDataSource:
       source: ConsumerTableSource, table: TableView, row: int, column: TableColumn
   ): string =
     source.labels[row]
+
+protocol ConsumerTableSelection of TableViewDelegate:
+  method shouldSelectTableRow(
+      source: ConsumerTableSource, table: TableView, row: int
+  ): bool =
+    row == 1
 
 proc enableOnCompletion(button: Button) {.slot.} =
   button.enabled = true
@@ -156,6 +164,21 @@ suite "Granular NimKit dynlib imports":
     table.dataSource = source
     check table.rowCount() == 2
     check table.rowTextForSummary(1) == "Two"
+
+  test "native table selection respects a consumer delegate":
+    let source = ConsumerTableSource(labels: @["Disabled", "Enabled"])
+    initResponder(source)
+    discard source.withProtocol(ConsumerTableData)
+    discard source.withProtocol(ConsumerTableSelection)
+    let table = newTableView()
+    table.dataSource = source
+    table.delegate = source
+    table.selectionMode = TableSelectionMode.lsmSingle
+
+    table.activateItemAtIndex(0)
+    check table.selectedIndex() == -1
+    table.activateItemAtIndex(1)
+    check table.selectedIndex() == 1
 
   test "native animation applies view properties and calls an opaque widget slot":
     let button = newButton("Animate")

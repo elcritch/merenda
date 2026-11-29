@@ -1,6 +1,8 @@
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/drawing as wrapper
-  export wrapper
+  import ./bindings/drawingclient
+  export drawingclient
+  export wrapper except addText
 else:
   import ./drawing/drawing
   import ./drawing/rendering

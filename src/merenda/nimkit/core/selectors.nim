@@ -7,13 +7,13 @@ from figdraw import ZLevel
 import ../drawing/drawing
 from ../themes/themecore import StyleContext
 import ../../foundation/undomanagers
-import ./events
+import ./[events, responderevents]
 import ../text/texttypes
 import ../text/textstorage
 import ./types
 import ../../foundation/sigilnames
 
-export selectors, sigilnames
+export responderevents, selectors, sigilnames
 
 type
   EmptyArgs* = tuple[]
@@ -64,34 +64,6 @@ type
   TryToPerformArgs* = object
     selector*: CommandSelector
     sender*: DynamicAgent
-
-## Event handler return contract:
-## returning ``true`` means the handler consumed the event and bubbling should stop;
-## returning ``false`` means the event was not handled and should continue to the
-## next responder in the chain.
-protocol ResponderEventProtocol:
-  method mouseCancelled*() {.optional.}
-  method mouseDown*(event: MouseEvent): bool {.optional.}
-  method mouseUp*(event: MouseEvent): bool {.optional.}
-  method rightMouseDown*(event: MouseEvent): bool {.optional.}
-  method rightMouseDragged*(event: MouseEvent): bool {.optional.}
-  method rightMouseUp*(event: MouseEvent): bool {.optional.}
-  method otherMouseDown*(event: MouseEvent): bool {.optional.}
-  method otherMouseDragged*(event: MouseEvent): bool {.optional.}
-  method otherMouseUp*(event: MouseEvent): bool {.optional.}
-  method mouseEntered*(event: MouseEvent): bool {.optional.}
-  method mouseExited*(event: MouseEvent): bool {.optional.}
-  method mouseMoved*(event: MouseEvent): bool {.optional.}
-  method mouseDragged*(event: MouseEvent): bool {.optional.}
-  method mouseTrackingTick*(event: MouseEvent): bool {.optional.}
-  method cursorUpdate*(event: MouseEvent): bool {.optional.}
-  method updateTrackingAreas*(event: MouseEvent): bool {.optional.}
-  method wantsForwardedScrollEvents*(event: ScrollEvent): bool {.optional.}
-  method scrollWheel*(event: ScrollEvent): bool {.optional.}
-  method keyDown*(event: KeyEvent): bool {.optional.}
-  method keyUp*(event: KeyEvent): bool {.optional.}
-  method flagsChanged*(event: KeyEvent): bool {.optional.}
-  method helpRequested*(event: MouseEvent): bool {.optional.}
 
 protocol ResponderCommandDispatchProtocol:
   method dispatchCommand*(args: TryToPerformArgs): bool {.optional.}
@@ -236,12 +208,7 @@ protocol CollectionCommandProtocol:
   method insertNewItem*(args: ActionArgs) {.optional.}
   method deleteSelection*(args: ActionArgs) {.optional.}
 
-protocol ViewDrawingProtocol:
-  method drawsStyledBackground*(): bool {.optional.}
-  method drawLevel*(): ZLevel {.optional.}
-  method drawUnderlay*(context: DrawContext) {.optional.}
-  method draw*(context: DrawContext) {.optional.}
-  method drawOverlay*(context: DrawContext) {.optional.}
+include ./private/viewdrawing
 
 protocol ViewLayoutProtocol:
   method layoutStyleContext*(): StyleContext {.optional.}
