@@ -738,8 +738,8 @@ proc newCanvasDemo*(app = newApplication()): CanvasDemo =
   )
 
   for view in [
-    fillLabel, widthTitle, result.widthLabel, result.undoButton, result.deleteButton,
-    result.clearButton,
+    View(fillLabel), widthTitle, result.widthLabel, result.undoButton,
+    result.deleteButton, result.clearButton,
   ]:
     view.setHuggingPriority(LayoutPriorityRequired, laHorizontal)
   result.fillWell.setHuggingPriority(LayoutPriorityRequired, laHorizontal)
