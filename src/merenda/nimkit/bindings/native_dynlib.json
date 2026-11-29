@@ -255,6 +255,7 @@
     {"source": "$pkg/merenda/nimkit/app/windows.nim", "name": "newWindow"},
     {"source": "$pkg/merenda/nimkit/app/windows.nim", "name": "defaultWindowFrame"},
     {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "newStackView"},
+    {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "initStackViewFields"},
     {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "alignment="},
     {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "addArrangedSubview"},
     {"source": "$pkg/merenda/nimkit/controls/buttons.nim", "name": "newButton"},
@@ -274,6 +275,11 @@
     {"source": "$pkg/merenda/nimkit/themes/stylevalues.nim", "name": "insets"}
   ],
   "typeImports": [
+    {"name": "StackView", "module": "merenda/nimkit/containers/stackviews", "source": "$pkg/merenda/nimkit/containers/stackviews.nim", "subclassable": true},
+    {"name": "StackViewAlignment", "module": "merenda/nimkit/containers/stackviews", "source": "$pkg/merenda/nimkit/containers/stackviews.nim"},
+    {"name": "StackViewDistribution", "module": "merenda/nimkit/containers/stackviews", "source": "$pkg/merenda/nimkit/containers/stackviews.nim"},
+    {"name": "StackViewSizingPolicy", "module": "merenda/nimkit/containers/stackviews", "source": "$pkg/merenda/nimkit/containers/stackviews.nim"},
+    {"name": "ArrangedSubview", "module": "merenda/nimkit/containers/stackviews", "source": "$pkg/merenda/nimkit/containers/stackviews.nim"},
     {"name": "Url", "module": "merenda/foundation/urls", "source": "$pkg/merenda/foundation/urls.nim"},
     {"name": "Document", "module": "merenda/nimkit/app/documents", "source": "$pkg/merenda/nimkit/app/documents.nim", "subclassable": true},
     {"name": "ViewController", "module": "merenda/nimkit/app/viewcontrollers", "source": "$pkg/merenda/nimkit/app/viewcontrollers.nim", "subclassable": true},
@@ -341,7 +347,6 @@
     {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "TextField"},
     {"source": "$pkg/merenda/nimkit/text/textfields.nim", "name": "Label"},
     {"source": "$pkg/merenda/nimkit/controls/controls.nim", "name": "Control"},
-    {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "StackView"},
     {"source": "$pkg/merenda/nimkit/responder/actiontargets.nim", "name": "ClosureTarget"},
     {"source": "$pkg/merenda/nimkit/responder/actiontargets.nim", "name": "ActionAdapter"}
   ]

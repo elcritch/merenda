@@ -5,9 +5,9 @@ import merenda_nimkit_abi as abi
 
 export rect
 export abi except
-  newWindow, newView, newStackView, newButton, newCheckBox, newRadioButton,
-  newTextField, newLabel, newTitleLabel, newStatusLabel, runWindow, contentLayoutGuide,
-  pinEdges, initViewFields
+  newWindow, newView, newStackView, initStackViewFields, newButton, newCheckBox,
+  newRadioButton, newTextField, newLabel, newTitleLabel, newStatusLabel, runWindow,
+  contentLayoutGuide, pinEdges, initViewFields
 
 const AllLayoutEdges* = {leTop, leLeft, leBottom, leRight}
 
@@ -28,6 +28,11 @@ proc newView*(frame: Rect = AutoRect): View =
 
 proc newView*(name: string, frame: Rect = AutoRect): View =
   abi.newView(name, frame)
+
+proc initStackViewFields*(
+    stack: StackView, orientation = laVertical, frame: Rect = AutoRect
+) =
+  abi.initStackViewFields(stack, orientation, frame)
 
 proc newStackView*(orientation = laVertical, frame: Rect = AutoRect): StackView =
   abi.newStackView(orientation, frame)

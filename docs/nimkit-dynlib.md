@@ -7,6 +7,8 @@ button actions.
 
 From the Merenda checkout, use Nim 2.4.2 and Binny 0.7.0 or later. The
 producer and its consumers must use the same Nim compiler and ABI settings.
+Compile dynlib consumers with `nim c`. The shared reference bindings require
+the C backend for the library and its clients.
 The project config supplies ARC, `useMalloc` and goto exceptions.
 
 ```sh
@@ -69,7 +71,7 @@ exposes the types and routines selected for the shared library.
 
 ### Subclass a shared NimKit type
 
-Consumers can derive from `Responder`, `View`, `CanvasView`, `Document`,
+Consumers can derive from `Responder`, `View`, `CanvasView`, `StackView`, `Document`,
 `ViewController`, `WindowController` and `DocumentController`. Initialize the
 base through its usual NimKit initializer. A native owner can retain the
 object and return it with its original runtime type and managed fields.
