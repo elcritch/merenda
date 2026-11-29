@@ -19,7 +19,7 @@ from merenda/nimkit/app import
   initDocument, initDocumentController, addDocument, documentForFileUrl, undoManagerFor,
   registerValueChange, performUndo, documentEdited, initViewController, view,
   animationGroup, ms, acEaseInOut, start, stop, finished
-from merenda/nimkit/core import atLeft, color, ssSelected
+from merenda/nimkit/core import atLeft, color, initIntrinsicSize, ssSelected
 from merenda/nimkit/containers import
   newStackView, StackView, initStackViewFields, addArrangedSubview
 
@@ -30,7 +30,8 @@ from merenda/nimkit/tables import
   TableSelectionMode, activateItemAtIndex, selectedIndex, TableViewState, captureState,
   restoreState
 from merenda/nimkit/themes import
-  fill, initAppearance, initStyleSelector, srRowItem, StyleFill, StyleTextColor, `[]=`
+  controlStyle, fill, initAppearance, initStyleSelector, srRowItem, srView, StyleFill,
+  StyleTextColor, `[]=`
 
 type ConsumerViewController = ref object of ViewController
   loaded: View
@@ -426,3 +427,20 @@ suite "Granular NimKit dynlib imports":
     table.appearance = appearance
     check table.styleClasses == classes
     check table.appearance.theme == appearance.theme
+
+  test "the public layout protocol measures a consumer view":
+    type MeasuredView = ref object of View
+      preferredWidth: float32
+
+    protocol ConsumerLayout of ViewLayoutProtocol:
+      method layoutStyleContext(panel: MeasuredView): StyleContext =
+        controlStyle(srView, classes = @["measured"])
+
+      method layoutIntrinsicContentSize(panel: MeasuredView): IntrinsicSize =
+        initIntrinsicSize(panel.preferredWidth, 24.0)
+
+    let panel = MeasuredView(preferredWidth: 132.0)
+    panel.initViewFields()
+    discard panel.withProtocol(ConsumerLayout)
+    check panel.send(layoutStyleContext(), ()).classes == @["measured"]
+    check panel.resolvedIntrinsicContentSize() == initIntrinsicSize(132.0, 24.0)
