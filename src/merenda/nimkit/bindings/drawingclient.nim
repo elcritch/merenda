@@ -1,10 +1,9 @@
 ## Shared drawing selectors and Nim defaults for dynlib clients.
 import sigils/selectors
-from figdraw/figbasics import ZLevel
 import merenda_nimkit_abi as abi
 from ../core/types import Rect, Color
 
-export ZLevel
+type ZLevel* = int8
 include ../core/private/viewdrawing
 
 proc addText*(
