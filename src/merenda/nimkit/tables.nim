@@ -1,5 +1,9 @@
 ## Table views, columns, models, selection, editing, and saved table state.
 
+import ./tables/tableselectionvalues
+
+export tableselectionvalues
+
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/tables as wrapper
   export wrapper

@@ -28,11 +28,17 @@ from merenda/nimkit/tables import
   TableView, TableColumn, TableViewDataSource, numberOfRows, textForCell, newTableView,
   newTableColumn, `dataSource=`, addColumn, rowCount, rowTextForSummary,
   TableViewDelegate, shouldSelectTableRow, `delegate=`, `selectionMode=`,
-  TableSelectionMode, activateItemAtIndex, selectedIndex, TableViewState, captureState,
-  restoreState
+  TableSelectionMode, tsmNone, tsmSingle, tsmMultiple, tsmExtended, activateItemAtIndex,
+  selectedIndex, TableViewState, captureState, restoreState
 from merenda/nimkit/themes import
   controlStyle, fill, initAppearance, initStyleSelector, srRowItem, srView, StyleFill,
   StyleTextColor, `[]=`
+
+static:
+  doAssert [tsmNone, tsmSingle, tsmMultiple, tsmExtended] == [
+    TableSelectionMode.lsmNone, TableSelectionMode.lsmSingle,
+    TableSelectionMode.lsmMultiple, TableSelectionMode.lsmExtended,
+  ]
 
 type ConsumerViewController = ref object of ViewController
   loaded: View
@@ -214,7 +220,7 @@ suite "Granular NimKit dynlib imports":
     let table = newTableView()
     table.dataSource = source
     table.delegate = source
-    table.selectionMode = TableSelectionMode.lsmSingle
+    table.selectionMode = tsmSingle
 
     table.activateItemAtIndex(0)
     check table.selectedIndex() == -1

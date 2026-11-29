@@ -8,6 +8,9 @@ from sigils/selectors import DynamicAgent
 import ../core/objectvalues
 import ../core/types
 import ../themes/themecore
+import ./tableselectionvalues
+
+export tableselectionvalues
 
 const
   TablePasteboardTypeRows* = "nimkit.table.rows"
@@ -16,12 +19,6 @@ const
 
 type
   TableModelError* = object of KeyError
-
-  TableSelectionMode* = enum
-    lsmNone
-    lsmSingle
-    lsmMultiple
-    lsmExtended
 
   TableViewOption* = enum
     tvoAlternatingRowBackgrounds
@@ -220,12 +217,6 @@ type
   TableRowUpdateBatch* = object
     depth*: int
     pending*: seq[TableRowUpdate]
-
-const
-  tsmNone* = TableSelectionMode.lsmNone
-  tsmSingle* = TableSelectionMode.lsmSingle
-  tsmMultiple* = TableSelectionMode.lsmMultiple
-  tsmExtended* = TableSelectionMode.lsmExtended
 
 proc `{}=`*(
     options: var set[TableViewOption], option: TableViewOption, enabled: bool

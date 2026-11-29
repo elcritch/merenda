@@ -617,6 +617,7 @@
     {"name": "FocusRingType", "module": "merenda/nimkit/view/viewclasses", "source": "$pkg/merenda/nimkit/view/viewclasses.nim"},
     {"name": "LayoutInvalidationReason", "module": "merenda/nimkit/view/viewclasses", "source": "$pkg/merenda/nimkit/view/viewclasses.nim"},
     {"name": "RowState", "module": "merenda/nimkit/containers/rowstates", "source": "$pkg/merenda/nimkit/containers/rowstates.nim"},
+    {"name": "TableSelectionMode", "module": "merenda/nimkit/tables/tableselectionvalues", "source": "$pkg/merenda/nimkit/tables/tableselectionvalues.nim"},
     {"name": "UndoManager", "module": "merenda/foundation/undomanagers", "source": "$pkg/merenda/foundation/undomanagers.nim"},
     {"name": "Appearance", "module": "merenda/nimkit/themes/appearancevalues", "source": "$pkg/merenda/nimkit/themes/appearancevalues.nim"},
     {"name": "Theme", "module": "merenda/nimkit/themes/appearancevalues", "source": "$pkg/merenda/nimkit/themes/appearancevalues.nim"},
