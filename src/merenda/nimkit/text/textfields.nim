@@ -87,9 +87,8 @@ proc postSelectionChanged(textField: TextField, before: TextRange) =
   if textField.currentAccessibilitySelection() != before:
     textField.postAccessibilityNotification(anSelectionChanged)
 
-protocol TextFieldEvents:
-  proc textDidChange*(textField: TextField, sender: DynamicAgent) {.signal.}
-  proc dropdownIndicatorPressed*(textField: TextField, sender: DynamicAgent) {.signal.}
+type TextFieldSignalSource = TextField
+include ./private/textfieldevents
 
 protocol TextFieldProtocol {.setterStyle: nim.} from TextField:
   property stringValue -> string

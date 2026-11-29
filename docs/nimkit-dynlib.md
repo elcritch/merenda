@@ -7,8 +7,7 @@ button actions.
 
 From the Merenda checkout, use Nim 2.4.2 and Binny 0.7.0 or later. The
 producer and its consumers must use the same Nim compiler and ABI settings.
-Compile dynlib consumers with `nim c`. The shared reference bindings require
-the C backend for the library and its clients.
+Build the library and compile its consumers with the C backend (`nim c`).
 The project config supplies ARC, `useMalloc` and goto exceptions.
 
 ```sh
@@ -101,7 +100,10 @@ identity when the library loads.
 
 Implement NimKit protocols on a subclass as in a native build. For example,
 the native view controller can call a consumer's `ViewControllerLoading.makeView`
-implementation when it first needs the view.
+implementation when it first needs the view. Sigils protocols use the object's
+attached implementation. For ordinary Nim `method` overrides called by the
+library, share the method declarations and build both sides with
+`--experimental:vtables`.
 
 The signal-driven text editor uses a consumer-defined `Responder` controller
 to update a native text field. [Editor example](../examples/direct_text_binding/direct_text_binding_signal_demo.nim)
@@ -136,10 +138,12 @@ Run the manifest task with `atlas-run task buildDynlib`.
 
 Select an ordinary NimKit procedure by its declaring module and name in
 [the Binny export configuration](../src/merenda/nimkit/bindings/native_dynlib.json).
-List each widget reference and the base classes you want callers to use under
-`opaqueTypes`. For example, listing `Button` and `View` lets a demo pass a
-button directly to a procedure taking a view. Copies and upcasts retain the
-same widget, and the producer supplies its concrete destructor.
+For bases that apps subclass, use `typeImports` with the original declaration
+module and `"subclassable": true`. Binny imports public descendants declared
+in that module. For a descendant declared elsewhere, use `typeImports` for
+the original type or `opaqueTypes` for a handle. For example, `View` is shared
+and `Button` is opaque. Upcasting a button to a view retains the same widget,
+including its native destructor. Consumer-defined subclasses need no entry.
 
 [The producer](../src/merenda/nimkit/bindings/producer.nim) supplies concrete
 entry points for Sigils protocol calls such as `button.title = "Save"`.

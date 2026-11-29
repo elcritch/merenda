@@ -40,3 +40,23 @@ func themeWithSnapshot*(snapshot: ThemeSnapshotStorage): Theme =
 
 func snapshotStorage*(theme: Theme): ThemeSnapshotStorage =
   theme.storage
+
+func initBoxShadow*(
+    kind: BoxShadowKind,
+    color: Color,
+    x = 0.0'f32,
+    y = 0.0'f32,
+    blur = 0.0'f32,
+    spread = 0.0'f32,
+): BoxShadow =
+  BoxShadow(kind: kind, color: color, x: x, y: y, blur: blur, spread: spread)
+
+func dropShadow*(
+    color: Color, x = 0.0'f32, y = 1.0'f32, blur = 3.0'f32, spread = 0.0'f32
+): BoxShadow =
+  initBoxShadow(bskDrop, color, x, y, blur, spread)
+
+func insetShadow*(
+    color: Color, x = 0.0'f32, y = 1.0'f32, blur = 2.0'f32, spread = 0.0'f32
+): BoxShadow =
+  initBoxShadow(bskInset, color, x, y, blur, spread)

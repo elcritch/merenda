@@ -24,8 +24,12 @@ proc withProtocol*[T: NativeResponder, P](
   discard selectors.withProtocol(abi.asDynamicAgent(responder), protocol)
   responder
 
-template connect*(
-    source: abi.Responder,
+type OpaqueResponder = concept responder
+  responder is distinct
+  abi.asDynamicAgent(responder) is DynamicAgent
+
+template connect*[S: OpaqueResponder](
+    source: S,
     signal: typed,
     target: Agent,
     slot: untyped,
@@ -33,10 +37,69 @@ template connect*(
 ): untyped =
   signals.connect(abi.asDynamicAgent(source), signal, target, slot, acceptVoidSlot)
 
-template disconnect*(
-    source: abi.Responder, signal: typed, target: Agent, slot: untyped
+template disconnect*[S: OpaqueResponder](
+    source: S, signal: typed, target: Agent, slot: untyped
 ): untyped =
   signals.disconnect(abi.asDynamicAgent(source), signal, target, slot)
 
-template disconnect*(source: abi.Responder, signal: typed, target: Agent): untyped =
+template disconnect*[S: OpaqueResponder](
+    source: S, signal: typed, target: Agent
+): untyped =
   signals.disconnect(abi.asDynamicAgent(source), signal, target)
+
+template connect*[S: Agent, T: OpaqueResponder](
+    source: S,
+    signal: typed,
+    target: T,
+    slot: untyped,
+    acceptVoidSlot: static bool = false,
+): untyped =
+  # Sigils stores the native agent weakly. Instantiate the slot with the
+  # original widget handle type so its receiver keeps the public type.
+  template nativeSlot(_: typedesc[DynamicAgent]): untyped =
+    slot(T)
+
+  template nativeSlot(
+      kind: typedesc[LocalSignalTypes], _: typedesc[DynamicAgent]
+  ): untyped =
+    slot(kind, T)
+
+  template nativeSlot(
+      kind: typedesc[LocalSignalTypes],
+      _: typedesc[DynamicAgent],
+      cloneKind: typedesc[LocalSlotCloneInfo],
+  ): untyped =
+    slot(kind, T, cloneKind)
+
+  signals.connect(
+    source, signal, abi.asDynamicAgent(target), nativeSlot, acceptVoidSlot
+  )
+
+template disconnect*[S: Agent, T: OpaqueResponder](
+    source: S, signal: typed, target: T, slot: untyped
+): untyped =
+  source.delSubscription(signalName(signal), abi.asDynamicAgent(target), slot(T))
+
+template disconnect*[S: Agent, T: OpaqueResponder](
+    source: S, signal: typed, target: T
+): untyped =
+  signals.disconnect(source, signal, abi.asDynamicAgent(target))
+
+template connect*[S: OpaqueResponder, T: OpaqueResponder](
+    source: S,
+    signal: typed,
+    target: T,
+    slot: untyped,
+    acceptVoidSlot: static bool = false,
+): untyped =
+  connect(abi.asDynamicAgent(source), signal, target, slot, acceptVoidSlot)
+
+template disconnect*[S: OpaqueResponder, T: OpaqueResponder](
+    source: S, signal: typed, target: T, slot: untyped
+): untyped =
+  disconnect(abi.asDynamicAgent(source), signal, target, slot)
+
+template disconnect*[S: OpaqueResponder, T: OpaqueResponder](
+    source: S, signal: typed, target: T
+): untyped =
+  disconnect(abi.asDynamicAgent(source), signal, target)

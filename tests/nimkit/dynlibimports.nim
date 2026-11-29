@@ -1,5 +1,5 @@
 import std/unittest
-import sigils/[reactive, selectors]
+import sigils/[core, reactive, selectors]
 import merenda/nimkit/[controls, directviews, text, view]
 
 static:
@@ -15,7 +15,10 @@ proc newBadge(_: typedesc[Button]): Button =
 from merenda/nimkit/app import
   Document, DocumentController, ViewController, ViewControllerLoading, makeView,
   initDocument, initDocumentController, addDocument, documentForFileUrl,
-  initViewController, view
+  initViewController, view, animationGroup, ms, acEaseInOut, start, stop, finished
+from merenda/nimkit/core import color
+from merenda/nimkit/containers import
+  newStackView, StackView, initStackViewFields, addArrangedSubview
 
 type ConsumerViewController = ref object of ViewController
   loaded: View
@@ -23,6 +26,9 @@ type ConsumerViewController = ref object of ViewController
 protocol ConsumerViewLoading of ViewControllerLoading:
   method makeView(controller: ConsumerViewController): View =
     controller.loaded
+
+proc enableOnCompletion(button: Button) {.slot.} =
+  button.enabled = true
 
 suite "Granular NimKit dynlib imports":
   test "native responder links preserve consumer subtypes and expire with the controller":
@@ -78,6 +84,64 @@ suite "Granular NimKit dynlib imports":
     controller.initViewController(nil)
     discard controller.withProtocol(ConsumerViewLoading)
     check controller.view() == controller.loaded
+
+  test "a native stack keeps a consumer stack subtype and its arranged children":
+    type FileRow = ref object of StackView
+      filename: string
+
+    let parent = newStackView()
+    block:
+      let row = FileRow(filename: "settings.nim")
+      row.initStackViewFields()
+      row.addArrangedSubview(newButton("Open"))
+      parent.addArrangedSubview(row)
+    let row = parent.subviews()[0]
+    check row of FileRow
+    check FileRow(row).filename == "settings.nim"
+    check row.subviews().len == 1
+    check row.subviews()[0] of Button
+
+  test "a consumer canvas subclass records drawing operations in the library":
+    type Sketch = ref object of CanvasView
+      title: string
+
+    let parent = newView()
+    block:
+      let sketch = Sketch(title: "Draft")
+      sketch.initCanvasViewFields()
+      let context = sketch.getContext2D()
+      context.fillStyle = color(0.2, 0.4, 0.6)
+      context.fillRect(0, 0, 20, 20)
+      parent.addSubview(sketch)
+    let restored = parent.subviews()[0]
+    check restored of Sketch
+    check Sketch(restored).title == "Draft"
+    check Sketch(restored).getContext2D().len == 1
+
+  test "native animation applies view properties and calls an opaque widget slot":
+    let button = newButton("Animate")
+    let panel = newView(frame = rect(0, 0, 40, 20))
+    button.enabled = false
+
+    let animation = animationGroup(duration = 100.ms, curve = acEaseInOut):
+      panel.frame = rect(0, 0, 80, 40)
+      panel.alphaValue = 0.5
+    animation.connect(finished, button, enableOnCompletion)
+    animation.start()
+    check panel.frame == rect(0, 0, 40, 20)
+    check panel.alphaValue == 1.0
+    check not button.enabled
+
+    animation.stop(true)
+    check panel.frame == rect(0, 0, 80, 40)
+    check panel.alphaValue == 0.5
+    check button.enabled
+
+    animation.disconnect(finished, button, enableOnCompletion)
+    button.enabled = false
+    animation.start()
+    animation.stop(true)
+    check not button.enabled
 
   test "keyed buttons retain their identity and state across a reorder":
     let host = newDirectView()

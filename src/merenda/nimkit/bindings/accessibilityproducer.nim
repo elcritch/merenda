@@ -8,3 +8,9 @@ proc asDynamicAgent*(responder: responders.Responder): DynamicAgent =
 
 proc defaultAccessibilityImplementation*(): ProtocolImplementation =
   a11y.DefaultAccessibilityProtocol.init()
+
+proc focusable*(responder: responders.Responder): bool =
+  responders.focusable(responder)
+
+proc `focusable=`*(responder: responders.Responder, value: bool) =
+  responders.`focusable=`(responder, value)

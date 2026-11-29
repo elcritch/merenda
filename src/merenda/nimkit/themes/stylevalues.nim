@@ -4,7 +4,9 @@ import std/[math, strutils, tables]
 import figdraw
 import ../core/types
 import ./appearancevalues
-export EdgeInsets, BoxShadowKind, BoxShadow, CssLayoutDiagnostic
+export
+  EdgeInsets, BoxShadowKind, BoxShadow, CssLayoutDiagnostic, initBoxShadow, dropShadow,
+  insetShadow
 
 export
   figdraw.FillGradientAxis, figdraw.FillKind, figdraw.Linear2, figdraw.Linear3,
@@ -299,26 +301,6 @@ func linear*(start, stop: Color, axis: FillGradientAxis): Fill =
 
 func linear*(start, mid, stop: Color, axis: FillGradientAxis, midPos = 128'u8): Fill =
   figdraw.linear(start.rgba, mid.rgba, stop.rgba, axis, midPos)
-
-func initBoxShadow*(
-    kind: BoxShadowKind,
-    color: Color,
-    x = 0.0'f32,
-    y = 0.0'f32,
-    blur = 0.0'f32,
-    spread = 0.0'f32,
-): BoxShadow =
-  BoxShadow(kind: kind, color: color, x: x, y: y, blur: blur, spread: spread)
-
-func dropShadow*(
-    color: Color, x = 0.0'f32, y = 1.0'f32, blur = 3.0'f32, spread = 0.0'f32
-): BoxShadow =
-  initBoxShadow(bskDrop, color, x, y, blur, spread)
-
-func insetShadow*(
-    color: Color, x = 0.0'f32, y = 1.0'f32, blur = 2.0'f32, spread = 0.0'f32
-): BoxShadow =
-  initBoxShadow(bskInset, color, x, y, blur, spread)
 
 func missingStyleValue*(): StyleValue =
   StyleValue(kind: svMissing)
