@@ -224,7 +224,8 @@ when defined(binnyNativeDynlibProducer):
 
 nativeNim("merenda/nimkit/bindings/responder"):
   client:
-    import sigils/core as signals
+    from sigils/core import connect, disconnect
+    export connect, disconnect
     import sigils/selectors as selectors
     from merenda/nimkit/responder/responderclasses import nil
 
@@ -250,79 +251,3 @@ nativeNim("merenda/nimkit/bindings/responder"):
     ): T {.discardable.} =
       discard selectors.withProtocol(asDynamicAgent(responder), protocol)
       responder
-
-    template connect*[S: OpaqueResponder](
-        source: S,
-        signal: typed,
-        target: Agent,
-        slot: untyped,
-        acceptVoidSlot: static bool = false,
-    ): untyped =
-      signals.connect(asDynamicAgent(source), signal, target, slot, acceptVoidSlot)
-
-    template disconnect*[S: OpaqueResponder](
-        source: S, signal: typed, target: Agent, slot: untyped
-    ): untyped =
-      signals.disconnect(asDynamicAgent(source), signal, target, slot)
-
-    template disconnect*[S: OpaqueResponder](
-        source: S, signal: typed, target: Agent
-    ): untyped =
-      signals.disconnect(asDynamicAgent(source), signal, target)
-
-    template connect*[S: Agent, T: OpaqueResponder](
-        source: S,
-        signal: typed,
-        target: T,
-        slot: untyped,
-        acceptVoidSlot: static bool = false,
-    ): untyped =
-      # Sigils stores the native agent weakly. Instantiate the slot with the
-      # original widget handle type so its receiver keeps the public type.
-      template nativeSlot(_: typedesc[DynamicAgent]): untyped =
-        slot(T)
-
-      template nativeSlot(
-          kind: typedesc[LocalSignalTypes], _: typedesc[DynamicAgent]
-      ): untyped =
-        slot(kind, T)
-
-      template nativeSlot(
-          kind: typedesc[LocalSignalTypes],
-          _: typedesc[DynamicAgent],
-          cloneKind: typedesc[LocalSlotCloneInfo],
-      ): untyped =
-        slot(kind, T, cloneKind)
-
-      signals.connect(
-        source, signal, asDynamicAgent(target), nativeSlot, acceptVoidSlot
-      )
-
-    template disconnect*[S: Agent, T: OpaqueResponder](
-        source: S, signal: typed, target: T, slot: untyped
-    ): untyped =
-      source.delSubscription(signalName(signal), asDynamicAgent(target), slot(T))
-
-    template disconnect*[S: Agent, T: OpaqueResponder](
-        source: S, signal: typed, target: T
-    ): untyped =
-      signals.disconnect(source, signal, asDynamicAgent(target))
-
-    template connect*[S: OpaqueResponder, T: OpaqueResponder](
-        source: S,
-        signal: typed,
-        target: T,
-        slot: untyped,
-        acceptVoidSlot: static bool = false,
-    ): untyped =
-      connect(asDynamicAgent(source), signal, target, slot, acceptVoidSlot)
-
-    template disconnect*[S: OpaqueResponder, T: OpaqueResponder](
-        source: S, signal: typed, target: T, slot: untyped
-    ): untyped =
-      disconnect(asDynamicAgent(source), signal, target, slot)
-
-    template disconnect*[S: OpaqueResponder, T: OpaqueResponder](
-        source: S, signal: typed, target: T
-    ): untyped =
-      disconnect(asDynamicAgent(source), signal, target)

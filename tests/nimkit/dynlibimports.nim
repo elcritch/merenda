@@ -18,7 +18,8 @@ from merenda/nimkit/app import
   Document, DocumentController, ViewController, ViewControllerLoading, makeView,
   initDocument, initDocumentController, addDocument, documentForFileUrl, undoManagerFor,
   registerValueChange, performUndo, documentEdited, initViewController, view,
-  animationGroup, ms, acEaseInOut, start, stop, finished
+  animationGroup, ms, acEaseInOut, start, stop, finished, UndoManager,
+  UndoManagerEvents, stateDidChange
 from merenda/nimkit/core import atLeft, color, initIntrinsicSize, ssSelected
 from merenda/nimkit/containers import
   newStackView, StackView, initStackViewFields, addArrangedSubview
@@ -124,6 +125,12 @@ suite "Granular NimKit dynlib imports":
     let document = Document()
     document.initDocument()
     let history = document.undoManagerFor()
+    let status = newLabel()
+    proc noteUndoChange(label: Label, sender: UndoManager) {.slot.} =
+      label.text = "Changed"
+
+    check UndoManagerEvents.signals.len == 1
+    connect(history, stateDidChange, status, noteUndoChange)
     var text = "edited"
     history.registerValueChange(
       proc(value: string) =
@@ -133,6 +140,7 @@ suite "Granular NimKit dynlib imports":
     )
     check document.documentEdited
     check history.performUndo()
+    check status.text == "Changed"
     check text == "original"
     check not document.documentEdited
 

@@ -7,7 +7,7 @@ when defined(merendaNimkitDynlib):
   import ../foundation/undomanagers
   import ./app/animationtypes
   from ./app/controllerclasses import DefaultMaximumRecentDocumentCount
-  export undomanagers except newUndoManager
+  export undomanagers except newUndoManager, UndoManagerEvents, stateDidChange
   export animationtypes, DefaultMaximumRecentDocumentCount, wrapper
 else:
   import
