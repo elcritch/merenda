@@ -69,6 +69,7 @@
     {"source": "$pkg/merenda/nimkit/view/viewconstraints.nim", "name": "active="},
     {"source": "$pkg/merenda/nimkit/controls/controls.nim", "name": "target"},
     {"source": "$pkg/merenda/nimkit/controls/controls.nim", "name": "action"},
+    {"source": "$pkg/merenda/nimkit/app/application.nim", "name": "newApplication"},
     {"source": "$pkg/merenda/nimkit/app/application.nim", "name": "addWindow"},
     {"source": "$pkg/merenda/nimkit/app/application.nim", "name": "run"},
     {"source": "$pkg/merenda/nimkit/app/application.nim", "name": "showWindow"},
