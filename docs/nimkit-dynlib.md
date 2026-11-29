@@ -65,9 +65,38 @@ sharedApplication().runWindow(newWindow("Example"), content)
 The build generates a binding for each public NimKit module. Use the public
 import paths, such as `merenda/nimkit/accessibility` for accessibility queries
 and notifications or `merenda/nimkit/tables` for table operations. Each module
-exposes the types and routines selected for the shared library. Applications can subclass `Responder` in the consumer and pass the result
-to native widgets. See [the signal-driven text editor](../examples/direct_text_binding/direct_text_binding_signal_demo.nim)
-for a controller that owns the model and updates a native text field.
+exposes the types and routines selected for the shared library.
+
+### Subclass a shared NimKit type
+
+A native widget can retain a consumer-defined `View` or `Responder` and return
+it with its original runtime type and managed fields.
+
+```nim
+import merenda/nimkit/view
+
+type Panel = ref object of View
+  title: string
+
+let parent = newView()
+block:
+  let panel = Panel(title: "Inspector")
+  panel.initViewFields()
+  parent.addSubview(panel)
+
+let child = parent.subviews()[0]
+doAssert child of Panel
+doAssert Panel(child).title == "Inspector"
+```
+
+For an opaque widget, `child of Button` checks its native runtime type and
+`toOpaque(child, Button)` returns the checked handle. Build the library and
+client with matching Nim and ARC settings and the same shared declaration
+module. Binny checks the base payload size, alignment and runtime type
+identity when the library loads.
+
+The signal-driven text editor uses a consumer-defined `Responder` controller
+to update a native text field. [Editor example](../examples/direct_text_binding/direct_text_binding_signal_demo.nim)
 
 ## Use the task in another project
 
