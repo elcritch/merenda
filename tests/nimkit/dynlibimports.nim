@@ -1,5 +1,5 @@
 import std/unittest
-import sigils/reactive
+import sigils/[reactive, selectors]
 import merenda/nimkit/[controls, directviews, text, view]
 
 static:
@@ -11,6 +11,18 @@ proc newBadge(_: typedesc[Label]): Label =
 
 proc newBadge(_: typedesc[Button]): Button =
   newButton("Action")
+
+from merenda/nimkit/app import
+  Document, DocumentController, ViewController, ViewControllerLoading, makeView,
+  initDocument, initDocumentController, addDocument, documentForFileUrl,
+  initViewController, view
+
+type ConsumerViewController = ref object of ViewController
+  loaded: View
+
+protocol ConsumerViewLoading of ViewControllerLoading:
+  method makeView(controller: ConsumerViewController): View =
+    controller.loaded
 
 suite "Granular NimKit dynlib imports":
   test "native responder links preserve consumer subtypes and expire with the controller":
@@ -45,6 +57,27 @@ suite "Granular NimKit dynlib imports":
     check children[0] of InspectorPanel
     check InspectorPanel(children[0]).labels == @["Tools"]
     check not (children[0] of Button)
+
+  test "the native document controller retains a consumer document":
+    type Notes = ref object of Document
+      paragraphs: seq[string]
+
+    let controller = DocumentController()
+    controller.initDocumentController(nil)
+    let path = "/tmp/example.notes"
+    block:
+      let document = Notes(paragraphs: @["draft"])
+      document.initDocument(path, "notes", "example.notes")
+      controller.addDocument(document)
+    let found = controller.documentForFileUrl(path)
+    check found of Notes
+    check Notes(found).paragraphs == @["draft"]
+
+  test "native lazy view loading dispatches to a consumer controller":
+    let controller = ConsumerViewController(loaded: newView())
+    controller.initViewController(nil)
+    discard controller.withProtocol(ConsumerViewLoading)
+    check controller.view() == controller.loaded
 
   test "keyed buttons retain their identity and state across a reorder":
     let host = newDirectView()

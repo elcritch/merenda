@@ -2,9 +2,15 @@
 
 when defined(merendaNimkitDynlib):
   import merenda/nimkit/bindings/app as wrapper
+  import ./app/[documentcontrollers, documents, viewcontrollers]
+  import ./bindings/appdefaults
+  export appdefaults, documentcontrollers, documents, viewcontrollers
   from merenda/nimkit/bindings/dynlib import nil
   export dynlib.newWindow, dynlib.runWindow
-  export wrapper except newWindow, runWindow
+  export wrapper except
+    newWindow, runWindow, initDocument, newDocument, initViewController,
+    newViewController, initWindowController, newWindowController,
+    initDocumentController, newDocumentController
 else:
   import
     ./app/[

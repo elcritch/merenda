@@ -69,8 +69,10 @@ exposes the types and routines selected for the shared library.
 
 ### Subclass a shared NimKit type
 
-A native widget can retain a consumer-defined `View` or `Responder` and return
-it with its original runtime type and managed fields.
+Consumers can derive from `Responder`, `View`, `CanvasView`, `Document`,
+`ViewController`, `WindowController` and `DocumentController`. Initialize the
+base through its usual NimKit initializer. A native owner can retain the
+object and return it with its original runtime type and managed fields.
 
 ```nim
 import merenda/nimkit/view
@@ -94,6 +96,10 @@ For an opaque widget, `child of Button` checks its native runtime type and
 client with matching Nim and ARC settings and the same shared declaration
 module. Binny checks the base payload size, alignment and runtime type
 identity when the library loads.
+
+Implement NimKit protocols on a subclass as in a native build. For example,
+the native view controller can call a consumer's `ViewControllerLoading.makeView`
+implementation when it first needs the view.
 
 The signal-driven text editor uses a consumer-defined `Responder` controller
 to update a native text field. [Editor example](../examples/direct_text_binding/direct_text_binding_signal_demo.nim)

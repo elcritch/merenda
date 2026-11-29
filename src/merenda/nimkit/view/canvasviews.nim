@@ -11,6 +11,8 @@ import ../drawing
 import ../core/selectors
 import ../core/types
 import ./views
+import ./canvasclasses
+export CanvasView
 
 type
   CanvasContextError* = object of CatchableError
@@ -52,10 +54,7 @@ type
       image*: ImageResource
       imageTint*: Color
 
-  CanvasView* = ref object of View
-    xContext: CanvasRenderingContext2D
-
-  CanvasRenderingContext2D* = ref object
+  CanvasRenderingContext2D* = ref object of CanvasContextStorage
     xCanvas: CanvasView
     xOperations: seq[CanvasOperation]
     xState: CanvasState
@@ -606,12 +605,14 @@ proc renderOperation(context: DrawContext, operation: CanvasOperation) =
 protocol CanvasViewDrawing of ViewDrawingProtocol:
   method draw(canvas: CanvasView, context: DrawContext) =
     discard canvas.performNext(draw, context)
-    for operation in canvas.xContext.xOperations:
+    for operation in CanvasRenderingContext2D(canvas.contextStorage).xOperations:
       context.renderOperation(operation)
 
 proc initCanvasViewFields*(canvas: CanvasView, frame = AutoRect) =
   initViewFields(canvas, frame)
-  canvas.xContext = CanvasRenderingContext2D(xCanvas: canvas, xState: initCanvasState())
+  canvas.attachContext(
+    CanvasRenderingContext2D(xCanvas: canvas, xState: initCanvasState())
+  )
   canvas.backgroundColor = color(1.0, 1.0, 1.0, 1.0)
   canvas.clipsToBounds = true
   canvas.accessibilityRole = arImage
@@ -623,7 +624,7 @@ proc newCanvasView*(frame = AutoRect): CanvasView =
   result.initCanvasViewFields(frame)
 
 proc getContext2D*(canvas: CanvasView): CanvasRenderingContext2D =
-  canvas.xContext
+  CanvasRenderingContext2D(canvas.contextStorage)
 
 proc getContext*(canvas: CanvasView, contextType: string): CanvasRenderingContext2D =
   if contextType.toLowerAscii() != "2d":
