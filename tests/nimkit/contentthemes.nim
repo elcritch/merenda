@@ -1,6 +1,5 @@
 import std/[os, tempfiles, unittest]
 import merenda/nimkit
-import merenda/nimkit/contentthemes
 
 suite "NimKit content themes":
   test "one palette applies to views without engine types":

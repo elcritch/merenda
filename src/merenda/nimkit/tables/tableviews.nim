@@ -19,7 +19,15 @@ import ./tablestate
 import ./tabledragging
 import ./tableinput
 
-export tablecore, tablepresentation, tablecells, tablestate
+export tablecore except initTableBaseChild, initTableModelStorage
+export tablepresentation except
+  initTableContentView, initTableScrollView, installTableColumnProtocol,
+  installTableDrawingProtocols, installTableLayoutProtocol, syncHeaderTrackingAreas,
+  syncTableScrollChrome, tableViewportGeometryChanged
+export tablecells except
+  installFieldEditorOnSurface, installTableCellEditingProtocols,
+  installTableCellSelectionProtocol, installTableMouseHitPolicy
+export tablestate except installTableStateProtocols
 export
   tableselection.`selectedIndexes=`, tableselection.`selectedRange=`,
   tableselection.`selectionMode=`, tableselection.`selectedIndex=`,

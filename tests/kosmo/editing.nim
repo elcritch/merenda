@@ -8,7 +8,6 @@ import merenda/nimkit
 import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 import fixtures/ui
-import merenda/nimkit/contentthemes
 
 type QueuedBufferProjection = ref object of Agent
   editor: KosmoEditor

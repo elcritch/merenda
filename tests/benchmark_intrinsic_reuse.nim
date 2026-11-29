@@ -5,7 +5,7 @@ import std/[hashes, monotimes, os, tables, times]
 include "../examples/direct_views_demo.nim"
 import merenda/foundation/mainthreadwork
 import merenda/nimkit/debug/viewprofiling
-import merenda/nimkit/intrinsicprofiling
+import merenda/nimkit/debug/intrinsicprofiling
 import merenda/nimkit/view/viewgeometry
 from merenda/nimkit/view/viewconstraints import solveBlocked
 

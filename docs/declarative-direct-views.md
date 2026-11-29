@@ -144,7 +144,7 @@ Property ownership is explicit:
   body; other positional constructor arguments run only on creation. A binding
   updates independently of the body.
 
-The shared binding module is `nimkit/viewbindings`. `bindValue` accepts controller
+Import `merenda/nimkit/view` for shared view bindings. `bindValue` accepts controller
 signals, Sigils, and collection projections. It coalesces changes on the owning
 GUI thread; `flushBindings` supports deterministic pumping. `bindTextField` adds
 last-model-text tracking, programmatic-echo suppression, and an edit command routed

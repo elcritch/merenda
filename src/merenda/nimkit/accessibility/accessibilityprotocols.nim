@@ -7,7 +7,7 @@ import ../view/viewgeometry
 import ../view/viewprotos
 
 export types
-export viewbase
+export viewbase.View
 
 const
   AccessibilityAttributeRole* = "role"

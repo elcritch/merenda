@@ -3,7 +3,7 @@ import std/[monotimes, times, strformat, os]
 import sigils/[core, reactive]
 import merenda/nimkit/responder/responders
 import merenda/nimkit/app/collectionsigils
-import merenda/nimkit/viewbindings
+import merenda/nimkit/view/viewbindings
 import merenda/foundation/mainthreadwork
 
 type

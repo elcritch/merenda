@@ -1,6 +1,7 @@
 ## Colors shared by terminal themed content and terminal views.
 
 import ../core/types
+import ../themes/contentthemepalettes
 
 type TerminalPalette* = object
   colors*: array[16, Color]
@@ -32,3 +33,23 @@ func initTerminalPalette*(): TerminalPalette =
     selection: color(0.25, 0.43, 0.72, 0.72),
     cursor: color(0.88, 0.89, 0.91, 0.66),
   )
+
+proc toTerminalPalette*(theme: ContentTheme): TerminalPalette =
+  ## Build ANSI colors, selection, cursor, and background from a shared palette.
+  result = initTerminalPalette()
+  let p = theme.palette
+  result.background = p.background.toColor()
+  result.foreground = p.foreground.toColor()
+  result.cursor = result.foreground
+  result.selection = p.selection.toColor()
+  result.colors[0] = result.background
+  result.colors[1] = p.red.toColor()
+  result.colors[2] = p.stringLiteral.toColor()
+  result.colors[3] = p.yellow.toColor()
+  result.colors[4] = p.functionName.toColor()
+  result.colors[5] = p.keyword.toColor()
+  result.colors[6] = p.cyan.toColor()
+  result.colors[7] = result.foreground
+  result.colors[8] = p.comment.toColor()
+  for index in 1 .. 7:
+    result.colors[index + 8] = result.colors[index]

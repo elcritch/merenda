@@ -1,13 +1,13 @@
 ## Shared content palettes: types, TOML discovery, and color conversion.
 ##
 ## TOML files contain a [Colors] table with RGB hex strings and optional
-## { fg = "#rrggbb", bg = "#rrggbb" } color pairs. View adapters live in
-## `contentthemes`; this module stays independent of any view or window type.
+## { fg = "#rrggbb", bg = "#rrggbb" } color pairs. Widget modules apply
+## these palettes to their text and terminal views.
 
 import std/[algorithm, os, strutils]
 import parsetoml
-import ./core/types
-import ./themes/private/contentthemeassets
+import ../core/types
+import ./private/contentthemeassets
 
 export contentthemeassets
 

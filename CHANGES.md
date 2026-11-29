@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Import NimKit by area, for example `merenda/nimkit/[controls, text, view]`.
+  The full toolkit remains available from `merenda/nimkit`.
+- For direct imports, use `merenda/nimkit/view` for view bindings and
+  `merenda/nimkit/debug/intrinsicprofiling` for intrinsic profiling. Import
+  `merenda/nimkit/themes` for content palettes and `merenda/nimkit/text` or
+  `merenda/nimkit/terminal` to apply them to widgets.
+
 - Hold Option or Alt in Kosmo’s Files branch selector for branch actions.
   The Update submenu fetches or pulls, and inactive local branches can be
   fast-forwarded from their matching branches on origin.
