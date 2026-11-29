@@ -20,6 +20,7 @@
     "merenda/nimkit/bindings/viewbindings": ["../view/viewbindings.nim"]
   },
   "includeProcs": [
+    {"source": "$pkg/merenda/nimkit/themes/stylevalues.nim", "name": "initCornerRadii", "paramTypes": ["float32"]},
     {"source": "$pkg/merenda/nimkit/drawing/drawing.nim", "name": "addText", "paramTypes": ["$pkg/merenda/nimkit/drawing/drawing.nim:DrawContext", "$pkg/bumpy.nim:Rect", "string", "$pkg/chroma/colortypes.nim:Color", "$pkg/merenda/nimkit/core/types.nim:TextAlignment"]},
     {"source": "$pkg/merenda/nimkit/app/dragging.nim", "name": "withDropTarget"},
     {"source": "$pkg/merenda/nimkit/core/objectvalues.nim", "name": "initObjectParseResult"},
@@ -27,6 +28,9 @@
     {"source": "$pkg/merenda/nimkit/core/objectvalues.nim", "name": "requireInt"},
     {"source": "$pkg/merenda/nimkit/core/objectvalues.nim", "name": "requireBool"},
     {"source": "$pkg/merenda/nimkit/drawing/drawing.nim", "name": "bounds"},
+    {"source": "$pkg/merenda/nimkit/drawing/drawing.nim", "name": "renderRectFor"},
+    {"source": "$pkg/merenda/nimkit/drawing/drawing.nim", "name": "addRenderRectangle", "paramTypes": ["$pkg/merenda/nimkit/drawing/drawing.nim:DrawContext", "$pkg/bumpy.nim:Rect", "$pkg/figdraw/common/filltypes.nim:Fill", "$pkg/chroma/colortypes.nim:Color", "float32", "float32", "openArray[$pkg/merenda/nimkit/themes/appearancevalues.nim:BoxShadow]", "$pkg/system.nim:bool", "$pkg/system.nim:bool", "set[$pkg/figdraw/figbasics.nim:DirectionCorners]", "$pkg/system.nim:bool", "$pkg/merenda/nimkit/themes/stylevalues.nim:CornerRadii"]},
+    {"source": "$pkg/merenda/nimkit/drawing/drawing.nim", "name": "addRenderCircle", "paramTypes": ["$pkg/merenda/nimkit/drawing/drawing.nim:DrawContext", "$pkg/merenda/nimkit/core/types.nim:Point", "$pkg/figdraw/common/filltypes.nim:Fill", "float32"]},
     {"source": "$pkg/merenda/nimkit/view/viewgeometry.nim", "name": "huggingPriority"},
     {"source": "$pkg/merenda/nimkit/view/viewgeometry.nim", "name": "compressionPriority"},
     {"source": "$pkg/merenda/nimkit/tables/tablecore.nim", "name": "columnAt"},
@@ -92,6 +96,15 @@
     {"source": "$pkg/merenda/nimkit/containers/formviews.nim", "name": "removeRow"},
     {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "addFlexibleSpacer"},
     {"source": "$pkg/merenda/nimkit/containers/stackviews.nim", "name": "removeArrangedSubview"},
+    {"source": "$pkg/merenda/nimkit/controls/menus.nim", "name": "newMenu"},
+    {"source": "$pkg/merenda/nimkit/controls/menus.nim", "name": "newMenuItem", "paramTypes": ["string", "$pkg/sigils/selectors.nim:Selector[$pkg/merenda/nimkit/core/selectorvalues.nim:ActionArgs, $pkg/merenda/nimkit/core/selectorvalues.nim:EmptyArgs]", "string", "set[$pkg/merenda/nimkit/core/events.nim:KeyModifier]"]},
+    {"source": "$pkg/merenda/nimkit/controls/menus.nim", "name": "add", "paramTypes": ["$pkg/merenda/nimkit/controls/menus.nim:Menu", "$pkg/merenda/nimkit/controls/menus.nim:MenuItem"]},
+    {"source": "$pkg/merenda/nimkit/controls/menus.nim", "name": "target=", "paramTypes": ["$pkg/merenda/nimkit/controls/menus.nim:MenuItem", "$pkg/merenda/nimkit/responder/actiontargets.nim:ClosureTarget"]},
+    {"source": "$pkg/merenda/nimkit/controls/menus.nim", "name": "enabled", "paramTypes": ["$pkg/merenda/nimkit/controls/menus.nim:MenuItem"]},
+    {"source": "$pkg/merenda/nimkit/controls/menus.nim", "name": "enabled=", "paramTypes": ["$pkg/merenda/nimkit/controls/menus.nim:MenuItem", "$pkg/system.nim:bool"]},
+    {"source": "$pkg/merenda/nimkit/controls/menus.nim", "name": "menu", "paramTypes": ["$pkg/merenda/nimkit/view/viewclasses.nim:View"]},
+    {"source": "$pkg/merenda/nimkit/controls/menus.nim", "name": "menu=", "paramTypes": ["$pkg/merenda/nimkit/view/viewclasses.nim:View", "$pkg/merenda/nimkit/controls/menus.nim:Menu"]},
+    {"source": "$pkg/merenda/nimkit/controls/menus.nim", "name": "popUpContextMenu", "paramTypes": ["$pkg/merenda/nimkit/controls/menus.nim:Menu", "$pkg/merenda/nimkit/view/viewclasses.nim:View", "$pkg/merenda/nimkit/core/events.nim:MouseEvent"]},
     {"source": "$pkg/merenda/nimkit/controls/colorpicker.nim", "name": "newColorWell"},
     {"source": "$pkg/merenda/nimkit/controls/colorpicker.nim", "name": "color"},
     {"source": "$pkg/merenda/nimkit/controls/colorpicker.nim", "name": "color="},
@@ -678,7 +691,7 @@
     {"name": "Color", "module": "chroma", "source": "$pkg/chroma/colortypes.nim"},
     {"name": "Rect", "module": "bumpy", "source": "$pkg/bumpy.nim"},
     {"name": "ProtocolImplementation", "module": "sigils/selectors", "source": "$pkg/sigils/selectors.nim"},
-    {"name": "DynamicAgent", "module": "sigils/selectors", "source": "$pkg/sigils/selectors.nim"}
+    {"name": "DynamicAgent", "module": "sigils/selectors", "source": "$pkg/sigils/selectors.nim", "subclassable": true}
   ],
   "opaqueTypes": [
     {"name": "CascadingView", "source": "$pkg/merenda/nimkit/containers/cascadingviews.nim"},
@@ -688,6 +701,8 @@
     {"name": "FileBrowser", "source": "$pkg/merenda/nimkit/containers/filebrowsers.nim"},
     {"name": "Matrix", "source": "$pkg/merenda/nimkit/controls/matrices.nim"},
     {"name": "Menu", "source": "$pkg/merenda/nimkit/controls/menus.nim"},
+    {"name": "MenuItem", "source": "$pkg/merenda/nimkit/controls/menus.nim"},
+    {"name": "PopupMenuButton", "source": "$pkg/merenda/nimkit/controls/menus.nim"},
     {"name": "NotificationCenter", "source": "$pkg/merenda/nimkit/app/notifications.nim"},
     {"name": "NotificationRoute", "source": "$pkg/merenda/nimkit/app/notifications.nim"},
     {"name": "ObjectController", "source": "$pkg/merenda/nimkit/app/modelcontrollers.nim"},
