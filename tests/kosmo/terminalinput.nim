@@ -1,7 +1,7 @@
 import std/[os, tempfiles, unittest]
 
 import merenda/nimkit
-from merenda/nimkit/core/selectors as nimkitSelectors import nil
+import merenda/nimkit/core/selectors as nimkitSelectors
 import merenda/kosmo/kosmo
 
 proc keyEvent(key: Key, modifiers: set[nimkit.KeyModifier] = {}, text = ""): KeyEvent =

@@ -4,7 +4,7 @@ import figdraw
 import sigils/threads
 
 import merenda/nimkit
-from merenda/nimkit as monoTextViews import nil
+import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 import fixtures/ui
 
@@ -847,7 +847,7 @@ suite "Kosmo":
       frontend.close()
 
     frontend.contentView.frame = rect(0, 0, 640, 480)
-    let deadline = getMonoTime() + initDuration(seconds = 60)
+    let deadline = getMonoTime() + initDuration(seconds = 10)
     var cleanFrames = 0
     while getMonoTime() < deadline and cleanFrames < 2:
       discard app.runForFrames(1)

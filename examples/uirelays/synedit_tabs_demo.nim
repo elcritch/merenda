@@ -2,10 +2,7 @@ import std/strutils
 
 import merenda/nimkit except
   Rect, Point, Size, color, point, rect, Event, Key, KeyModifier, MouseButton
-when defined(merendaNimkitDynlib):
-  from merenda/nimkit as nkEvents import nil
-else:
-  import merenda/nimkit/core/events as nkEvents
+import merenda/nimkit/core/events as nkEvents
 import merenda/nimkit/core/types as nimkitTypes
 import merenda/nimkit/view/uirelaysviews
 import uirelays as ui

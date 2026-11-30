@@ -1,14 +1,11 @@
 import
   std/[monotimes, options, os, osproc, strutils, tempfiles, times, unicode, unittest]
 
-import figdraw except hasImage
+import figdraw
 import sigils/threads
 
 import merenda/nimkit
-when defined(merendaNimkitDynlib):
-  from merenda_nimkit_abi import hasImage
-else:
-  from figdraw import hasImage
+import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 import fixtures/ui
 from ../nimkit/fixtures/rendergeometry import resolvedNodes
@@ -556,6 +553,7 @@ suite "Kosmo":
       removeFile(imagePath)
       removeDir(root)
 
+    clearImageCache()
     let frontend = newKosmoApplication(newApplication("Kosmo Markdown Close Test"))
     defer:
       frontend.close()

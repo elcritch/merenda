@@ -1465,11 +1465,6 @@ proc pumpNativeApplication(app: Application): Duration =
   discard app.runApplicationFrame()
   app.nextApplicationWait()
 
-proc waitForApplicationEvents*(timeout: Duration): bool {.discardable.} =
-  ## Wait for native events or an earlier application timer.
-  withMainThreadTimerWake(nimkitBackend.wakeNativeEventLoop):
-    result = nimkitBackend.waitForNativeEvents(timeout)
-
 proc waitForApplicationEvents(app: Application) =
   if hasPendingMainThreadWork():
     return
@@ -1479,7 +1474,8 @@ proc waitForApplicationEvents(app: Application) =
   if hasLocalSigilThread():
     nimkitBackend.installNativeEventLoopWaker(getCurrentSigilThread())
   nimkitBackend.installClientNativeEventLoopWaker(clientSigilThread)
-  discard waitForApplicationEvents(app.nextApplicationWait())
+  withMainThreadTimerWake(nimkitBackend.wakeNativeEventLoop):
+    discard nimkitBackend.waitForNativeEvents(app.nextApplicationWait())
 
 proc runForFrames*(app: Application, frames: Natural): int =
   if frames == 0:

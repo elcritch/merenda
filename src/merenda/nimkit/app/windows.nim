@@ -6,7 +6,7 @@ import pkg/vmath as vmath
 import figdraw as figrender
 from figdraw import Renders, ZLevel
 import figdraw/windowing as siwinshim
-type SiwinWindow* = siwinshim.Window
+type SiwinWindow = siwinshim.Window
 import sigils/core
 from sigils/hom import findFirst, findFirstReply, get, isSome
 

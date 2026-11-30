@@ -4,7 +4,7 @@ when defined(posix):
   import std/[os, posix, strutils]
 
   import merenda/kosmo/config
-  import merenda/nimkit
+  import merenda/nimkit/app/documents
   import merenda/foundation/atomicfiles
   import merenda/nimkit/resources/resrccore
   import merenda/tekton/editor

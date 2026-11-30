@@ -72,11 +72,6 @@ proc installClientNativeEventLoopWaker*(thread: SigilThreadPtr) =
     nativeEventLoopClientSigilThread = thread
     nativeEventLoopWakerInstalled = true
 
-proc installLocalNativeEventLoopWaker*() =
-  ## Connect the calling thread's scheduler to the native event loop.
-  if hasLocalSigilThread():
-    installNativeEventLoopWaker(getCurrentSigilThread())
-
 proc acknowledgeNativeEventLoopWake*() =
   ## AppKit may consume Siwin's posted event inside menu or panel tracking.
   ## Rearm before draining application work: a racing send is either consumed

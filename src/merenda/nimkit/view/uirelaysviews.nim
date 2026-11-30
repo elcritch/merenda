@@ -4,20 +4,15 @@ import figdraw
 import sigils/core
 import uirelays as ui
 
-when defined(merendaNimkitDynlib):
-  import ../../nimkit
-  from ../../nimkit as nkEvents import nil
-  from ../../nimkit as nimkitTypes import nil
-  export nimkit
-else:
-  import ../app/pasteboards
-  import ../drawing
-  import ../core/events as nkEvents
-  import ../core/selectors
-  import ../core/types as nimkitTypes
-  import ../themes
-  import ./views
-  export views
+import ../app/pasteboards
+import ../drawing
+import ../core/events as nkEvents
+import ../core/selectors
+import ../core/types as nimkitTypes
+import ../themes
+import ./views
+
+export views
 
 type
   UIRelaysDrawProc* = proc(view: UIRelaysView) {.closure.}

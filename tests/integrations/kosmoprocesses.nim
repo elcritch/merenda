@@ -98,7 +98,7 @@ suite "Kosmo live terminal clipboard":
       require pasteboard.plainText() == "paste"
       # Exercise the Linux window binding even when this test runs on macOS.
       frontend.window.addKeyBinding(
-        parseKeySequence("ctrl-c"), actionSelector("kosmo.copy")
+        parseKeyStroke("ctrl-c"), actionSelector("kosmo.copy")
       )
       check frontend.application.performMenuKeyEquivalent(pasteEvent)
       check frontend.window.dispatchKeyDown(terminalPasteEvent)
@@ -282,12 +282,12 @@ suite "Kosmo terminal split lifecycle":
         duplicatedGroup.pane.documentTabs[0]
       )
       check frontend.editorGroups().len == 2
-      check duplicatedTerminal.session().state() == TerminexSessionState.tssClosed
+      check duplicatedTerminal.session().state() == tssClosed
 
       check groups[1].pane.documentTabs.closeTab(groups[1].pane.documentTabs[0])
       check frontend.editorGroups().len == 1
       check frontend.dockView.len == 1
-      check terminalView.session().state() == TerminexSessionState.tssClosed
+      check terminalView.session().state() == tssClosed
 
 suite "Kosmo Git process lifecycle":
   when defined(posix):

@@ -646,11 +646,7 @@ func toArrangedSubview*(view: View): ArrangedSubview =
   ## Converts a view to an arranged input using automatic sizing.
   ArrangedSubview(view: view)
 
-func toArrangedSubview*[T: View | typeof(nil)](
-    item: (T, StackViewSizingPolicy)
-): ArrangedSubview =
-  ## Converts a `(view, sizingPolicy)` pair to an arranged input.
-  ArrangedSubview(view: item[0], sizingPolicy: item[1])
+include ./arrangedsubviewpairs
 
 proc addArrangedSubview*(
     stackView: StackView, children: varargs[ArrangedSubview, toArrangedSubview]

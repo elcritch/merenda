@@ -1,18 +1,15 @@
 ## Native window repaint regressions.
 import std/[monotimes, os, times, unittest]
 
-import figdraw/windowing/siwinshim except pollEvents, sharedSiwinGlobals
+import figdraw/windowing/siwinshim
 from siwin/platforms/any/window import eventLoopWaker, wake
 
-import merenda/nimkit
-from merenda/nimkit as nimkitWindows import nil
-when defined(merendaNimkitDynlib):
-  from merenda_nimkit_abi import
-    pollEvents, RenderExecutionMode, scheduleMainThreadWork, sharedSiwinGlobals
-else:
-  from figdraw/windowing/siwinshim import pollEvents, sharedSiwinGlobals
-  from merenda/nimkit/app/backend import RenderExecutionMode
-  from merenda/foundation/mainthreadwork import scheduleMainThreadWork
+import merenda/nimkit/app/application
+from merenda/nimkit/app/backend import remMainThread
+import merenda/nimkit/app/windows as nimkitWindows
+import merenda/foundation/mainthreadwork
+import merenda/nimkit/core/types
+import merenda/nimkit/view/views
 
 when defined(linux) or defined(bsd):
   import x11/x except Window
@@ -34,7 +31,7 @@ proc pumpUntilClean(app: Application, windows: openArray[nimkitWindows.Window]):
       if not window.nativeReady or window.nativeRenderCount() == 0 or
           window.needsDisplayUpdate() or window.nativeRenderRequested():
         ready = false
-    if ready and not sharedSiwinGlobals().pollEvents():
+    if ready and not siwinshim.sharedSiwinGlobals().pollEvents():
       return true
     sleep(1)
 
@@ -49,7 +46,7 @@ proc addRepaintWindow(
 suite "NimKit native window repaint":
   setup:
     let app = newApplication("Native Repaint Test")
-    app.renderExecutionMode = RenderExecutionMode.remMainThread
+    app.renderExecutionMode = remMainThread
     let
       window = app.addRepaintWindow("Repaint Target", 80)
       otherWindow = app.addRepaintWindow("Unchanged Window", 360)
@@ -61,7 +58,7 @@ suite "NimKit native window repaint":
       before = window.nativeRenderCount()
       otherBefore = otherWindow.nativeRenderCount()
       nativeWindow = window.nativeWindowOrNil()
-      waker = sharedSiwinGlobals().eventLoopWaker()
+      waker = siwinshim.sharedSiwinGlobals().eventLoopWaker()
     require not nativeWindow.isNil
 
   test "event-loop wakes drain work without repainting clean windows":

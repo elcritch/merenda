@@ -9,11 +9,8 @@ import ../foundation/backgroundworkers
 import ../services/git/processes
 import ../services/backgroundprocesses
 import ../nimkit/core/selectors as nimkitSelectors
-when defined(merendaNimkitDynlib):
-  from merenda_nimkit_abi import scheduleMainThreadWork, setFrameFromLayout
-else:
-  from ../nimkit/view/viewgeometry import setFrameFromLayout
-  import ../foundation/mainthreadwork
+from ../nimkit/view/viewgeometry import setFrameFromLayout
+import ../foundation/mainthreadwork
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
@@ -3230,10 +3227,7 @@ proc waitForDiff*(panel: KosmoGitDiffPanel, timeoutMilliseconds = 10000): bool =
   while getMonoTime() < deadline:
     discard panel.pollRepositoryRefresh()
     discard getCurrentSigilThread().pollAll(NonBlocking)
-    when defined(merendaNimkitDynlib):
-      discard panel.markdownView.pollMarkdownParsing()
-    else:
-      discard drainMainThreadWork()
+    discard drainMainThreadWork()
     var pending =
       panel.loading or panel.refreshPending or panel.relayoutPending or
       panel.viewportUpdatePending or panel.markdownView.isMarkdownParsing() or

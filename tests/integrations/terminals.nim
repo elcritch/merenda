@@ -8,17 +8,14 @@ import terminex
 
 import sigils/[core, threads]
 
-when defined(merendaNimkitDynlib):
-  import merenda/nimkit except initTerminalSpawnOptions
-else:
-  import merenda/nimkit/accessibility/accessibilityprotocols
-  import merenda/nimkit/app/[animations, application, pasteboards, windows]
-  import merenda/nimkit/core/[events, selectors, types]
-  import merenda/foundation/mainthreadwork
-  import merenda/nimkit/responder/responders
-  import merenda/nimkit/terminal/terminalviews
-  import merenda/nimkit/text/monotextviews
-  import merenda/nimkit/view/views
+import merenda/nimkit/accessibility/accessibilityprotocols
+import merenda/nimkit/app/[animations, application, pasteboards, windows]
+import merenda/nimkit/core/[events, selectors, types]
+import merenda/foundation/mainthreadwork
+import merenda/nimkit/responder/responders
+import merenda/nimkit/terminal/terminalviews
+import merenda/nimkit/text/monotextviews
+import merenda/nimkit/view/views
 
 type TerminalInteractionSpy = ref object of Agent
   links: seq[string]
@@ -82,14 +79,6 @@ proc pollUntilText(
       return true
     sleep(5)
 
-proc tickTerminal(window: Window) =
-  when defined(merendaNimkitDynlib):
-    discard sharedApplication().runForFrames(1)
-  else:
-    discard getCurrentSigilThread().pollAll(NonBlocking)
-    discard drainMainThreadWork()
-  discard window.animationScheduler().tick(initDuration(milliseconds = 16))
-
 proc tickUntilNormalizedText(
     window: Window,
     view: TerminalView,
@@ -98,7 +87,9 @@ proc tickUntilNormalizedText(
 ): bool =
   let deadline = getMonoTime() + timeout
   while getMonoTime() < deadline:
-    window.tickTerminal()
+    discard getCurrentSigilThread().pollAll(NonBlocking)
+    discard drainMainThreadWork()
+    discard window.animationScheduler().tick(initDuration(milliseconds = 16))
     let rendered = view.stringValue().replace("\n", " ").splitWhitespace().join(" ")
     if expected in rendered:
       return true
@@ -134,14 +125,14 @@ func currentTerminalLine(
   let screen = session.screen()
   screen.terminalLineText(screen.cursor.position.row)
 
-proc currentRenderedTerminalLine(view: TerminalView): string =
+func currentRenderedTerminalLine(view: TerminalView): string =
   let
     row = view.session().screenInfo().cursor.position.row
     lines = view.lines()
   if row in 0 ..< lines.len:
     result = lines[row].strip(leading = false, trailing = true, chars = {' '})
 
-proc renderedTerminalTail(view: TerminalView): string =
+func renderedTerminalTail(view: TerminalView): string =
   let
     row = view.session().screenInfo().cursor.position.row
     lines = view.lines()
@@ -156,7 +147,9 @@ proc tickUntilCurrentLineContains(
 ): bool =
   let deadline = getMonoTime() + timeout
   while getMonoTime() < deadline:
-    window.tickTerminal()
+    discard getCurrentSigilThread().pollAll(NonBlocking)
+    discard drainMainThreadWork()
+    discard window.animationScheduler().tick(initDuration(milliseconds = 16))
     if expected in view.session().currentTerminalLine():
       return true
     sleep(5)
@@ -170,7 +163,9 @@ proc tickUntilCurrentLineAfterChange(
 ): bool =
   let deadline = getMonoTime() + timeout
   while getMonoTime() < deadline:
-    window.tickTerminal()
+    discard getCurrentSigilThread().pollAll(NonBlocking)
+    discard drainMainThreadWork()
+    discard window.animationScheduler().tick(initDuration(milliseconds = 16))
     if view.session().screenInfo().generation != generation and
         view.session().currentTerminalLine() == expected:
       return true
@@ -1495,7 +1490,9 @@ suite "nimkit terminal views":
       let deadline = getMonoTime() + initDuration(seconds = 3)
       while ("automatic" notin view.stringValue() or session.running()) and
           getMonoTime() < deadline:
-        window.tickTerminal()
+        discard getCurrentSigilThread().pollAll(NonBlocking)
+        discard drainMainThreadWork()
+        discard window.animationScheduler().tick(initDuration(milliseconds = 16))
         sleep(5)
 
       check "automatic" in view.stringValue()
