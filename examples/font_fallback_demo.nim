@@ -9,7 +9,8 @@ from figdraw/common/fonttypes import figdrawTextBackend
 const AutomaticFallbackEnabled =
   figdrawTextBackend == "harfbuzzy" or figdrawTextBackend == "hybrid"
 
-const ScriptSamples = """
+const ScriptSamples =
+  """
 Latin: Hello, world!
 Greek: Καλημέρα κόσμε
 Cyrillic: Привет, мир
@@ -22,7 +23,7 @@ Symbols and text emoji: ★ ✓ → ∑ ♫ ☕︎ ☺︎
 """
 
 proc newScriptSamples(): TextStorage =
-  result = newTextStorage(ScriptSamples, defaultTextAttributes())
+  result = newTextStorage(ScriptSamples)
   result.setAttributes(
     initTextRange(0, result.storageLength()), defaultTextAttributes(fontSize = 18.0)
   )

@@ -4,10 +4,7 @@ import figdraw
 import sigils/threads
 
 import merenda/nimkit
-when defined(merendaNimkitDynlib):
-  from merenda/nimkit as monoTextViews import nil
-else:
-  import merenda/nimkit/text/monotextviews as monoTextViews
+from merenda/nimkit as monoTextViews import nil
 import merenda/kosmo/kosmo
 import fixtures/ui
 
@@ -844,12 +841,10 @@ suite "Kosmo":
 
   test "settled editor refresh does not re-dirty its containing layout":
     let
-      root = createTempDir("kosmo-layout-", "")
       app = newApplication("Kosmo Layout Test")
-      frontend = newKosmoApplication(app, root, monitorsGitStatus = false)
+      frontend = newKosmoApplication(app)
     defer:
       frontend.close()
-      removeDir(root)
 
     frontend.contentView.frame = rect(0, 0, 640, 480)
     let deadline = getMonoTime() + initDuration(seconds = 60)

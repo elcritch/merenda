@@ -1,41 +1,41 @@
 ## Application and Sigils scheduler integration behavior.
 import std/[times, unittest]
 
+import sigils/threadBase
+import merenda/nimkit
 when defined(merendaNimkitDynlib):
-  import merenda/nimkit
   from merenda_nimkit_abi import
     hasPendingMainThreadWork, scheduleMainThreadTimer, scheduleMainThreadWork
 else:
-  import merenda/nimkit/app/application
   import merenda/foundation/mainthreadwork
 
 suite "NimKit application Sigils scheduler":
   test "automatic local scheduler can be disabled before running":
-    check localSigilThreadAddress().isNil
+    check not hasLocalSigilThread()
     let app = newApplication("Sigils Opt Out Test")
     app.automaticallyStartsLocalSigilThread = false
 
     discard app.runForFrames(1)
 
-    check localSigilThreadAddress().isNil
+    check not hasLocalSigilThread()
 
   test "application frames install a local scheduler by default":
-    check localSigilThreadAddress().isNil
+    check not hasLocalSigilThread()
     let app = newApplication("Sigils Default Test")
 
     discard app.runForFrames(1)
 
-    check not localSigilThreadAddress().isNil
+    check hasLocalSigilThread()
 
   test "application frames preserve an existing local scheduler":
-    require not localSigilThreadAddress().isNil
+    require hasLocalSigilThread()
     let
-      existing = localSigilThreadAddress()
+      existing = getCurrentSigilThread()
       app = newApplication("Sigils Existing Scheduler Test")
 
     discard app.runForFrames(1)
 
-    check localSigilThreadAddress() == existing
+    check getCurrentSigilThread() == existing
 
   test "cooperative work continuations run once per application frame":
     let app = newApplication("Cooperative Work Test")

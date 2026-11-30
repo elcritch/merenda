@@ -3,8 +3,7 @@
 import sigils/[core, selectors]
 import ../../foundation/backrefs
 when defined(merendaNimkitDynlib):
-  import ../../nimkit except BindingScope
-  from merenda_nimkit_abi import deferSourceWork, sourceDispatchActive
+  import merenda_nimkit_abi except BindingScope
 else:
   import ../../foundation/sourcedispatch
   import ../accessibility/accessibilityprotocols

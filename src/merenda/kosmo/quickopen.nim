@@ -785,15 +785,15 @@ proc startPresentationAnimation(panel: QuickOpenPanel, window: nimkit.Window) =
 
   panel.presentationOffset = startOffset
   parent.layoutSubtreeIfNeeded()
-  let animation = nimkit.newFloatPropertyAnimation(
+  let animation = nimkit.newPropertyAnimation[float32](
     DynamicAgent(panel),
-    `presentationOffset=`().name,
+    `presentationOffset=`(),
     startOffset,
     0.0'f32,
     duration = nimkit.ms(QuickOpenPresentationDurationMilliseconds),
   )
   animation.timing = nimkit.easeOutTiming()
-  panel.xPresentationAnimation = animation
+  panel.xPresentationAnimation = nimkit.Animation(animation)
   if not window.startAnimation(panel.xPresentationAnimation):
     panel.presentationOffset = 0.0'f32
     parent.layoutSubtreeIfNeeded()

@@ -1,14 +1,14 @@
 import
   std/[monotimes, options, os, osproc, strutils, tempfiles, times, unicode, unittest]
 
-import figdraw
+import figdraw except hasImage
 import sigils/threads
 
 import merenda/nimkit
 when defined(merendaNimkitDynlib):
-  from merenda_nimkit_abi import nil
+  from merenda_nimkit_abi import hasImage
 else:
-  import merenda/nimkit/text/monotextviews as monoTextViews
+  from figdraw import hasImage
 import merenda/kosmo/kosmo
 import fixtures/ui
 from ../nimkit/fixtures/rendergeometry import resolvedNodes
@@ -16,12 +16,6 @@ from ../nimkit/fixtures/rendergeometry import resolvedNodes
 const
   RepositoryRoot = currentSourcePath().parentDir.parentDir.parentDir
   TestImagePath = RepositoryRoot / "data" / "img1.png"
-
-proc hasRenderedImage(id: ImageId): bool =
-  when defined(merendaNimkitDynlib):
-    merenda_nimkit_abi.hasImage(id)
-  else:
-    figdraw.hasImage(id)
 
 func center(rect: Rect): Point =
   initPoint(
@@ -577,7 +571,7 @@ suite "Kosmo":
         foundImage = true
         break
     require foundImage
-    check hasRenderedImage(renderedImageId)
+    check hasImage(renderedImageId)
     check frontend.documentTabs.len == 1
 
     check frontend.documentTabs.closeTab(frontend.documentTabs[0])
@@ -585,7 +579,7 @@ suite "Kosmo":
     check frontend.editorPane.markdownView.markdown == ""
     require frontend.editorPane.markdownView.waitForMarkdownParsing()
     discard buildRenders(frontend.editorPane.markdownView)
-    check not hasRenderedImage(renderedImageId)
+    check not hasImage(renderedImageId)
 
   test "application shortcuts save close and cycle the focused editor tabs":
     let

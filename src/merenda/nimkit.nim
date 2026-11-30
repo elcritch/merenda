@@ -65,6 +65,13 @@ when defined(merendaNimkitDynlib):
     toColor, validContentTheme, run, runForFrames, runModal, runWindow
   type
     ApplicationAboutLink* = typeof(default(ApplicationAboutInfo).creditLinks[0])
+    AnimationSetterSelector*[T] = Selector[T, tuple[]]
+    PropertyAnimation*[T: float32 | Rect] = typeof(
+      (
+        when T is Rect: default(merenda_nimkit_api.FrameAnimation)
+        else: default(merenda_nimkit_api.AlphaValueAnimation)
+      )
+    )
     KeyEventSelector* = Selector[KeyEvent, bool]
     SettingsAppearanceProvider* = proc(): Appearance {.closure.}
     SettingsSaveHandler* = proc(settings: MerendaSettings): bool {.closure.}
@@ -134,6 +141,25 @@ when defined(merendaNimkitDynlib):
 
   proc newAttributedString*(value = ""): TextStorage =
     merenda_nimkit_api.newAttributedString(value, defaultTextAttributes())
+
+  proc newTextStorage*(value = ""): TextStorage =
+    merenda_nimkit_api.newTextStorage(value, defaultTextAttributes())
+
+  proc newSynEditView*(
+      value = "", frame: Rect = AutoRect, language = langNim
+  ): SynEditView =
+    merenda_nimkit_api.newSynEditView(value, frame, language, synEditSyntaxHighlighter)
+
+  proc newPropertyAnimation*[T: float32](
+      target: DynamicAgent,
+      setter: AnimationSetterSelector[T],
+      startValue, endValue: T,
+      duration = 250.ms,
+  ): PropertyAnimation[T] =
+    let animation = merenda_nimkit_abi.newFloatPropertyAnimation(
+      target, setter.name, startValue, endValue, duration
+    )
+    merenda_nimkit_abi.toOpaque(DynamicAgent(animation), AlphaValueAnimation)
 
   export merenda_nimkit_api except
     BindingScope, contentThemeIdentifier, discoverContentThemes, initContentPalette,

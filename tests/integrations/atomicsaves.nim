@@ -1,10 +1,7 @@
 import std/[os, sequtils, tempfiles, unittest]
 
 import merenda/kosmo/config
-when defined(merendaNimkitDynlib):
-  import merenda/nimkit
-else:
-  import merenda/nimkit/app/documents
+import merenda/nimkit
 import merenda/foundation/atomicfiles
 import merenda/nimkit/resources/resrccore
 import merenda/tekton/editor
