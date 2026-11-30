@@ -1,6 +1,9 @@
 ## Declarative event bindings use NimKit's existing target ownership rules.
-import ../responder/[actiontargets, responders]
-import ../core/selectors
+when defined(merendaNimkitDynlib):
+  import ../../nimkit
+else:
+  import ../responder/[actiontargets, responders]
+  import ../core/selectors
 
 type ViewAction* = object
   target: ActionTarget

@@ -3,7 +3,10 @@
 import sigils/core
 
 import ../nimkit as nimkit
-from ../nimkit/view/viewgeometry import setFrameFromLayout
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_abi import setFrameFromLayout
+else:
+  from ../nimkit/view/viewgeometry import setFrameFromLayout
 
 const
   KosmoContextPanelHeaderHeight* = 24.0'f32

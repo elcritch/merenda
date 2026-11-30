@@ -12,7 +12,10 @@ import ../services/git/status as gitstatus
 import ./searchbuttons
 import ../services/textsearch
 from ../nimkit/core/selectors import performKeyEquivalent
-from ../nimkit/view/viewgeometry import setFrameFromLayout
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_abi import setFrameFromLayout
+else:
+  from ../nimkit/view/viewgeometry import setFrameFromLayout
 
 type
   FileTreeDisplayMode* {.pure.} = enum

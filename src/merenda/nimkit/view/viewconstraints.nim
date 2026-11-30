@@ -1,4 +1,4 @@
-import std/[macros, math, monotimes, options, sets, tables, times]
+import std/[math, monotimes, options, sets, tables, times]
 
 import pkg/kiwiberry
 import sigils/core
@@ -272,70 +272,22 @@ proc initLayoutGuide*(owningView: View, insets = insets(0.0)): LayoutGuide =
 proc contentLayoutGuide*(view: View, insets = insets(0.0)): LayoutGuide =
   initLayoutGuide(view, insets)
 
-proc initXAxisAnchor(
+proc initXAxisAnchor*(
     item: View, attribute: LayoutAttribute, offset = 0.0'f32
 ): LayoutXAxisAnchor =
   LayoutXAxisAnchor(xItem: item, xAttribute: attribute, xOffset: offset)
 
-proc initYAxisAnchor(
+proc initYAxisAnchor*(
     item: View, attribute: LayoutAttribute, offset = 0.0'f32
 ): LayoutYAxisAnchor =
   LayoutYAxisAnchor(xItem: item, xAttribute: attribute, xOffset: offset)
 
-proc initDimensionAnchor(
+proc initDimensionAnchor*(
     item: View, attribute: LayoutAttribute, offset = 0.0'f32
 ): LayoutDimensionAnchor =
   LayoutDimensionAnchor(xItem: item, xAttribute: attribute, xOffset: offset)
 
-const
-  ViewXAxisAnchors = {atLeft, atRight, atLeading, atTrailing, atCenterX}
-  ViewYAxisAnchors = {atTop, atBottom, atCenterY}
-
-proc `[]`*(view: View, anchor: static[LayoutAttribute]): auto =
-  when anchor in ViewXAxisAnchors:
-    return initXAxisAnchor(view, anchor)
-  elif anchor in ViewYAxisAnchors:
-    return initYAxisAnchor(view, anchor)
-  elif anchor in {atWidth, atHeight}:
-    return initDimensionAnchor(view, anchor)
-  else:
-    {.
-      error:
-        "Invalid LayoutAttribute in view[] indexing; use one of atLeft, atRight, atLeading, atTrailing, atTop, atBottom, atCenterX, atCenterY, atWidth, atHeight."
-    .}
-
-proc `[]`*(guide: LayoutGuide, anchor: static[LayoutAttribute]): auto =
-  let offset =
-    case anchor
-    of atLeft, atLeading:
-      guide.xInsets.left
-    of atRight, atTrailing:
-      -guide.xInsets.right
-    of atTop:
-      guide.xInsets.top
-    of atBottom:
-      -guide.xInsets.bottom
-    of atCenterX:
-      (guide.xInsets.left - guide.xInsets.right) / 2.0
-    of atCenterY:
-      (guide.xInsets.top - guide.xInsets.bottom) / 2.0
-    of atWidth:
-      -guide.xInsets.horizontal
-    of atHeight:
-      -guide.xInsets.vertical
-    else:
-      0.0'f32
-  when anchor in ViewXAxisAnchors:
-    return initXAxisAnchor(guide.xOwningView, anchor, offset)
-  elif anchor in ViewYAxisAnchors:
-    return initYAxisAnchor(guide.xOwningView, anchor, offset)
-  elif anchor in {atWidth, atHeight}:
-    return initDimensionAnchor(guide.xOwningView, anchor, offset)
-  else:
-    {.
-      error:
-        "Invalid LayoutAttribute in guide[] indexing; use one of atLeft, atRight, atLeading, atTrailing, atTop, atBottom, atCenterX, atCenterY, atWidth, atHeight."
-    .}
+include ./layoutanchorindex
 
 proc `+`*(anchor: LayoutXAxisAnchor, constant: float32): LayoutXAxisAnchor =
   initXAxisAnchor(anchor.xItem, anchor.xAttribute, anchor.xOffset + constant)
@@ -1047,33 +999,7 @@ proc activate*(constraints: openArray[LayoutConstraint]) =
 proc activate*(constraint: LayoutConstraint, rest: varargs[LayoutConstraint]) =
   setConstraintsActive(constraint, rest, true)
 
-proc isPriorityPipe(node: NimNode): bool =
-  node.kind == nnkInfix and node[0].eqIdent("|") and node[2].eqIdent("priority")
-
-proc cxCallFromBlockStatement(statement: NimNode): NimNode =
-  if statement.kind == nnkAsgn:
-    let left = statement[0]
-    if left.isPriorityPipe():
-      return newCall(
-        ident"cx", left[1], newTree(nnkExprEqExpr, ident"priority", statement[1])
-      )
-    if left.kind == nnkInfix and left.len == 3 and left[2].isPriorityPipe():
-      var expression = copyNimTree(left)
-      expression[2] = left[2][1]
-      return newCall(
-        ident"cx", expression, newTree(nnkExprEqExpr, ident"priority", statement[1])
-      )
-  newCall(ident"cx", statement)
-
-macro activateConstraints*(constraints: varargs[untyped]): untyped =
-  result = newCall(ident"activate")
-  if constraints.len == 1 and constraints[0].kind == nnkStmtList:
-    for statement in constraints[0]:
-      if statement.kind != nnkEmpty:
-        result.add statement.cxCallFromBlockStatement()
-  else:
-    for constraint in constraints:
-      result.add constraint
+include ./constraintsyntax
 
 proc deactivate*(constraints: openArray[LayoutConstraint]) =
   setConstraintsActive(constraints, false)

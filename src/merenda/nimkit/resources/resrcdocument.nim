@@ -6,8 +6,16 @@
 
 import std/[algorithm, options, sets, tables]
 
-import ../app/undonotifications
-import ./[resrccore, resrcregistry, resrcvalidation]
+import ./resrccore
+
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_api import
+    ResourceRegistry, ResourceValidationOptions, UndoManager,
+    initNimKitResourceRegistry, initResourceValidationOptions, isNil, newUndoManager,
+    registerUndo, validateResources
+else:
+  import ../app/undonotifications
+  import ./[resrcregistry, resrcvalidation]
 
 type
   ResourceDocumentLookupError* = object of CatchableError
@@ -313,7 +321,7 @@ proc newResourceDocument*(
     bundle: sink ResourceBundle,
     registry = initNimKitResourceRegistry(),
     validationOptions = initResourceValidationOptions(),
-    undoManager: UndoManager = nil,
+    undoManager = default(UndoManager),
 ): ResourceDocument =
   ## Creates an editor document without constructing runtime UI identities.
   result = ResourceDocument(
@@ -337,7 +345,7 @@ proc newResourceDocument*(
     namespace = "",
     registry = initNimKitResourceRegistry(),
     validationOptions = initResourceValidationOptions(),
-    undoManager: UndoManager = nil,
+    undoManager = default(UndoManager),
 ): ResourceDocument =
   ## Creates an empty, valid resource document.
   newResourceDocument(

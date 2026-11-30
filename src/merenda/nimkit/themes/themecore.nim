@@ -1417,14 +1417,7 @@ template editAppearanceTheme(appearance: var Appearance, body: untyped) =
     body
     appearance.theme = builder.finish()
 
-proc setStyle*[T](
-    appearance: var Appearance,
-    selector: StyleSelector,
-    key: StyleKey[T],
-    value: StyleValue,
-) =
-  editAppearanceTheme(appearance):
-    builder.setStyle(selector, key, value)
+include ./appearancestyle
 
 proc setStyle*(
     appearance: var Appearance,
@@ -1488,12 +1481,6 @@ proc setStyle*(
 ) =
   editAppearanceTheme(appearance):
     builder.setStyle(selector, key, value)
-
-proc setStyle*[T](
-    appearance: var Appearance, role: StyleRole, key: StyleKey[T], value: StyleValue
-) =
-  editAppearanceTheme(appearance):
-    builder.setStyle(role, key, value)
 
 proc setStyle*(
     appearance: var Appearance, role: StyleRole, key: StyleKey[Color], value: Color

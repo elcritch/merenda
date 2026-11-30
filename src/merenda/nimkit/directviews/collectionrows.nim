@@ -2,12 +2,16 @@
 ## Row builders must use the model identifier as their durable edit context.
 import sigils/[core, selectors]
 import ../../foundation/backrefs
-import ../accessibility/accessibilityprotocols
-import ../app/[modelcontrollers, windows]
-import ../containers/collectionviews
-import ../core/selectors
-import ../../foundation/sourcedispatch
-import ../text/fieldeditors
+when defined(merendaNimkitDynlib):
+  import ../../nimkit except BindingScope
+  from merenda_nimkit_abi import deferSourceWork, sourceDispatchActive
+else:
+  import ../../foundation/sourcedispatch
+  import ../accessibility/accessibilityprotocols
+  import ../app/[modelcontrollers, windows]
+  import ../containers/collectionviews
+  import ../core/selectors
+  import ../text/fieldeditors
 import ./[bindings, runtime]
 
 type

@@ -268,7 +268,8 @@ proc beginTableDrag(document: FeatureDocument) =
   if rows.len == 0 and document.rows.len > 0:
     rows = @[0]
     document.table.selectedIndexes = rows
-  let session = document.table.beginDraggingRows(rows, {dgoCopy, dgoMove})
+  let session =
+    document.table.beginDraggingRows(rows, {dgoCopy, dgoMove}, DragPasteboardName)
   if session.isNil:
     document.updateActivity("No drag session could be created")
     return

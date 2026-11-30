@@ -9,8 +9,11 @@ import ../foundation/backgroundworkers
 import ../services/git/processes
 import ../services/backgroundprocesses
 import ../nimkit/core/selectors as nimkitSelectors
-from ../nimkit/view/viewgeometry import setFrameFromLayout
-import ../foundation/mainthreadwork
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_abi import scheduleMainThreadWork, setFrameFromLayout
+else:
+  from ../nimkit/view/viewgeometry import setFrameFromLayout
+  import ../foundation/mainthreadwork
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
@@ -1935,7 +1938,8 @@ proc newGitDiffTextView(panel: KosmoGitDiffPanel): GitDiffTextView =
   result.layoutManager().connect(
     nimkit.layoutDidComplete, panel, layoutDisclosureButtons
   )
-  result.textStorage = nimkit.newTextStorage()
+  result.textStorage =
+    nimkit.newTextStorage(attributes = nimkit.defaultTextAttributes())
 
 proc clearQueuedHighlight(section: var GitDiffSection) =
   section.pending = false
@@ -2006,18 +2010,20 @@ proc ensureFileMaterialized(panel: KosmoGitDiffPanel, index: int, forceText = fa
       section[].textView = textView
       panel.documentView.addSubview(textView)
       if section[].patchState in {gdpsSkipped, gdpsFailed}:
-        textView.textStorage = nimkit.newTextStorage(
+        let message =
           if section[].patchError.len > 0:
             section[].patchError
           else:
             "This diff could not be loaded."
-        )
+        textView.textStorage =
+          nimkit.newTextStorage(message, nimkit.defaultTextAttributes())
         section[].ready = true
       elif section[].patchState == gdpsLoaded and not section[].pending:
         section[].ready = false
         panel.queueSection(path)
       else:
-        textView.textStorage = nimkit.newTextStorage("Loading diff…")
+        textView.textStorage =
+          nimkit.newTextStorage("Loading diff…", nimkit.defaultTextAttributes())
 
 proc syncDisclosureButton(panel: KosmoGitDiffPanel, index: int, frame: nimkit.Rect) =
   let
@@ -2696,8 +2702,10 @@ proc applyHighlighting(
   panel.xHighlightThreadId = prepared.threadId
   if not section[].textView.isNil:
     if prepared.errorMessage.len > 0:
-      section[].textView.textStorage =
-        nimkit.newTextStorage("Could not prepare this diff: " & prepared.errorMessage)
+      section[].textView.textStorage = nimkit.newTextStorage(
+        "Could not prepare this diff: " & prepared.errorMessage,
+        nimkit.defaultTextAttributes(),
+      )
     else:
       section[].textView.textStorage =
         nimkit.newTextStorage(move prepared.source, move prepared.runs)
@@ -2900,12 +2908,13 @@ proc repositoryFileDiffFinished(
       section[].layoutStarted = false
       panel.queueSection(path)
     else:
-      section[].textView.textStorage = nimkit.newTextStorage(
+      let message =
         if section[].patchError.len > 0:
           section[].patchError
         else:
           "This diff could not be loaded."
-      )
+      section[].textView.textStorage =
+        nimkit.newTextStorage(message, nimkit.defaultTextAttributes())
       section[].ready = true
       section[].layoutStarted = false
   panel.updateLoading()
@@ -2950,7 +2959,8 @@ proc clearSectionContent(panel: KosmoGitDiffPanel, path: string) =
   section[].ready = false
   section[].layoutStarted = false
   if not section[].textView.isNil:
-    section[].textView.textStorage = nimkit.newTextStorage("Loading diff…")
+    section[].textView.textStorage =
+      nimkit.newTextStorage("Loading diff…", nimkit.defaultTextAttributes())
 
 func sameGitDiffFileMetadata(left, right: GitFileDiff): bool =
   left.path == right.path and left.status == right.status and
@@ -3227,7 +3237,10 @@ proc waitForDiff*(panel: KosmoGitDiffPanel, timeoutMilliseconds = 10000): bool =
   while getMonoTime() < deadline:
     discard panel.pollRepositoryRefresh()
     discard getCurrentSigilThread().pollAll(NonBlocking)
-    discard drainMainThreadWork()
+    when defined(merendaNimkitDynlib):
+      discard panel.markdownView.pollMarkdownParsing()
+    else:
+      discard drainMainThreadWork()
     var pending =
       panel.loading or panel.refreshPending or panel.relayoutPending or
       panel.viewportUpdatePending or panel.markdownView.isMarkdownParsing() or

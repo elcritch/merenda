@@ -4,7 +4,10 @@ when defined(posix):
   import std/[os, posix, strutils]
 
   import merenda/kosmo/config
-  import merenda/nimkit/app/documents
+  when defined(merendaNimkitDynlib):
+    import merenda/nimkit
+  else:
+    import merenda/nimkit/app/documents
   import merenda/foundation/atomicfiles
   import merenda/nimkit/resources/resrccore
   import merenda/tekton/editor

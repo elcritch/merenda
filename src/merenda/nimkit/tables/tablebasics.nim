@@ -221,11 +221,7 @@ type
     depth*: int
     pending*: seq[TableRowUpdate]
 
-const
-  tsmNone* = TableSelectionMode.lsmNone
-  tsmSingle* = TableSelectionMode.lsmSingle
-  tsmMultiple* = TableSelectionMode.lsmMultiple
-  tsmExtended* = TableSelectionMode.lsmExtended
+include ./tableselectionmodes
 
 proc `{}=`*(
     options: var set[TableViewOption], option: TableViewOption, enabled: bool

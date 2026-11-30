@@ -37,7 +37,8 @@ proc addFileRow*(list: StackView, id: int): FileRow =
   titles.addArrangedSubview(result.select, result.detail)
   let line = stack(laHorizontal)
   line.alignment = svaCenter
-  line.addArrangedSubview((titles, svspFillAvailableWidth), result.remove)
+  line.addArrangedSubview(titles, svspFillAvailableWidth)
+  line.addArrangedSubview(result.remove)
   list.addArrangedSubview(line)
 
 proc addFileEditor*(
@@ -106,7 +107,8 @@ proc newUploadView*(): UploadView =
     column.edgeInsets = insets(8)
     column.backgroundColor = color(0.5, 0.5, 0.5, 0.08)
   let columns = stack(laHorizontal, 16)
-  columns.addArrangedSubview(sidebar, (panel, svspFillAvailableWidth))
+  columns.addArrangedSubview(sidebar)
+  columns.addArrangedSubview(panel, svspFillAvailableWidth)
   result.distribution = svdNatural
   result.spacing = 12
   result.edgeInsets = insets(16)

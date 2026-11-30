@@ -362,5 +362,5 @@ proc chooseFiles*(page: UploadPage) =
   panel.message = "Choose files to upload."
   panel.allowsMultipleSelection = true
   panel.directoryUrl = getHomeDir()
-  if sharedApplication().runModal(panel) == PanelResponseOk:
+  if panel.runModal(sharedApplication()) == PanelResponseOk:
     page.store.addPaths(panel.selectedUrls.mapIt(it.filePathFromUrl()))

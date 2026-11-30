@@ -11,10 +11,11 @@ import ../core/types
 import ../drawing/renderresources
 
 import ../drawing/renderscenes
+import ./layoutdiagnostics
 
 from figdraw import Renders
 
-export responders
+export layoutdiagnostics, responders
 
 type
   LayoutInvalidationReason* = enum
@@ -49,27 +50,6 @@ type
 
   LayoutInputSources* = set[LayoutInputSource]
 
-  LayoutSolveLimitKind* = enum
-    lslNone
-    lslViews
-    lslConstraints
-    lslCoefficients
-    lslMemory
-    lslTime
-
-  LayoutSolveLimits* = object
-    ## Bounds applied to one temporary constraint solve.
-    ##
-    ## A zero value disables an individual bound. The default limits are
-    ## installed on every new view and can be replaced on a solve root.
-    maxViews*: Natural
-    maxConstraints*: Natural
-    maxCoefficients*: Natural
-    ## Projected sparse solver working-set bound; not an allocator sample.
-    maxMemoryBytes*: Natural
-    ## Cooperative deadline checked between solver operations.
-    maxMilliseconds*: Natural
-
   LayoutFeedbackLimits* = object
     ## Thresholds for consecutive transactions that leave a layout root dirty.
     ## Zero disables the corresponding warning or hard limit.
@@ -85,16 +65,6 @@ type
     blocked*: bool
     limits*: LayoutSolveLimits
     inputRevision*: uint64
-
-  LayoutSolveDiagnostic* = object
-    ## Snapshot of a solve that was stopped before it could commit frames.
-    failed*: bool
-    limit*: LayoutSolveLimitKind
-    views*: Natural
-    constraints*: Natural
-    coefficients*: Natural
-    estimatedMemoryBytes*: Natural
-    elapsedMilliseconds*: Natural
 
   LayoutInputKind* = enum
     likConstraint

@@ -5,7 +5,10 @@ import ../foundation/atomicfiles
 import ../services/textsearch
 
 import ../nimkit as nimkit
-from ../nimkit/view/viewgeometry import setFrameFromLayout
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_abi import setFrameFromLayout
+else:
+  from ../nimkit/view/viewgeometry import setFrameFromLayout
 import ./filetree
 import ./searchbuttons
 import ../services/filesystem/[filesearch, workspacefiles]
@@ -148,7 +151,9 @@ protocol KosmoSearchResultsDataSource of nimkit.OutlineViewDataSource:
         group.path.searchFileTitle(results.xRootPaths),
         expandable = true,
         tooltip = group.path.projectRelativePath(results.xRootPaths),
-        decoration = nimkit.initOutlineItemDecoration(badge = $group.matchIndexes.len),
+        decoration = nimkit.initOutlineItemDecoration(
+          badge = $group.matchIndexes.len, color = none(nimkit.Color)
+        ),
       )
 
     let matchIndex = identifier.identifierIndex(SearchResultIdentifierPrefix)

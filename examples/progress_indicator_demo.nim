@@ -27,24 +27,15 @@ proc updateStatus() =
     "Determinate: " & $int(determinate.value) & "%   Indeterminate: " &
     (if indeterminateBar.animating: "running" else: "stopped")
 
-proc newPhaseAnimation(indicator: ProgressIndicator): PropertyAnimation[float32] =
-  result = newPropertyAnimation[float32](
-    DynamicAgent(indicator),
-    `animationPhase=`(),
-    indicator.animationPhase,
-    indicator.animationPhase + 1.0'f32,
-    duration = 900.ms,
-  )
+proc newPhaseAnimation(indicator: ProgressIndicator): Animation =
+  result = indicator.newProgressPhaseAnimation(duration = 900.ms)
   result.loopCount = -1
 
 proc startIndeterminateAnimation() =
   if not indeterminateAnimation.isNil:
     discard app.stopAnimation(indeterminateAnimation)
   indeterminateAnimation = newParallelAnimationGroup(
-    [
-      Animation(indeterminateBar.newPhaseAnimation()),
-      Animation(spinner.newPhaseAnimation()),
-    ]
+    [indeterminateBar.newPhaseAnimation(), spinner.newPhaseAnimation()]
   )
   discard app.startAnimation(indeterminateAnimation)
 

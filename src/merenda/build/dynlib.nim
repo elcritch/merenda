@@ -38,6 +38,21 @@ when isMainModule:
     bindingsPath = nimkitDynlibDir / "merenda_nimkit_abi.nim",
     exportConfigPath = kitSources / "bindings/native_dynlib.json",
   )
+  when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
+    import std/json
+
+    var exports = parseJson(readFile(config.exportConfigPath))
+    var fragments = @["terminal_dynlib.json"]
+    when defined(features.merenda.kosmo):
+      fragments.add "kosmo_dynlib.json"
+    for fragment in fragments:
+      let featureExports = parseJson(readFile(kitSources / "bindings" / fragment))
+      for section, entries in featureExports:
+        for entry in entries:
+          exports[section].add entry
+    mkDir(config.nativeBuildDir)
+    config.exportConfigPath = config.nativeBuildDir / "terminal_export_config.json"
+    writeFile(config.exportConfigPath, pretty(exports))
   # Binny matches the Nim C backend's names when it promotes archive symbols.
   config.nimArgs =
     @["--mm:arc", "--exceptions:goto", "-d:useMalloc", "--mangle:nim", "--debugger:off"]

@@ -1,7 +1,6 @@
 import std/strutils
 
 import merenda/nimkit
-import merenda/nimkit/text/syneditviews
 
 import sigils/selectors
 
@@ -47,7 +46,9 @@ let
   toggleNumbers = newCheckBox("Line numbers")
   nimButton = newButton("Nim")
   markdownButton = newButton("Markdown")
-  editor = newSynEditView(SampleCode, language = langNim)
+  editor = newSynEditView(
+    SampleCode, language = langNim, syntaxHighlighter = synEditSyntaxHighlighter
+  )
   status = newStatusLabel("Nim source editor with uirelays-style tokens")
   action = actionSelector("synEditDemoChanged")
 

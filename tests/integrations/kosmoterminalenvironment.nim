@@ -5,7 +5,10 @@ import std/[monotimes, os, strutils, tempfiles, times, unittest]
 
 import merenda/nimkit
 import sigils/threads
-import merenda/nimkit/text/monotextviews as monoTextViews
+when defined(merendaNimkitDynlib):
+  from merenda/nimkit as monoTextViews import nil
+else:
+  import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 
 const KosmoLoginPathMarker = "/kosmo/login-profile/bin"
@@ -17,10 +20,10 @@ proc pollUntilExit(
   while getMonoTime() < deadline:
     discard getCurrentSigilThread().pollAll(NonBlocking)
     discard session.poll()
-    if session.state() == tssExited:
+    if session.state() == TerminexSessionState.tssExited:
       return true
     sleep(5)
-  session.state() == tssExited
+  session.state() == TerminexSessionState.tssExited
 
 suite "Kosmo terminal environment":
   when defined(macosx):

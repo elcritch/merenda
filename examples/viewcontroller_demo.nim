@@ -54,7 +54,7 @@ protocol WorkspaceControllerLoading of ViewControllerLoading:
         "The accessory view is built lazily and then embedded in the panel.",
       )
       alert.setAccessoryView(accessory.view())
-      discard sharedApplication().runModal(alert)
+      discard alert.runModal(sharedApplication())
       accessory.teardown()
       controller.status.text = "Panel accessory controller was torn down"
 

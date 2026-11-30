@@ -75,11 +75,15 @@ import ./matterworkers
 import ./moelogging
 import ./cli
 import ../nimkit/themes/contentthemepalettes
-from ../nimkit/text/markdownviews import applyContentTheme, `contentTheme=`
-from ../nimkit/text/syneditviews import toSynEditTheme, `contentTheme=`
-from ../nimkit/terminal/terminalpalettes import toTerminalPalette
-when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
-  from ../nimkit/terminal/terminalviews import `contentTheme=`
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_abi import
+    applyContentTheme, toSynEditTheme, toTerminalPalette, `contentTheme=`
+else:
+  from ../nimkit/text/markdownviews import applyContentTheme, `contentTheme=`
+  from ../nimkit/text/syneditviews import toSynEditTheme, `contentTheme=`
+  from ../nimkit/terminal/terminalpalettes import toTerminalPalette
+  when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
+    from ../nimkit/terminal/terminalviews import `contentTheme=`
 from ../services/assetcache import assetCacheDirectory
 export
   contentthemepalettes, applyContentTheme, toSynEditTheme, toTerminalPalette,

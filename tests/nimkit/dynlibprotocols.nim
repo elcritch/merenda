@@ -2,13 +2,20 @@ import std/unittest
 import sigils/[core, selectors]
 import merenda/nimkit
 
-type ChangeObserver = ref object of Agent
-  sender: DynamicAgent
-  calls: int
+type
+  ChangeObserver = ref object of Agent
+    sender: DynamicAgent
+    calls: int
+
+  ActionObserver = ref object of Responder
+    sender: DynamicAgent
 
 proc recordChange(observer: ChangeObserver, sender: DynamicAgent) {.slot.} =
   observer.sender = sender
   inc observer.calls
+
+proc recordAction(observer: ActionObserver, sender: DynamicAgent) =
+  observer.sender = sender
 
 suite "NimKit shared-library protocols":
   test "projected widget properties dispatch to the native implementation":
@@ -17,6 +24,7 @@ suite "NimKit shared-library protocols":
       stack = newStackView(laHorizontal)
       box = newGroupBox("Options")
       button = newCheckBox("Enable")
+      toggle = newSwitchButton(true)
       matrix = newRadioMatrix(["Standard", "Pro"])
 
     root.addSubview(box)
@@ -26,13 +34,41 @@ suite "NimKit shared-library protocols":
     stack.addArrangedSubview(button)
     button.allowsMixedState = true
     button.state = bsMixed
+    toggle.state = bsOff
 
     check box.contentView == View(stack)
     check stack.spacing == 12.0'f32
     check stack.distribution == svdFillEqually
     check button.title == "Enable"
     check button.state == bsMixed
+    check toggle.state == bsOff
     check matrix.cellAtIndex(1).title() == "Pro"
+
+  test "indexed layout settings reach the producer":
+    let
+      form = newFormView()
+      grid = newGridView()
+      label = newLabel("Name")
+
+    form.spacing[dcol] = 12.0
+    grid.spacing[drow] = 6.0
+    label.huggingPriority[dcol] = LayoutPriorityHigh
+
+    check form.spacing[dcol] == 12.0'f32
+    check grid.spacing[drow] == 6.0'f32
+    check label.huggingPriority[dcol] == LayoutPriorityHigh
+
+  test "a native button dispatches to a typed consumer action target":
+    let
+      button = newButton("Apply")
+      observer = ActionObserver()
+      action = actionSelector("recordAction")
+    initResponder(observer)
+    button.target = newActionTarget(action, observer, recordAction)
+    button.action = action
+
+    check button.sendAction()
+    check observer.sender == DynamicAgent(button)
 
   test "a native text change reaches a consumer slot":
     let
@@ -56,3 +92,15 @@ suite "NimKit shared-library protocols":
 
     check observer.calls == 1
     check observer.sender == DynamicAgent(matrix)
+
+  test "a native tag query reaches a consumer slot":
+    let
+      controller = newTagController()
+      observer = ChangeObserver()
+
+    controller.connect(tagQueryDidChange, observer, recordChange)
+    controller.query = "brand"
+    controller.query = "brand"
+
+    check observer.calls == 1
+    check observer.sender == DynamicAgent(controller)

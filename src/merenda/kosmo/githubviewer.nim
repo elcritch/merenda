@@ -5,9 +5,13 @@ import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import ../foundation/urls
 import ../nimkit as nimkit
-import ../foundation/mainthreadwork
+when not defined(merendaNimkitDynlib):
+  import ../foundation/mainthreadwork
 import ../nimkit/core/selectors as nimkitSelectors
-from ../nimkit/view/viewgeometry import setFrameFromLayout
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_abi import setFrameFromLayout
+else:
+  from ../nimkit/view/viewgeometry import setFrameFromLayout
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
@@ -384,7 +388,10 @@ proc waitForGitHub*(panel: KosmoGitHubPanel, timeoutMilliseconds = 60_000): bool
   while getMonoTime() < deadline:
     discard panel.pollRepositoryRefresh()
     discard getCurrentSigilThread().pollAll(NonBlocking)
-    discard drainMainThreadWork()
+    when defined(merendaNimkitDynlib):
+      discard panel.markdownView.pollMarkdownParsing()
+    else:
+      discard drainMainThreadWork()
     if not panel.loading and not panel.merging and not panel.refreshPending and
         not panel.markdownView.isMarkdownParsing() and
         not panel.markdownView.isMarkdownRendering() and
