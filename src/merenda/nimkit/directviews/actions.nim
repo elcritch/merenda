@@ -1,6 +1,7 @@
 ## Declarative event bindings use NimKit's existing target ownership rules.
 when defined(merendaNimkitDynlib):
-  import ../../nimkit
+  import merenda_nimkit_abi
+  from sigils/selectors import sendLocalIfHandled
 else:
   import ../responder/[actiontargets, responders]
   import ../core/selectors

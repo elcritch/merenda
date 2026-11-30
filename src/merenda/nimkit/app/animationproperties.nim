@@ -116,7 +116,7 @@ proc newFrameAnimation*(
     fromFrame, toFrame: Rect,
     duration = initDuration(milliseconds = 250),
     timing = linearTiming(),
-): FrameAnimation =
+): PropertyAnimation[Rect] =
   view.ensureViewAnimationProtocol()
   result = newPropertyAnimation[Rect](
     DynamicAgent(view), animFrame(), fromFrame, toFrame, duration
@@ -128,7 +128,7 @@ proc newFrameAnimation*(
     toFrame: Rect,
     duration = initDuration(milliseconds = 250),
     timing = linearTiming(),
-): FrameAnimation =
+): PropertyAnimation[Rect] =
   newFrameAnimation(view, view.currentFrame(), toFrame, duration, timing)
 
 proc newBoundsAnimation*(
@@ -156,7 +156,7 @@ proc newAlphaValueAnimation*(
     fromAlphaValue, toAlphaValue: float32,
     duration = initDuration(milliseconds = 250),
     timing = linearTiming(),
-): AlphaValueAnimation =
+): PropertyAnimation[float32] =
   view.ensureViewAnimationProtocol()
   result = newPropertyAnimation[float32](
     DynamicAgent(view), animAlpha(), fromAlphaValue, toAlphaValue, duration
@@ -168,7 +168,7 @@ proc newAlphaValueAnimation*(
     toAlphaValue: float32,
     duration = initDuration(milliseconds = 250),
     timing = linearTiming(),
-): AlphaValueAnimation =
+): PropertyAnimation[float32] =
   newAlphaValueAnimation(view, view.currentAlphaValue(), toAlphaValue, duration, timing)
 
 proc newContentOffsetAnimation*(

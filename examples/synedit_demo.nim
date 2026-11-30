@@ -46,9 +46,7 @@ let
   toggleNumbers = newCheckBox("Line numbers")
   nimButton = newButton("Nim")
   markdownButton = newButton("Markdown")
-  editor = newSynEditView(
-    SampleCode, language = langNim, syntaxHighlighter = synEditSyntaxHighlighter
-  )
+  editor = newSynEditView(SampleCode, language = langNim)
   status = newStatusLabel("Nim source editor with uirelays-style tokens")
   action = actionSelector("synEditDemoChanged")
 

@@ -1095,11 +1095,6 @@ proc orderedWindows*(app: Application): lent seq[Window] =
 proc isRunning*(app: Application): bool =
   app.xRunning
 
-proc localSigilThreadAddress*(): pointer =
-  ## Identifies the installed scheduler without starting one on the calling thread.
-  if hasLocalSigilThread():
-    result = cast[pointer](getCurrentSigilThread())
-
 var clientSigilThread {.threadvar.}: SigilThreadPtr
 var pollClientSigilThread {.threadvar.}: proc() {.nimcall.}
 

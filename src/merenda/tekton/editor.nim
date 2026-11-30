@@ -2014,7 +2014,7 @@ proc saveEditorDocument*(editor: ResourceEditor, choosePath = false): bool =
         getCurrentDir()
       else:
         editor.xDocument.fileUrl().localFilePath().parentDir()
-    if panel.runModal(sharedApplication()) == PanelResponseOk:
+    if sharedApplication().runModal(panel) == PanelResponseOk:
       result = editor.xDocument.saveAs(panel.selectedUrl(), "cbor")
   else:
     result = editor.xDocument.save()
@@ -2230,7 +2230,7 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
     proc(sender: DynamicAgent) =
       let panel = newOpenPanel()
       panel.allowedFileTypes = @["cbor"]
-      if panel.runModal(sharedApplication()) == PanelResponseOk:
+      if sharedApplication().runModal(panel) == PanelResponseOk:
         let opened = newResourceEditorDocument()
         if opened.readFromFileUrl(panel.selectedUrl()):
           for path in opened.resources():

@@ -14,6 +14,9 @@ proc recordChange(observer: ChangeObserver, sender: DynamicAgent) {.slot.} =
   observer.sender = sender
   inc observer.calls
 
+proc recordFinish(observer: ChangeObserver) {.slot.} =
+  inc observer.calls
+
 proc recordAction(observer: ActionObserver, sender: DynamicAgent) =
   observer.sender = sender
 
@@ -92,6 +95,20 @@ suite "NimKit shared-library protocols":
 
     check observer.calls == 1
     check observer.sender == DynamicAgent(matrix)
+
+  test "an inferred animation group delivers an inherited native signal":
+    let
+      app = newApplication("Animation signal test")
+      view = newView(frame = rect(0, 0, 20, 20))
+      observer = ChangeObserver()
+    let slide = animationGroup(duration = 800.ms, curve = acLinear):
+      view.frame = rect(20, 0, 20, 20)
+
+    slide.connect(finished, observer, recordFinish)
+    require app.startAnimation(slide)
+    require app.stopAnimation(slide, finished = true)
+    check observer.calls == 1
+    check view.frame.origin.x == 20.0'f32
 
   test "a native tag query reaches a consumer slot":
     let

@@ -3,7 +3,7 @@ import std/[sets, tables]
 import sigils/[collections, core, reactive, selectors]
 import ../../foundation/backrefs
 when defined(merendaNimkitDynlib):
-  import ../../nimkit except BindingScope
+  import merenda_nimkit_abi except BindingScope
   from ../core/types import AutoRect
 else:
   import ../view/views

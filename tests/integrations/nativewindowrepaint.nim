@@ -1,21 +1,18 @@
 ## Native window repaint regressions.
 import std/[monotimes, os, times, unittest]
 
-import figdraw/windowing/siwinshim
+import figdraw/windowing/siwinshim except pollEvents, sharedSiwinGlobals
+from siwin/platforms/any/window import eventLoopWaker, wake
 
+import merenda/nimkit
+from merenda/nimkit as nimkitWindows import nil
 when defined(merendaNimkitDynlib):
-  import merenda/nimkit
-  from merenda/nimkit as nimkitWindows import nil
   from merenda_nimkit_abi import
-    pollNativeEvents, RenderExecutionMode, scheduleMainThreadWork, wakeNativeEventLoop
+    pollEvents, RenderExecutionMode, scheduleMainThreadWork, sharedSiwinGlobals
 else:
-  import merenda/nimkit/app/application
-  from merenda/nimkit/app/backend import
-    RenderExecutionMode, pollNativeEvents, wakeNativeEventLoop
-  import merenda/nimkit/app/windows as nimkitWindows
-  import merenda/foundation/mainthreadwork
-  import merenda/nimkit/core/types
-  import merenda/nimkit/view/views
+  from figdraw/windowing/siwinshim import pollEvents, sharedSiwinGlobals
+  from merenda/nimkit/app/backend import RenderExecutionMode
+  from merenda/foundation/mainthreadwork import scheduleMainThreadWork
 
 when defined(linux) or defined(bsd):
   import x11/x except Window
@@ -37,7 +34,7 @@ proc pumpUntilClean(app: Application, windows: openArray[nimkitWindows.Window]):
       if not window.nativeReady or window.nativeRenderCount() == 0 or
           window.needsDisplayUpdate() or window.nativeRenderRequested():
         ready = false
-    if ready and not pollNativeEvents():
+    if ready and not sharedSiwinGlobals().pollEvents():
       return true
     sleep(1)
 
@@ -64,6 +61,7 @@ suite "NimKit native window repaint":
       before = window.nativeRenderCount()
       otherBefore = otherWindow.nativeRenderCount()
       nativeWindow = window.nativeWindowOrNil()
+      waker = sharedSiwinGlobals().eventLoopWaker()
     require not nativeWindow.isNil
 
   test "event-loop wakes drain work without repainting clean windows":
@@ -72,8 +70,8 @@ suite "NimKit native window repaint":
       proc(): bool =
         workDrained = true
     )
-    wakeNativeEventLoop()
-    wakeNativeEventLoop()
+    waker.wake()
+    waker.wake()
     check app.runForFrames(1) == 1
     check workDrained
     check window.nativeRenderCount() == before
@@ -86,7 +84,7 @@ suite "NimKit native window repaint":
         window.contentView.needsDisplay = true
         workDrained = true
     )
-    wakeNativeEventLoop()
+    waker.wake()
     require app.pumpUntilClean([window, otherWindow])
     check workDrained
     check window.nativeRenderCount() > before
@@ -141,14 +139,14 @@ suite "NimKit native window repaint":
           let rendered = window.nativeRenderCount()
           check not window.needsDisplayUpdate()
           if wakeFirst:
-            wakeNativeEventLoop()
+            waker.wake()
           when defined(linux) or defined(bsd):
             discard display.XClearArea(handle, 0, 0, 0, 0, 1)
             discard display.XSync(0)
           else:
             require nativeWinapi.InvalidateRect(handle, nil, 0) != 0
           if not wakeFirst:
-            wakeNativeEventLoop()
+            waker.wake()
 
           let deadline = getMonoTime() + initDuration(seconds = 5)
           while getMonoTime() < deadline and window.nativeRenderCount() <= rendered:

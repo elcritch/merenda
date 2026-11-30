@@ -16,8 +16,7 @@ requires "crunchy >= 0.1.11"
 #requires "gh:elcritch/siwin#fix/cocoa-stale-ime-state"
 requires "gh:elcritch/figdraw >= 0.49.0 [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
-# Pin the Sigils 0.39.1 review revision until the release is tagged.
-requires "gh:elcritch/sigils#98659fb39da666bf08fefe7db61f25437aa6ef56 [sigNameAsString, closures, siwin, binny]"
+requires "gh:elcritch/sigils#55c951c1c7c32abe50455115ac19b4639ea74fb5 [sigNameAsString, closures, siwin, binny]"
 # Thetos 0.10.0 breaks compilation of the Sigils protocol cache on Nim 2.2.12.
 requires "gh:elcritch/thetos#cef29ed2044eaf51e131cb2d35425d806f71e5b1"
 requires "gh:elcritch/variant#fix/ic-type-ids"
@@ -29,13 +28,15 @@ requires "gh:elcritch/nim-markdown#fix/arc-emphasis-ownership [regex]"
 requires "gh:elcritch/matter >= 0.6.2"
 requires "reni#fbf085a"
 requires "gh:elcritch/terminex == 0.4.2"
+# The shared NimKit library includes Terminex's threaded sessions.
+requires "gh:status-im/nim-chronos >= 4.2.0"
 requires "gh:Araq/iconbundler"
 requires "libbacktrace"
 requires "zippy >= 0.10.20"
 requires "gh:elcritch/dmon-nim >= 0.5.2"
 requires "stylus == 0.1.5"
 # Use the same Binny revision as Sigils' native bindings feature.
-requires "gh:elcritch/binny#547a7272f303970e51c2ec939185245508d8d132"
+requires "gh:elcritch/binny#38eace4a67f8092f29423e1d9043e43409f36c69"
 
 feature "nifDemo":
   requires "gh:openpeeps/openparser >= 0.4.1"
@@ -44,14 +45,12 @@ feature "uirelays":
   requires "gh:nim-lang/uirelays#688dd44"
 
 feature "chronos":
-  requires "gh:status-im/nim-chronos >= 4.2.0"
+  discard
 
 feature "terminal":
-  # Terminex's threaded sessions use Chronos.
-  requires "gh:status-im/nim-chronos >= 4.2.0"
+  discard
 
 feature "kosmo":
-  requires "gh:status-im/nim-chronos >= 4.2.0"
   requires "gh:fox0430/moe#195dcd8946705eb6a7445bebfc3a18b075576aab"
 
 feature "references":

@@ -1938,8 +1938,7 @@ proc newGitDiffTextView(panel: KosmoGitDiffPanel): GitDiffTextView =
   result.layoutManager().connect(
     nimkit.layoutDidComplete, panel, layoutDisclosureButtons
   )
-  result.textStorage =
-    nimkit.newTextStorage(attributes = nimkit.defaultTextAttributes())
+  result.textStorage = nimkit.newTextStorage()
 
 proc clearQueuedHighlight(section: var GitDiffSection) =
   section.pending = false
@@ -2010,20 +2009,18 @@ proc ensureFileMaterialized(panel: KosmoGitDiffPanel, index: int, forceText = fa
       section[].textView = textView
       panel.documentView.addSubview(textView)
       if section[].patchState in {gdpsSkipped, gdpsFailed}:
-        let message =
+        textView.textStorage = nimkit.newTextStorage(
           if section[].patchError.len > 0:
             section[].patchError
           else:
             "This diff could not be loaded."
-        textView.textStorage =
-          nimkit.newTextStorage(message, nimkit.defaultTextAttributes())
+        )
         section[].ready = true
       elif section[].patchState == gdpsLoaded and not section[].pending:
         section[].ready = false
         panel.queueSection(path)
       else:
-        textView.textStorage =
-          nimkit.newTextStorage("Loading diff…", nimkit.defaultTextAttributes())
+        textView.textStorage = nimkit.newTextStorage("Loading diff…")
 
 proc syncDisclosureButton(panel: KosmoGitDiffPanel, index: int, frame: nimkit.Rect) =
   let
@@ -2702,10 +2699,8 @@ proc applyHighlighting(
   panel.xHighlightThreadId = prepared.threadId
   if not section[].textView.isNil:
     if prepared.errorMessage.len > 0:
-      section[].textView.textStorage = nimkit.newTextStorage(
-        "Could not prepare this diff: " & prepared.errorMessage,
-        nimkit.defaultTextAttributes(),
-      )
+      section[].textView.textStorage =
+        nimkit.newTextStorage("Could not prepare this diff: " & prepared.errorMessage)
     else:
       section[].textView.textStorage =
         nimkit.newTextStorage(move prepared.source, move prepared.runs)
@@ -2908,13 +2903,12 @@ proc repositoryFileDiffFinished(
       section[].layoutStarted = false
       panel.queueSection(path)
     else:
-      let message =
+      section[].textView.textStorage = nimkit.newTextStorage(
         if section[].patchError.len > 0:
           section[].patchError
         else:
           "This diff could not be loaded."
-      section[].textView.textStorage =
-        nimkit.newTextStorage(message, nimkit.defaultTextAttributes())
+      )
       section[].ready = true
       section[].layoutStarted = false
   panel.updateLoading()
@@ -2959,8 +2953,7 @@ proc clearSectionContent(panel: KosmoGitDiffPanel, path: string) =
   section[].ready = false
   section[].layoutStarted = false
   if not section[].textView.isNil:
-    section[].textView.textStorage =
-      nimkit.newTextStorage("Loading diff…", nimkit.defaultTextAttributes())
+    section[].textView.textStorage = nimkit.newTextStorage("Loading diff…")
 
 func sameGitDiffFileMetadata(left, right: GitFileDiff): bool =
   left.path == right.path and left.status == right.status and

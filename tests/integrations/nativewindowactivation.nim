@@ -8,10 +8,7 @@ when defined(macosx):
   from figdraw/windowing/siwinshim import WindowCocoa, nativeWindowHandle
 
   import merenda/nimkit
-  when defined(merendaNimkitDynlib):
-    from merenda/nimkit as nimkitWindows import nil
-  else:
-    import merenda/nimkit/app/windows as nimkitWindows
+  from merenda/nimkit as nimkitWindows import nil
   import merenda/kosmo/filetree
   import merenda/services/filesystem/workspacefiles
 
