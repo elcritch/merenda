@@ -128,6 +128,6 @@ activateConstraints:
   liveSwitch[atCenterY] == healthSlider[atCenterY]
 
 discard app.showWindow(window, root)
-let inspectorPanel = showViewInspector(root, app)
+let inspectorPanel = showViewInspector(root, app, frame = rect(1010, 140, 360, 580))
 inspectorPanel.inspector.selectView(toolbar)
 app.run()

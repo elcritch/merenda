@@ -4,8 +4,7 @@ from pkg/vmath import x, y
 import merenda/nimkit
 import sigils/selectors
 
-const DefaultSvg =
-  """
+const DefaultSvg = """
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 240">
   <path d="M120 18 L153 86 L228 97 L174 150 L187 224 L120 188
     L53 224 L66 150 L12 97 L87 86 Z"/>
@@ -111,7 +110,7 @@ proc openSvg(sender: DynamicAgent) =
   let panel = newOpenPanel()
   panel.message = "Choose an SVG file to render as an MTSDF."
   panel.allowedFileTypes = @["svg"]
-  if app.runModal(panel) == PanelResponseOk:
+  if panel.runModal(app) == PanelResponseOk:
     loadSvgFile(panel.selectedUrl().filePathFromUrl())
 
 proc setZoom(canvas: SvgCanvas, zoom: float32) =

@@ -82,7 +82,7 @@ proc demoTextRange*(needle: string): TextRange =
   textRangeOf(IntroText, needle)
 
 proc makeIntroStorage*(): TextStorage =
-  result = newTextStorage(IntroText)
+  result = newTextStorage(IntroText, defaultTextAttributes())
   result.setAttributes(
     demoTextRange(TitleText), defaultTextAttributes(color(0.95, 0.42, 0.78, 1.0), 18.0)
   )

@@ -53,6 +53,7 @@ when defined(macosx):
   proc setOpaque(window: NSWindow, opaque: BOOL) {.objc: "setOpaque:".}
 
 var nativeEventLoopSigilThread {.threadvar.}: SigilThreadPtr
+var nativeEventLoopClientSigilThread {.threadvar.}: SigilThreadPtr
 var nativeEventLoopWakerInstalled {.threadvar.}: bool
 
 proc wakeNativeEventLoop*() =
@@ -63,6 +64,18 @@ proc installNativeEventLoopWaker*(thread: SigilThreadPtr) =
     thread.installSiwinEventLoopWaker(siwinshim.sharedSiwinGlobals())
     nativeEventLoopSigilThread = thread
     nativeEventLoopWakerInstalled = true
+
+proc installClientNativeEventLoopWaker*(thread: SigilThreadPtr) =
+  if not thread.isNil and thread != nativeEventLoopSigilThread and
+      thread != nativeEventLoopClientSigilThread:
+    thread.installSiwinEventLoopWaker(siwinshim.sharedSiwinGlobals())
+    nativeEventLoopClientSigilThread = thread
+    nativeEventLoopWakerInstalled = true
+
+proc installLocalNativeEventLoopWaker*() =
+  ## Connect the calling thread's scheduler to the native event loop.
+  if hasLocalSigilThread():
+    installNativeEventLoopWaker(getCurrentSigilThread())
 
 proc acknowledgeNativeEventLoopWake*() =
   ## AppKit may consume Siwin's posted event inside menu or panel tracking.

@@ -1,38 +1,41 @@
 ## Application and Sigils scheduler integration behavior.
 import std/[times, unittest]
 
-import sigils/threadBase
-
-import merenda/nimkit/app/application
-import merenda/foundation/mainthreadwork
+when defined(merendaNimkitDynlib):
+  import merenda/nimkit
+  from merenda_nimkit_abi import
+    hasPendingMainThreadWork, scheduleMainThreadTimer, scheduleMainThreadWork
+else:
+  import merenda/nimkit/app/application
+  import merenda/foundation/mainthreadwork
 
 suite "NimKit application Sigils scheduler":
   test "automatic local scheduler can be disabled before running":
-    check not hasLocalSigilThread()
+    check localSigilThreadAddress().isNil
     let app = newApplication("Sigils Opt Out Test")
     app.automaticallyStartsLocalSigilThread = false
 
     discard app.runForFrames(1)
 
-    check not hasLocalSigilThread()
+    check localSigilThreadAddress().isNil
 
   test "application frames install a local scheduler by default":
-    check not hasLocalSigilThread()
+    check localSigilThreadAddress().isNil
     let app = newApplication("Sigils Default Test")
 
     discard app.runForFrames(1)
 
-    check hasLocalSigilThread()
+    check not localSigilThreadAddress().isNil
 
   test "application frames preserve an existing local scheduler":
-    require hasLocalSigilThread()
+    require not localSigilThreadAddress().isNil
     let
-      existing = getCurrentSigilThread()
+      existing = localSigilThreadAddress()
       app = newApplication("Sigils Existing Scheduler Test")
 
     discard app.runForFrames(1)
 
-    check getCurrentSigilThread() == existing
+    check localSigilThreadAddress() == existing
 
   test "cooperative work continuations run once per application frame":
     let app = newApplication("Cooperative Work Test")
@@ -56,7 +59,7 @@ suite "NimKit application Sigils scheduler":
   test "timers armed during a drain wait until the next frame and can be cancelled":
     let app = newApplication("Main Thread Timer Test")
     var fired = false
-    var cancel: proc() {.closure, gcsafe.}
+    var cancel: proc() {.closure.}
     scheduleMainThreadWork(
       proc(): bool =
         cancel = scheduleMainThreadTimer(

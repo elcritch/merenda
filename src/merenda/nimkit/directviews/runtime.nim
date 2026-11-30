@@ -2,12 +2,16 @@
 import std/[sets, tables]
 import sigils/[collections, core, reactive, selectors]
 import ../../foundation/backrefs
-import ../view/views
-import ../containers/stackviews
-import ../controls/buttons
-import ../text/textfields
-import ../responder/actiontargets
-import ../core/[selectors, types]
+when defined(merendaNimkitDynlib):
+  import ../../nimkit except BindingScope
+  from ../core/types import AutoRect
+else:
+  import ../view/views
+  import ../containers/stackviews
+  import ../controls/buttons
+  import ../text/textfields
+  import ../responder/actiontargets
+  import ../core/[selectors, types]
 import ./actions
 import ./bindings
 

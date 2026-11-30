@@ -31,7 +31,7 @@ proc slidePanels(sender: DynamicAgent) =
         -size.width
       else:
         0.0'f32
-    let slide = animationGroup(duration = 800.ms, curve = acLinear):
+    let slide: Animation = animationGroup(duration = 800.ms, curve = acLinear):
       first.frame = rect(offset, 0, size.width, size.height)
       second.frame = rect(offset + size.width, 0, size.width, size.height)
     slide.connect(finished, button, finishSlide)

@@ -271,7 +271,9 @@ suite "Tekton resource editor":
           bindings:
             @[
               KeyBindingResource(
-                stroke: KeyStrokeResource(text: "s", modifiers: {rsmShortcut}),
+                stroke: KeyStrokeResource(
+                  text: "s", modifiers: {ResourceShortcutModifier.rsmShortcut}
+                ),
                 commandId: resourceId("editor.save"),
               )
             ],

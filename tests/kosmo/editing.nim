@@ -5,7 +5,10 @@ from celina/core/colors import `==`
 import sigils/threads
 
 import merenda/nimkit
-import merenda/nimkit/text/monotextviews as monoTextViews
+when defined(merendaNimkitDynlib):
+  from merenda/nimkit as monoTextViews import nil
+else:
+  import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 import fixtures/ui
 

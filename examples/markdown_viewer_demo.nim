@@ -2,8 +2,7 @@ import std/os
 
 import merenda/nimkit
 
-const SampleMarkdown =
-  """
+const SampleMarkdown = """
 # NimKit Markdown
 
 A lightweight Markdown viewer rendered with **native NimKit text**, without an HTML

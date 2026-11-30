@@ -20,8 +20,11 @@ import ../nimkit as nimkit
 import ../services/filesystem/[filesearch, listings, workspacefiles]
 import ../services/git/status as gitstatus
 from ../nimkit/text/textruneutils import utf8RunesForText
-from ../foundation/mainthreadwork import scheduleMainThreadWork
-from ../nimkit/view/viewgeometry import setFrameFromLayout
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_abi import scheduleMainThreadWork, setFrameFromLayout
+else:
+  from ../foundation/mainthreadwork import scheduleMainThreadWork
+  from ../nimkit/view/viewgeometry import setFrameFromLayout
 import ../nimkit/core/selectors as nimkitSelectors
 import
   ./[

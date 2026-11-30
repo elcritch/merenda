@@ -2,11 +2,15 @@
 import std/tables
 import sigils/[collections, core, reactive, selectors]
 import ../../foundation/backrefs
-import ../responder/responders
-import ../../foundation/mainthreadwork
-import ../../foundation/sourcedispatch
 import ../debug/viewprofiling
-import ../text/textfields
+when defined(merendaNimkitDynlib):
+  import merenda_nimkit_api except BindingScope
+  from merenda_nimkit_abi import
+    scheduleMainThreadWork, sourceDispatchActive, deferSourceWork
+else:
+  import ../responder/responders
+  import ../../foundation/[mainthreadwork, sourcedispatch]
+  import ../text/textfields
 
 type
   BindingScope* = ref object of Responder

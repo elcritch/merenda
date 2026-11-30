@@ -101,7 +101,7 @@ proc showAlert(sender: DynamicAgent) =
   discard alert.setButtonResponse(1, PanelResponseCancel)
   alert.setAccessoryView(View(newStatusLabel("Accessory view attached.")))
 
-  let response = app.runModal(alert)
+  let response = alert.runModal(app)
   status.text = "Alert response: " & $response
 
 proc showOpenPanel(sender: DynamicAgent) =
@@ -112,7 +112,7 @@ proc showOpenPanel(sender: DynamicAgent) =
   panel.directoryUrl = getCurrentDir()
   panel.setAccessoryView(View(newStatusLabel("Folders open with a double click.")))
 
-  if app.runModal(panel) == PanelResponseOk:
+  if panel.runModal(app) == PanelResponseOk:
     status.text = "Open selected: " & panel.selectedUrl()
   else:
     status.text = "Open canceled"
@@ -126,7 +126,7 @@ proc showSavePanel(sender: DynamicAgent) =
   panel.nameFieldStringValue = "PanelDemo"
   panel.setAccessoryView(View(newStatusLabel("The .md extension is added if omitted.")))
 
-  if app.runModal(panel) == PanelResponseOk:
+  if panel.runModal(app) == PanelResponseOk:
     status.text = "Save selected: " & panel.selectedUrl()
   else:
     status.text = "Save canceled"
@@ -139,7 +139,7 @@ proc openControllerDocument(sender: DynamicAgent) =
   panel.selectUrl("file:///tmp/controller-open.txt")
   controller.openPanel = panel
 
-  if app.runModal(panel) == PanelResponseOk:
+  if panel.runModal(app) == PanelResponseOk:
     let document = controller.openDocumentWithPanel(panel, app)
     if document.isNil:
       documentStatus.text = "Document open failed"
@@ -165,7 +165,7 @@ proc saveControllerDocument(sender: DynamicAgent) =
   panel.nameFieldStringValue = "controller-save"
   controller.savePanel = panel
 
-  if app.runModal(panel) == PanelResponseOk and
+  if panel.runModal(app) == PanelResponseOk and
       controller.saveDocumentWithPanel(document, panel, app):
     documentStatus.text = "Saved document: " & document.fileUrl
   else:

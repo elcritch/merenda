@@ -693,8 +693,7 @@ proc sharedMarkdownOwner(
     version: int,
 ): nimkit.MarkdownDocumentOwner =
   if controller.isNil or controller.markdownCacheClosed or
-      view.syntaxHighlighter() !=
-      nimkit.SyntaxHighlighter(nimkit.matterSyntaxHighlighter):
+      view.syntaxHighlighter() != nimkit.defaultMarkdownSyntaxHighlighter():
     return
   var dialect: MarkdownParseDialect
   if not view.markdownConfig().builtInMarkdownDialect(dialect):
@@ -1174,9 +1173,7 @@ proc syncCommandBar(view: KosmoEditorView, command: KosmoCommandLine) =
     cursor = command.cursor.clamp(0, runes.len)
     columns = max(runes.len, cursor + 1)
     cursorColor = bar.cursorColor()
-  let provider: nimkit.MonoTextRowProvider = proc(
-      row: int, builder: var nimkit.MonoTextRowBuilder
-  ) =
+  let provider = proc(row: int, builder: var nimkit.MonoTextRowBuilder) =
     for column in 0 ..< columns:
       let text =
         if column < runes.len:
@@ -1212,12 +1209,8 @@ proc syncIndexProgress(
     bar.setIndexProgressHidden(not progress.active)
     if progress.active:
       bar.indexSpinner.startAnimation()
-      let animation = nimkit.newPropertyAnimation[float32](
-        nimkit.DynamicAgent(bar.indexSpinner),
-        nimkit.`animationPhase=`(),
-        0.0'f32,
-        1.0'f32,
-        duration = initDuration(milliseconds = 1000),
+      let animation = nimkit.newProgressPhaseAnimation(
+        bar.indexSpinner, duration = initDuration(milliseconds = 1000)
       )
       animation.loopCount = -1
       bar.indexSpinnerAnimation = animation
@@ -1629,9 +1622,7 @@ proc renderGrid(view: KosmoEditorView, rowOffset: int) =
   if view.editor.fitCursorToVisibleRows(visibleRows):
     view.editor.render(view.renderBuffer, view.editor.captureViewState())
   view.saveViewState()
-  let provider: nimkit.MonoTextRowProvider = proc(
-      row: int, builder: var nimkit.MonoTextRowBuilder
-  ) =
+  let provider = proc(row: int, builder: var nimkit.MonoTextRowBuilder) =
     for column in 0 ..< columns:
       let cell = view.renderBuffer.cell(column, row)
       builder.addCell(cell.symbol, cell.toMonoTextCellStyle())
@@ -2987,8 +2978,9 @@ proc newKosmoEditorView*(editor = newKosmoEditor()): KosmoEditorView =
   result.textColor = nimkit.color(0.88, 0.9, 0.94, 1.0)
   result.backgroundColor = nimkit.color(0.04, 0.05, 0.07, 1.0)
   result.applyKosmoEditorStyle(result.effectiveAppearance())
+  let rawEventPolicy = nimkit.initMonoTextRawEventPolicy()
   result.rawEventPolicy = nimkit.initMonoTextRawEventPolicy(
-    capturedEvents = nimkit.AllMonoTextRawEvents - {nimkit.mtreKeyDown}
+    capturedEvents = rawEventPolicy.forwardedEvents - {nimkit.mtreKeyDown}
   )
   let editorView = result
   result.rawEventHandler = proc(event: nimkit.MonoTextRawEvent): bool =
@@ -4381,7 +4373,7 @@ protocol KosmoMarkdownHintSurface of KosmoHintSurfaceProtocol:
 
 proc newKosmoMarkdownView(editorView: KosmoEditorView): KosmoMarkdownView =
   result = KosmoMarkdownView()
-  result.initMarkdownViewFields(syntaxHighlighter = nimkit.matterSyntaxHighlighter)
+  result.initMarkdownViewFields()
   result.scrollView().controlScrollMultiplier = KosmoControlScrollMultiplier
   discard result.withProtocol(MarkdownReaderPresentation)
   discard result.withProtocol(KosmoMarkdownHintSurface)

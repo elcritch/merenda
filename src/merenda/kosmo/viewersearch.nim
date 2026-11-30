@@ -1,8 +1,14 @@
 ## Kosmo document adapters for NimKit's reusable search controller.
 
 import ../nimkit as nimkit
-import ../nimkit/text/searchcontrollers
-export searchcontrollers
+
+when defined(merendaNimkitDynlib):
+  export
+    TextSearchController, TextSearchLocation, errorMessage, findNext, handleSearchKey,
+    refreshSearch, searchMatchCount, searchVisible, selectedSearchMatch, showSearch
+else:
+  import ../nimkit/text/searchcontrollers
+  export searchcontrollers
 
 type
   KosmoViewerMatch* = TextSearchLocation

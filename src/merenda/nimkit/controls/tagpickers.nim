@@ -115,15 +115,19 @@ const
   TagInputDefaultWidth = 280.0'f32
   TagRowHeight = 24.0'f32
 
-proc tagQueryDidChange*(controller: TagController, sender: DynamicAgent) {.signal.}
-  ## Sent when the typed query changes. Start a search here if needed.
+protocol TagControllerEvents:
+  proc tagQueryDidChange*(controller: TagController, sender: DynamicAgent) {.signal.}
+    ## Sent when the typed query changes. Start a search here if needed.
 
-proc tagMatchModeDidChange*(controller: TagController, sender: DynamicAgent) {.signal.}
-  ## Sent when the rule for matching candidate titles changes.
+  proc tagMatchModeDidChange*(
+    controller: TagController, sender: DynamicAgent
+  ) {.signal.} ## Sent when the rule for matching candidate titles changes.
 
-proc tagSelectionDidChange*(controller: TagController, sender: DynamicAgent) {.signal.}
-  ## Sent after the user adds or removes a tag. `setSelectedTags` does not send
-  ## it, so loading tags from a model cannot loop back into that model.
+  proc tagSelectionDidChange*(
+    controller: TagController, sender: DynamicAgent
+  ) {.signal.}
+    ## Sent after the user adds or removes a tag. `setSelectedTags` does not send
+    ## it, so loading tags from a model cannot loop back into that model.
 
 protocol TagControllerDelegate {.selectorScope: protocol.}:
   ## Optional decisions about the tags a user adds.

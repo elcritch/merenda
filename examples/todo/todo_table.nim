@@ -44,7 +44,9 @@ proc newTodoRow(controller: TodoTableController, title: string): TableRowValue =
   tableRow(
     identifier,
     objectValue = toObj(title),
-    cells = [tableCell(TodoDoneColumn, false), tableCell(TodoTitleColumn, title)],
+    cells = [
+      tableCell(TodoDoneColumn, toObj(false)), tableCell(TodoTitleColumn, toObj(title))
+    ],
   )
 
 proc focusInput(controller: TodoTableController) =
@@ -188,9 +190,9 @@ buttonRow.distribution = svdFillEqually
 inputRow.addArrangedSubview(input, addButton)
 buttonRow.addArrangedSubview(clearButton)
 
-layout.addArrangedSubview(
-  title, inputRow, (table, svspFillAvailableSpace), buttonRow, status
-)
+layout.addArrangedSubview(title, inputRow)
+layout.addArrangedSubview(table, svspFillAvailableSpace)
+layout.addArrangedSubview(buttonRow, status)
 
 inputRow.setHuggingPriority(LayoutPriorityHigh, laVertical)
 buttonRow.setHuggingPriority(LayoutPriorityHigh, laVertical)

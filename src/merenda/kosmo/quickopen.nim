@@ -11,7 +11,10 @@ import ../services/filesystem/workspacefiles
 import ./searchbuttons
 import ./shortcuts
 import ../services/textsearch
-from ../nimkit/view/viewgeometry import setFrameFromLayout
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_abi import setFrameFromLayout
+else:
+  from ../nimkit/view/viewgeometry import setFrameFromLayout
 
 const
   QuickOpenRowHeight = 24.0'f32
@@ -782,15 +785,15 @@ proc startPresentationAnimation(panel: QuickOpenPanel, window: nimkit.Window) =
 
   panel.presentationOffset = startOffset
   parent.layoutSubtreeIfNeeded()
-  let animation = nimkit.newPropertyAnimation[float32](
+  let animation = nimkit.newFloatPropertyAnimation(
     DynamicAgent(panel),
-    `presentationOffset=`(),
+    `presentationOffset=`().name,
     startOffset,
     0.0'f32,
     duration = nimkit.ms(QuickOpenPresentationDurationMilliseconds),
   )
   animation.timing = nimkit.easeOutTiming()
-  panel.xPresentationAnimation = nimkit.Animation(animation)
+  panel.xPresentationAnimation = animation
   if not window.startAnimation(panel.xPresentationAnimation):
     panel.presentationOffset = 0.0'f32
     parent.layoutSubtreeIfNeeded()

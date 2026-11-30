@@ -4,15 +4,21 @@ when defined(macosx):
   import darwin/app_kit/[nsapplication, nsevent, nseventmask, nswindow]
   import darwin/foundation/[nsarray, nsdate, nsgeometry, nsrunloop, nsstring, nstimer]
   import darwin/objc/runtime
-  import figdraw/windowing as siwin
-  import sigils/threadBase
-  import merenda/nimkit/app/[application, backend, windows]
-  import merenda/nimkit/app/nativeeventloop
-  import merenda/nimkit/controls/nativemenus
-  import merenda/foundation/mainthreadwork
-  import merenda/nimkit/core/types
-  import merenda/nimkit/terminal/terminalviews
-  import merenda/nimkit/text/monotextviews
+  when defined(merendaNimkitDynlib):
+    import merenda/nimkit
+    from merenda_nimkit_abi import
+      acknowledgeNativeEventLoopWake, installLocalNativeEventLoopWaker,
+      drainMainThreadWork, mainThreadTimerDelay, pollNativeEvents,
+      runWithNativeEventLoop, scheduleMainThreadTimer, scheduleMainThreadWork,
+      showStandardAboutPanel, waitForApplicationEvents, wakeNativeEventLoop
+  else:
+    import merenda/nimkit/app/[application, backend, windows]
+    import merenda/nimkit/app/nativeeventloop
+    import merenda/nimkit/controls/nativemenus
+    import merenda/foundation/mainthreadwork
+    import merenda/nimkit/core/types
+    import merenda/nimkit/terminal/terminalviews
+    import merenda/nimkit/text/monotextviews
   import ../support/terminalhelpers
 
   proc addTimer(
@@ -71,19 +77,20 @@ when defined(macosx):
         )
 
       armDeadline()
-      withNativeEventLoop(
+      runWithNativeEventLoop(
         proc(): Duration =
           discard drainMainThreadWork()
-          mainThreadTimerDelay(getMonoTime())
-      ):
-        # CoreFoundation owns this wait. Only the bridge can schedule frames.
-        # The timeout caps the wait if the bridge fails to stop it.
-        while deadlines < 3 and getMonoTime() < timeout:
-          discard CFRunLoopRunInMode(
-            cast[pointer](@"NSModalPanelRunLoopMode"),
-            max((timeout - getMonoTime()).inNanoseconds.float64 / 1.0e9, 0.0),
-            false,
-          )
+          mainThreadTimerDelay(getMonoTime()),
+        proc() =
+          # CoreFoundation owns this wait. Only the bridge can schedule frames.
+          # The timeout caps the wait if the bridge fails to stop it.
+          while deadlines < 3 and getMonoTime() < timeout:
+            discard CFRunLoopRunInMode(
+              cast[pointer](@"NSModalPanelRunLoopMode"),
+              max((timeout - getMonoTime()).inNanoseconds.float64 / 1.0e9, 0.0),
+              false,
+            ),
+      )
       check deadlines == 3
 
     test "an earlier timer interrupts a native wait already in progress":
@@ -108,8 +115,7 @@ when defined(macosx):
       let deadline = getMonoTime() + initDuration(seconds = 60)
       while not fired and getMonoTime() < deadline:
         let now = getMonoTime()
-        withMainThreadTimerWake(wakeNativeEventLoop):
-          discard waitForNativeEvents(min(deadline - now, mainThreadTimerDelay(now)))
+        discard waitForApplicationEvents(min(deadline - now, mainThreadTimerDelay(now)))
         if getMonoTime() < deadline:
           discard drainMainThreadWork()
       check fired
@@ -117,18 +123,17 @@ when defined(macosx):
 
     test "a frame rearms a wake consumed by AppKit":
       let app = newApplication("Native wake regression")
-      let globals = siwin.sharedSiwinGlobals()
       discard app.runForFrames(1)
-      installNativeEventLoopWaker(getCurrentSigilThread())
+      installLocalNativeEventLoopWaker()
       discard pollNativeEvents()
-      globals.wakeEventLoop()
+      wakeNativeEventLoop()
       # AppKit's tracking loop consumes application-defined events without
       # passing through Siwin's acknowledgement hook.
       require not takeWake().isNil
       discard app.runForFrames(1)
-      globals.wakeEventLoop()
+      wakeNativeEventLoop()
       check not takeWake().isNil
-      globals.consumeEventLoopWake()
+      acknowledgeNativeEventLoopWake()
 
     test "terminal frames continue during and after native tracking and About":
       let

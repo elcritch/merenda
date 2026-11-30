@@ -11,9 +11,13 @@ import ../core/selectors
 import ../core/types
 import ../view/views
 
-type SplitDividerAnimationTarget = ref object of DynamicAgent
-  splitView: SplitView
-  dividerIndex: int
+type
+  FrameAnimation* = PropertyAnimation[Rect]
+  AlphaValueAnimation* = PropertyAnimation[float32]
+
+  SplitDividerAnimationTarget = ref object of DynamicAgent
+    splitView: SplitView
+    dividerIndex: int
 
 protocol ViewAnimProtocol:
   method animFrame*(frame: Rect)
@@ -112,7 +116,7 @@ proc newFrameAnimation*(
     fromFrame, toFrame: Rect,
     duration = initDuration(milliseconds = 250),
     timing = linearTiming(),
-): PropertyAnimation[Rect] =
+): FrameAnimation =
   view.ensureViewAnimationProtocol()
   result = newPropertyAnimation[Rect](
     DynamicAgent(view), animFrame(), fromFrame, toFrame, duration
@@ -124,7 +128,7 @@ proc newFrameAnimation*(
     toFrame: Rect,
     duration = initDuration(milliseconds = 250),
     timing = linearTiming(),
-): PropertyAnimation[Rect] =
+): FrameAnimation =
   newFrameAnimation(view, view.currentFrame(), toFrame, duration, timing)
 
 proc newBoundsAnimation*(
@@ -152,7 +156,7 @@ proc newAlphaValueAnimation*(
     fromAlphaValue, toAlphaValue: float32,
     duration = initDuration(milliseconds = 250),
     timing = linearTiming(),
-): PropertyAnimation[float32] =
+): AlphaValueAnimation =
   view.ensureViewAnimationProtocol()
   result = newPropertyAnimation[float32](
     DynamicAgent(view), animAlpha(), fromAlphaValue, toAlphaValue, duration
@@ -164,7 +168,7 @@ proc newAlphaValueAnimation*(
     toAlphaValue: float32,
     duration = initDuration(milliseconds = 250),
     timing = linearTiming(),
-): PropertyAnimation[float32] =
+): AlphaValueAnimation =
   newAlphaValueAnimation(view, view.currentAlphaValue(), toAlphaValue, duration, timing)
 
 proc newContentOffsetAnimation*(
@@ -209,6 +213,15 @@ proc newProgressValueAnimation*(
 ): PropertyAnimation[float32] =
   newProgressValueAnimation(
     indicator, indicator.currentProgressValue(), toValue, duration, timing
+  )
+
+proc newProgressPhaseAnimation*(
+    indicator: ProgressIndicator, duration = initDuration(milliseconds = 250)
+): Animation =
+  ## Animates one cycle of the indicator's indeterminate phase.
+  let phase = indicator.animationPhase()
+  newPropertyAnimation[float32](
+    DynamicAgent(indicator), `animationPhase=`(), phase, phase + 1.0'f32, duration
   )
 
 proc newSplitDividerPositionAnimation*(

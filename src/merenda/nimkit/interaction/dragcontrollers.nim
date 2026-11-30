@@ -6,6 +6,7 @@ import ../drawing/drawing
 import ../core/[events, selectors, types]
 import ../debug/viewprofiling
 import ../responder/responders
+from ../themes/themecore import generation, `==`
 import ../view/views
 import ./[dragbehaviors, dragpreviews]
 export dragbehaviors, dragpreviews
@@ -31,7 +32,6 @@ type
     xPlacements: seq[DragPlacement]
     xDraggedId: string
     xDown, xPointer, xAnchor: Point
-    xRevision: uint64
     xChoice: int
     xAnimation: Animation
     build: proc(host: DragHost, env: DragEnvironment): DragPreview {.closure.}
@@ -42,22 +42,11 @@ type
     clearCandidates: proc(host: DragHost) {.closure.}
     clicked: proc(id: string) {.closure.}
 
-  DeclarativeDragView*[T] = ref object of DragHost
-    xModel: T
-    xModels: seq[T]
-
-  DragViewBuilder*[T] = proc(model: T, environment: DragEnvironment): View {.closure.}
-  DragSuccessors*[T] = proc(model: T, elementId: string): seq[T] {.closure.}
-  DragCommit*[T] = proc(previous, next: T): bool {.closure.}
-
 proc dragState*(host: DragHost): DeclarativeDragState =
   host.xState
 
 proc selectedCandidate*(host: DragHost): int =
   host.xChoice
-
-proc model*[T](host: DeclarativeDragView[T]): T =
-  host.xModel
 
 proc stopTransition(host: DragHost) =
   if not host.xAnimation.isNil:
@@ -133,13 +122,6 @@ proc refreshDragView*(host: DragHost) =
     DragEnvironment(bounds: host.bounds, appearance: host.effectiveAppearance())
   host.xRest = host.build(host, host.xEnvironment)
   host.transition(host.xRest, animated = false)
-
-proc `model=`*[T](host: DeclarativeDragView[T], model: T) =
-  ## External edits invalidate any armed or active drag before replacing state.
-  host.cancelDrag(animated = false)
-  inc host.xRevision
-  host.xModel = model
-  host.refreshDragView()
 
 proc cancelDrag*(host: DragHost, animated = true) =
   if host.xState == ddsIdle:
@@ -302,23 +284,27 @@ protocol DragHostLifecycle of ViewLifecycleProtocol:
     if owner of Window:
       host.observeProtocol(Window(owner), DragHostWindowLifecycle)
 
-proc newDeclarativeDragView*[T](
-    model: T,
-    build: DragViewBuilder[T],
-    successors: DragSuccessors[T],
-    commit: DragCommit[T] = nil,
-    frame = AutoRect,
-    options = initDragOptions(),
-    clicked: proc(id: string) {.closure.} = nil,
-): DeclarativeDragView[T] =
-  ## Models must have value semantics (or immutable referenced data). `build`
-  ## returns fresh, effect-free trees with draggable subtrees marked by
-  ## `vpDraggable` and identified by `identifier`. `successors` enumerates outcomes;
-  ## the unchanged outcome is automatically included. `commit` can reject a
-  ## stale proposal and owns undo registration; it is called once per change.
-  if build.isNil or successors.isNil:
-    raise
-      newException(ValueError, "declarative dragging needs a builder and successors")
+proc captureDragPreview*(
+    environment: DragEnvironment, build: proc(): View {.closure.}
+): DragPreview =
+  profileViewPhase(vppDragPreview)
+  captureDragPreview(build(), environment)
+
+proc initDragHostFields*(
+    host: DragHost,
+    frame: Rect,
+    options: DragOptions,
+    build: proc(host: DragHost, env: DragEnvironment): DragPreview {.closure.},
+    describe: proc(host: DragHost, id: string, env: DragEnvironment): seq[DragPreview] {.
+      closure
+    .},
+    commit: proc(host: DragHost, index: int): bool {.closure.},
+    clearCandidates: proc(host: DragHost) {.closure.},
+    clicked: proc(id: string) {.closure.},
+) =
+  ## Installs the model callbacks on a declarative drag host and prepares its preview.
+  if build.isNil or describe.isNil or commit.isNil or clearCandidates.isNil:
+    raise newException(ValueError, "declarative dragging needs model callbacks")
   if not initPoint(options.threshold, options.stickiness).finite or
       not initPoint(options.transitionSeconds, 0).finite or options.threshold < 0 or
       options.stickiness < 0 or options.transitionSeconds < 0 or options.snapRadius < 0 or
@@ -326,43 +312,22 @@ proc newDeclarativeDragView*[T](
     raise newException(
       ValueError, "drag options require nonnegative distances and durations"
     )
-  result = DeclarativeDragView[T](
-    xModel: model, xOptions: options, xChoice: -1, clicked: clicked
-  )
-  initViewFields(result, frame)
-  result.focusable = true
-  result.clipsToBounds = true
-  result.build = proc(host: DragHost, env: DragEnvironment): DragPreview =
-    profileViewPhase(vppDragPreview)
-    captureDragPreview(build(DeclarativeDragView[T](host).xModel, env), env)
-  result.describe = proc(
-      host: DragHost, id: string, env: DragEnvironment
-  ): seq[DragPreview] =
-    let view = DeclarativeDragView[T](host)
-    view.xModels = successors(view.xModel, id)
-    for model in view.xModels:
-      block:
-        profileViewPhase(vppDragPreview)
-        result.add captureDragPreview(build(model, env), env)
-  result.commit = proc(host: DragHost, index: int): bool =
-    let view = DeclarativeDragView[T](host)
-    let next = view.xModels[index]
-    if next == view.xModel:
-      return false
-    let revision = view.xRevision
-    if not commit.isNil and not commit(view.xModel, next):
-      return false
-    if revision != view.xRevision:
-      return false
-    inc view.xRevision
-    view.xModel = next
-    true
-  result.clearCandidates = proc(host: DragHost) =
-    DeclarativeDragView[T](host).xModels.setLen(0)
-  discard result.withProtocol(DragPresentation)
-  discard result.withProtocol(DragHostEvents)
-  discard result.withProtocol(DragHostCommands)
-  discard result.withProtocol(DragHostDrawing)
-  discard result.withProtocol(DragHostLayout)
-  result.observeProtocol(result, DragHostLifecycle)
-  result.refreshDragView()
+  host.xOptions = options
+  host.xChoice = -1
+  host.clicked = clicked
+  initViewFields(host, frame)
+  host.focusable = true
+  host.clipsToBounds = true
+  host.build = build
+  host.describe = describe
+  host.commit = commit
+  host.clearCandidates = clearCandidates
+  discard host.withProtocol(DragPresentation)
+  discard host.withProtocol(DragHostEvents)
+  discard host.withProtocol(DragHostCommands)
+  discard host.withProtocol(DragHostDrawing)
+  discard host.withProtocol(DragHostLayout)
+  host.observeProtocol(host, DragHostLifecycle)
+  host.refreshDragView()
+
+include ./declarativedrag

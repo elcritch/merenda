@@ -4,7 +4,6 @@ import sigils/selectors
 type
   UndoOperation* = proc() {.closure.}
 
-  UndoValueApplyProc*[T] = proc(value: T) {.closure.}
   UndoMergeApplyProc*[T] = proc(value: T) {.closure, raises: [].}
   UndoCollectionIndexProc* = proc(index: int) {.closure.}
   UndoCollectionInsertProc*[T] = proc(index: int, value: T) {.closure.}
@@ -301,14 +300,7 @@ proc registerMergeableValueChange*[T](
     group.addCommand(command)
     manager.commitNormalGroup(group, canMerge = mergeKey.len > 0)
 
-proc registerValueChange*[T](
-    manager: UndoManager, apply: UndoValueApplyProc[T], oldValue: T, actionName = ""
-) =
-  manager.registerUndo(
-    proc() =
-      apply(oldValue),
-    actionName,
-  )
+include ./undovaluechange
 
 proc setUndoableValue*[T](
     manager: UndoManager,
