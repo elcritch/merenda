@@ -31,6 +31,7 @@ requires "libbacktrace"
 requires "zippy >= 0.10.20"
 requires "gh:elcritch/dmon-nim >= 0.5.2"
 requires "stylus == 0.1.5"
+requires "binny"
 
 feature "nifDemo":
   requires "gh:openpeeps/openparser >= 0.4.1"

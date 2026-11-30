@@ -33,3 +33,4 @@ nimbledeps
 /docs/benchmarks/**/*.csv
 /docs/benchmarks/**/*.txt
 /docs/benchmarks/**/*.log
+/build
