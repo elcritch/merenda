@@ -4,32 +4,16 @@ when defined(macosx):
   import darwin/app_kit/[nsapplication, nsevent, nseventmask, nswindow]
   import darwin/foundation/[nsarray, nsdate, nsgeometry, nsrunloop, nsstring, nstimer]
   import darwin/objc/runtime
-  from siwin/platforms/any/window import consumeEventLoopWake, wakeEventLoop
-  when defined(merendaNimkitDynlib):
-    import merenda/nimkit
-    from merenda_nimkit_abi import
-      installLocalNativeEventLoopWaker, drainMainThreadWork, mainThreadTimerDelay,
-      pollEvents, runWithNativeEventLoop, scheduleMainThreadTimer,
-      scheduleMainThreadWork, sharedSiwinGlobals, showStandardAboutPanel,
-      waitForApplicationEvents
-  else:
-    from figdraw/windowing/siwinshim import pollEvents, sharedSiwinGlobals
-    import merenda/nimkit/app/[application, backend, windows]
-    import merenda/nimkit/app/nativeeventloop
-    from merenda/nimkit/controls/nativemenus import showStandardAboutPanel
-    import merenda/foundation/mainthreadwork
-    import merenda/nimkit/core/types
-    import merenda/nimkit/terminal/terminalviews
-    import merenda/nimkit/text/monotextviews
+  import figdraw/windowing as siwin
+  import sigils/threadBase
+  import merenda/nimkit/app/[application, backend, windows]
+  import merenda/nimkit/app/nativeeventloop
+  import merenda/nimkit/controls/nativemenus
+  import merenda/foundation/mainthreadwork
+  import merenda/nimkit/core/types
+  import merenda/nimkit/terminal/terminalviews
+  import merenda/nimkit/text/monotextviews
   import ../support/terminalhelpers
-
-  when defined(merendaNimkitDynlib):
-    template withNativeEventLoop(pump, body: untyped) =
-      runWithNativeEventLoop(
-        pump,
-        proc() =
-          body,
-      )
 
   proc addTimer(
     loop: NSRunLoop, timer: NSTimer, mode: NSRunLoopMode
@@ -124,19 +108,19 @@ when defined(macosx):
       let deadline = getMonoTime() + initDuration(seconds = 60)
       while not fired and getMonoTime() < deadline:
         let now = getMonoTime()
-        discard waitForApplicationEvents(min(deadline - now, mainThreadTimerDelay(now)))
+        withMainThreadTimerWake(wakeNativeEventLoop):
+          discard waitForNativeEvents(min(deadline - now, mainThreadTimerDelay(now)))
         if getMonoTime() < deadline:
           discard drainMainThreadWork()
       check fired
       discard drainMainThreadWork()
 
     test "a frame rearms a wake consumed by AppKit":
-      let
-        app = newApplication("Native wake regression")
-        globals = sharedSiwinGlobals()
+      let app = newApplication("Native wake regression")
+      let globals = siwin.sharedSiwinGlobals()
       discard app.runForFrames(1)
-      installLocalNativeEventLoopWaker()
-      discard globals.pollEvents()
+      installNativeEventLoopWaker(getCurrentSigilThread())
+      discard pollNativeEvents()
       globals.wakeEventLoop()
       # AppKit's tracking loop consumes application-defined events without
       # passing through Siwin's acknowledgement hook.

@@ -4,8 +4,7 @@ import std/[options, strutils, typetraits]
 
 import ../nimkit/core/types
 import ../nimkit/themes
-import ../nimkit/resources/[resrccore, resrcdocument]
-from ../nimkit/resources/resrcregistry import ResourcePropertyDescriptor
+import ../nimkit/resources/[resrccore, resrcdocument, resrcregistry]
 import ./valueediting
 
 type

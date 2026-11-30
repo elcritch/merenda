@@ -1,10 +1,7 @@
 ## Native listing and actions for work preserved by the editor engine.
 
 import ../nimkit as nimkit
-when defined(merendaNimkitDynlib):
-  from merenda_nimkit_abi import setFrameFromLayout
-else:
-  from ../nimkit/view/viewgeometry import setFrameFromLayout
+from ../nimkit/view/viewgeometry import setFrameFromLayout
 import ./moe
 import ./scrolling
 

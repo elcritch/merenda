@@ -3,7 +3,8 @@ import std/[unittest]
 
 import figdraw/windowing/siwinshim
 
-import merenda/nimkit as nimkitWindows
+import merenda/nimkit
+import merenda/nimkit/app/windows as nimkitWindows
 import merenda/kosmo/kosmo
 
 type NativeWindowDelegateSpy = ref object of Responder

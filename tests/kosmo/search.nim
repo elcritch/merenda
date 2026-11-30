@@ -5,6 +5,7 @@ import sigils/threads
 
 import merenda/services/filesystem/filesearch
 import merenda/nimkit
+import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 import merenda/kosmo/viewersearch
 import fixtures/ui
@@ -684,7 +685,7 @@ suite "Kosmo":
       check frontend.documentTabs.len == initialTabCount
       let editorRestored = frontend.editorPane.contentView == View(frontend.editorView)
       check editorRestored
-      check terminalView.session().state() == TerminexSessionState.tssClosed
+      check terminalView.session().state() == tssClosed
       let editorIsFirstResponder =
         frontend.window.firstResponder() == Responder(frontend.editorView)
       check editorIsFirstResponder

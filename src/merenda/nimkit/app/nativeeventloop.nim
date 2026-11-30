@@ -181,8 +181,3 @@ else:
 
   template withNativeEventLoop*(pump: NativeEventPump, body: untyped) =
     body
-
-proc runWithNativeEventLoop*(pump: NativeEventPump, body: proc() {.closure.}) =
-  ## Run a callback with the application pump installed for nested native waits.
-  withNativeEventLoop(pump):
-    body()

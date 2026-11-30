@@ -4,31 +4,25 @@ import std/[algorithm, options, os, sets, strutils, tables]
 
 import sigils/[core, selectors]
 
+import ../nimkit/accessibility/accessibility
+import ../nimkit/app/[application, documents, panels, windowcontrollers, windows]
+import ../nimkit/containers/[gridviews, outlineviews, scrollviews]
+import ../nimkit/tables/tableviews
+import ../nimkit/controls/[buttons, colorpicker, comboboxes]
+import ../nimkit/debug/selectionrings
 import ../foundation/[atomicfiles, urls]
-when defined(merendaNimkitDynlib):
-  import ../nimkit
-  from ../nimkit/resources/resrccbor import loadResourceBundle
-  from ../nimkit as nimkitSelectors import nil
-  from ../nimkit as views import nil
-else:
-  import ../foundation/undomanagers
-  import ../nimkit/accessibility/accessibility
-  import ../nimkit/app/[application, documents, panels, windowcontrollers, windows]
-  import ../nimkit/containers/[gridviews, outlineviews, scrollviews]
-  import ../nimkit/tables/tableviews
-  import ../nimkit/controls/[buttons, colorpicker, comboboxes]
-  import ../nimkit/debug/selectionrings
-  import ../nimkit/core/events
-  import ../nimkit/core/[selectors as nimkitSelectors, types]
-  import ../nimkit/responder/keybindings
-  import
-    ../nimkit/resources/[
-      resrccbor, resrcconstruction, resrccore, resrcdocument, resrcregistry,
-      resrcvalidation,
-    ]
-  import ../nimkit/text/textfields
-  import ../nimkit/themes
-  import ../nimkit/view/views
+import ../nimkit/core/events
+import ../nimkit/core/[selectors as nimkitSelectors, types]
+import ../foundation/undomanagers
+import ../nimkit/responder/keybindings
+import
+  ../nimkit/resources/[
+    resrccbor, resrcconstruction, resrccore, resrcdocument, resrcregistry,
+    resrcvalidation,
+  ]
+import ../nimkit/text/textfields
+import ../nimkit/themes
+import ../nimkit/view/views
 import ./[preview, recordediting, valueediting]
 
 export valueediting

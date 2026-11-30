@@ -11,10 +11,7 @@ import ../services/filesystem/workspacefiles
 import ./searchbuttons
 import ./shortcuts
 import ../services/textsearch
-when defined(merendaNimkitDynlib):
-  from merenda_nimkit_abi import setFrameFromLayout
-else:
-  from ../nimkit/view/viewgeometry import setFrameFromLayout
+from ../nimkit/view/viewgeometry import setFrameFromLayout
 
 const
   QuickOpenRowHeight = 24.0'f32

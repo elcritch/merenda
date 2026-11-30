@@ -3,6 +3,7 @@ import std/[options, os, strutils, unittest]
 import sigils/[core, selectors]
 
 import merenda/nimkit
+import merenda/nimkit/resources
 import merenda/tekton
 
 proc previewBundle(): ResourceBundle =
@@ -454,7 +455,7 @@ suite "Tekton identity-preserving resource previews":
           id: resourceId("asset"),
           sourceKind: risFile,
           path: "shadow-button.png",
-          cachePolicy: ResourceImageCachePolicy.ricNever,
+          cachePolicy: ricNever,
         )
       ]
     initialBundle.views =

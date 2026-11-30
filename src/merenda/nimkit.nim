@@ -4,67 +4,17 @@ when defined(merendaNimkitDynlib):
   import bumpy, chroma
   import sigils/[collections, core, reactive, selectors]
   import sigils/threads as sigilThreads
-  from figdraw/common/filltypes import centerColor, `==`
-  from ./nimkit/accessibility/protocols import
-    AccessibilityActionCollapse, AccessibilityActionExpand, AccessibilityActionPress
-  from ./nimkit/app/panels import PanelResponseCancel, PanelResponseOk
-  from ./nimkit/app/settings import
-    SettingsAppearanceTabIdentifier, SettingsBehaviorTabIdentifier,
-    SettingsInvertScrollingIdentifier, SettingsSaveDefaultsIdentifier,
-    SettingsThemePickerIdentifier, SettingsTypographyTabIdentifier,
-    SettingsUiScaleIdentifier
-  import ./nimkit/app/pasteboardnames
-  from ./nimkit/app/animationtime import ms
-  from ./nimkit/controls/searchbars import
-    SearchBarWidth, SearchBarHeight, SearchBarInset, SearchQueryAction, SearchAction
-  import ./nimkit/core/events
-  from ./nimkit/core/objectvalues import `==`
-  from ./nimkit/core/types import
-    AutoRect, LayoutPriorityFittingSizeLevel, LayoutPriorityLow, LayoutPriorityHigh,
-    LayoutPriorityRequired, initLayoutPriority, priorityValue, `==`, `<`, `<=`,
-    initLanguageTag, initPoint, origin, `origin=`, size, `size=`, rect, `'em`
-  from ./nimkit/drawing/drawing import
-    DefaultDrawLevel, PopupDrawLevel, TooltipDrawLevel
-  from ./nimkit/resources/resrccore import
-    CommandResource, ImageAssetResource, KeyBindingResource, KeyBindingTableResource,
-    KeyStrokeResource, ResourceShortcutModifier, LocalizedCatalogResource,
-    LocalizedStringResource, MenuItemResource, MenuResource, ResourceCommandTargetKind,
-    ResourceDiagnostic, ResourceImageCachePolicy, ResourceImageSourceKind,
-    ResourceLayoutAnchor, ResourceLayoutItemKind, ResourceLayoutItemReference,
-    ResourceLookupError, ResourceReferenceKind, ThemeFragmentResource, WindowResource,
-    findCommand, hasErrors, hash, initResourceLayoutConstraint, initResourceLayoutGuide,
-    isEmpty, items, len, loaded, resourceLayoutItem, resourceReference, `$`, `==`
-  import ./nimkit/resources/resrcdocument
-  import ./nimkit/themes/contentthemepalettes
-  from ./nimkit/themes/stylevalues import
-    StyleFill, StyleChrome, StyleBorderColor, StyleBorderWidth, StyleBoxShadows,
-    StyleTextColor, StyleColumnSelectionFill, StyleColumnHoverFill, StyleMarkColor,
-    StyleSelectionIndicatorPosition, StyleCornerRadius, StyleItemGap, StyleMinimumSize,
-    StyleSelectionIndicatorInsets, StyleSelectionIndicatorSize, StyleTextInsets,
-    DefaultChromeName, LabelHeadingStyleClass, LabelStyleClass, LabelStatusStyleClass,
-    LabelTitleStyleClass, StyleFontSize, ToolbarButtonStyleClass, StyleBackgroundColor,
-    StyleBackgroundFill, StylePadding, StyleCursorColor, StyleFocusRingWidth,
-    StyleFocusRingInset, StyleCornerRadiusTopLeft, StyleCornerRadiusTopRight,
-    StyleCornerRadiusBottomLeft, StyleCornerRadiusBottomRight, StyleFontSlant,
-    StyleSelectionIndicatorFill, StyleIndicatorSize
-  from ./nimkit/themes/themecore import FontFaceSet, `==`
-  from ./nimkit/text/matterhighlighting import
-    MatterGrammarCache, MatterGrammarSource, MatterHighlightCancellation,
-    matterLanguageForFile, matterSyntaxHighlighterBounded, setGrammarSources
-  import ./nimkit/text/syntaxhighlighting except syntaxTokenAt
-  from terminex/termsessions import
-    TerminexSessionError, initTerminalEnvironmentVariable
-  from terminex/termscreen import initTerminalPosition
-  from terminex/termsnapshots import plainText
-  import ./nimkit/text/searchmatching
+  # Constants, value types and client-side helpers compile into the executable.
+  import ./nimkit/app/[animationtime, pasteboardnames]
+  import ./nimkit/core/[events, types]
+  import ./nimkit/resources/resrccore
+  import ./nimkit/themes/stylevalues
   import ./nimkit/view/viewbindings
+  from ./nimkit/app/panels import PanelResponseCancel, PanelResponseOk
   from merenda_nimkit_abi import nil
-  import merenda_nimkit_api except
-    BindingScope, contentThemeIdentifier, discoverContentThemes, initContentPalette,
-    loadContentTheme, mergeContentThemes, normalizedThemePath, sortContentThemes,
-    toColor, validContentTheme, run, runForFrames, runModal, runWindow
+  import merenda_nimkit_api except BindingScope, run, runForFrames, runModal, runWindow
+
   type
-    ApplicationAboutLink* = typeof(default(ApplicationAboutInfo).creditLinks[0])
     AnimationSetterSelector*[T] = Selector[T, tuple[]]
     PropertyAnimation*[T: float32 | Rect] = typeof(
       (
@@ -72,9 +22,6 @@ when defined(merendaNimkitDynlib):
         else: default(merenda_nimkit_api.AlphaValueAnimation)
       )
     )
-    KeyEventSelector* = Selector[KeyEvent, bool]
-    SettingsAppearanceProvider* = proc(): Appearance {.closure.}
-    SettingsSaveHandler* = proc(settings: MerendaSettings): bool {.closure.}
 
   proc pollClientSigils() {.nimcall, raises: [].} =
     if sigilThreads.hasLocalSigilThread():
@@ -84,6 +31,7 @@ when defined(merendaNimkitDynlib):
         sigilThreads.defaultExceptionHandler(error)
 
   proc prepareClientEventLoop(app: Application) =
+    ## The executable has its own Sigils scheduler; let the library's loop poll it.
     if app.automaticallyStartsLocalSigilThread():
       sigilThreads.startLocalThreadDefault()
     if sigilThreads.hasLocalSigilThread():
@@ -132,13 +80,7 @@ when defined(merendaNimkitDynlib):
   proc runModal*(panel: SavePanel, app = sharedApplication()): int =
     app.runModal(panel)
 
-  when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
-    from ./nimkit/terminal/terminalviews import DefaultTerminalOptionAsMeta
-    export DefaultTerminalOptionAsMeta
-
-    proc stringValue*(view: TerminalView): string =
-      merenda_nimkit_abi.stringValue(MonoTextView(view))
-
+  # Defaults that call library procedures or name library procedures.
   proc newAttributedString*(value = ""): TextStorage =
     merenda_nimkit_api.newAttributedString(value, defaultTextAttributes())
 
@@ -161,54 +103,11 @@ when defined(merendaNimkitDynlib):
     )
     merenda_nimkit_abi.toOpaque(DynamicAgent(animation), AlphaValueAnimation)
 
-  export merenda_nimkit_api except
-    BindingScope, contentThemeIdentifier, discoverContentThemes, initContentPalette,
-    loadContentTheme, mergeContentThemes, normalizedThemePath, sortContentThemes,
-    toColor, validContentTheme, run, runForFrames, runModal, runWindow
-  export contentthemepalettes, events
-  export resrcdocument
-  export syntaxhighlighting except syntaxTokenAt
-  export
-    bumpy, chroma, collections, core, reactive, selectors, pasteboardnames, viewbindings
-  export
-    ms, AutoRect, LayoutPriorityFittingSizeLevel, LayoutPriorityLow, LayoutPriorityHigh,
-    LayoutPriorityRequired, initLayoutPriority, priorityValue, `==`, `<`, `<=`,
-    initLanguageTag, initPoint, origin, `origin=`, size, `size=`, rect, `'em`
-  export
-    centerColor, DefaultDrawLevel, PopupDrawLevel, TooltipDrawLevel,
-    PanelResponseCancel, PanelResponseOk, SettingsAppearanceTabIdentifier,
-    SettingsBehaviorTabIdentifier, SettingsInvertScrollingIdentifier,
-    SettingsSaveDefaultsIdentifier, SettingsThemePickerIdentifier,
-    SettingsTypographyTabIdentifier, SettingsUiScaleIdentifier
-  export
-    SearchBarWidth, SearchBarHeight, SearchBarInset, SearchQueryAction, SearchAction
-  export
-    AccessibilityActionCollapse, AccessibilityActionExpand, AccessibilityActionPress
-  export
-    CommandResource, ImageAssetResource, KeyBindingResource, KeyBindingTableResource,
-    KeyStrokeResource, ResourceShortcutModifier, LocalizedCatalogResource,
-    LocalizedStringResource, MenuItemResource, MenuResource, ResourceCommandTargetKind,
-    ResourceDiagnostic, ResourceImageCachePolicy, ResourceImageSourceKind,
-    ResourceLayoutAnchor, ResourceLayoutItemKind, ResourceLayoutItemReference,
-    ResourceLookupError, ResourceReferenceKind, ThemeFragmentResource, WindowResource,
-    findCommand, hasErrors, hash, initResourceLayoutConstraint, initResourceLayoutGuide,
-    isEmpty, items, len, loaded, resourceLayoutItem, resourceReference, `$`, `==`
-  export
-    StyleFill, StyleChrome, StyleBorderColor, StyleBorderWidth, StyleBoxShadows,
-    StyleTextColor, StyleColumnSelectionFill, StyleColumnHoverFill, StyleMarkColor,
-    StyleSelectionIndicatorPosition, StyleCornerRadius, StyleItemGap, StyleMinimumSize,
-    StyleSelectionIndicatorInsets, StyleSelectionIndicatorSize, StyleTextInsets,
-    DefaultChromeName, LabelHeadingStyleClass, LabelStyleClass, LabelStatusStyleClass,
-    LabelTitleStyleClass, StyleFontSize, ToolbarButtonStyleClass, StyleBackgroundColor,
-    StyleBackgroundFill, StylePadding, StyleCursorColor, StyleFocusRingWidth,
-    StyleFocusRingInset, StyleCornerRadiusTopLeft, StyleCornerRadiusTopRight,
-    StyleCornerRadiusBottomLeft, StyleCornerRadiusBottomRight, StyleFontSlant,
-    StyleSelectionIndicatorFill, StyleIndicatorSize
-  export
-    FontFaceSet, MatterGrammarCache, MatterGrammarSource, MatterHighlightCancellation,
-    matterLanguageForFile, matterSyntaxHighlighterBounded, searchmatching,
-    setGrammarSources, TerminexSessionError, initTerminalEnvironmentVariable,
-    initTerminalPosition, plainText
+  export merenda_nimkit_api except BindingScope, run, runForFrames, runModal, runWindow
+  export bumpy, chroma, collections, core, reactive, selectors
+  export animationtime, events, pasteboardnames, resrccore, stylevalues, types
+  export viewbindings
+  export PanelResponseCancel, PanelResponseOk
 else:
   import
     ./nimkit/[

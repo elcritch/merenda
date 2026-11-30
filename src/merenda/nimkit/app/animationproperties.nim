@@ -215,15 +215,6 @@ proc newProgressValueAnimation*(
     indicator, indicator.currentProgressValue(), toValue, duration, timing
   )
 
-proc newProgressPhaseAnimation*(
-    indicator: ProgressIndicator, duration = initDuration(milliseconds = 250)
-): Animation =
-  ## Animates one cycle of the indicator's indeterminate phase.
-  let phase = indicator.animationPhase()
-  newPropertyAnimation[float32](
-    DynamicAgent(indicator), `animationPhase=`(), phase, phase + 1.0'f32, duration
-  )
-
 proc newSplitDividerPositionAnimation*(
     splitView: SplitView,
     dividerIndex: int,

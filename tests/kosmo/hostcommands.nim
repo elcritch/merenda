@@ -3,7 +3,7 @@ import std/[monotimes, options, os, strutils, tempfiles, times, unittest]
 import sigils
 
 import merenda/nimkit
-from merenda/nimkit as monoTextViews import nil
+import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 
 proc command(frontend: KosmoApplication, view: KosmoEditorView, text: string): bool =

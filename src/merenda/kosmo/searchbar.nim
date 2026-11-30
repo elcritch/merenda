@@ -1,21 +1,7 @@
 ## Kosmo aliases for NimKit's reusable search controls.
 
-when defined(merendaNimkitDynlib):
-  from ../nimkit import
-    SearchBar, SearchBarWidth, SearchBarHeight, SearchBarInset, SearchQueryAction,
-    SearchAction, newSearchBar, query, `query=`, queryField, replacementField,
-    replacementVisible, `replacementVisible=`, regularExpression, `regularExpression=`,
-    errorMessage, `errorMessage=`, caseSensitive, close, enableCaseSensitivity,
-    enableExpressions, enableReplacement, `hasMatches=`
-  export
-    SearchBar, SearchBarWidth, SearchBarHeight, SearchBarInset, SearchQueryAction,
-    SearchAction, newSearchBar, query, `query=`, queryField, replacementField,
-    replacementVisible, `replacementVisible=`, regularExpression, `regularExpression=`,
-    errorMessage, `errorMessage=`, caseSensitive, close, enableCaseSensitivity,
-    enableExpressions, enableReplacement, `hasMatches=`
-else:
-  import ../nimkit/controls/searchbars
-  export searchbars
+import ../nimkit/controls/searchbars
+export searchbars
 
 type
   KosmoSearchBar* = SearchBar

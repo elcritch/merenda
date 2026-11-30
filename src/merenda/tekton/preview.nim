@@ -4,19 +4,16 @@ import std/[algorithm, options, sets, strutils, tables]
 
 import sigils/selectors
 
-when defined(merendaNimkitDynlib):
-  import ../nimkit
-else:
-  import ../nimkit/app/[viewcontrollers, windowcontrollers, windows]
-  import ../nimkit/controls/menus
-  import ../nimkit/drawing/images
-  import ../nimkit/core/types
-  import ../nimkit/responder/keybindings
-  import
-    ../nimkit/resources/
-      [resrcconstruction, resrccore, resrclayout, resrcregistry, resrcvalidation]
-  import ../nimkit/themes
-  import ../nimkit/view/views
+import ../nimkit/app/[viewcontrollers, windowcontrollers, windows]
+import ../nimkit/controls/menus
+import ../nimkit/drawing/images
+import ../nimkit/core/types
+import ../nimkit/responder/keybindings
+import
+  ../nimkit/resources/
+    [resrcconstruction, resrccore, resrclayout, resrcregistry, resrcvalidation]
+import ../nimkit/themes
+import ../nimkit/view/views
 
 type
   ResourcePreviewObjectKind* = enum

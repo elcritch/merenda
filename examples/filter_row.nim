@@ -382,6 +382,11 @@ activateConstraints:
   title[atHeight] == 34.0
   subtitle[atHeight] == 22.0
   filterRow[atHeight] == 34.0
+  modeControl[atWidth] == 284.0
+  statusChoice[atWidth] == 130.0
+  ownerChoice[atWidth] == 130.0
+  dateRangePicker[atWidth] == 280.0
+  tagField[atWidth] == 190.0
 
 controller.applyFilters()
 app.runWindow(window, root)

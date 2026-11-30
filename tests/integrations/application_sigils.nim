@@ -2,12 +2,9 @@
 import std/[times, unittest]
 
 import sigils/threadBase
-import merenda/nimkit
-when defined(merendaNimkitDynlib):
-  from merenda_nimkit_abi import
-    hasPendingMainThreadWork, scheduleMainThreadTimer, scheduleMainThreadWork
-else:
-  import merenda/foundation/mainthreadwork
+
+import merenda/nimkit/app/application
+import merenda/foundation/mainthreadwork
 
 suite "NimKit application Sigils scheduler":
   test "automatic local scheduler can be disabled before running":
@@ -59,7 +56,7 @@ suite "NimKit application Sigils scheduler":
   test "timers armed during a drain wait until the next frame and can be cancelled":
     let app = newApplication("Main Thread Timer Test")
     var fired = false
-    var cancel: proc() {.closure.}
+    var cancel: proc() {.closure, gcsafe.}
     scheduleMainThreadWork(
       proc(): bool =
         cancel = scheduleMainThreadTimer(

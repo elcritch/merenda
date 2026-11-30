@@ -1,4 +1,5 @@
 import merenda/nimkit
+import merenda/nimkit/resources
 
 proc resourceBundle(): ResourceBundle =
   result = initResourceBundle("examples.resource-ui")
