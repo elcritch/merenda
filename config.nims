@@ -68,8 +68,11 @@ when defined(features.merenda.kosmo):
 import std/strutils
 import std/os
 
+include "src/merenda/build/tasks.nims"
+
 when defined(useNativeDynlib):
-  quit "Merenda no longer supports useNativeDynlib; remove -d:useNativeDynlib."
+  quit "Remove -d:useNativeDynlib (FigDraw). To load Merenda's shared library, pass " &
+    "-d:merenda.nimkitDynlib."
 
 const
   referenceDir = "docs/reference"
