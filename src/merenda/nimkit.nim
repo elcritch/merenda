@@ -18,7 +18,3 @@ else:
   # Join workers before the imported modules' globals are destroyed.
   from ./nimkit/app/workerlifecycle import NimkitBackgroundWorkerLifetime
   var nimkitLifetime {.used.}: NimkitBackgroundWorkerLifetime
-
-  when defined(binnyNativeDynlibProducer):
-    import ./nimkit/bindings/producerexports
-    export producerexports

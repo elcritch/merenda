@@ -34,10 +34,6 @@
       "name": "newStackView"
     },
     {
-      "source": "$pkg/merenda/nimkit/bindings/producerexports.nim",
-      "name": "spacing="
-    },
-    {
       "source": "$pkg/merenda/nimkit/containers/stackviews.nim",
       "name": "alignment="
     },
@@ -86,8 +82,58 @@
       "name": "insets"
     },
     {
-      "source": "$pkg/merenda/nimkit/bindings/producerexports.nim",
-      "name": "addSubview"
+      "source": "$pkg/merenda/nimkit/controls/buttons.nim",
+      "name": "newCheckBox"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/controls/buttons.nim",
+      "name": "newRadioButton"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/text/textfields.nim",
+      "name": "newLabel"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/text/textfields.nim",
+      "name": "newTitleLabel"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/controls/matrices.nim",
+      "name": "*"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/containers/splitviews.nim",
+      "name": "*"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/containers/boxes.nim",
+      "name": "*"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/text/textfields.nim",
+      "name": "newHeadingLabel"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/text/textfields.nim",
+      "name": "newTextField"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/controls/comboboxes.nim",
+      "name": "newComboBox"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/core/types.nim",
+      "name": "initSize"
+    },
+    {
+      "source": "$pkg/merenda/nimkit/app/windows.nim",
+      "name": "minSize="
+    }
+  ],
+  "excludeProcs": [
+    {
+      "source": "$pkg/merenda/nimkit/controls/matrices.nim",
+      "name": "selectionDidChange"
     }
   ],
   "defaultImports": [
@@ -98,6 +144,10 @@
     }
   ],
   "typeImports": [
+    {
+      "name": "Duration",
+      "module": "std/times"
+    },
     {
       "name": "Agent",
       "module": "sigils/agents",
@@ -207,66 +257,6 @@
     {
       "name": "UndoManager",
       "source": "$pkg/merenda/foundation/undomanagers.nim"
-    },
-    {
-      "name": "ActionCell",
-      "source": "$pkg/merenda/nimkit/controls/cells.nim"
-    },
-    {
-      "name": "AnimationGroup",
-      "source": "$pkg/merenda/nimkit/app/animations.nim"
-    },
-    {
-      "name": "ButtonCell",
-      "source": "$pkg/merenda/nimkit/controls/buttons.nim"
-    },
-    {
-      "name": "ComboBoxCell",
-      "source": "$pkg/merenda/nimkit/controls/comboboxes.nim"
-    },
-    {
-      "name": "FigDrawTextTypesetter",
-      "source": "$pkg/merenda/nimkit/text/textlayout.nim"
-    },
-    {
-      "name": "OutlineView",
-      "source": "$pkg/merenda/nimkit/containers/outlineviews.nim"
-    },
-    {
-      "name": "ParallelAnimationGroup",
-      "source": "$pkg/merenda/nimkit/app/animations.nim"
-    },
-    {
-      "name": "PauseAnimation",
-      "source": "$pkg/merenda/nimkit/app/animations.nim"
-    },
-    {
-      "name": "ProgressIndicatorCell",
-      "source": "$pkg/merenda/nimkit/controls/progressindicators.nim"
-    },
-    {
-      "name": "SequentialAnimationGroup",
-      "source": "$pkg/merenda/nimkit/app/animations.nim"
-    },
-    {
-      "name": "SliderCell",
-      "source": "$pkg/merenda/nimkit/controls/sliders.nim"
-    },
-    {
-      "name": "StepperCell",
-      "source": "$pkg/merenda/nimkit/controls/steppers.nim"
-    },
-    {
-      "name": "SwitchButtonCell",
-      "source": "$pkg/merenda/nimkit/controls/switchbuttons.nim"
-    },
-    {
-      "name": "TextFieldCell",
-      "source": "$pkg/merenda/nimkit/text/textfields.nim"
-    },
-    {
-      "name": "TextGapStorage",
-      "source": "$pkg/merenda/nimkit/text/textstorage.nim"
     }
   ]
 }

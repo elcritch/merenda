@@ -4,6 +4,9 @@
 
 - Import NimKit by area, for example `merenda/nimkit/[controls, text, view]`.
   The full toolkit remains available from `merenda/nimkit`.
+- The experimental NimKit shared library supports the button, checkbox, radio,
+  counter, matrix, split-view, and text-field demos. Build it with
+  `nim buildDynlib` and compile clients with `nim c -d:merenda.nimkitDynlib`.
 - Code that uses table setup helpers such as `installTableDrawingProtocols`
   can import `merenda/nimkit/tables/tableviews`. View layout internals such
   as `markLocalNeedsDisplay` are available from `merenda/nimkit/view/viewbase`.
