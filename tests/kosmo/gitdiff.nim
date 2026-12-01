@@ -222,9 +222,11 @@ suite "Kosmo Git diff":
     defer:
       panel.close()
     panel.frame = rect(0, 0, 600, 400)
-    panel.displayCommandDiff("cat changes.patch", root)
+    const patchCommand =
+      when defined(windows): "type changes.patch" else: "cat changes.patch"
+    panel.displayCommandDiff(patchCommand, root)
     require panel.waitForDiff()
-    check panel.diffCommand == "cat changes.patch"
+    check panel.diffCommand == patchCommand
     check panel.snapshot.files.len == 1
     check panel.snapshot.files[0].path.endsWith("file0.nim")
     check panel.refreshButton.enabled
@@ -248,7 +250,9 @@ suite "Kosmo Git diff":
     check panel.snapshot.files.len == 3
     panel.autoRefreshSwitch.on = false
 
-    panel.displayCommandDiff("echo broken >&2; exit 3", root)
+    const failingCommand =
+      when defined(windows): "echo broken>&2 & exit /b 3" else: "echo broken >&2; exit 3"
+    panel.displayCommandDiff(failingCommand, root)
     require panel.waitForDiff()
     check panel.snapshot.files.len == 0
     check "exited with status 3: broken" in panel.snapshot.errorMessage
