@@ -5,7 +5,7 @@
 ## construction between application frames. HTML image tags share the native
 ## Markdown image path; other raw HTML stays inert. Local images resolve
 ## explicitly, remote images load through a background worker, and unavailable
-## images use linked alt text.
+## images use linked alt text. Mermaid fences can render as native diagram images.
 
 import
   std/[
@@ -40,6 +40,7 @@ from ../view/viewgeometry import setFrameFromLayout
 import ./textruneutils
 import ../view/views
 import ./markdownhtmlimages
+import ./markdownmermaid
 import ./markdownparsing
 import ./matterhighlighting
 import ./syntaxhighlighting
@@ -755,6 +756,9 @@ proc markdownAstPayload(token: markdownParser.Token): uint64 =
   result = uint64(sizeof(token[]) + token.doc.len)
   if token of markdownParser.CodeBlock:
     result += uint64(markdownParser.CodeBlock(token).info.len)
+  when MarkdownMermaidEnabled:
+    if token of MarkdownMermaidBlock:
+      result += uint64(sizeof(string) + MarkdownMermaidBlock(token).png.len)
   if token of markdownParser.Paragraph:
     result += uint64(markdownParser.Paragraph(token).trailing.len)
   if token of markdownParser.Blockquote:
@@ -1062,6 +1066,27 @@ proc renderInlineChildren(
           continue
     builder.renderInline(child, attributes)
 
+proc addImageAttachment(
+    builder: var MarkdownBuilder,
+    image: ImageResource,
+    attachment: TextAttachment,
+    attributes: TextAttributes,
+) =
+  if builder.text.len > 0 and not builder.text.endsWith("\n"):
+    builder.add("\n", attributes)
+
+  let start = builder.runeLength
+  var imageAttributes = attributes
+  imageAttributes.foregroundColor = color(0.0, 0.0, 0.0, 0.0)
+  imageAttributes.fontSize = attributes.imageLineFontSize(attachment.size.height)
+  imageAttributes.link = attachment.fileUrl
+  imageAttributes.attachment = attachment
+  builder.add(" ", imageAttributes)
+  builder.images.add MarkdownImagePresentation(
+    range: initTextRange(start, 1), image: image, displaySize: attachment.size
+  )
+  builder.add("\n", attributes)
+
 proc renderImage(
     builder: var MarkdownBuilder,
     token: markdownParser.Image,
@@ -1087,20 +1112,12 @@ proc renderImage(
       builder.renderInlineChildren(token, fallbackAttributes)
     return
 
-  if builder.text.len > 0 and not builder.text.endsWith("\n"):
-    builder.add("\n", attributes)
-
   let
     displaySize = image.size().resolvedImageSize(requestedSize).scaledDown(
         builder.style.maximumImageSize
       )
-    start = builder.runeLength
     fileName = initUrl(token.url).lastPathComponent()
-  var imageAttributes = attributes
-  imageAttributes.foregroundColor = color(0.0, 0.0, 0.0, 0.0)
-  imageAttributes.fontSize = attributes.imageLineFontSize(displaySize.height)
-  imageAttributes.link = token.url
-  imageAttributes.attachment = initTextAttachment(
+  let attachment = initTextAttachment(
     identifier = "markdown-image:" & token.url,
     contentType = builder.resolvedImageContentType(token.url),
     fileName = fileName,
@@ -1111,11 +1128,7 @@ proc renderImage(
       TextMetadataItem(key: "title", value: token.title),
     ],
   )
-  builder.add(" ", imageAttributes)
-  builder.images.add MarkdownImagePresentation(
-    range: initTextRange(start, 1), image: image, displaySize: displaySize
-  )
-  builder.add("\n", attributes)
+  builder.addImageAttachment(image, attachment, attributes)
 
 proc renderHtmlImages(
     builder: var MarkdownBuilder, html: string, attributes: TextAttributes
@@ -1877,6 +1890,21 @@ proc renderBlock(
       )
   elif token of markdownParser.CodeBlock:
     let code = markdownParser.CodeBlock(token)
+    when MarkdownMermaidEnabled:
+      if token of MarkdownMermaidBlock:
+        try:
+          let
+            image = newImageResourceFromData(MarkdownMermaidBlock(token).png)
+            attachment = initTextAttachment(
+              identifier = "markdown-mermaid:" & $hash(code.doc),
+              contentType = "image/png",
+              size = image.size().scaledDown(builder.style.maximumImageSize),
+              metadata = [TextMetadataItem(key: "alt", value: "Mermaid diagram")],
+            )
+          builder.addImageAttachment(image, attachment, attributes)
+          return
+        except CatchableError:
+          discard
     var renderedCode = MarkdownBuilder(
       style: builder.style,
       imageLoader: builder.imageLoader,
@@ -3473,6 +3501,8 @@ proc startLatestMarkdownParse(view: MarkdownView) =
     view.xMatterCodeIndices.clear()
     view.xMatterHighlights.setLen(0)
     view.xMarkdownRoot = view.markdownSource().parseMarkdownRoot(view.xMarkdownConfig)
+    when MarkdownMermaidEnabled:
+      view.xMarkdownRoot.prepareMermaidDiagrams()
     view.xStandaloneAstBytes = markdownAstPayload(view.xMarkdownRoot)
     view.xMarkdownRootHeadingIdentifiers = view.xMarkdownHeadingIdentifiers
     view.xMarkdownRootGeneration = view.xMarkdownGeneration

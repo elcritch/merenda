@@ -566,6 +566,46 @@ sibling body
         check node.screenBox.h == 40.0'f32
     check imageCount == 2
 
+  when defined(features.merenda.mermaid) or defined(features.merenda.kosmo):
+    test "Mermaid fences draw native diagrams and unsupported fences keep their source":
+      let view = newMarkdownView(
+        "Before\n\n```mermaid\nflowchart LR\n" &
+          "  A[Build & test] --> B[Deploy]\n```\n\n" &
+          "> ```mermaid\n> sequenceDiagram\n> Alice->>Bob: Hello\n> ```\n\n" &
+          "```mermaid\nunsupportedDiagram\n```\n\nAfter",
+        frame = rect(0, 0, 640, 700),
+      )
+      require view.waitForMarkdownParsing()
+      check view.markdownParseError() == ""
+      let
+        storage = view.textStorage()
+        rendered = storage.stringValue()
+        renders = buildRenders(view)
+      check rendered.startsWith("Before\n")
+      check rendered.endsWith("After")
+      check rendered.contains("[mermaid]\nunsupportedDiagram")
+      check not rendered.contains("A[Build & test]")
+      check not rendered.contains("Alice->>Bob")
+
+      var attachments: seq[TextAttachment]
+      for run in storage.runs:
+        if run.attributes.hasAttachment:
+          attachments.add run.attributes.attachment
+      require attachments.len == 2
+      for attachment in attachments:
+        check attachment.identifier.startsWith("markdown-mermaid:")
+        check attachment.contentType == "image/png"
+        check attachment.fileUrl == ""
+        check attachment.size.width > 0
+        check attachment.size.height > 0
+
+      require DefaultDrawLevel in renders
+      var images = 0
+      for node in renders[DefaultDrawLevel].nodes:
+        if node.kind == nkImage:
+          inc images
+      check images == 2
+
   test "Markdown downsamples decoded images to their maximum display size":
     clearImageCache()
     let

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Markdown previews render fenced `mermaid` diagrams with the Atlas `mermaid`
+  feature, which is enabled automatically for Kosmo. Fences that cannot be
+  rendered remain visible as code.
+- Require Sigils 0.39.4 and Thetos 0.10.1 or later.
 - Import NimKit by area, for example `merenda/nimkit/[controls, text, view]`.
   The full toolkit remains available from `merenda/nimkit`.
 - The experimental NimKit shared library supports the button, checkbox, radio,
