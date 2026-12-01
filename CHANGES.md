@@ -8,7 +8,8 @@
   counter, matrix, split-view, and text-field demos. Build it with
   `nim buildDynlib` and compile clients with `nim c -d:merenda.nimkitDynlib`.
 - Shared-library clients use the library's resource, theme, and widget
-  implementations. `merenda/nimkit/resources` works in shared-library builds.
+  implementations. Area imports such as `merenda/nimkit/[controls, view]`
+  use the shared bindings with `-d:merenda.nimkitDynlib`.
 - Code that uses table setup helpers such as `installTableDrawingProtocols`
   can import `merenda/nimkit/tables/tableviews`. View layout internals such
   as `markLocalNeedsDisplay` are available from `merenda/nimkit/view/viewbase`.

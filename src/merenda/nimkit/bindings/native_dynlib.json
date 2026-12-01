@@ -1,24 +1,39 @@
 {
   "bindingModules": {
-    "merenda_nimkit_api": [
-      "../../nimkit.nim"
-    ],
-    "merenda_nimkit_resources": [
-      "../resources.nim"
+    "merenda_nimkit_accessibility": ["../accessibility.nim"],
+    "merenda_nimkit_app": ["../app.nim"],
+    "merenda_nimkit_containers": ["../containers.nim"],
+    "merenda_nimkit_controls": ["../controls.nim"],
+    "merenda_nimkit_core": ["../core.nim"],
+    "merenda_nimkit_debug": ["../debug.nim"],
+    "merenda_nimkit_drawing": ["../drawing.nim"],
+    "merenda_nimkit_interaction": ["../interaction.nim"],
+    "merenda_nimkit_resources": ["../resources.nim"],
+    "merenda_nimkit_responder": ["../responder.nim"],
+    "merenda_nimkit_tables": ["../tables.nim"],
+    "merenda_nimkit_terminal": ["../terminal.nim"],
+    "merenda_nimkit_text": ["../text.nim"],
+    "merenda_nimkit_themes": ["../themes.nim"],
+    "merenda_nimkit_view": ["../view.nim"],
+    "merenda_nimkit_mainthread": [
+      "../../foundation/mainthreadwork.nim",
+      "../../foundation/sourcedispatch.nim"
     ]
   },
   "clientSources": {
-    "merenda_nimkit_api": [
+    "merenda_nimkit_app": ["../../foundation/undovaluechange.nim"],
+    "merenda_nimkit_containers": ["../containers/arrangedsubviewpairs.nim"],
+    "merenda_nimkit_interaction": ["../interaction/declarativedrag.nim"],
+    "merenda_nimkit_responder": [
+      "../responder/responderbackrefs.nim",
+      "../responder/actiontargetclient.nim"
+    ],
+    "merenda_nimkit_tables": ["../tables/tableselectionmodes.nim"],
+    "merenda_nimkit_themes": ["../themes/appearancestyle.nim"],
+    "merenda_nimkit_view": [
       "../view/layoutanchorindex.nim",
       "../view/constraintsyntax.nim",
-      "../view/subviewnames.nim",
-      "../responder/responderbackrefs.nim",
-      "../responder/actiontargetclient.nim",
-      "../tables/tableselectionmodes.nim",
-      "../themes/appearancestyle.nim",
-      "../../foundation/undovaluechange.nim",
-      "../interaction/declarativedrag.nim",
-      "../containers/arrangedsubviewpairs.nim"
+      "../view/subviewnames.nim"
     ]
   },
   "includeProcs": [
