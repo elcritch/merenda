@@ -31,13 +31,12 @@
   New Worktree… creates a branch from the default branch, and a branch’s
   Check Out in New Worktree… uses an existing branch. Both place the worktree
   beside the main checkout by default and can open it in a new window.
-  Branches checked out in another worktree are shown in cyan, as in
-  `git branch`. A
-  branch checked out in a linked worktree offers Remove Worktree…, which keeps
-  the branch, refuses worktrees open in Kosmo, and can discard uncommitted
-  changes.
+  Branches checked out in another worktree appear in cyan, as in `git branch`,
+  and offer Open Terminal Here. Linked worktrees also offer Remove Worktree…,
+  which keeps the branch, refuses worktrees open in Kosmo, and can discard
+  uncommitted changes.
 - Clean up merged local branches, including squash merges whose changes
-  are in the default branch. Update → Clean Up All shows a selectable list
+  are in the default branch. Repository → Clean Up All shows a selectable list
   before deleting branches.
 - Import Git, subprocess, file listing, file search, workspace watch and
   inventory, and HTTP download APIs from `merenda/services`.

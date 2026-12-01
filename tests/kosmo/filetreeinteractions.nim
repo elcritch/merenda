@@ -249,6 +249,15 @@ suite "Kosmo file tree interactions":
     check mainCheckout.enabled
     check not linkedCheckout.enabled
     let linkedActions = menu[2].optionSubmenu().items()
+    check linkedActions[4].title == "Open Terminal Here"
+    for actions in [menu[0].optionSubmenu(), menu[1].optionSubmenu()]:
+      for item in actions.items():
+        check item.title != "Open Terminal Here"
+    var terminalDirectories: seq[string]
+    panel.onOpenTerminal = proc(directory: string) =
+      terminalDirectories.add directory
+    require linkedActions[4].perform(nil)
+    check terminalDirectories == @[linked.path]
     check not linkedActions[^2].enabled
     require mainCheckout.perform(nil)
     check requests[^1] ==

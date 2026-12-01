@@ -2225,6 +2225,14 @@ proc newKosmoApplication*(
     if choice.confirmed and fileTree.createWorktree(root, choice.request):
       opensCreatedWorktree = choice.open
       statusLabel.text = "Creating worktree…"
+  fileBrowserPanel.onOpenTerminal = proc(directory: string) =
+    if frontend.isNil or frontend[].dockController.isNil:
+      return
+    let controller = frontend[].dockController
+    discard controller.openTerminal(
+      controller.activePaneGroup(),
+      nimkit.initTerminalSpawnOptions(workingDirectory = directory),
+    )
   fileBrowserPanel.onRemoveWorktree = proc(
       root: string, worktree: gitstatus.GitWorktreeInfo
   ) =
