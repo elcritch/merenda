@@ -7,6 +7,61 @@ on:
     - "**"
 
 jobs:
+  nimkit-dynlib:
+    name: NimKit shared library (macOS, Nim 2.4.2)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Install Atlas
+      run: |
+        mkdir -p "$HOME/.local/bin"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        bash .github/scripts/install-atlas.sh
+
+    - name: Install Nim and BIF tools
+      run: |
+        cd "$RUNNER_TEMP"
+        if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+          archive=nim-2.4.2-macosx_arm64.tar.xz
+        else
+          archive=nim-2.4.2-macosx_x64.tar.xz
+        fi
+        curl -fsSLO "https://nim-lang.org/download/$archive"
+        curl -fsSLO "https://nim-lang.org/download/$archive.sha256"
+        shasum -a 256 --check "$archive.sha256"
+        tar -xf "$archive"
+        nimRoot="$PWD/nim-2.4.2"
+        for tool in nifler nifmake; do
+          if [[ ! -x "$nimRoot/bin/$tool" ]]; then
+            "$nimRoot/bin/nim" c -d:release --out:"$nimRoot/bin/$tool" \
+              "$nimRoot/dist/nimony/src/$tool/$tool.nim"
+          fi
+        done
+        echo "$nimRoot/bin" >> "$GITHUB_PATH"
+
+    - name: Install dependencies
+      run: |
+        brew install harfbuzz fribidi
+        bash .github/scripts/install-deps.sh -tu
+
+    - name: Build NimKit shared library
+      run: nim buildDynlib
+
+    - name: Run shared library smoke tests
+      run: |
+        atlas-run tests --nimcache:deps/.nimcache/ --backend:c --compiler-output tnimkit.nim -- \
+          -d:merenda.nimkitDynlib
+
+    - name: Compile controls showcase against the shared library
+      run: |
+        atlas-run tests --nimcache:deps/.nimcache/ --backend:c --compile-only --compiler-output \
+          examples/controls_showcase.nim -- -d:merenda.nimkitDynlib
+
   tests:
     name: tests (${{ matrix.os }}, ${{ matrix.nimversion }}, ${{ matrix.display }})
     runs-on: ${{ matrix.os }}

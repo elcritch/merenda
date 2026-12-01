@@ -2,8 +2,11 @@
 
 when defined(merendaNimkitDynlib):
   include merenda_nimkit_app
-  import sigils/[core, reactive, threads]
+  import sigils/reactive
   from sigils/selectors import DynamicAgent
+  from sigils/threadBase import
+    defaultExceptionHandler, getCurrentSigilThread, hasLocalSigilThread, pollAll
+  from sigils/threadDefault import startLocalThreadDefault
   import ./app/[animationtime, panelresponses, pasteboardnames]
   from ./core/types import Point, Rect
   include ./app/dynlibclient

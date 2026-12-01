@@ -5,8 +5,9 @@
 - Import NimKit by area, for example `merenda/nimkit/[controls, text, view]`.
   The full toolkit remains available from `merenda/nimkit`.
 - The experimental NimKit shared library supports the button, checkbox, radio,
-  counter, matrix, split-view, and text-field demos. Build it with
-  `nim buildDynlib` and compile clients with `nim c -d:merenda.nimkitDynlib`.
+  counter, matrix, split-view, and text-field demos. Install dependencies with
+  Atlas, then run `nim buildDynlib` using Nim 2.4.2 with `nifler`, `nifmake`,
+  and the compiler sources. Compile clients with `nim c -d:merenda.nimkitDynlib`.
 - Shared-library clients use the library's resource, theme, and widget
   implementations. Area imports such as `merenda/nimkit/[controls, view]`
   use the shared bindings with `-d:merenda.nimkitDynlib`, which also enables

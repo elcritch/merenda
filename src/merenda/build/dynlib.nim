@@ -39,8 +39,11 @@ when isMainModule:
     exportConfigPath = kitSources / "bindings/native_dynlib.json",
   )
   # Binny matches the Nim C backend's names when it promotes archive symbols.
-  config.nimArgs =
-    @["--mm:arc", "--exceptions:goto", "-d:useMalloc", "--mangle:nim", "--debugger:off"]
+  # Register Sigils declarations here so Merenda controls the Binny revision.
+  config.nimArgs = @[
+    "--mm:arc", "--exceptions:goto", "-d:useMalloc", "--mangle:nim", "--debugger:off",
+    "-d:features.sigils.binny",
+  ]
   for path in querySettingSeq(MultipleValueSetting.searchPaths):
     config.nimArgs.add "--path:" & path
   when defined(merenda.devControl):
