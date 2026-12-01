@@ -1,8 +1,9 @@
 ## Executable-side support for apps that load NimKit as a shared library.
 
-import bumpy
 import sigils/[core, threads]
+from sigils/selectors import DynamicAgent
 import ../app/animationtime
+from ../core/types import Point, Rect
 import merenda_nimkit_app as appBindings
 
 type PropertyAnimation*[T: float32 | Point | Rect] = typeof(
