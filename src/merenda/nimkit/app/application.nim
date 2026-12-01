@@ -1095,12 +1095,21 @@ proc orderedWindows*(app: Application): lent seq[Window] =
 proc isRunning*(app: Application): bool =
   app.xRunning
 
-var clientSigilThread {.threadvar.}: SigilThreadPtr
-var pollClientSigilThread {.threadvar.}: proc() {.nimcall.}
+type
+  ClientSigilThreadHook* = proc(start: bool): pointer {.nimcall, raises: [].}
+  ClientSigilPollHook* = proc() {.nimcall, raises: [].}
 
-proc setClientSigilThread*(thread: pointer, poll: proc() {.nimcall.}) =
-  ## Register the executable's scheduler for application loops in the dylib.
-  clientSigilThread = cast[SigilThreadPtr](thread)
+var
+  clientSigilThreadHook: ClientSigilThreadHook
+  pollClientSigilThread: ClientSigilPollHook
+  clientSigilThread {.threadvar.}: SigilThreadPtr
+
+proc setClientSigilHooks*(thread: ClientSigilThreadHook, poll: ClientSigilPollHook) =
+  ## Lets an executable that loads NimKit as a shared library run its own
+  ## Sigils scheduler from the application loop. `thread` returns that
+  ## scheduler, starting the default one when `start` is true, and `poll`
+  ## drains it once per frame.
+  clientSigilThreadHook = thread
   pollClientSigilThread = poll
 
 proc automaticallyStartsLocalSigilThread*(app: Application): bool =
@@ -1431,6 +1440,10 @@ proc prepareApplicationEventLoop(app: Application) =
       app.startDevControl(DevControlOptions(socketPath: getEnv("MERENDA_DEV_SOCKET")))
   if app.xAutomaticallyStartsLocalSigilThread and not hasLocalSigilThread():
     startLocalThreadDefault()
+  if not clientSigilThreadHook.isNil:
+    clientSigilThread = cast[SigilThreadPtr](clientSigilThreadHook(
+      app.xAutomaticallyStartsLocalSigilThread
+    ))
 
 proc pollApplicationEvents(app: Application) =
   recordTerminalTrace("native-poll-start")

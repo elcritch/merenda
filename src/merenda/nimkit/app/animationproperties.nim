@@ -14,6 +14,7 @@ import ../view/views
 type
   FrameAnimation* = PropertyAnimation[Rect]
   AlphaValueAnimation* = PropertyAnimation[float32]
+  ContentOffsetAnimation* = PropertyAnimation[Point]
 
   SplitDividerAnimationTarget = ref object of DynamicAgent
     splitView: SplitView
