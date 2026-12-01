@@ -2,17 +2,11 @@
 import std/tables
 import sigils/[collections, core, reactive, selectors]
 import ../../foundation/backrefs
+import ../[mainthread, responder]
+from ../text import TextField, textDidChange, stringValue, `stringValue=`
+
 when defined(merendaProfile):
   import ../debug/viewprofiling
-when defined(merendaNimkitDynlib):
-  import merenda_nimkit_responder
-  from merenda_nimkit_text import TextField, textDidChange, stringValue, `stringValue=`
-  from merenda_nimkit_mainthread import
-    scheduleMainThreadWork, sourceDispatchActive, deferSourceWork
-else:
-  import ../responder/responders
-  import ../../foundation/[mainthreadwork, sourcedispatch]
-  import ../text/textfields
 
 type
   BindingScope* = ref object of Responder

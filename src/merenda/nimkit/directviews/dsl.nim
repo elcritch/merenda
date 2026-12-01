@@ -1,15 +1,7 @@
 ## Direct typed widget composition with structural slots and keyed siblings.
 import std/[macros, strutils]
 from sigils/selectors import DynamicAgent
-when defined(merendaNimkitDynlib):
-  import ../[containers, controls, core, responder, text, view]
-else:
-  from ../core/selectors import ActionSelector
-  import ../core/types
-  import ../view/views
-  import ../containers/stackviews
-  import ../controls/buttons
-  import ../text/textfields
+import ../[containers, controls, core, responder, text, view]
 import ./actions
 import ./runtime
 export runtime

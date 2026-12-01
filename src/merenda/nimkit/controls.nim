@@ -1,8 +1,7 @@
 ## Controls, cells, menus, pickers, and search bars.
 
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_controls
-  export merenda_nimkit_controls
+  include merenda_nimkit_controls
 else:
   import ./controls/controls as controlBase
   import

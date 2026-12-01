@@ -1,12 +1,11 @@
 ## View hierarchy, protocols, layout, bindings, and image and canvas views.
 
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_view except BindingScope
+  include merenda_nimkit_view
   import sigils/selectors
   import ./view/viewbindings
 
   export selectors, viewbindings
-  export merenda_nimkit_view except BindingScope
 else:
   import sigils/selectors as sigilSelectors
   from figdraw import ZLevel

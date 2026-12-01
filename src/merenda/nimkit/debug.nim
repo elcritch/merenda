@@ -1,8 +1,7 @@
 ## Inspect views and highlight selections in a running application.
 
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_debug
-  export merenda_nimkit_debug
+  include merenda_nimkit_debug
 else:
   import ./debug/[selectionrings, viewinspectors, viewselection]
 

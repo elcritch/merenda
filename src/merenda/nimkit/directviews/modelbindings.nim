@@ -1,12 +1,7 @@
 ## Scope-owned bridges from ArrayController changes to model-backed views.
 ## Changes are coalesced by the scope and applied on its owning GUI thread.
 import sigils/[core, selectors]
-when defined(merendaNimkitDynlib):
-  import ../[app, containers, responder, tables]
-else:
-  import ../app/modelcontrollers
-  import ../containers/collectionviews
-  import ../tables/tableviews
+import ../[app, containers, responder, tables]
 import ./bindings
 
 proc controllerChanged(controller: ArrayController, context: int): bool =

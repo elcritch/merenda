@@ -194,6 +194,7 @@
     {"source": "$pkg/merenda/nimkit/view/layoutdiagnostics.nim", "module": "merenda/nimkit/view/layoutdiagnostics", "name": "LayoutSolveLimits"},
     {"source": "$pkg/merenda/nimkit/view/layoutdiagnostics.nim", "module": "merenda/nimkit/view/layoutdiagnostics", "name": "LayoutSolveDiagnostic"},
     {"source": "$pkg/merenda/nimkit/view/layoutdiagnostics.nim", "module": "merenda/nimkit/view/layoutdiagnostics", "name": "LayoutSolveLimitKind"},
+    {"source": "$pkg/merenda/nimkit/view/viewbindings.nim", "name": "BindingScope", "standIn": true, "export": false},
     {"source": "$pkg/merenda/nimkit/controls/cells.nim", "name": "Cell", "standIn": true},
     {"source": "$pkg/figdraw/extras/systemfonttypes.nim", "module": "figdraw/extras/systemfonttypes", "name": "SystemTypeface"},
     {"source": "$pkg/figdraw/extras/systemfonttypes.nim", "module": "figdraw/extras/systemfonttypes", "name": "SystemTypefaceFile"},

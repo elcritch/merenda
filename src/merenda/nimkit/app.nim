@@ -1,13 +1,14 @@
 ## Applications, windows, documents, and their controllers.
 
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_app
-  import sigils/reactive
+  include merenda_nimkit_app
+  import sigils/[core, reactive, threads]
+  from sigils/selectors import DynamicAgent
   import ./app/[animationtime, panelresponses, pasteboardnames]
-  import ./bindings/dynlibclient
+  from ./core/types import Point, Rect
+  include ./app/dynlibclient
 
-  export reactive, animationtime, panelresponses, pasteboardnames, dynlibclient
-  export merenda_nimkit_app
+  export reactive, animationtime, panelresponses, pasteboardnames
 else:
   import
     ./app/[

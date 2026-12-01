@@ -13,3 +13,9 @@ suite "NimKit shared-library area imports":
 
     check button.superview == root
     check button.title == "Apply"
+
+  test "the view area provides its client-side binding scope":
+    let scope: BindingScope = view.newBindingScope()
+    check scope.isActive()
+    scope.dispose()
+    check not scope.isActive()

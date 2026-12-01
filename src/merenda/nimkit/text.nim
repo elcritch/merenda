@@ -1,8 +1,7 @@
 ## Text storage, layout, editing, search, and text presentation widgets.
 
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_text
-  export merenda_nimkit_text
+  include merenda_nimkit_text
 else:
   import
     ./text/[

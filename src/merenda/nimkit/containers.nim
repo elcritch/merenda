@@ -1,8 +1,7 @@
 ## Container views for layout, scrolling, navigation, and collections.
 
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_containers
-  export merenda_nimkit_containers
+  include merenda_nimkit_containers
 else:
   import
     ./containers/[

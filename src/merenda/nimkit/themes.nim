@@ -1,9 +1,8 @@
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_themes
+  include merenda_nimkit_themes
   import ./themes/stylevalues
 
   export stylevalues
-  export merenda_nimkit_themes
 else:
   import ./themes/contentthemepalettes
   import ./themes/themecore

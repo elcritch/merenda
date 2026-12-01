@@ -1,4 +1,5 @@
 ## NimKit application, view, widget, and drawing APIs.
+## Each area supplies the same import path in static and shared-library builds.
 
 import
   ./nimkit/[

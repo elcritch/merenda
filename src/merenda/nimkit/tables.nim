@@ -1,8 +1,7 @@
 ## Table views, columns, models, selection, editing, and saved table state.
 
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_tables
-  export merenda_nimkit_tables
+  include merenda_nimkit_tables
 else:
   import ./tables/[tablecore, tableviews]
 

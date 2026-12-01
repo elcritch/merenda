@@ -1,9 +1,8 @@
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_drawing
+  include merenda_nimkit_drawing
   from ./themes/stylevalues import fill, linear
 
   export fill, linear
-  export merenda_nimkit_drawing
 else:
   import ./drawing/drawing
   import ./drawing/rendering
