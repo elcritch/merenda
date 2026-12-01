@@ -4,6 +4,7 @@ import ./dynlib
 # Nim's incremental import scanner resolves single-identifier feature guards.
 when defined(merenda.nimkitDynlib) or defined(merendaNimkitDynlib):
   switch("define", "merendaNimkitDynlib")
+  switch("path", merendaSourceDir)
   switch("path", nimkitDynlibDir)
   switch("mm", "arc")
   switch("exceptions", "goto")

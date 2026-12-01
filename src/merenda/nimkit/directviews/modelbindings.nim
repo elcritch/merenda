@@ -2,7 +2,7 @@
 ## Changes are coalesced by the scope and applied on its owning GUI thread.
 import sigils/[core, selectors]
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_abi except BindingScope
+  import ../[app, containers, responder, tables]
 else:
   import ../app/modelcontrollers
   import ../containers/collectionviews

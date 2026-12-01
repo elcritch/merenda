@@ -2,7 +2,7 @@
 import std/[macros, strutils]
 from sigils/selectors import DynamicAgent
 when defined(merendaNimkitDynlib):
-  import merenda_nimkit_abi
+  import ../[containers, controls, core, responder, text, view]
 else:
   from ../core/selectors import ActionSelector
   import ../core/types

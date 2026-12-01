@@ -3,6 +3,7 @@ import std/exitprocs
 import merenda/nimkit
 
 when defined(merendaNimkitDynlib):
+  import nimkit/dynlibappimports
   import nimkit/dynlibimports
   import nimkit/dynlibprotocols
 elif defined(nimkitOwnershipTests):
