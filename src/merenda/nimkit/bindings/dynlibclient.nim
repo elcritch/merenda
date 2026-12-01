@@ -3,14 +3,13 @@
 import bumpy
 import sigils/[core, threads]
 import ../app/animationtime
-import merenda_nimkit_api
-from merenda_nimkit_abi import nil
+import merenda_nimkit_app as appBindings
 
 type PropertyAnimation*[T: float32 | Point | Rect] = typeof(
   (
-    when T is Rect: default(merenda_nimkit_api.FrameAnimation)
-    elif T is Point: default(merenda_nimkit_api.ContentOffsetAnimation)
-    else: default(merenda_nimkit_api.AlphaValueAnimation)
+    when T is Rect: default(appBindings.FrameAnimation)
+    elif T is Point: default(appBindings.ContentOffsetAnimation)
+    else: default(appBindings.AlphaValueAnimation)
   )
 ) ## The library's concrete property animations, by animated value type.
 
@@ -31,7 +30,7 @@ proc pollClientSigils() {.nimcall, raises: [].} =
     except Exception as error:
       defaultExceptionHandler(error)
 
-merenda_nimkit_abi.setClientSigilHooks(clientSigilThread, pollClientSigils)
+appBindings.setClientSigilHooks(clientSigilThread, pollClientSigils)
 
 proc newPropertyAnimation*[T: float32](
     target: DynamicAgent,
@@ -40,7 +39,7 @@ proc newPropertyAnimation*[T: float32](
     duration = 250.ms,
 ): PropertyAnimation[T] =
   ## Animates a float property through its setter selector.
-  let animation = merenda_nimkit_abi.newFloatPropertyAnimation(
+  let animation = appBindings.newFloatPropertyAnimation(
     target, setter.name, startValue, endValue, duration
   )
-  merenda_nimkit_abi.toOpaque(DynamicAgent(animation), AlphaValueAnimation)
+  appBindings.toOpaque(DynamicAgent(animation), AlphaValueAnimation)
