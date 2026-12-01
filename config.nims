@@ -68,15 +68,6 @@ when defined(features.merenda.kosmo):
 import std/strutils
 import std/os
 
-when defined(features.merenda.mermaid) or defined(features.merenda.kosmo):
-  import std/compilesettings
-
-  # Atlas adds Nimaid's srcDir. Its bundled Dagre modules have their own srcDir.
-  for path in querySettingSeq(MultipleValueSetting.searchPaths):
-    if fileExists(path / "nimaid.nim"):
-      switch("path", path.parentDir / "dagre_nim" / "src")
-      break
-
 include "src/merenda/build/tasks.nims"
 
 when defined(useNativeDynlib):

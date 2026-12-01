@@ -12,6 +12,9 @@ export
   resources, responder, tables, terminal, text, themes, view
 
 when not defined(merendaNimkitDynlib):
+  from ./nimkit/drawing/svgviews import SvgView, newSvgView
+  export SvgView, newSvgView
+
   # Join workers before the imported modules' globals are destroyed.
   from ./nimkit/app/workerlifecycle import NimkitBackgroundWorkerLifetime
   var nimkitLifetime {.used.}: NimkitBackgroundWorkerLifetime

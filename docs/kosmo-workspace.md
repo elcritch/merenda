@@ -21,6 +21,14 @@ flowchart TD
   Snapshot --> QuickOpen[Quick open]
 ```
 
+Use **+** and **−** to zoom the diagram. Scroll or drag to pan, and select
+**Fit** to reset the preview. Control-scroll or Command-scroll zooms around
+the pointer.
+
+Markdown previews use the same controls for SVG images and `svg` code fences.
+Open an `.svg`, `.mmd`, or `.mermaid` file to view it in Kosmo. The preview
+toolbar switches between the diagram and its editable source.
+
 Browser refreshes preserve the first visible file and its fractional row offset,
 including when files are inserted or removed above it, and keep selections tied
 to file paths. If the anchor file disappears, the browser retains the previous
