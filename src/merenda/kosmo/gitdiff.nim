@@ -1508,8 +1508,15 @@ proc syncComparisonControls(panel: KosmoGitDiffPanel) =
   panel.syncHistoryControl(panel.fromHistoryButton, gdrsFrom, panel.snapshot.hasHead)
   panel.syncHistoryControl(panel.toHistoryButton, gdrsTo, panel.snapshot.hasHead)
   # Narrow selectors truncate long branch names, so the tooltip repeats them in full.
-  panel.fromRevisionButton.toolTip = "Select the starting Git revision\n" & fromTitle
-  panel.toRevisionButton.toolTip = "Select the ending Git revision\n" & toTitle
+  let checkedOut =
+    if panel.snapshot.branch.len > 0:
+      "\nChecked out: " & panel.snapshot.branch
+    else:
+      ""
+  panel.fromRevisionButton.toolTip =
+    "Select the starting Git revision\nSelected: " & fromTitle & checkedOut
+  panel.toRevisionButton.toolTip =
+    "Select the ending Git revision\nSelected: " & toTitle & checkedOut
   for item in fromMenu.items():
     item.state = if item.identifier == fromIdentifier: nimkit.bsOn else: nimkit.bsOff
   for item in toMenu.items():
@@ -2498,7 +2505,7 @@ proc readCommandDiff*(
   result = parseGitDiff(output.output, workingDirectory)
   # `git diff --exit-code` exits with 1 when it prints changes, so only a
   # failure without a diff is reported as an error.
-  if output.exitCode != 0 and result.files.len == 0 and result.errorMessage.len == 0:
+  if output.exitCode != 0 and result.files.len == 0:
     result.errorMessage =
       "`" & command & "` exited with status " & $output.exitCode &
       (if output.output.strip().len > 0: ": " & output.output.strip()

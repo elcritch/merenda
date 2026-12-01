@@ -133,8 +133,10 @@ suite "Kosmo Git diff":
     check frontend.gitDiffPanel.snapshot.comparison.toRevision == comparison.toRevision
     check frontend.gitDiffPanel.fromRevisionButton.title == "main"
     check frontend.gitDiffPanel.toRevisionButton.title == "feature"
+    let checkedOut = frontend.gitDiffPanel.snapshot.branch
+    require checkedOut.len > 0
     check frontend.gitDiffPanel.toRevisionButton.toolTip ==
-      "Select the ending Git revision\nfeature"
+      "Select the ending Git revision\nSelected: feature\nChecked out: " & checkedOut
     git(root, "update-ref", "-d", "refs/pull/8/head")
     let missing = readGitDiff(root, comparison = comparison)
     check "Could not fetch pull request diff" in missing.errorMessage

@@ -22,8 +22,8 @@
 - `kosmo --diff -c 'git diff main...'` shows the diff a shell command prints.
   The view's Refresh button re-runs the command, and Auto-refresh re-runs it
   every 2 seconds.
-- Git Diff's revision selector tooltips show the full branch name on a second
-  line.
+- Git Diff's revision selector tooltips show the full selected branch name
+  and the checked-out branch.
 - Repository → Check Out Remote Branch lists remote branches that have no
   local branch yet and switches to a new local branch that tracks the chosen
   one.
