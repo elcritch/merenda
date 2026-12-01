@@ -2,12 +2,7 @@
 import std/[sets, tables]
 import sigils/[collections, core, reactive, selectors]
 import ../../foundation/backrefs
-import ../view/views
-import ../containers/stackviews
-import ../controls/buttons
-import ../text/textfields
-import ../responder/actiontargets
-import ../core/[selectors, types]
+import ../[containers, controls, core, responder, text, view]
 import ./actions
 import ./bindings
 

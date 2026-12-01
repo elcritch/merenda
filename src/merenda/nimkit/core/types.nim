@@ -1,6 +1,6 @@
 import std/[hashes, math, options, os, parseutils, strutils]
 
-import figdraw
+import bumpy, chroma
 export bumpy
 export chroma
 import sigils/features

@@ -444,9 +444,18 @@ func markdownSource(view: MarkdownView): lent string =
 func headingCollapsed(view: MarkdownView, headingIdentifier: string): bool =
   not view.isNil and headingIdentifier in view.xCollapsedMarkdownHeadings
 
-proc markdownHeadingDidToggle*(
-  view: MarkdownView, identifier: string, collapsed: bool
-) {.signal.}
+protocol MarkdownViewEvents:
+  proc markdownHeadingDidToggle*(
+    view: MarkdownView, identifier: string, collapsed: bool
+  ) {.signal.}
+
+  ## Emitted on the view's owning thread after the latest parse is applied.
+  ## `workerThreadId` is `-1` for a parser with synchronous extensions.
+  proc markdownDidFinishParsing*(view: MarkdownView, workerThreadId: int) {.signal.}
+
+  proc markdownRetainedCostDidChange*(view: MarkdownView) {.signal.}
+  proc markdownOwnerRetentionDidChange*(owner: MarkdownDocumentOwner) {.signal.}
+  proc markdownRetirementDidChange*(receipt: MarkdownRetirement) {.signal.}
 
 proc toggleHeading(view: MarkdownView, headingIdentifier: string): bool =
   if view.isNil or headingIdentifier.len == 0:
@@ -674,10 +683,6 @@ proc resolvedConfig(config: MarkdownParserConfig): MarkdownParserConfig =
     initMarkdownParserConfig()
   else:
     config
-
-proc markdownOwnerRetentionDidChange*(owner: MarkdownDocumentOwner) {.signal.}
-proc markdownRetainedCostDidChange*(view: MarkdownView) {.signal.}
-proc markdownRetirementDidChange*(receipt: MarkdownRetirement) {.signal.}
 
 func isMarkdownRetirementPending*(receipt: MarkdownRetirement): bool =
   not receipt.isNil and receipt.xPending
@@ -2044,11 +2049,15 @@ proc markdownDocument(
     style, imageLoader, imageContentTypeLoader, syntaxHighlighter
   )
 
+func defaultMarkdownSyntaxHighlighter*(): SyntaxHighlighter =
+  ## Return the highlighter that enables the built-in Markdown worker path.
+  matterSyntaxHighlighter
+
 proc markdownTextStorage*(
     source: string,
     style = initMarkdownStyle(),
     config: MarkdownParserConfig = nil,
-    syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
+    syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
 ): TextStorage =
   ## Parses `source` and returns native attributed text without creating a view.
   ## A nil configuration selects GFM so tables and strikethrough work by default.
@@ -2820,11 +2829,6 @@ proc loadMarkdownImage(view: MarkdownView, url: string): ImageResource =
       view.xImageCache[key] = result
   except CatchableError:
     result = nil
-
-## Emitted on the view's owning thread after the latest parse is applied.
-## `workerThreadId` is `-1` only for a custom parser configuration that must
-## retain its synchronous extension behavior.
-proc markdownDidFinishParsing*(view: MarkdownView, workerThreadId: int) {.signal.}
 
 proc startLatestMarkdownParse(view: MarkdownView)
 
@@ -4257,7 +4261,7 @@ proc initMarkdownViewFields*(
     imageBasePath = "",
     imageLoader: MarkdownImageLoader = nil,
     urlAssetLoader: UrlAssetLoader = nil,
-    syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
+    syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
 ) =
   ## Initializes a custom `MarkdownView` subtype.
   ##
@@ -4314,7 +4318,7 @@ proc newMarkdownView*(
     imageBasePath = "",
     imageLoader: MarkdownImageLoader = nil,
     urlAssetLoader: UrlAssetLoader = nil,
-    syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
+    syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
 ): MarkdownView =
   ## Creates a scrollable, selectable, read-only Markdown document view.
   ##

@@ -53,6 +53,7 @@ when defined(macosx):
   proc setOpaque(window: NSWindow, opaque: BOOL) {.objc: "setOpaque:".}
 
 var nativeEventLoopSigilThread {.threadvar.}: SigilThreadPtr
+var nativeEventLoopClientSigilThread {.threadvar.}: SigilThreadPtr
 var nativeEventLoopWakerInstalled {.threadvar.}: bool
 
 proc wakeNativeEventLoop*() =
@@ -62,6 +63,13 @@ proc installNativeEventLoopWaker*(thread: SigilThreadPtr) =
   if not thread.isNil and thread != nativeEventLoopSigilThread:
     thread.installSiwinEventLoopWaker(siwinshim.sharedSiwinGlobals())
     nativeEventLoopSigilThread = thread
+    nativeEventLoopWakerInstalled = true
+
+proc installClientNativeEventLoopWaker*(thread: SigilThreadPtr) =
+  if not thread.isNil and thread != nativeEventLoopSigilThread and
+      thread != nativeEventLoopClientSigilThread:
+    thread.installSiwinEventLoopWaker(siwinshim.sharedSiwinGlobals())
+    nativeEventLoopClientSigilThread = thread
     nativeEventLoopWakerInstalled = true
 
 proc acknowledgeNativeEventLoopWake*() =

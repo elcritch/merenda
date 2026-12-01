@@ -2,11 +2,11 @@
 import std/tables
 import sigils/[collections, core, reactive, selectors]
 import ../../foundation/backrefs
-import ../responder/responders
-import ../../foundation/mainthreadwork
-import ../../foundation/sourcedispatch
-import ../debug/viewprofiling
-import ../text/textfields
+import ../[mainthread, responder]
+from ../text import TextField, textDidChange, stringValue, `stringValue=`
+
+when defined(merendaProfile):
+  import ../debug/viewprofiling
 
 type
   BindingScope* = ref object of Responder
@@ -56,7 +56,8 @@ proc isActive*(scope: BindingScope): bool {.inline.} =
     (scope.owner == nil or not scope.owner.isNil)
 
 proc applyValue[R: Responder, C; V: Responder, T](base: Binding) =
-  profileViewPhase(vppBindingUpdate)
+  when defined(merendaProfile):
+    profileViewPhase(vppBindingUpdate)
   let binding = ValueBinding[R, C, V, T](base)
   let receiver = binding.receiver{}
   let target = binding.target{}

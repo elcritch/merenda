@@ -16,9 +16,8 @@ requires "crunchy >= 0.1.11"
 #requires "gh:elcritch/siwin#fix/cocoa-stale-ime-state"
 requires "gh:elcritch/figdraw >= 0.49.0 [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
-# Sigils 0.38.1+ changes protocol selectors in ways main has not adopted yet.
-requires "sigils == 0.38.0 [sigNameAsString, closures, siwin]"
-# Thetos 0.10.0 breaks compilation of the Sigils protocol cache on Nim 2.2.12.
+requires "sigils >= 0.39.3 [sigNameAsString, closures, siwin]"
+# Thetos 0.10.0 fails Sigils 0.39.3's selector exception checks.
 requires "gh:elcritch/thetos#cef29ed2044eaf51e131cb2d35425d806f71e5b1"
 requires "gh:elcritch/variant#fix/ic-type-ids"
 requires "kiwiberry ^= 0.6.1"
@@ -34,6 +33,8 @@ requires "libbacktrace"
 requires "zippy >= 0.10.20"
 requires "gh:elcritch/dmon-nim >= 0.5.2"
 requires "stylus == 0.1.5"
+# Builds the NimKit shared library and its Nim bindings.
+requires "gh:elcritch/binny >= 0.12.0"
 
 feature "nifDemo":
   requires "gh:openpeeps/openparser >= 0.4.1"

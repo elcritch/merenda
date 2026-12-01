@@ -2,12 +2,8 @@
 ## Row builders must use the model identifier as their durable edit context.
 import sigils/[core, selectors]
 import ../../foundation/backrefs
-import ../accessibility/accessibilityprotocols
-import ../app/[modelcontrollers, windows]
-import ../containers/collectionviews
-import ../core/selectors
-import ../../foundation/sourcedispatch
-import ../text/fieldeditors
+import ../[accessibility, app, containers, core, responder, text, view]
+from ../mainthread import deferSourceWork, sourceDispatchActive
 import ./[bindings, runtime]
 
 type

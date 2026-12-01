@@ -1095,6 +1095,23 @@ proc orderedWindows*(app: Application): lent seq[Window] =
 proc isRunning*(app: Application): bool =
   app.xRunning
 
+type
+  ClientSigilThreadHook* = proc(start: bool): pointer {.nimcall, raises: [].}
+  ClientSigilPollHook* = proc() {.nimcall, raises: [].}
+
+var
+  clientSigilThreadHook: ClientSigilThreadHook
+  pollClientSigilThread: ClientSigilPollHook
+  clientSigilThread {.threadvar.}: SigilThreadPtr
+
+proc setClientSigilHooks*(thread: ClientSigilThreadHook, poll: ClientSigilPollHook) =
+  ## Lets an executable that loads NimKit as a shared library run its own
+  ## Sigils scheduler from the application loop. `thread` returns that
+  ## scheduler, starting the default one when `start` is true, and `poll`
+  ## drains it once per frame.
+  clientSigilThreadHook = thread
+  pollClientSigilThread = poll
+
 proc automaticallyStartsLocalSigilThread*(app: Application): bool =
   ## Whether the application installs a default local Sigils scheduler when
   ## it first pumps a frame and no local scheduler already exists.
@@ -1379,6 +1396,8 @@ proc runApplicationFrame(app: Application): int =
   nimkitBackend.acknowledgeNativeEventLoopWake()
   if hasLocalSigilThread():
     discard getCurrentSigilThread().pollAll(NonBlocking)
+  if not pollClientSigilThread.isNil:
+    pollClientSigilThread()
   discard drainMainThreadWork()
   when defined(merenda.devControl):
     app.xDevController.poll()
@@ -1421,6 +1440,10 @@ proc prepareApplicationEventLoop(app: Application) =
       app.startDevControl(DevControlOptions(socketPath: getEnv("MERENDA_DEV_SOCKET")))
   if app.xAutomaticallyStartsLocalSigilThread and not hasLocalSigilThread():
     startLocalThreadDefault()
+  if not clientSigilThreadHook.isNil:
+    clientSigilThread = cast[SigilThreadPtr](clientSigilThreadHook(
+      app.xAutomaticallyStartsLocalSigilThread
+    ))
 
 proc pollApplicationEvents(app: Application) =
   recordTerminalTrace("native-poll-start")
@@ -1431,6 +1454,7 @@ proc pollApplicationEvents(app: Application) =
     if not window.isNil and window.isVisible and window.nativeReady:
       if hasLocalSigilThread():
         nimkitBackend.installNativeEventLoopWaker(getCurrentSigilThread())
+      nimkitBackend.installClientNativeEventLoopWaker(clientSigilThread)
       discard nimkitBackend.pollNativeEvents()
       break
 
@@ -1462,6 +1486,7 @@ proc waitForApplicationEvents(app: Application) =
     recordTerminalTrace("native-wait-end")
   if hasLocalSigilThread():
     nimkitBackend.installNativeEventLoopWaker(getCurrentSigilThread())
+  nimkitBackend.installClientNativeEventLoopWaker(clientSigilThread)
   withMainThreadTimerWake(nimkitBackend.wakeNativeEventLoop):
     discard nimkitBackend.waitForNativeEvents(app.nextApplicationWait())
 

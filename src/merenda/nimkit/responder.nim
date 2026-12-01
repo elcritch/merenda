@@ -1,5 +1,8 @@
 ## Responder chains, target/action dispatch, and keyboard command bindings.
 
-import ./responder/[actiontargets, keybindingjson, keybindings, responders]
+when defined(merendaNimkitDynlib):
+  include merenda_nimkit_responder
+else:
+  import ./responder/[actiontargets, keybindingjson, keybindings, responders]
 
-export responders, actiontargets, keybindings, keybindingjson
+  export responders, actiontargets, keybindings, keybindingjson

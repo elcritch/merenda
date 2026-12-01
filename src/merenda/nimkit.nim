@@ -1,4 +1,6 @@
 ## NimKit application, view, widget, and drawing APIs.
+## Each area supplies the same import path in static and shared-library builds.
+
 import
   ./nimkit/[
     accessibility, app, containers, controls, core, debug, drawing, interaction,
@@ -9,6 +11,7 @@ export
   accessibility, app, containers, controls, core, debug, drawing, interaction,
   resources, responder, tables, terminal, text, themes, view
 
-# Join workers before the imported modules' globals are destroyed.
-from ./nimkit/app/workerlifecycle import NimkitBackgroundWorkerLifetime
-var nimkitLifetime {.used.}: NimkitBackgroundWorkerLifetime
+when not defined(merendaNimkitDynlib):
+  # Join workers before the imported modules' globals are destroyed.
+  from ./nimkit/app/workerlifecycle import NimkitBackgroundWorkerLifetime
+  var nimkitLifetime {.used.}: NimkitBackgroundWorkerLifetime

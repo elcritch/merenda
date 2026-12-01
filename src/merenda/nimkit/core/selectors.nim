@@ -10,14 +10,13 @@ import ../../foundation/undomanagers
 import ./events
 import ../text/texttypes
 import ../text/textstorage
+import ./actiontypes
 import ./types
 import ../../foundation/sigilnames
 
-export selectors, sigilnames
+export actiontypes, selectors, sigilnames
 
 type
-  EmptyArgs* = tuple[]
-
   MouseEventArgs* = object
     event*: MouseEvent
 
@@ -30,9 +29,6 @@ type
   MouseHitPolicyArgs* = object
     target*: DynamicAgent
     event*: MouseEvent
-
-  ActionArgs* = object
-    sender*: DynamicAgent
 
   CommandArgs* = object
     sender*: DynamicAgent
@@ -53,17 +49,12 @@ type
   MouseEventSelector* = Selector[MouseEvent, bool]
   ScrollEventSelector* = Selector[ScrollEvent, bool]
   KeyEventSelector* = Selector[KeyEvent, bool]
-  ActionSelector* = Selector[ActionArgs, EmptyArgs]
   CommandSelector* = ActionSelector
   ValidationSelector* = Selector[ValidationArgs, bool]
   ScrollEventForwardingSelector* = Selector[ScrollEvent, bool]
   KeyEquivalentSelector* = Selector[KeyEvent, bool]
   ValidRequestorSelector* = Selector[ValidRequestorArgs, Option[DynamicAgent]]
   UndoManagerSelector* = Selector[EmptyArgs, Option[UndoManager]]
-
-  TryToPerformArgs* = object
-    selector*: CommandSelector
-    sender*: DynamicAgent
 
 ## Event handler return contract:
 ## returning ``true`` means the handler consumed the event and bubbling should stop;

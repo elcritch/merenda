@@ -1,5 +1,8 @@
 ## Accessibility roles, attributes, actions, notifications, and view-tree queries.
 
-import ./accessibility/protocols
+when defined(merendaNimkitDynlib):
+  include merenda_nimkit_accessibility
+else:
+  import ./accessibility/protocols
 
-export protocols
+  export protocols

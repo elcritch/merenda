@@ -1,5 +1,9 @@
 ## Drag sources, destinations, sessions, and model-driven drag views.
-import ./app/dragging
-import ./interaction/dragcontrollers
 
-export dragging, dragcontrollers
+when defined(merendaNimkitDynlib):
+  include merenda_nimkit_interaction
+else:
+  import ./app/dragging
+  import ./interaction/dragcontrollers
+
+  export dragging, dragcontrollers
