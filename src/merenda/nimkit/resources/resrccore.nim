@@ -7,7 +7,7 @@
 import std/[hashes, options]
 
 from ../core/types import Color, Rect, Size
-from ../themes/themecore import EdgeInsets
+from ../themes/stylevalues import EdgeInsets
 
 type
   ResourceLookupError* = object of CatchableError

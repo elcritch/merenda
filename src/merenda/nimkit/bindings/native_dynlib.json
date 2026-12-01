@@ -2,6 +2,9 @@
   "bindingModules": {
     "merenda_nimkit_api": [
       "../../nimkit.nim"
+    ],
+    "merenda_nimkit_resources": [
+      "../resources.nim"
     ]
   },
   "clientSources": {
@@ -166,9 +169,7 @@
     {"source": "$pkg/figdraw/fignodes.nim", "module": "figdraw/fignodes", "name": "Renders"},
     {"source": "$pkg/sigils/selectors.nim", "module": "sigils/selectors", "name": "SwizzleToken"},
     {"source": "$pkg/sigils/weakrefs.nim", "module": "sigils/weakrefs", "name": "WeakRef", "export": false},
-    {"source": "$pkg/merenda/services/textsearch.nim", "module": "merenda/services/textsearch", "name": "TextSearchPattern"},
-    {"source": "$pkg/merenda/services/textsearch.nim", "module": "merenda/services/textsearch", "name": "TextSearchReplacement"},
-    {"source": "$pkg/merenda/nimkit/core/selectors.nim", "module": "merenda/nimkit/core/selectors", "name": "TryToPerformArgs"},
+    {"source": "$pkg/merenda/nimkit/core/actiontypes.nim", "module": "merenda/nimkit/core/actiontypes", "name": "TryToPerformArgs"},
     {"source": "$pkg/merenda/nimkit/text/texttypes.nim", "module": "merenda/nimkit/text/texttypes", "name": "TextIndex"},
     {"source": "$pkg/merenda/nimkit/text/texttypes.nim", "module": "merenda/nimkit/text/texttypes", "name": "TextRange"},
     {"source": "$pkg/merenda/nimkit/text/texttypes.nim", "module": "merenda/nimkit/text/texttypes", "name": "TextByteRange"},
@@ -178,20 +179,13 @@
     {"source": "$pkg/merenda/nimkit/view/layoutdiagnostics.nim", "module": "merenda/nimkit/view/layoutdiagnostics", "name": "LayoutSolveLimits"},
     {"source": "$pkg/merenda/nimkit/view/layoutdiagnostics.nim", "module": "merenda/nimkit/view/layoutdiagnostics", "name": "LayoutSolveDiagnostic"},
     {"source": "$pkg/merenda/nimkit/view/layoutdiagnostics.nim", "module": "merenda/nimkit/view/layoutdiagnostics", "name": "LayoutSolveLimitKind"},
-    {"source": "$pkg/merenda/nimkit/themes/themecore.nim", "module": "merenda/nimkit/themes/themecore", "name": "ThemeGeneration"},
     {"source": "$pkg/merenda/nimkit/controls/cells.nim", "name": "Cell", "standIn": true},
-    {"source": "$pkg/merenda/nimkit/core/objectvalues.nim", "module": "merenda/nimkit/core/objectvalues", "name": "ObjectValue"},
-    {"source": "$pkg/merenda/nimkit/core/objectvalues.nim", "module": "merenda/nimkit/core/objectvalues", "name": "ObjectValueKind"},
     {"source": "$pkg/figdraw/extras/systemfonttypes.nim", "module": "figdraw/extras/systemfonttypes", "name": "SystemTypeface"},
     {"source": "$pkg/figdraw/extras/systemfonttypes.nim", "module": "figdraw/extras/systemfonttypes", "name": "SystemTypefaceFile"},
-    {"source": "$pkg/merenda/nimkit/themes/themecore.nim", "name": "FontFaceSet", "module": "merenda/nimkit/themes/themecore"},
-    {"source": "$pkg/merenda/nimkit/resources/resrcregistry.nim", "name": "ResourcePropertyDescriptor", "module": "merenda/nimkit/resources/resrcregistry"},
-    {"source": "$pkg/merenda/nimkit/resources/resrcregistry.nim", "name": "ResourceViewKindDescriptor", "module": "merenda/nimkit/resources/resrcregistry"},
     {"name": "FigIdx", "source": "$pkg/figdraw/fignodes.nim", "module": "figdraw/fignodes"},
     {"name": "GlyphArrangement", "source": "$pkg/figdraw/common/fonttypes.nim", "module": "figdraw/common/fonttypes"},
     {"name": "ActionArgs", "source": "$pkg/merenda/nimkit/core/actiontypes.nim", "module": "merenda/nimkit/core/actiontypes"},
     {"name": "ActionSelector", "source": "$pkg/merenda/nimkit/core/actiontypes.nim", "module": "merenda/nimkit/core/actiontypes"},
-    {"name": "MatterGrammarSource", "source": "$pkg/merenda/nimkit/text/matterhighlighting.nim", "module": "merenda/nimkit/text/matterhighlighting"},
     {"name": "Vec2", "source": "$pkg/vmath.nim", "module": "vmath", "export": false},
     {"name": "BackRefSet", "source": "$pkg/merenda/foundation/backrefs.nim", "module": "merenda/foundation/backrefs", "export": false},
     {"name": "BackRef", "source": "$pkg/merenda/foundation/backrefs.nim", "module": "merenda/foundation/backrefs", "export": false},
