@@ -1,4 +1,4 @@
-version       = "0.33.0"
+version       = "0.33.1"
 author        = "Jaremy Creechley"
 description   = "Nim-native UI toolkit"
 license       = "BSD-3-Clause"
@@ -18,6 +18,8 @@ requires "gh:elcritch/figdraw >= 0.49.0 [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
 # Sigils 0.38.1+ changes protocol selectors in ways main has not adopted yet.
 requires "sigils == 0.38.0 [sigNameAsString, closures, siwin]"
+# Thetos 0.10.0 breaks compilation of the Sigils protocol cache on Nim 2.2.12.
+requires "gh:elcritch/thetos#cef29ed2044eaf51e131cb2d35425d806f71e5b1"
 requires "gh:elcritch/variant#fix/ic-type-ids"
 requires "kiwiberry ^= 0.6.1"
 requires "cborious"
