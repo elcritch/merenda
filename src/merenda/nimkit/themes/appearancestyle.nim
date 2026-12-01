@@ -1,3 +1,5 @@
+from ./stylevalues import initStyleSelector
+
 proc setStyle*[T](
     appearance: var Appearance,
     selector: StyleSelector,

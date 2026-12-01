@@ -1,4 +1,5 @@
 ## Shared compile-time indexing for layout anchors.
+from ../themes/stylevalues import horizontal, vertical
 
 const
   ViewXAxisAnchors = {atLeft, atRight, atLeading, atTrailing, atCenterX}
