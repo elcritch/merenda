@@ -7,6 +7,7 @@ import threading/smartptrs
 import ../nimkit as nimkit
 import ../foundation/backgroundworkers
 import ../services/git/processes
+import ../services/backgroundprocesses
 import ../nimkit/core/selectors as nimkitSelectors
 from ../nimkit/view/viewgeometry import setFrameFromLayout
 import ../foundation/mainthreadwork
@@ -20,6 +21,11 @@ const
   KosmoGitDiffTabIdentifier* = "kosmo.gitDiff"
     ## Namespace for project-specific identifiers returned by `gitDiffTabIdentifier`.
   GitDiffRefreshDebounceInterval = initDuration(milliseconds = 300)
+  GitDiffCommandPollInterval = initDuration(seconds = 2)
+  GitDiffRepositoryAutoRefreshToolTip =
+    "Automatically refresh Git diff when files change"
+  GitDiffCommandTimeoutMilliseconds = 60_000
+  GitDiffCommandOutputLimit* = 8 * 1024 * 1024
   GitDiffReservedSummaryHeight = 240.0'f32
   # Highlighting runs on backgroundWorkerPool, so this deadline does not block the UI.
   GitDiffHighlightTimeBudgetMs = 6000
@@ -283,6 +289,9 @@ type
     refreshDeadline: MonoTime
     refreshDebounce: Duration
     xRepositoryBacked: bool
+    diffCommand: string ## Shell command whose output this view shows and re-runs.
+    diffCommandDirectory: string
+    commandPollDeadline: MonoTime
     repositoryRootPath: string
     repositoryScopePath: string
     comparison: GitDiffComparison
@@ -1492,12 +1501,15 @@ proc syncComparisonControls(panel: KosmoGitDiffPanel) =
         toBase
     fromIdentifier = gitDiffRevisionIdentifier(true, fromControlBase)
     toIdentifier = gitDiffRevisionIdentifier(false, toControlBase)
-  panel.fromRevisionButton.title = panel.revisionTitle(fromControlBase)
-  panel.toRevisionButton.title = panel.revisionTitle(toControlBase)
+    fromTitle = panel.revisionTitle(fromControlBase)
+    toTitle = panel.revisionTitle(toControlBase)
+  panel.fromRevisionButton.title = fromTitle
+  panel.toRevisionButton.title = toTitle
   panel.syncHistoryControl(panel.fromHistoryButton, gdrsFrom, panel.snapshot.hasHead)
   panel.syncHistoryControl(panel.toHistoryButton, gdrsTo, panel.snapshot.hasHead)
-  panel.fromRevisionButton.toolTip = "Select the starting Git revision"
-  panel.toRevisionButton.toolTip = "Select the ending Git revision"
+  # Narrow selectors truncate long branch names, so the tooltip repeats them in full.
+  panel.fromRevisionButton.toolTip = "Select the starting Git revision\n" & fromTitle
+  panel.toRevisionButton.toolTip = "Select the ending Git revision\n" & toTitle
   for item in fromMenu.items():
     item.state = if item.identifier == fromIdentifier: nimkit.bsOn else: nimkit.bsOff
   for item in toMenu.items():
@@ -2416,6 +2428,14 @@ proc diffFinished(
   worker: GitDiffWorker, snapshot: GitDiffSnapshot, generation: uint64
 ) {.signal.}
 
+proc executeDiffCommand(
+  worker: AgentProxy[GitDiffWorker],
+  command: string,
+  workingDirectory: string,
+  generation: uint64,
+  control: SharedPtr[GitDiffControl],
+) {.signal.}
+
 proc executeFileDiff(
   worker: AgentProxy[GitDiffWorker],
   root: string,
@@ -2445,6 +2465,56 @@ proc executeDiff(
 ) {.slot.} =
   emit worker.diffFinished(
     readGitDiff(root, control, scopePath, comparison = comparison), generation
+  )
+
+proc readCommandDiff*(
+    command, workingDirectory: string, cancelled: proc(): bool {.closure, gcsafe.} = nil
+): GitDiffSnapshot =
+  ## Run `command` through the shell and parse its output as a unified diff.
+  let output =
+    try:
+      when defined(windows):
+        runBackgroundCommand(
+          "cmd",
+          ["/d", "/s", "/c", command],
+          workingDirectory,
+          timeoutMilliseconds = GitDiffCommandTimeoutMilliseconds,
+          cancelled = cancelled,
+          maxOutputBytes = GitDiffCommandOutputLimit,
+          diagnosticName = "Git diff command",
+        )
+      else:
+        runBackgroundCommand(
+          "/bin/sh",
+          ["-c", command],
+          workingDirectory,
+          timeoutMilliseconds = GitDiffCommandTimeoutMilliseconds,
+          cancelled = cancelled,
+          maxOutputBytes = GitDiffCommandOutputLimit,
+          diagnosticName = "Git diff command",
+        )
+    except CatchableError as error:
+      BackgroundCommandResult(exitCode: -1, output: error.msg)
+  result = parseGitDiff(output.output, workingDirectory)
+  # `git diff --exit-code` exits with 1 when it prints changes, so only a
+  # failure without a diff is reported as an error.
+  if output.exitCode != 0 and result.files.len == 0 and result.errorMessage.len == 0:
+    result.errorMessage =
+      "`" & command & "` exited with status " & $output.exitCode &
+      (if output.output.strip().len > 0: ": " & output.output.strip()
+      else: "")
+
+proc executeDiffCommand(
+    worker: GitDiffWorker,
+    command: string,
+    workingDirectory: string,
+    generation: uint64,
+    control: SharedPtr[GitDiffControl],
+) {.slot.} =
+  let cancelled = proc(): bool {.closure, gcsafe.} =
+    control[].cancelled.load(moAcquire)
+  emit worker.diffFinished(
+    readCommandDiff(command, workingDirectory, cancelled), generation
   )
 
 proc executeFileDiff(
@@ -2598,8 +2668,9 @@ proc updateLoading(panel: KosmoGitDiffPanel) =
   for section in panel.sections.values:
     panel.loading = panel.loading or section.patchPending or section.pending
     preparing = preparing or section.patchPending or section.pending
-  panel.refreshButton.enabled = not preparing and panel.repositoryBacked
-  panel.autoRefreshSwitch.enabled = panel.repositoryBacked
+  let refreshable = panel.repositoryBacked or panel.diffCommand.len > 0
+  panel.refreshButton.enabled = not preparing and refreshable
+  panel.autoRefreshSwitch.enabled = refreshable
 
 proc applyHighlighting(
     panel: KosmoGitDiffPanel, highlighted: SharedPtr[GitDiffHighlightResult]
@@ -3027,6 +3098,8 @@ proc repositoryDiffFinished(
     panel: KosmoGitDiffPanel, snapshot: GitDiffSnapshot, generation: uint64
 ) {.slot.} =
   if not panel.closed and generation == panel.readGeneration:
+    if panel.diffCommand.len > 0:
+      panel.commandPollDeadline = getMonoTime() + GitDiffCommandPollInterval
     panel.applyDiff(snapshot)
 
 proc displayDiff*(panel: KosmoGitDiffPanel, snapshot: GitDiffSnapshot) =
@@ -3036,9 +3109,31 @@ proc displayDiff*(panel: KosmoGitDiffPanel, snapshot: GitDiffSnapshot) =
   panel.repositoryRootPath = ""
   panel.repositoryScopePath = ""
   panel.repositoryBacked = false
+  panel.diffCommand = ""
+  panel.diffCommandDirectory = ""
   inc panel.readGeneration
   panel.readingGit = false
   panel.applyDiff(snapshot)
+
+proc displayCommandDiff*(panel: KosmoGitDiffPanel, command, workingDirectory: string) =
+  ## Show the diff printed by a shell command run in `workingDirectory`. Refresh
+  ## re-runs the command, and Auto-refresh re-runs it periodically.
+  if panel.isNil or panel.closed or command.len == 0:
+    return
+  panel.repositoryRootPath = ""
+  panel.repositoryScopePath = ""
+  panel.repositoryBacked = false
+  panel.diffCommand = command
+  panel.diffCommandDirectory = normalizedPath(absolutePath(workingDirectory))
+  panel.autoRefreshSwitch.toolTip = "Re-run `" & command & "` every 2 seconds"
+  if panel.readingGit:
+    inc panel.readGeneration
+    panel.readingGit = false
+  panel.refresh()
+
+func diffCommand*(panel: KosmoGitDiffPanel): string =
+  ## Return the shell command behind a command-backed diff, or an empty string.
+  panel.diffCommand
 
 proc pollRepositoryRefresh*(panel: KosmoGitDiffPanel): bool {.discardable.} =
   ## Start a trailing repository refresh once its quiet period has elapsed.
@@ -3046,6 +3141,12 @@ proc pollRepositoryRefresh*(panel: KosmoGitDiffPanel): bool {.discardable.} =
     return
   if not panel.autoRefreshSwitch.on:
     panel.refreshPending = false
+    return
+  if panel.diffCommand.len > 0:
+    # Commands have no change notifications, so poll after each run finishes.
+    if not panel.loading and getMonoTime() >= panel.commandPollDeadline:
+      panel.refresh()
+      result = true
     return
   if not panel.repositoryBacked or not panel.refreshPending or panel.loading:
     return
@@ -3076,6 +3177,9 @@ proc displayRepositoryDiff*(
   panel.repositoryRootPath = rootPath
   panel.repositoryScopePath = scopePath
   panel.repositoryBacked = true
+  panel.diffCommand = ""
+  panel.diffCommandDirectory = ""
+  panel.autoRefreshSwitch.toolTip = GitDiffRepositoryAutoRefreshToolTip
   panel.syncComparisonControls()
   if changed and panel.readingGit:
     inc panel.readGeneration
@@ -3084,8 +3188,19 @@ proc displayRepositoryDiff*(
   panel.refresh()
 
 proc refresh*(panel: KosmoGitDiffPanel) =
-  ## Refresh the current repository on a worker thread.
-  if not panel.closed and not panel.readingGit and panel.repositoryBacked:
+  ## Refresh the current repository, or re-run the diff command, on a worker thread.
+  if not panel.closed and not panel.readingGit and panel.diffCommand.len > 0:
+    panel.refreshPending = false
+    inc panel.readGeneration
+    panel.loading = true
+    panel.readingGit = true
+    if not panel.hasSnapshot:
+      panel.refreshButton.enabled = false
+      panel.renderDiff()
+    emit panel.worker.executeDiffCommand(
+      panel.diffCommand, panel.diffCommandDirectory, panel.readGeneration, panel.control
+    )
+  elif not panel.closed and not panel.readingGit and panel.repositoryBacked:
     panel.refreshPending = false
     inc panel.readGeneration
     inc panel.xRepositoryReadCount
@@ -3524,7 +3639,7 @@ proc newKosmoGitDiffPanel(
   result.collapseButton.accessibilityLabel = "Collapse all files"
   result.collapseButton.toolTip = "Collapse all files"
   result.autoRefreshSwitch.accessibilityLabel = "Automatically refresh Git diff"
-  result.autoRefreshSwitch.toolTip = "Automatically refresh Git diff when files change"
+  result.autoRefreshSwitch.toolTip = GitDiffRepositoryAutoRefreshToolTip
   result.autoRefreshSwitch.accessibilityIdentifier = "kosmo.gitDiff.autoRefresh"
   let weakPanel = result.unsafeWeakRef()
   result.search = newKosmoViewerSearch(
@@ -3648,6 +3763,7 @@ proc newKosmoGitDiffPanel(
   var worker = GitDiffWorker()
   result.worker = worker.moveToThread(result.pool)
   connectThreaded(result.worker, executeDiff, result.worker, executeDiff)
+  connectThreaded(result.worker, executeDiffCommand, result.worker, executeDiffCommand)
   connectThreaded(result.worker, executeFileDiff, result.worker, executeFileDiff)
   connectThreaded(
     result.worker, diffFinished, result, KosmoGitDiffPanel.repositoryDiffFinished()

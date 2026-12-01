@@ -19,6 +19,8 @@ const
   KosmoVersionFlag* = "--version"
   KosmoShortVersionFlag* = "-v"
   KosmoDiffFlag* = "--diff"
+  KosmoDiffCommandFlag* = "-c"
+  KosmoDiffCommandLongFlag* = "--command"
   KosmoLspExecFlag* = "--kosmo-lsp-exec"
   KosmoCliDiffInputLimit* = 8 * 1024 * 1024
   KosmoUsage* = """
@@ -26,6 +28,7 @@ Usage: kosmo [--bg | --new] [--] [file-or-folder ...]
        kosmo [-v | --version]
        kosmo --add folder [folder ...]
        command-producing-diff | kosmo --diff
+       kosmo --diff -c 'command-producing-diff'
        command-producing-text | kosmo --file:txt
 
 File positions: file:line[:column] or 'file(line[, column])'.
@@ -36,6 +39,9 @@ Options:
   --new       Start a new Kosmo instance in the current process.
   --add       Add paths to the existing Kosmo window.
   --diff      Render a unified Git diff read from standard input.
+  -c, --command cmd
+              With --diff, run cmd in the shell and show its output. Refresh
+              re-runs it; Auto-refresh re-runs it every 2 seconds.
   --file:type Open stdin as stdin.type (e.g. --file:txt; maximum 8 MiB).
   -v, --version  Show the Kosmo version.
   --          Stop parsing options.
@@ -49,6 +55,7 @@ type KosmoStandaloneCommandLine* = object ## Parsed standalone command-line opti
   help*: bool
   version*: bool
   diff*: bool
+  diffCommand*: string ## Shell command producing the diff for `--diff -c`.
   stdinName*: string
   errors*: seq[string]
   arguments*: seq[string]
@@ -103,8 +110,14 @@ proc parseKosmoCommandLine*(arguments: openArray[string]): KosmoStandaloneComman
   var
     optionsEnded: bool
     hasFilePath: bool
+    expectsDiffCommand: bool
   for argument in arguments:
-    if optionsEnded:
+    if expectsDiffCommand:
+      expectsDiffCommand = false
+      if argument.len == 0:
+        result.errors.add "-c requires a command"
+      result.diffCommand = argument
+    elif optionsEnded:
       result.arguments.add argument
       if not hasFilePath:
         result.filePath = argument
@@ -127,6 +140,10 @@ proc parseKosmoCommandLine*(arguments: openArray[string]): KosmoStandaloneComman
         result.version = true
       of KosmoDiffFlag:
         result.diff = true
+      of KosmoDiffCommandFlag, KosmoDiffCommandLongFlag:
+        if result.diffCommand.len > 0:
+          result.errors.add "Specify -c only once"
+        expectsDiffCommand = true
       of "--file":
         result.errors.add "Use --file:type, for example --file:txt"
       else:
@@ -147,6 +164,10 @@ proc parseKosmoCommandLine*(arguments: openArray[string]): KosmoStandaloneComman
           result.filePath = argument
           hasFilePath = true
         result.paths.add argument
+  if expectsDiffCommand:
+    result.errors.add "-c requires a command"
+  if result.diffCommand.len > 0 and not result.diff:
+    result.errors.add "-c requires --diff"
   if result.stdinName.len > 0 and (result.diff or result.paths.len > 0):
     result.errors.add "--file cannot be combined with --diff or file/folder arguments"
   if result.add and result.stdinName.len > 0:

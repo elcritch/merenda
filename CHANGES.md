@@ -13,8 +13,29 @@
   `merenda/nimkit/terminal` to apply them to widgets.
 
 - Hold Option or Alt in Kosmo’s Files branch selector for branch actions.
-  The Update submenu fetches or pulls, and inactive local branches can be
+  The Repository submenu fetches or pulls, and inactive local branches can be
   fast-forwarded from their matching branches on origin.
+- Update → Fetch from Origin is now Repository → Fetch origin main:main (or
+  master:master), which runs
+  `git fetch origin main:main` for the default branch instead of fetching all
+  of origin. It is disabled while that branch is checked out in a worktree.
+- `kosmo --diff -c 'git diff main...'` shows the diff a shell command prints.
+  The view's Refresh button re-runs the command, and Auto-refresh re-runs it
+  every 2 seconds.
+- Git Diff's revision selector tooltips show the full branch name on a second
+  line.
+- Repository → Check Out Remote Branch lists remote branches that have no
+  local branch yet and switches to a new local branch that tracks the chosen
+  one.
+- Create and remove Git worktrees from Kosmo’s branch selector. Repository →
+  New Worktree… creates a branch from the default branch, and a branch’s
+  Check Out in New Worktree… uses an existing branch. Both place the worktree
+  beside the main checkout by default and can open it in a new window.
+  Branches checked out in another worktree are shown in cyan, as in
+  `git branch`. A
+  branch checked out in a linked worktree offers Remove Worktree…, which keeps
+  the branch, refuses worktrees open in Kosmo, and can discard uncommitted
+  changes.
 - Clean up merged local branches, including squash merges whose changes
   are in the default branch. Update → Clean Up All shows a selectable list
   before deleting branches.

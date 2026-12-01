@@ -20,6 +20,7 @@ type
     hasSubmenu*: bool
     reservesSubmenuSpace*: bool
     disabled*: bool
+    textColor*: Option[Color] ## Applies while the row is enabled and unhighlighted.
 
   PopupListView* = ref object of View
     xDataSource: BackRef[Responder]
@@ -501,6 +502,8 @@ proc drawPopupList*(
             textColor =
               if ssDisabled in states:
                 some(color(0.48, 0.49, 0.52))
+              elif states * {ssHovered, ssSelected} == {}:
+                item.textColor
               else:
                 none(Color),
             cornerRadii = some(itemCornerRadii),

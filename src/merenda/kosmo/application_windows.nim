@@ -8,6 +8,9 @@ var
   sessionStoppedObserver {.threadvar.}: nimkit.NotificationObserverToken
 
 proc close*(manager: KosmoWindowManager)
+proc openProject*(
+  manager: KosmoWindowManager, path: string
+): KosmoApplication {.discardable.}
 
 proc registerKnownSession(manager: KosmoWindowManager): bool =
   for index in countdown(knownSessions.high, 0):
@@ -892,8 +895,12 @@ proc gitDiffOpenFileHandler(
       discard weakFrontend[].openPath(path)
 
 proc showGitDiffSnapshot(
-    frontend: KosmoApplication, snapshot: GitDiffSnapshot, refreshesRepository: bool
+    frontend: KosmoApplication,
+    snapshot: GitDiffSnapshot,
+    refreshesRepository: bool,
+    command = "",
 ): bool =
+  ## Show a repository diff, a static snapshot, or the output of `command`.
   if frontend.isNil or frontend.dockController.isNil:
     return
   let
@@ -903,8 +910,16 @@ proc showGitDiffSnapshot(
       "Git Diff · " & (
         if snapshot.scopePath.len > 0: snapshot.scopePath.lastPathPart()
         elif refreshesRepository: snapshot.rootPath.lastPathPart()
+        elif command.len > 0: command
         else: "stdin"
       )
+    tooltip =
+      if refreshesRepository:
+        "Current Git diff"
+      elif command.len > 0:
+        "Output of `" & command & "` in " & snapshot.rootPath
+      else:
+        "Piped Git diff"
   for group in controller.groups:
     let document = group.documentForIdentifier(identifier)
     if not document.isNil:
@@ -915,11 +930,12 @@ proc showGitDiffSnapshot(
             frontend.gitDiffPanel.displayRepositoryDiff(
               snapshot.rootPath, snapshot.scopePath
             )
+          elif command.len > 0:
+            frontend.gitDiffPanel.displayCommandDiff(command, snapshot.rootPath)
           else:
             frontend.gitDiffPanel.displayDiff(snapshot)
         document.title = title
-        document.tooltip =
-          if refreshesRepository: "Current Git diff" else: "Piped Git diff"
+        document.tooltip = tooltip
         controller.activatePanelWindow(group.window)
         controller.activatePaneTab(group, document.identifier)
         return true
@@ -958,7 +974,7 @@ proc showGitDiffSnapshot(
       title = title,
       contentView = panel,
       preferredFirstResponder = panel.markdownView.textView(),
-      tooltip = if refreshesRepository: "Current Git diff" else: "Piped Git diff",
+      tooltip = tooltip,
       onClose = proc(document: KosmoPaneDocument): bool =
         discard document
         panel.close()
@@ -970,6 +986,8 @@ proc showGitDiffSnapshot(
         true,
     )
   panel.onOpenFile = frontend.gitDiffOpenFileHandler()
+  if command.len > 0:
+    panel.displayCommandDiff(command, snapshot.rootPath)
   panel.keyEquivalentHandler = proc(event: nimkit.KeyEvent): bool =
     if weakFrontend.isNil or weakPanel.isNil or weakFrontend[].dockController.isNil:
       return
@@ -1130,6 +1148,132 @@ proc canChangeGitWorkTree(
         )
         return false
   true
+
+proc canonicalPath(path: string): string =
+  try:
+    expandFilename(path)
+  except OSError:
+    normalizedPath(absolutePath(path))
+
+func pathWithin(path, directory: string): bool =
+  path == directory or path.startsWith(directory / "")
+
+proc canRemoveWorktree(
+    frontend: KosmoApplication,
+    manager: KosmoWindowManager,
+    worktree: gitstatus.GitWorktreeInfo,
+): bool =
+  const title = "Cannot remove worktree"
+  let directory = canonicalPath(worktree.path)
+  for existing in manager.frontends:
+    for root in existing.fileTree.rootPaths:
+      if canonicalPath(root).pathWithin(directory):
+        frontend.showGitActionError(
+          title, "Close the Kosmo window or folder showing " & root & " first."
+        )
+        return false
+    let editor = existing.dockController.editor
+    for tab in editor.tabs():
+      if tab.modified and tab.filePath.isSome and
+          canonicalPath(absolutePath(tab.filePath.get, editor.workingDirectory))
+          .pathWithin(directory):
+        frontend.showGitActionError(
+          title, "Save or close unsaved editor changes in the worktree first."
+        )
+        return false
+  true
+
+proc confirmWorktreeRemoval(
+    frontend: KosmoApplication, worktree: gitstatus.GitWorktreeInfo
+): tuple[confirmed, force: bool] =
+  let
+    kept =
+      if worktree.branch.len > 0:
+        " The branch " & worktree.branch & " is kept."
+      else:
+        ""
+    message =
+      if worktree.prunable:
+        "The worktree folder at " & worktree.path &
+          " is missing. Remove Git's record of it?"
+      else:
+        "Delete the worktree folder at " & worktree.path & "?" & kept
+    alert = nimkit.newAlert(
+      "Remove Worktree " & worktree.path.lastPathPart(),
+      message,
+      style = nimkit.asWarning,
+      buttons = ["Cancel", "Remove Worktree"],
+    )
+    force = nimkit.newCheckBox("Discard uncommitted and untracked changes")
+  defer:
+    alert.window.close()
+  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
+  frontend.window.addChildWindow(alert.window)
+  if not worktree.prunable:
+    alert.window.frame = nimkit.rect(
+      alert.window.frame().origin,
+      nimkit.initSize(alert.window.frame().size.width, KosmoRenameAlertHeight),
+    )
+    alert.accessoryView = force
+    discard alert.rebuildAlertView()
+  if frontend.application.runModal(alert) == alert.buttonResponse(1):
+    result = (true, force.state == nimkit.bsOn)
+
+proc promptWorktreeCreation(
+    frontend: KosmoApplication, request: gitstatus.GitWorktreeRequest
+): tuple[confirmed, open: bool, request: gitstatus.GitWorktreeRequest] =
+  let
+    title =
+      if request.createBranch:
+        "New Worktree"
+      else:
+        "Check Out " & request.branch & " in New Worktree"
+    message =
+      if request.createBranch:
+        "Create a branch from " & (if request.base.len > 0: request.base else: "HEAD") &
+          " and check it out in a new worktree."
+      else:
+        "Choose where to check out " & request.branch & "."
+    alert = nimkit.newAlert(title, message, buttons = ["Cancel", "Create Worktree"])
+    rows = nimkit.newStackView(nimkit.laVertical)
+    branchField = nimkit.newTextField(request.branch)
+    locationField = nimkit.newTextField(request.path)
+    openBox = nimkit.newCheckBox("Open in a new window")
+  defer:
+    alert.window.close()
+  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
+  frontend.window.addChildWindow(alert.window)
+  rows.spacing = 4
+  rows.alignment = nimkit.svaFill
+  rows.setInheritedAppearance(frontend.window.effectiveAppearance())
+  if request.createBranch:
+    rows.addArrangedSubview(nimkit.newLabel("Branch name"))
+    rows.addArrangedSubview(branchField)
+  locationField.placeholder = "Beside the main worktree, named after the branch"
+  rows.addArrangedSubview(nimkit.newLabel("Location"))
+  rows.addArrangedSubview(locationField)
+  openBox.state = nimkit.bsOn
+  rows.addArrangedSubview(openBox)
+  let size = rows.fittingSize()
+  rows.frame = nimkit.rect(0, 0, 400, size.height)
+  nimkit.newLayoutConstraint(rows, nimkit.atHeight, constant = size.height).activate()
+  alert.accessoryView = rows
+  alert.window.frame =
+    nimkit.rect(alert.window.frame().origin, nimkit.initSize(460, 170 + size.height))
+  discard alert.rebuildAlertView()
+  discard alert.window.makeFirstResponder(
+    if request.createBranch: branchField else: locationField
+  )
+  if frontend.application.runModal(alert) != alert.buttonResponse(1):
+    return
+  result.request = request
+  result.request.branch = branchField.text().strip()
+  result.request.path = locationField.text().strip().expandTilde()
+  if result.request.branch.len == 0:
+    frontend.showGitActionError("Could not create worktree", "Enter a branch name.")
+    return
+  result.confirmed = true
+  result.open = openBox.state == nimkit.bsOn
 
 proc reloadGitWorkTrees(manager: KosmoWindowManager) =
   for existing in manager.frontends:
@@ -1326,6 +1470,18 @@ proc performFileTreeAction(
       failure.window.close()
     frontend.window.addChildWindow(failure.window)
     discard frontend.application.runModal(failure)
+
+proc showCommandGitDiff*(
+    frontend: KosmoApplication, command, workingDirectory: string
+): bool {.discardable.} =
+  ## Show the diff printed by a shell command; Refresh re-runs the command.
+  frontend.showGitDiffSnapshot(
+    GitDiffSnapshot(
+      source: gdsStandardInput, rootPath: normalizedPath(absolutePath(workingDirectory))
+    ),
+    refreshesRepository = false,
+    command = command,
+  )
 
 proc showPipedGitDiff*(
     frontend: KosmoApplication, content, workingDirectory: string
@@ -2024,6 +2180,12 @@ proc newKosmoApplication*(
     if not frontend.isNil and not branchManager.isNil and
         frontend[].canChangeGitWorkTree(branchManager{}, "Cannot switch branch"):
       discard fileTree.switchBranch(root, branch)
+  fileBrowserPanel.onCheckOutRemoteBranch = proc(root, remoteBranch: string) =
+    if not frontend.isNil and not branchManager.isNil and
+        frontend[].canChangeGitWorkTree(
+          branchManager{}, "Cannot check out remote branch"
+        ):
+      discard fileTree.checkOutRemoteBranch(root, remoteBranch)
   fileTree.onBranchSwitched = proc(root, branch: string, code: int, output: string) =
     if frontend.isNil or branchManager.isNil:
       return
@@ -2053,6 +2215,25 @@ proc newKosmoApplication*(
       return
     if fileTree.performGitAction(root, branch, action):
       statusLabel.text = "Updating Git repository…"
+  var opensCreatedWorktree = false
+  fileBrowserPanel.onCreateWorktree = proc(
+      root: string, request: gitstatus.GitWorktreeRequest
+  ) =
+    if frontend.isNil:
+      return
+    let choice = frontend[].promptWorktreeCreation(request)
+    if choice.confirmed and fileTree.createWorktree(root, choice.request):
+      opensCreatedWorktree = choice.open
+      statusLabel.text = "Creating worktree…"
+  fileBrowserPanel.onRemoveWorktree = proc(
+      root: string, worktree: gitstatus.GitWorktreeInfo
+  ) =
+    if frontend.isNil or branchManager.isNil or
+        not frontend[].canRemoveWorktree(branchManager{}, worktree):
+      return
+    let choice = frontend[].confirmWorktreeRemoval(worktree)
+    if choice.confirmed and fileTree.removeWorktree(root, worktree, choice.force):
+      statusLabel.text = "Removing worktree…"
   fileTree.onRepositoryUpdated = proc(
       root, branch: string,
       action: gitstatus.GitRepositoryAction,
@@ -2066,25 +2247,35 @@ proc newKosmoApplication*(
     statusLabel.text =
       if code == 0:
         case action
-        of gitstatus.GitRepositoryAction.FetchOrigin:
-          "Fetched from origin"
         of gitstatus.GitRepositoryAction.PullCurrentBranch:
           "Updated " & branch
         of gitstatus.GitRepositoryAction.CleanupBranches:
           "Cleaned up merged local branches"
         of gitstatus.GitRepositoryAction.DeleteBranch:
           "Deleted " & branch
+        of gitstatus.GitRepositoryAction.CreateWorktree:
+          "Created worktree at " & output
+        of gitstatus.GitRepositoryAction.RemoveWorktree:
+          "Removed worktree"
         else:
           "Updated " & branch & " from origin"
-      elif action in {
-        gitstatus.GitRepositoryAction.CleanupBranches,
-        gitstatus.GitRepositoryAction.DeleteBranch,
-      }:
-        "Could not remove some branches"
       else:
-        "Git update failed"
+        case action
+        of gitstatus.GitRepositoryAction.CleanupBranches,
+            gitstatus.GitRepositoryAction.DeleteBranch:
+          "Could not remove some branches"
+        of gitstatus.GitRepositoryAction.CreateWorktree:
+          "Could not create worktree"
+        of gitstatus.GitRepositoryAction.RemoveWorktree:
+          "Could not remove worktree"
+        else:
+          "Git update failed"
     if code != 0:
       frontend[].showGitActionError(statusLabel.text, output.strip())
+    if action == gitstatus.GitRepositoryAction.CreateWorktree:
+      if code == 0 and opensCreatedWorktree:
+        discard branchManager{}.openProject(output)
+      opensCreatedWorktree = false
   searchPanel.onOpenResult = proc(
       match: filesearch.FileSearchMatch, disposition: FileTreeOpenDisposition
   ) =
@@ -2342,6 +2533,15 @@ proc openCliRequest(
       group.addBuffer(id.get)
       controller.activatePaneTab(group, id.get.tabIdentifier)
       destination.show()
+    result.delivered = true
+    return
+  if request.kind == kcrShowDiffCommand:
+    var destination = manager.frontendForCliRequest(request.originWindow)
+    if destination.isNil:
+      destination = newKosmoApplication(manager, hasFileBrowser = false)
+      destination.show()
+    if not destination.showCommandGitDiff(request.diffCommand, request.workingDirectory):
+      result.errors.add "Kosmo could not open the Git diff command"
     result.delivered = true
     return
   if request.kind == kcrShowDiff:

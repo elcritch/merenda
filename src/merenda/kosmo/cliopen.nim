@@ -12,6 +12,7 @@ const
   KosmoCliWindowEnvironment* = "KOSMO_CLI_WINDOW"
   KosmoCliMaxPaths* = 64
   KosmoCliMaxDiffBytes* = 8 * 1024 * 1024
+  KosmoCliMaxDiffCommandBytes* = 64 * 1024
   KosmoCliMaxMessageBytes* = KosmoCliMaxDiffBytes * 6 + 64 * 1024
   KosmoCliConnectTimeoutMilliseconds* = 2_000
   KosmoCliResponseTimeoutMilliseconds* = 10_000
@@ -23,6 +24,7 @@ type
     kcrOpenPaths
     kcrShowDiff
     kcrOpenStdin
+    kcrShowDiffCommand
 
   KosmoCliOpenRequest* = object
     requestId*: string
@@ -32,6 +34,7 @@ type
     originWindow*: string
     workingDirectory*: string
     diffText*: string
+    diffCommand*: string
     stdinName*: string
     stdinText*: string
 
@@ -134,6 +137,7 @@ proc requestJson(endpoint: KosmoCliEndpoint, request: KosmoCliOpenRequest): Json
     "originWindow": request.originWindow,
     "workingDirectory": request.workingDirectory,
     "diffText": request.diffText,
+    "diffCommand": request.diffCommand,
     "stdinName": request.stdinName,
     "stdinText": request.stdinText,
   }
@@ -154,6 +158,7 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
   result.originWindow = node{"originWindow"}.getStr()
   result.workingDirectory = node{"workingDirectory"}.getStr()
   result.diffText = node{"diffText"}.getStr()
+  result.diffCommand = node{"diffCommand"}.getStr()
   result.stdinName = node{"stdinName"}.getStr()
   result.stdinText = node{"stdinText"}.getStr()
   for path in node["paths"]:
@@ -172,6 +177,11 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
         not result.workingDirectory.isAbsolute() or
         result.diffText.len > KosmoCliMaxDiffBytes:
       raise newException(ValueError, "Invalid Kosmo CLI diff request")
+  of kcrShowDiffCommand:
+    if result.paths.len > 0 or result.workingDirectory.len == 0 or
+        not result.workingDirectory.isAbsolute() or result.diffCommand.len == 0 or
+        result.diffCommand.len > KosmoCliMaxDiffCommandBytes:
+      raise newException(ValueError, "Invalid Kosmo CLI diff command request")
   of kcrOpenStdin:
     if result.stdinName.len == 0 or result.stdinText.len > KosmoCliMaxDiffBytes or
         not result.workingDirectory.isAbsolute() or result.paths.len > 0:
@@ -298,6 +308,31 @@ proc showDiffInRunningKosmo*(
       originWindow: originWindow,
       workingDirectory: workingDirectory,
       diffText: diffText,
+    ),
+    preferredEndpoint,
+    registryDirectory,
+  )
+
+proc showDiffCommandInRunningKosmo*(
+    command, workingDirectory: string,
+    preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
+    originWindow = getEnv(KosmoCliWindowEnvironment),
+    registryDirectory = defaultKosmoCliRegistryDirectory(),
+): KosmoCliOpenResponse =
+  ## Ask a responsive Kosmo process to show, and refresh, a command's diff output.
+  if workingDirectory.len == 0 or not workingDirectory.isAbsolute():
+    result.errors.add "Kosmo CLI diff working directory must be absolute"
+    return
+  if command.len == 0 or command.len > KosmoCliMaxDiffCommandBytes:
+    result.errors.add "Kosmo diff command must be between 1 byte and 64 KiB"
+    return
+  result = sendToRunningKosmo(
+    KosmoCliOpenRequest(
+      requestId: randomIdentifier(),
+      kind: kcrShowDiffCommand,
+      originWindow: originWindow,
+      workingDirectory: workingDirectory,
+      diffCommand: command,
     ),
     preferredEndpoint,
     registryDirectory,

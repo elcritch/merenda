@@ -98,6 +98,15 @@ proc readGitBranches*(
         branch.merged = cache.mergedHeads[branch.head]
       result.branches.add branch
 
+proc readGitRemoteBranches*(root: string): seq[string] =
+  ## List remote-tracking branches such as `origin/topic`, without `HEAD` aliases.
+  for name in gitOutput(
+    root, ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/remotes/"]
+  )
+      .splitLines():
+    if name.len > 0 and not name.endsWith("/HEAD"):
+      result.add name
+
 proc removeGitBranches*(
     root: string,
     selected: openArray[GitBranchInfo],

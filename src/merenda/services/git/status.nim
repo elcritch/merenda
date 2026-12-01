@@ -4,9 +4,11 @@ import std/[monotimes, os, strutils, tables, times]
 
 import sigils/[core, threadProxies, threads]
 import ../../foundation/[backgroundworkers, timerthreads]
-import ./[branches, processes]
+import ./[branches, processes, worktrees]
 
-export branches except GitBranchMergeCache, readGitBranches, removeGitBranches
+export branches except
+  GitBranchMergeCache, readGitBranches, readGitRemoteBranches, removeGitBranches
+export worktrees except readGitWorktrees, createGitWorktree, removeGitWorktree
 
 const DefaultGitStatusRefreshInterval*: Duration = initDuration(seconds = 3)
 
@@ -32,7 +34,9 @@ type
     branch*: string
     branches*: seq[string]
     branchInfo*: seq[GitBranchInfo]
+    remoteBranches*: seq[string] ## Remote-tracking branches, such as `origin/topic`.
     cleanupBase*: string
+    worktrees*: seq[GitWorktreeInfo]
     entries*: seq[GitStatusEntry]
     isRepository*: bool
     errorMessage*: string
@@ -40,11 +44,20 @@ type
 
   GitRepositoryAction* {.pure.} = enum
     SwitchBranch
-    FetchOrigin
+    CheckOutRemoteBranch
     PullCurrentBranch
     UpdateBranch
     CleanupBranches
     DeleteBranch
+    CreateWorktree
+    RemoveWorktree
+
+  GitActionRequest = object
+    branch: string
+    selected: seq[GitBranchInfo]
+    worktree: GitWorktreeInfo
+    worktreeRequest: GitWorktreeRequest
+    force: bool
 
   GitStatusWorker = ref object of AgentActor
     branchCaches: Table[string, GitBranchMergeCache]
@@ -152,12 +165,19 @@ proc readGitStatus(
     return
 
   try:
-    let repository = runGitCommand(result.rootPath, ["rev-parse", "--show-prefix"])
+    let repository =
+      runGitCommand(result.rootPath, ["rev-parse", "--show-toplevel", "--show-prefix"])
     if repository.exitCode != 0:
       result.errorMessage = repository.output.strip()
       return
     let
-      repositoryPrefix = repository.output.strip()
+      repositoryLines = repository.output.splitLines()
+      worktreePath = repositoryLines[0].strip()
+      repositoryPrefix =
+        if repositoryLines.len > 1:
+          repositoryLines[1].strip()
+        else:
+          ""
       status = runGitCommand(
         result.rootPath,
         [
@@ -185,6 +205,8 @@ proc readGitStatus(
       result.branchInfo = branches.branches
       for branch in result.branchInfo:
         result.branches.add branch.name
+      result.remoteBranches = readGitRemoteBranches(result.rootPath)
+      result.worktrees = readGitWorktrees(result.rootPath, worktreePath)
       result.entries =
         parseGitStatusPorcelain(result.rootPath, status.output, repositoryPrefix)
       let gitMetadataPath = normalizedPath(result.rootPath / ".git")
@@ -221,9 +243,9 @@ proc refresh*(service: GitStatusService): bool {.discardable.}
 
 proc executeGitAction(
   worker: AgentProxy[GitStatusWorker],
-  root, branch: string,
+  root: string,
   action: GitRepositoryAction,
-  selected: seq[GitBranchInfo],
+  request: GitActionRequest,
 ) {.signal.}
 
 proc gitActionFinished(
@@ -240,8 +262,13 @@ proc gitActionArguments(
   case action
   of GitRepositoryAction.SwitchBranch:
     @["switch", "--no-guess", "--", branch]
-  of GitRepositoryAction.FetchOrigin:
-    @["fetch", "--", "origin"]
+  of GitRepositoryAction.CheckOutRemoteBranch:
+    # Create a local branch named after the remote branch and track it.
+    let reference = "refs/remotes/" & branch
+    if runGitCommand(root, ["check-ref-format", reference]).exitCode == 0 and
+        runGitCommand(root, ["show-ref", "--verify", "--quiet", reference]).exitCode == 0:
+      return @["switch", "--track", "--", branch]
+    @[]
   of GitRepositoryAction.PullCurrentBranch:
     @["pull", "--ff-only"]
   of GitRepositoryAction.UpdateBranch:
@@ -250,23 +277,30 @@ proc gitActionArguments(
         runGitCommand(root, ["show-ref", "--verify", "--quiet", reference]).exitCode == 0:
       return @["fetch", "--", "origin", reference & ":" & reference]
     @[]
-  of GitRepositoryAction.CleanupBranches, GitRepositoryAction.DeleteBranch:
+  of GitRepositoryAction.CleanupBranches, GitRepositoryAction.DeleteBranch,
+      GitRepositoryAction.CreateWorktree, GitRepositoryAction.RemoveWorktree:
     @[]
 
 proc executeGitAction(
     worker: GitStatusWorker,
-    root, branch: string,
+    root: string,
     action: GitRepositoryAction,
-    selected: seq[GitBranchInfo],
+    request: GitActionRequest,
 ) {.slot.} =
+  let branch = request.branch
   var command: GitCommandResult
-  if action in {GitRepositoryAction.CleanupBranches, GitRepositoryAction.DeleteBranch}:
+  case action
+  of GitRepositoryAction.CleanupBranches, GitRepositoryAction.DeleteBranch:
     command = removeGitBranches(
       root,
-      selected,
+      request.selected,
       action == GitRepositoryAction.CleanupBranches,
       worker.branchCaches.mgetOrPut(root, GitBranchMergeCache()),
     )
+  of GitRepositoryAction.CreateWorktree:
+    command = createGitWorktree(root, request.worktreeRequest)
+  of GitRepositoryAction.RemoveWorktree:
+    command = removeGitWorktree(root, request.worktree, request.force)
   else:
     let arguments = gitActionArguments(root, branch, action)
     command =
@@ -274,7 +308,12 @@ proc executeGitAction(
         runGitCommand(root, arguments, timeoutMilliseconds = 120_000)
       else:
         GitCommandResult(
-          exitCode: 1, output: "The selected local branch no longer exists."
+          exitCode: 1,
+          output:
+            if action == GitRepositoryAction.CheckOutRemoteBranch:
+              "The selected remote branch no longer exists."
+            else:
+              "The selected local branch no longer exists.",
         )
   emit worker.gitActionFinished(root, branch, action, command.exitCode, command.output)
 
@@ -282,6 +321,7 @@ proc gitBranchDidSwitch*(
   service: GitStatusService, root, branch: string, code: int, output: string
 ) {.signal.}
 
+# A created worktree reports its path as `output`.
 proc gitRepositoryDidUpdate*(
   service: GitStatusService,
   root, branch: string,
@@ -300,7 +340,8 @@ proc completeGitAction(
   if service.xClosed:
     return
   service.xChangingRepository = false
-  if action == GitRepositoryAction.SwitchBranch:
+  if action in
+      {GitRepositoryAction.SwitchBranch, GitRepositoryAction.CheckOutRemoteBranch}:
     emit service.gitBranchDidSwitch(root, branch, code, output)
   else:
     emit service.gitRepositoryDidUpdate(root, branch, action, code, output)
@@ -308,23 +349,25 @@ proc completeGitAction(
 
 proc queueGitAction(
     service: GitStatusService,
-    root, branch: string,
+    root: string,
     action: GitRepositoryAction,
-    selected: seq[GitBranchInfo],
+    request: GitActionRequest,
 ): bool =
   if service.isNil or service.xClosed or service.xChangingRepository or
       root notin service.xRootPaths:
     return
   service.xChangingRepository = true
-  emit service.xWorker.executeGitAction(root, branch, action, selected)
+  emit service.xWorker.executeGitAction(root, action, request)
   true
 
 proc performGitAction*(
     service: GitStatusService, root, branch: string, action: GitRepositoryAction
 ): bool {.discardable.} =
   ## Queue a Git action for a monitored repository on the status worker.
-  action notin {GitRepositoryAction.CleanupBranches, GitRepositoryAction.DeleteBranch} and
-    service.queueGitAction(root, branch, action, @[])
+  action in {
+    GitRepositoryAction.SwitchBranch, GitRepositoryAction.CheckOutRemoteBranch,
+    GitRepositoryAction.PullCurrentBranch, GitRepositoryAction.UpdateBranch,
+  } and service.queueGitAction(root, action, GitActionRequest(branch: branch))
 
 proc removeBranches*(
     service: GitStatusService,
@@ -345,12 +388,44 @@ proc removeBranches*(
       selected[0].name
     else:
       ""
-  service.queueGitAction(root, branch, action, selected)
+  service.queueGitAction(
+    root, action, GitActionRequest(branch: branch, selected: selected)
+  )
+
+proc createWorktree*(
+    service: GitStatusService, root: string, request: GitWorktreeRequest
+): bool {.discardable.} =
+  ## Queue `git worktree add` for a monitored repository.
+  request.branch.len > 0 and
+    service.queueGitAction(
+      root,
+      GitRepositoryAction.CreateWorktree,
+      GitActionRequest(branch: request.branch, worktreeRequest: request),
+    )
+
+proc removeWorktree*(
+    service: GitStatusService, root: string, worktree: GitWorktreeInfo, force = false
+): bool {.discardable.} =
+  ## Revalidate a linked worktree on the worker, then `git worktree remove` it.
+  ## `force` discards its uncommitted changes.
+  not worktree.main and worktree.path.len > 0 and
+    service.queueGitAction(
+      root,
+      GitRepositoryAction.RemoveWorktree,
+      GitActionRequest(branch: worktree.branch, worktree: worktree, force: force),
+    )
 
 proc switchBranch*(
     service: GitStatusService, root, branch: string
 ): bool {.discardable.} =
   service.performGitAction(root, branch, GitRepositoryAction.SwitchBranch)
+
+proc checkOutRemoteBranch*(
+    service: GitStatusService, root, remoteBranch: string
+): bool {.discardable.} =
+  ## Switch to a new local branch tracking `remoteBranch`, such as `origin/topic`.
+  ## Completion is reported through `gitBranchDidSwitch`.
+  service.performGitAction(root, remoteBranch, GitRepositoryAction.CheckOutRemoteBranch)
 
 proc emitGitStatusRefreshTick(ticker: GitStatusRefreshTicker) {.slot.} =
   emit ticker.gitStatusRefreshTicked()

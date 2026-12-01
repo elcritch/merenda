@@ -59,6 +59,7 @@ type
     xOptionSubmenu: Menu
     xSeparator: bool
     xImage: ImageResource
+    xTextColor: Option[Color]
     xTag: int
     xObjectValue: ObjectValue
     xRepresentedObject: DynamicAgent
@@ -569,6 +570,13 @@ proc image*(item: MenuItem): ImageResource =
 
 proc `image=`*(item: MenuItem, image: ImageResource) =
   item.xImage = image
+
+proc textColor*(item: MenuItem): Option[Color] =
+  ## Title color for an enabled, unhighlighted row; `none` uses the theme.
+  item.xTextColor
+
+proc `textColor=`*(item: MenuItem, color: Option[Color]) =
+  item.xTextColor = color
 
 proc tag*(item: MenuItem): int =
   item.xTag
@@ -1438,6 +1446,7 @@ protocol MenuPopupListDataSource of PopupListDataSource:
       hasSubmenu: not hidden and not button.popupSubmenu(item).isNil,
       reservesSubmenuSpace: not hidden and not item.optionSubmenu().isNil,
       disabled: hidden or not item.enabled(),
+      textColor: item.textColor(),
     )
 
   method stateForItem(

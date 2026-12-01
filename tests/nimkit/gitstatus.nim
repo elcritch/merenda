@@ -13,6 +13,7 @@ type GitStatusSpy = ref object of Agent
   switchCount: int
   updateCode: int
   updateCount: int
+  updateOutput: string
 
 proc rememberGitStatus(spy: GitStatusSpy, snapshot: GitStatusSnapshot) {.slot.} =
   spy.snapshots.add snapshot
@@ -33,6 +34,7 @@ proc rememberGitUpdate(
 ) {.slot.} =
   inc spy.updateCount
   spy.updateCode = code
+  spy.updateOutput = output
 
 proc runGit(rootPath: string, args: openArray[string]): string =
   let process = startProcess(
@@ -131,7 +133,80 @@ suite "nimkit Git status service":
     check spy.updateCode == 0
     check service.lastSnapshot().branches == @["main", "merged"]
 
-  test "updating a branch from origin fast-forwards only an inactive local branch":
+  test "creates lists and removes linked worktrees":
+    let
+      workspace = createTempDir("merenda-git-worktrees-", "")
+      root = workspace / "repo"
+      service = newGitStatusService(refreshInterval = initDuration())
+      spy = GitStatusSpy()
+    defer:
+      service.close()
+      removeDir(workspace)
+    createDir(root)
+    root.initializeRepository()
+    discard runGit(root, ["branch", "-M", "main"])
+    discard runGit(root, ["branch", "existing"])
+    service.connect(gitRepositoryDidUpdate, spy, rememberGitUpdate)
+    service.rootPath = root
+    require service.waitForIdle(timeoutMilliseconds = 10_000)
+    let mainWorktree = service.lastSnapshot().worktrees
+    require mainWorktree.len == 1
+    check mainWorktree[0].main and mainWorktree[0].current
+    check mainWorktree[0].branch == "main"
+    check not service.removeWorktree(root, mainWorktree[0])
+
+    require service.createWorktree(
+      root, GitWorktreeRequest(branch: "topic/new", base: "main", createBranch: true)
+    )
+    require service.waitForIdle(timeoutMilliseconds = 10_000)
+    check spy.updateCode == 0
+    let created = spy.updateOutput
+    check created == defaultWorktreePath(mainWorktree[0].path, "topic/new")
+    check created.lastPathPart() == "repo-topic-new"
+    check fileExists(created / "tracked.nim")
+
+    let explicitPath = workspace / "existing checkout"
+    require service.createWorktree(
+      root, GitWorktreeRequest(branch: "existing", path: explicitPath)
+    )
+    require service.waitForIdle(timeoutMilliseconds = 10_000)
+    check spy.updateCode == 0
+    check runGit(explicitPath, ["branch", "--show-current"]).strip() == "existing"
+    require service.createWorktree(root, GitWorktreeRequest(branch: "existing"))
+    require service.waitForIdle(timeoutMilliseconds = 10_000)
+    check spy.updateCode != 0
+    check "already checked out" in spy.updateOutput
+
+    let worktrees = service.lastSnapshot().worktrees
+    require worktrees.len == 3
+    let topic = worktrees[worktrees.findIt(it.branch == "topic/new")]
+    check topic.path == created
+    check not topic.main and not topic.current
+    writeFile(created / "scratch.txt", "uncommitted")
+    require service.removeWorktree(root, topic)
+    require service.waitForIdle(timeoutMilliseconds = 10_000)
+    check spy.updateCode != 0
+    check fileExists(created / "scratch.txt")
+    require service.removeWorktree(root, topic, force = true)
+    require service.waitForIdle(timeoutMilliseconds = 10_000)
+    check spy.updateCode == 0
+    check not dirExists(created)
+    check "topic/new" in service.lastSnapshot().branches
+    check service.lastSnapshot().worktrees.len == 2
+
+  test "parses detached locked and prunable worktree records":
+    let worktrees = parseGitWorktreeList(
+      "worktree /repo\0HEAD a\0branch refs/heads/main\0\0" &
+        "worktree /repo-old\0HEAD b\0detached\0locked reason\0prunable gone\0\0",
+      currentPath = "/repo-old",
+    )
+    require worktrees.len == 2
+    check worktrees[0].main and worktrees[0].branch == "main"
+    check not worktrees[0].current
+    check worktrees[1].detached and worktrees[1].locked and worktrees[1].prunable
+    check worktrees[1].current and not worktrees[1].main
+
+  test "updates inactive local branches from origin and checks out remote branches":
     let
       workspace = createTempDir("merenda-git-update-", "")
       origin = workspace / "origin"
@@ -166,6 +241,26 @@ suite "nimkit Git status service":
     check spy.updateCode == 0
     check runGit(local, ["branch", "--show-current"]).strip() == current
     check runGit(local, ["rev-parse", "refs/heads/topic"]).strip() == advanced
+
+    discard runGit(origin, ["branch", "remote-only"])
+    discard runGit(local, ["fetch", "-q", "origin"])
+    service.connect(gitBranchDidSwitch, spy, rememberGitSwitch)
+    discard service.refresh()
+    require service.waitForIdle(timeoutMilliseconds = 10_000)
+    check "origin/remote-only" in service.lastSnapshot().remoteBranches
+    check "origin/HEAD" notin service.lastSnapshot().remoteBranches
+    require service.checkOutRemoteBranch(local, "origin/remote-only")
+    require service.waitForIdle(timeoutMilliseconds = 10_000)
+    check spy.switchCount == 1
+    check spy.switchCode == 0
+    check service.lastSnapshot().branch == "remote-only"
+    check runGit(local, ["rev-parse", "--abbrev-ref", "remote-only@{upstream}"]).strip() ==
+      "origin/remote-only"
+    require service.checkOutRemoteBranch(local, "origin/remote-only")
+    require service.waitForIdle(timeoutMilliseconds = 10_000)
+    check spy.switchCount == 2
+    check spy.switchCode != 0
+    discard runGit(local, ["switch", current])
 
     discard runGit(local, ["switch", "topic"])
     require service.performGitAction(local, "topic", GitRepositoryAction.UpdateBranch)
