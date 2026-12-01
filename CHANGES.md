@@ -9,7 +9,8 @@
   `nim buildDynlib` and compile clients with `nim c -d:merenda.nimkitDynlib`.
 - Shared-library clients use the library's resource, theme, and widget
   implementations. Area imports such as `merenda/nimkit/[controls, view]`
-  use the shared bindings with `-d:merenda.nimkitDynlib`.
+  use the shared bindings with `-d:merenda.nimkitDynlib`, which also enables
+  short imports such as `import nimkit/app`.
 - Code that uses table setup helpers such as `installTableDrawingProtocols`
   can import `merenda/nimkit/tables/tableviews`. View layout internals such
   as `markLocalNeedsDisplay` are available from `merenda/nimkit/view/viewbase`.

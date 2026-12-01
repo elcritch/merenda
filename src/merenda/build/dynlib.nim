@@ -2,8 +2,8 @@
 import std/[compilesettings, os]
 
 const
-  buildSources = currentSourcePath.parentDir
-  merendaRoot = buildSources.parentDir.parentDir.parentDir
+  merendaSourceDir* = currentSourcePath.parentDir.parentDir
+  merendaRoot = merendaSourceDir.parentDir.parentDir
   nimkitDynlibDir* = merendaRoot / "build"
 
 proc buildNimkitDynlib*() =
@@ -28,10 +28,10 @@ when isMainModule:
     from figdraw/build/tasks import
       pkgConfigFlags, XorgDependencies, WaylandDependencies, AuxDependencies
 
-  const kitSources = buildSources.parentDir / "nimkit"
+  const kitSources = merendaSourceDir / "nimkit"
 
   var config = initNativeDynlibBuildConfig(
-    buildSources.parentDir / "nimkit.nim",
+    merendaSourceDir / "nimkit.nim",
     "libmerenda_nimkit",
     sourceRoot = kitSources / "bindings",
     buildRoot = merendaRoot / ".nimcache/merenda-native",
