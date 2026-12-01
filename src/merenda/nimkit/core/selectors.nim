@@ -56,10 +56,6 @@ type
   ValidRequestorSelector* = Selector[ValidRequestorArgs, Option[DynamicAgent]]
   UndoManagerSelector* = Selector[EmptyArgs, Option[UndoManager]]
 
-  TryToPerformArgs* = object
-    selector*: CommandSelector
-    sender*: DynamicAgent
-
 ## Event handler return contract:
 ## returning ``true`` means the handler consumed the event and bubbling should stop;
 ## returning ``false`` means the event was not handled and should continue to the

@@ -9,3 +9,7 @@ type
     sender*: DynamicAgent
 
   ActionSelector* = Selector[ActionArgs, EmptyArgs]
+
+  TryToPerformArgs* = object
+    selector*: ActionSelector
+    sender*: DynamicAgent

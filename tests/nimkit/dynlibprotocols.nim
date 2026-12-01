@@ -1,6 +1,7 @@
 import std/unittest
 import sigils/[core, selectors]
 import merenda/nimkit
+import merenda/nimkit/resources
 
 type
   ChangeObserver = ref object of Agent
@@ -21,6 +22,28 @@ proc recordAction(observer: ActionObserver, sender: DynamicAgent) =
   observer.sender = sender
 
 suite "NimKit shared-library protocols":
+  test "the resource area shares the toolkit's native bindings":
+    let
+      bundle = initResourceBundle("tests.nimkit-dynlib")
+      encoded = encodeResourceBundle(bundle)
+      decoded = resources.decodeResourceBundle(encoded)
+      registry = resources.initNimKitResourceRegistry()
+      descriptor: ResourcePropertyDescriptor =
+        registry.viewPropertyDescriptor("button", "title")
+
+    require decoded.loaded
+    check nimkit.encodeResourceBundle(decoded.bundle) == encoded
+    check descriptor.name == "title"
+    check descriptor.editable
+
+  test "an object value retains its variant fields across the library boundary":
+    let field = newTextField()
+    field.objectValue = ObjectValue(kind: ovString, text: "Updated")
+
+    let value = field.objectValue
+    require value.kind == ovString
+    check value.text == "Updated"
+
   test "projected widget properties dispatch to the native implementation":
     let
       root = newView()

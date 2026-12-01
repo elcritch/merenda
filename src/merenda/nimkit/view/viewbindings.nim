@@ -2,7 +2,8 @@
 import std/tables
 import sigils/[collections, core, reactive, selectors]
 import ../../foundation/backrefs
-import ../debug/viewprofiling
+when defined(merendaProfile):
+  import ../debug/viewprofiling
 when defined(merendaNimkitDynlib):
   import merenda_nimkit_api except BindingScope
   from merenda_nimkit_abi import
@@ -60,7 +61,8 @@ proc isActive*(scope: BindingScope): bool {.inline.} =
     (scope.owner == nil or not scope.owner.isNil)
 
 proc applyValue[R: Responder, C; V: Responder, T](base: Binding) =
-  profileViewPhase(vppBindingUpdate)
+  when defined(merendaProfile):
+    profileViewPhase(vppBindingUpdate)
   let binding = ValueBinding[R, C, V, T](base)
   let receiver = binding.receiver{}
   let target = binding.target{}
