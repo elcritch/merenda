@@ -33,13 +33,6 @@ proc pollClientSigils() {.nimcall, raises: [].} =
 
 merenda_nimkit_abi.setClientSigilHooks(clientSigilThread, pollClientSigils)
 
-# The bindings cannot reproduce these defaults yet.
-proc newAttributedString*(value = ""): TextStorage =
-  merenda_nimkit_api.newAttributedString(value, defaultTextAttributes())
-
-proc newTextStorage*(value = ""): TextStorage =
-  merenda_nimkit_api.newTextStorage(value, defaultTextAttributes())
-
 proc newPropertyAnimation*[T: float32](
     target: DynamicAgent,
     setter: AnimationSetterSelector[T],
