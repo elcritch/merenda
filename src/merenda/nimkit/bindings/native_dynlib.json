@@ -101,7 +101,6 @@
     {"source": "$pkg/merenda/nimkit/text/fieldeditors.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/iconlabels.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/markdownviews.nim", "name": "*"},
-    {"source": "$pkg/merenda/nimkit/text/matterhighlighting.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/monotextviews.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/searchcontrollers.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/syneditviews.nim", "name": "*"},
@@ -128,7 +127,21 @@
     {"source": "$pkg/merenda/nimkit/themes/themecore.nim", "name": "setStyle", "typeArgs": ["string"]}
   ],
   "excludeProcs": [
-    {"source": "$pkg/merenda/nimkit/controls/matrices.nim", "name": "selectionDidChange"}
+    {"source": "$pkg/merenda/nimkit/controls/matrices.nim", "name": "selectionDidChange"},
+    {"source": "$pkg/merenda/nimkit/resources/resrcregistry.nim", "name": "registerResourceEnumType"},
+    {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "asDynamicAgent"},
+    {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "target="},
+    {"source": "$pkg/merenda/nimkit/responder/responders.nim", "name": "{}="},
+    {"source": "$pkg/merenda/foundation/undomanagers.nim", "name": "registerValueChange"},
+    {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "newPropertyAnimation"},
+    {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "recordPropertyAnimation"},
+    {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "initValueAnimationFields"},
+    {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "initPropertyAnimationFields"},
+    {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "applyValue"},
+    {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "interpolatedValue"}
+  ],
+  "excludeReturnTypes": [
+    {"source": "$pkg/sigils/agents.nim", "name": "SigilLocalCall"}
   ],
   "excludeDeclarations": [
     {"source": "$pkg/merenda/nimkit/controls/comboboxes.nim", "name": "ComboBoxViewProtocol"}
@@ -284,7 +297,8 @@
     {"name": "UndoManager", "source": "$pkg/merenda/foundation/undomanagers.nim"},
     {"name": "UrlAssetLoader", "source": "$pkg/merenda/services/urlassets.nim"},
     {"name": "FrameAnimation", "source": "$pkg/merenda/nimkit/app/animationproperties.nim"},
-    {"name": "AlphaValueAnimation", "source": "$pkg/merenda/nimkit/app/animationproperties.nim"}
+    {"name": "AlphaValueAnimation", "source": "$pkg/merenda/nimkit/app/animationproperties.nim"},
+    {"name": "ContentOffsetAnimation", "source": "$pkg/merenda/nimkit/app/animationproperties.nim"}
   ],
   "includeTemplates": [
     {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "animationGroup"}

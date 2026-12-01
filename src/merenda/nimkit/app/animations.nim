@@ -55,8 +55,6 @@ type
     springResponse*: float32
     springDampingRatio*: float32
 
-  AnimationSetterSelector*[T] = Selector[T, EmptyArgs]
-
   AnimationScheduler* = ref object of DynamicAgent
     xAnimations: seq[Animation]
     xSchedules: seq[AnimationSchedule]

@@ -12,13 +12,9 @@ import ../../foundation/urls
 import ../text/textfields
 import ../themes
 import ../view/views
-import ./windows
+import ./[panelresponses, windows]
 
-export windows
-
-const
-  PanelResponseCancel* = 0
-  PanelResponseOk* = 1
+export panelresponses, windows
 
 const
   PanelContentInsets = insets(22.0'f32, 24.0'f32, 22.0'f32, 24.0'f32)

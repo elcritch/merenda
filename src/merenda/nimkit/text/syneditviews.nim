@@ -1175,6 +1175,10 @@ func lineCountOf(text: string): int =
     if ch == '\n':
       inc result
 
+func defaultSynEditSyntaxHighlighter*(): SyntaxHighlighter =
+  ## Return the highlighter new SynEdit views use.
+  synEditSyntaxHighlighter
+
 proc textAttributes(view: SynEditView, tokenClass: SyntaxTokenClass): TextAttributes =
   defaultTextAttributes(view.xTheme.foreground[tokenClass], view.xFontSize)
 
@@ -1602,7 +1606,7 @@ proc initSynEditViewFields*(
     value = "",
     frame: Rect = AutoRect,
     language = langNim,
-    syntaxHighlighter: SyntaxHighlighter = synEditSyntaxHighlighter,
+    syntaxHighlighter: SyntaxHighlighter = defaultSynEditSyntaxHighlighter(),
 ) =
   initViewFields(view, frame)
   view.xTheme = synEditTheme()
@@ -1634,7 +1638,7 @@ proc newSynEditView*(
     value = "",
     frame: Rect = AutoRect,
     language = langNim,
-    syntaxHighlighter: SyntaxHighlighter = synEditSyntaxHighlighter,
+    syntaxHighlighter: SyntaxHighlighter = defaultSynEditSyntaxHighlighter(),
 ): SynEditView =
   result = SynEditView()
   result.initSynEditViewFields(value, frame, language, syntaxHighlighter)
