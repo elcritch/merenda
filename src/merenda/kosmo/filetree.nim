@@ -42,7 +42,7 @@ type
     Switch
     Compare
     CopyName
-    FetchOrigin
+    CheckOutRemote
     PullCurrent
     UpdateBranch
 
@@ -88,12 +88,18 @@ type
     scopeButton*: nimkit.PopupMenuButton
     branchButton*: nimkit.PopupMenuButton
     onSelectBranch*: proc(root, branch: string) {.closure.}
+    onCheckOutRemoteBranch*: proc(root, remoteBranch: string) {.closure.}
     onCompareBranch*: proc(root, branch: string) {.closure.}
     onUpdateRepository*:
       proc(root, branch: string, action: gitstatus.GitRepositoryAction) {.closure.}
     onRemoveBranches*: proc(
       root, base: string, branches: seq[gitstatus.GitBranchInfo], cleanup, bulk: bool
     ) {.closure.}
+    onCreateWorktree*:
+      proc(root: string, request: gitstatus.GitWorktreeRequest) {.closure.}
+    onRemoveWorktree*:
+      proc(root: string, worktree: gitstatus.GitWorktreeInfo) {.closure.}
+    onOpenTerminal*: proc(directory: string) {.closure.}
     closeFilterButton*: nimkit.Button
     expressionButton: nimkit.Button
     errorLabel: nimkit.Label
@@ -114,6 +120,8 @@ const
   GitRenamedColor = nimkit.color(0.32, 0.64, 0.88, 1.0)
   GitConflictedColor = nimkit.color(0.94, 0.30, 0.36, 1.0)
   GitIgnoredColor = nimkit.color(0.50, 0.52, 0.56, 0.72)
+  # `git branch` shows branches checked out in other worktrees in cyan.
+  GitWorktreeBranchColor = nimkit.color(0.16, 0.62, 0.70, 1.0)
   FileTreeScopeAction = "kosmo.fileTreeScope"
   FileTreeCloseFilterAction = "kosmo.fileTreeCloseFilter"
   FileBrowserControlInset = 8.0'f32
@@ -915,6 +923,22 @@ proc removeBranches*(
 ): bool {.discardable.} =
   not tree.isNil and tree.xGitStatusService.removeBranches(root, selected, cleanup)
 
+proc checkOutRemoteBranch*(
+    tree: FileTree, root, remoteBranch: string
+): bool {.discardable.} =
+  not tree.isNil and not tree.xGitStatusService.isNil and
+    tree.xGitStatusService.checkOutRemoteBranch(root, remoteBranch)
+
+proc createWorktree*(
+    tree: FileTree, root: string, request: gitstatus.GitWorktreeRequest
+): bool {.discardable.} =
+  not tree.isNil and tree.xGitStatusService.createWorktree(root, request)
+
+proc removeWorktree*(
+    tree: FileTree, root: string, worktree: gitstatus.GitWorktreeInfo, force = false
+): bool {.discardable.} =
+  not tree.isNil and tree.xGitStatusService.removeWorktree(root, worktree, force)
+
 proc startGitStatusMonitoring*(
     tree: FileTree, refreshInterval: Duration = initDuration()
 ): gitstatus.GitStatusService =
@@ -999,13 +1023,13 @@ proc branchActionItem(
           panel[].onCompareBranch(root, branch)
       of BranchMenuAction.CopyName:
         discard nimkit.generalPasteboard().replaceWithPlainText(branch)
-      of BranchMenuAction.FetchOrigin, BranchMenuAction.PullCurrent,
-          BranchMenuAction.UpdateBranch:
+      of BranchMenuAction.CheckOutRemote:
+        if not panel[].onCheckOutRemoteBranch.isNil:
+          panel[].onCheckOutRemoteBranch(root, branch)
+      of BranchMenuAction.PullCurrent, BranchMenuAction.UpdateBranch:
         if not panel[].onUpdateRepository.isNil:
           let action =
             case branchAction
-            of BranchMenuAction.FetchOrigin:
-              gitstatus.GitRepositoryAction.FetchOrigin
             of BranchMenuAction.PullCurrent:
               gitstatus.GitRepositoryAction.PullCurrentBranch
             else:
@@ -1026,12 +1050,59 @@ proc branchRemovalItem(
     if not panel.isNil and not panel[].onRemoveBranches.isNil:
       panel[].onRemoveBranches(root, base, branches, cleanup, bulk)
 
+proc worktreeCreationItem(
+    panel: WeakRef[FileBrowserPanel],
+    root, title: string,
+    request: gitstatus.GitWorktreeRequest,
+    enabled = true,
+): nimkit.MenuItem =
+  let action = nimkit.actionSelector("kosmo.worktree.create")
+  result = nimkit.newMenuItem(title, action)
+  result.enabled = enabled
+  result.validates = false
+  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
+    if not panel.isNil and not panel[].onCreateWorktree.isNil:
+      panel[].onCreateWorktree(root, request)
+
+proc worktreeRemovalItem(
+    panel: WeakRef[FileBrowserPanel],
+    root: string,
+    worktree: gitstatus.GitWorktreeInfo,
+    enabled: bool,
+): nimkit.MenuItem =
+  let action = nimkit.actionSelector("kosmo.worktree.remove")
+  result = nimkit.newMenuItem(
+    "Remove Worktree " & worktree.path.lastPathPart() & "…", action
+  )
+  result.enabled = enabled
+  result.validates = false
+  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
+    if not panel.isNil and not panel[].onRemoveWorktree.isNil:
+      panel[].onRemoveWorktree(root, worktree)
+
+proc worktreeTerminalItem(
+    panel: WeakRef[FileBrowserPanel], worktree: gitstatus.GitWorktreeInfo
+): nimkit.MenuItem =
+  let action = nimkit.actionSelector("kosmo.worktree.openTerminal")
+  result = nimkit.newMenuItem("Open Terminal Here", action)
+  result.enabled = not worktree.prunable
+  result.validates = false
+  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
+    if not panel.isNil and not panel[].onOpenTerminal.isNil:
+      panel[].onOpenTerminal(worktree.path)
+
 proc updateBranches(panel: FileBrowserPanel) =
   let menu = panel.branchButton.menu()
   let weakPanel = panel.unsafeWeakRef()
   menu.clear()
   var repositories = 0
   var current = ""
+  # Worktrees holding any open root stay put, even when another root lists them.
+  var openWorktrees: HashSet[string]
+  for snapshot in panel.fileTree.xGitSnapshots.values:
+    for worktree in snapshot.worktrees:
+      if worktree.current:
+        openWorktrees.incl worktree.path
   for root in panel.fileTree.rootPaths:
     if root notin panel.fileTree.xGitSnapshots:
       continue
@@ -1044,6 +1115,19 @@ proc updateBranches(panel: FileBrowserPanel) =
     var
       branchInfo: Table[string, gitstatus.GitBranchInfo]
       merged: seq[gitstatus.GitBranchInfo]
+      checkedOut = [snapshot.branch].toHashSet()
+      mainWorktree = ""
+      linkedWorktrees: Table[string, gitstatus.GitWorktreeInfo]
+      otherWorktrees: Table[string, gitstatus.GitWorktreeInfo]
+    for worktree in snapshot.worktrees:
+      if worktree.main:
+        mainWorktree = worktree.path
+      if worktree.branch.len > 0:
+        checkedOut.incl worktree.branch
+        if not worktree.current and not worktree.bare:
+          otherWorktrees[worktree.branch] = worktree
+        if not worktree.main and not worktree.bare:
+          linkedWorktrees[worktree.branch] = worktree
     for branch in snapshot.branchInfo:
       if not branch.protected and branch.name != snapshot.branch:
         branchInfo[branch.name] = branch
@@ -1062,6 +1146,8 @@ proc updateBranches(panel: FileBrowserPanel) =
         isCurrent = branch == snapshot.branch
         actions = nimkit.newMenu(branch)
       item.state = if isCurrent: nimkit.bsOn else: nimkit.bsOff
+      if branch in otherWorktrees:
+        item.textColor = some(GitWorktreeBranchColor)
       discard actions.add(
         branchActionItem(
           weakPanel,
@@ -1087,7 +1173,26 @@ proc updateBranches(panel: FileBrowserPanel) =
           weakPanel, root, branch, "Copy Branch Name", BranchMenuAction.CopyName
         )
       )
+      discard actions.add(
+        worktreeCreationItem(
+          weakPanel,
+          root,
+          "Check Out in New Worktree…",
+          gitstatus.GitWorktreeRequest(
+            branch: branch,
+            path:
+              if mainWorktree.len > 0:
+                gitstatus.defaultWorktreePath(mainWorktree, branch)
+              else:
+                "",
+          ),
+          branch notin checkedOut,
+        )
+      )
+      if branch in otherWorktrees:
+        discard actions.add(worktreeTerminalItem(weakPanel, otherWorktrees[branch]))
       actions.addSeparator()
+      # Git refuses to fetch into a branch checked out in any worktree.
       discard actions.add(
         branchActionItem(
           weakPanel,
@@ -1095,9 +1200,16 @@ proc updateBranches(panel: FileBrowserPanel) =
           branch,
           "Update from origin/" & branch,
           BranchMenuAction.UpdateBranch,
-          not isCurrent,
+          branch notin checkedOut,
         )
       )
+      if branch in linkedWorktrees:
+        let worktree = linkedWorktrees[branch]
+        discard actions.add(
+          worktreeRemovalItem(
+            weakPanel, root, worktree, worktree.path notin openWorktrees
+          )
+        )
       let info = branchInfo.getOrDefault(branch)
       if info.head.len > 0:
         let title = if info.merged: "Clean Up Branch…" else: "Delete Branch…"
@@ -1108,12 +1220,24 @@ proc updateBranches(panel: FileBrowserPanel) =
         )
       item.optionSubmenu = actions
       discard menu.add(item)
-    let update = nimkit.newMenuItem(prefix & "Update")
+    let update = nimkit.newMenuItem(prefix & "Repository")
     update.validates = false
-    let actions = nimkit.newMenu("Update")
+    let
+      actions = nimkit.newMenu("Repository")
+      base = snapshot.cleanupBase
+      fetchTitle =
+        if base.len > 0:
+          "Fetch origin " & base & ":" & base
+        else:
+          "Fetch origin main:main"
     discard actions.add(
       branchActionItem(
-        weakPanel, root, "", "Fetch from Origin", BranchMenuAction.FetchOrigin
+        weakPanel,
+        root,
+        base,
+        fetchTitle,
+        BranchMenuAction.UpdateBranch,
+        base in snapshot.branches and base notin checkedOut,
       )
     )
     discard actions.add(
@@ -1124,6 +1248,33 @@ proc updateBranches(panel: FileBrowserPanel) =
         "Pull Current Branch (Fast-forward Only)",
         BranchMenuAction.PullCurrent,
         snapshot.branch in snapshot.branches,
+      )
+    )
+    # Offer remote branches that have no local branch of the same name yet.
+    let
+      remoteItem = nimkit.newMenuItem("Check Out Remote Branch")
+      remoteActions = nimkit.newMenu("Check Out Remote Branch")
+    remoteItem.validates = false
+    for remoteBranch in snapshot.remoteBranches:
+      let separator = remoteBranch.find('/')
+      if separator > 0 and remoteBranch[separator + 1 .. ^1] notin snapshot.branches:
+        discard remoteActions.add(
+          branchActionItem(
+            weakPanel, root, remoteBranch, remoteBranch, BranchMenuAction.CheckOutRemote
+          )
+        )
+    remoteItem.enabled = remoteActions.items().len > 0
+    remoteItem.submenu = remoteActions
+    discard actions.add(remoteItem)
+    actions.addSeparator()
+    discard actions.add(
+      worktreeCreationItem(
+        weakPanel,
+        root,
+        "New Worktree…",
+        gitstatus.GitWorktreeRequest(
+          createBranch: true, base: if base in snapshot.branches: base else: ""
+        ),
       )
     )
     actions.addSeparator()

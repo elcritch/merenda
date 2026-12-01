@@ -133,6 +133,10 @@ suite "Kosmo Git diff":
     check frontend.gitDiffPanel.snapshot.comparison.toRevision == comparison.toRevision
     check frontend.gitDiffPanel.fromRevisionButton.title == "main"
     check frontend.gitDiffPanel.toRevisionButton.title == "feature"
+    let checkedOut = frontend.gitDiffPanel.snapshot.branch
+    require checkedOut.len > 0
+    check frontend.gitDiffPanel.toRevisionButton.toolTip ==
+      "Select the ending Git revision\nSelected: feature\nChecked out: " & checkedOut
     git(root, "update-ref", "-d", "refs/pull/8/head")
     let missing = readGitDiff(root, comparison = comparison)
     check "Could not fetch pull request diff" in missing.errorMessage
@@ -200,6 +204,62 @@ suite "Kosmo Git diff":
     check handlerCalls == 1
     check not panel.performKeyEquivalentInChain(KeyEvent(key: keyF3))
     check handlerCalls == 2
+
+  test "diff commands rerun on refresh and poll while auto-refresh is on":
+    let root = createTempDir("kosmo-diff-command-", "")
+    defer:
+      removeDir(root)
+    proc writePatch(count: int) =
+      var patch: string
+      for index in 0 ..< count:
+        let path = "file" & $index & ".nim"
+        patch.add "diff --git a/" & path & " b/" & path & "\n" &
+          "@@ -1 +1 @@\n-let value = 0\n+let value = " & $index & "\n"
+      writeFile(root / "changes.patch", patch)
+
+    writePatch(1)
+    let panel = newKosmoGitDiffPanel(parseGitDiff("", root))
+    defer:
+      panel.close()
+    panel.frame = rect(0, 0, 600, 400)
+    const patchCommand =
+      when defined(windows): "type changes.patch" else: "cat changes.patch"
+    panel.displayCommandDiff(patchCommand, root)
+    require panel.waitForDiff()
+    check panel.diffCommand == patchCommand
+    check panel.snapshot.files.len == 1
+    check panel.snapshot.files[0].path.endsWith("file0.nim")
+    check panel.refreshButton.enabled
+    check panel.autoRefreshSwitch.enabled
+    check not panel.autoRefreshSwitch.on
+
+    writePatch(2)
+    check not panel.pollRepositoryRefresh()
+    panel.refresh()
+    require panel.waitForDiff()
+    check panel.snapshot.files.len == 2
+
+    writePatch(3)
+    panel.autoRefreshSwitch.on = true
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    while panel.snapshot.files.len != 3 and getMonoTime() < deadline:
+      discard panel.pollRepositoryRefresh()
+      discard getCurrentSigilThread().pollAll(NonBlocking)
+      discard drainMainThreadWork()
+      sleep(5)
+    check panel.snapshot.files.len == 3
+    panel.autoRefreshSwitch.on = false
+
+    const failingCommand =
+      when defined(windows): "echo broken>&2 & exit /b 3" else: "echo broken >&2; exit 3"
+    panel.displayCommandDiff(failingCommand, root)
+    require panel.waitForDiff()
+    check panel.snapshot.files.len == 0
+    check "exited with status 3: broken" in panel.snapshot.errorMessage
+
+    panel.displayDiff(parseGitDiff("", root))
+    check panel.diffCommand.len == 0
+    check not panel.autoRefreshSwitch.enabled
 
   test "piped Git output becomes static per-file diff sections":
     let snapshot = parseGitDiff(

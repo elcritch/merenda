@@ -19,6 +19,22 @@ suite "Kosmo command line":
     ]:
       check parseKosmoCommandLine(args).errors.len > 0
 
+  test "diff commands are parsed only with --diff":
+    let parsed = parseKosmoCommandLine(@["--diff", "-c", "git diff HEAD~3 -- src"])
+    check parsed.diff
+    check parsed.diffCommand == "git diff HEAD~3 -- src"
+    check parsed.paths.len == 0
+    check parsed.errors.len == 0
+    check parseKosmoCommandLine(@["--command", "git diff", "--diff"]).diffCommand ==
+      "git diff"
+    for args in [
+      @["-c", "git diff"],
+      @["--diff", "-c"],
+      @["--diff", "-c", ""],
+      @["--diff", "-c", "git diff", "-c", "git diff HEAD"],
+    ]:
+      check parseKosmoCommandLine(args).errors.len > 0
+
   test "background launch removes every background flag and keeps other arguments":
     let commandLine = parseKosmoCommandLine(
       @["--bg", "notes.md", "--literal", "--bg", "with spaces.md"]

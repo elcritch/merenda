@@ -33,6 +33,19 @@ proc runKosmoDiff*(content: string, workingDirectory = getCurrentDir()) =
     )
   )
 
+proc runKosmoDiffCommand*(command: string, workingDirectory = getCurrentDir()) =
+  ## Run Kosmo with a Git Diff view that shows and refreshes `command`'s output.
+  runKosmoRequest(
+    some(
+      KosmoCliOpenRequest(
+        requestId: randomIdentifier(),
+        kind: kcrShowDiffCommand,
+        workingDirectory: workingDirectory,
+        diffCommand: command,
+      )
+    )
+  )
+
 proc runKosmo*(filePath = "") =
   ## Compatibility overload for callers opening one initial path.
   if filePath.len > 0:
@@ -93,6 +106,21 @@ proc runKosmoMain*() =
         )
       )
     )
+  elif commandLine.diff and commandLine.diffCommand.len > 0:
+    if commandLine.background:
+      stderr.writeLine("Kosmo --bg cannot be combined with --diff -c; use --new")
+      quit(1)
+    if commandLine.paths.len > 0:
+      stderr.writeLine("Kosmo --diff does not accept file or folder arguments")
+      quit(1)
+    let workingDirectory = getCurrentDir()
+    if commandLine.reusesRunningInstance():
+      let response =
+        showDiffCommandInRunningKosmo(commandLine.diffCommand, workingDirectory)
+      if response.delivered:
+        reportCliErrors(response.errors)
+        quit(if response.errors.len == 0: 0 else: 1)
+    runKosmoDiffCommand(commandLine.diffCommand, workingDirectory)
   elif commandLine.diff:
     if commandLine.background:
       stderr.writeLine("Kosmo --bg cannot detach piped --diff input; use --new")
