@@ -15,6 +15,9 @@ requires "crunchy >= 0.1.11"
 # This revision loads Vulkan lazily so a missing driver can use OpenGL.
 #requires "gh:elcritch/siwin#fix/cocoa-stale-ime-state"
 requires "gh:elcritch/figdraw >= 0.49.0 [siwin]"
+# Named directly as well: when merenda is itself a dependency, nimble does not
+# install what a feature request (figdraw[siwin], sigils[siwin]) brings in.
+requires "siwin#aecbec9"
 requires "harfbuzzy >= 0.7.1 [runtime]"
 requires "sigils >= 0.39.3 [sigNameAsString, closures, siwin]"
 # Thetos 0.10.0 fails Sigils 0.39.3's selector exception checks.
@@ -25,8 +28,11 @@ requires "cborious"
 requires "unicodedb >= 0.14.0"
 requires "faststreams >= 0.5.1"
 requires "gh:elcritch/nim-markdown#fix/arc-emphasis-ownership [regex]"
+requires "regex"   # markdown[regex]'s requirement, as above
 requires "gh:elcritch/matter >= 0.6.2"
-requires "reni#fbf085a"
+# A range, not a commit: matter asks for reni >= 0.2.0, and a commit pin here
+# makes dependency resolution fail for packages that depend on merenda.
+requires "https://github.com/fox0430/reni >= 0.2.0"
 requires "gh:elcritch/terminex == 0.4.2"
 requires "gh:Araq/iconbundler"
 requires "libbacktrace"
