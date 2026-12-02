@@ -1334,6 +1334,8 @@ proc showHintMode(
   if window.isNil or window.isClosed():
     return false
   let frontend = controller.frontend[]
+  var frontendOwner: BackRef[KosmoApplication]
+  frontendOwner.set(frontend, frontend.backRefs)
   result = performKosmoHintModeInChain(
     window.firstResponder(),
     KosmoHintModeArgs(
@@ -1341,9 +1343,15 @@ proc showHintMode(
       action: action,
       activation: KosmoHintActivation(
         openLink: proc(url: string): bool =
-          frontend.application.workspace().openUrl(url).succeeded,
+          let frontend = frontendOwner.target
+          if not frontend.isNil and not frontend.xClosed:
+            result = frontend.application.workspace().openUrl(url).succeeded
+        ,
         openFile: proc(location: nimkit.TerminalFileLocation): bool =
-          frontend.openFileLocation(location),
+          let frontend = frontendOwner.target
+          if not frontend.isNil and not frontend.xClosed:
+            result = frontend.openFileLocation(location)
+        ,
       ),
     ),
   )
@@ -1437,6 +1445,18 @@ proc configureTerminalView(
         nimkit.terminalFileWasActivated, frontend.xWindowLifecycle, openTerminalFile
       )
 
+proc closeTerminalDocument(document: KosmoPaneDocument): bool =
+  let terminal = KosmoTerminalView(document.contentView)
+  terminal.observeShortcutWindow(nil)
+  terminal.close()
+  terminal.paneCommandHandler = nil
+  terminal.inputWriter = nil
+  terminal.viewportResized = nil
+  # Closing a Terminex session reaps the process and keeps its output history.
+  # The discarded tab has no use for that history.
+  terminal.session().clearScrollback()
+  true
+
 proc newTerminalDocument(
     controller: KosmoDockController, options: nimkit.TerminexSpawnOptions
 ): KosmoPaneDocument =
@@ -1473,10 +1493,7 @@ proc newTerminalDocument(
     title = "Terminal " & $controller.nextDocumentIdentifier,
     contentView = terminalView,
     tooltip = "Terminal",
-    onClose = proc(document: KosmoPaneDocument): bool =
-      discard document
-      terminalView.close()
-      true,
+    onClose = closeTerminalDocument,
     onDuplicate = proc(document: KosmoPaneDocument): KosmoPaneDocument =
       discard document
       if not weakController.isNil:

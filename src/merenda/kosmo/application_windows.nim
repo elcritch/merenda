@@ -976,7 +976,7 @@ proc showGitDiffSnapshot(
       preferredFirstResponder = panel.markdownView.textView(),
       tooltip = tooltip,
       onClose = proc(document: KosmoPaneDocument): bool =
-        discard document
+        let panel = KosmoGitDiffPanel(document.contentView)
         panel.close()
         if not weakFrontend.isNil and weakFrontend[].gitDiffPanel == panel:
           weakFrontend[].gitDiffPanel = nil
@@ -1364,6 +1364,7 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
     preferredFirstResponder = panel.markdownView.textView(),
     tooltip = root,
     onClose = proc(document: KosmoPaneDocument): bool =
+      let panel = KosmoGitHubPanel(document.contentView)
       panel.close()
       if not weakFrontend.isNil and weakFrontend[].gitHubPanel == panel:
         weakFrontend[].gitHubPanel = nil

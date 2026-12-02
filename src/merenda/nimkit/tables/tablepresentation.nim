@@ -16,7 +16,7 @@ import ../core/events
 import ../core/selectors
 import ../themes
 import ../core/types
-import ../../foundation/undomanagers
+import ../../foundation/[backrefs, undomanagers]
 from ../view/viewgeometry import setFrameFromLayout
 import ../view/views
 
@@ -552,7 +552,6 @@ proc syncHeaderTrackingAreas*(tableView: TableView) =
         rect: tableView.tableHeaderRect(),
         options: {vtoMouseEnteredAndExited, vtoMouseMoved, vtoCursorUpdate},
         tag: TableHeaderTrackingTag,
-        owner: Responder(tableView),
       )
     )
   if tableView.showsRowHeader():
@@ -563,7 +562,6 @@ proc syncHeaderTrackingAreas*(tableView: TableView) =
           rect: rowHeaderRect,
           options: {vtoMouseEnteredAndExited, vtoMouseMoved, vtoCursorUpdate},
           tag: TableRowHeaderTrackingTag,
-          owner: Responder(tableView),
         )
       )
   tableView.resetHeaderCursorRects()
@@ -713,9 +711,12 @@ proc dropTargetForDraggingLocation*(
   proposedTarget
 
 proc layoutHostedCell*(rowView: TableRowView, column: TableColumn, cellView: View) =
+  let tableView = rowView.tableView()
+  if tableView.isNil:
+    return
   let rowBounds =
     rect(0.0, 0.0, rowView.bounds().size.width, rowView.bounds().size.height)
-  cellView.setFrameFromLayout(rowView.xTableView.columnRect(rowBounds, column))
+  cellView.setFrameFromLayout(tableView.columnRect(rowBounds, column))
 
 proc syncVisibleTableCells(tableView: TableView) =
   let previousSlots = tableView.xCellSlots
@@ -1073,11 +1074,9 @@ proc syncTableScrollChrome*(tableView: TableView) =
     insets(tableView.tableHeaderHeight(), 0.0, 0.0, 0.0)
 
 proc detachColumn(column: TableColumn) =
-  if column.xTableView.isNil:
-    return
-  column.xTableView.removeColumnAtIndex(
-    column.xTableView.columnIndex(column.identifier)
-  )
+  let tableView = column.tableView()
+  if not tableView.isNil:
+    tableView.removeColumnAtIndex(tableView.columnIndex(column.identifier))
 
 proc insertColumn*(tableView: TableView, column: TableColumn, index: int) =
   if column.isNil or column.identifier.len == 0:
@@ -1096,7 +1095,7 @@ proc insertColumn*(tableView: TableView, column: TableColumn, index: int) =
     boundedIndex,
     "Insert Column",
   )
-  column.xTableView = tableView
+  column.xTableView.target = tableView
   tableView.xColumns.insert(column, boundedIndex)
   tableView.noteColumnsChanged()
 
@@ -1115,7 +1114,7 @@ proc removeColumnAtIndex(tableView: TableView, index: int) =
     "Remove Column",
   )
   tableView.xColumns.delete(index)
-  column.xTableView = nil
+  column.xTableView.clear()
   if tableView.xHighlightedColumn == column:
     tableView.xHighlightedColumn = nil
   tableView.noteColumnsChanged()
@@ -1200,9 +1199,10 @@ proc drawTableRowItem*(
 proc drawCustomTableRow(
     tableView: TableView, context: DrawContext, rect: Rect, row: RowState
 ): bool =
-  if tableView.xTableDelegate.isNil or context.isNil:
+  let delegate = tableView.delegate()
+  if delegate.isNil or context.isNil:
     return false
-  tableView.xTableDelegate.sendLocalIfHandled(
+  delegate.sendLocalIfHandled(
     drawRow(), (tableView: tableView, context: context, rect: rect, row: row)
   )
 
@@ -1295,7 +1295,9 @@ protocol DefaultTableRowViewDrawing of ViewDrawingProtocol:
 
   method draw(rowView: TableRowView, context: DrawContext) =
     ## Draws the row through the delegate or standard row renderer.
-    let tableView = rowView.xTableView
+    let tableView = rowView.tableView()
+    if tableView.isNil:
+      return
     let rect = rowView.bounds()
     if not tableView.drawCustomTableRow(context, rect, rowView.xRow):
       tableView.drawTableRow(context, rect, rowView.xRow)
@@ -1306,7 +1308,10 @@ protocol DefaultTableRowViewLayout of ViewLayoutProtocol:
     ## Restores the frames of hosted cells belonging to this row.
     # A sibling's intrinsic-size change can solve cached control geometry without
     # laying out the table. Restore this row's hosted frames in the same pass.
-    for slot in rowView.xTableView.xCellSlots:
+    let tableView = rowView.tableView()
+    if tableView.isNil:
+      return
+    for slot in tableView.xCellSlots:
       if slot.row == rowView.xRow.index:
         rowView.layoutHostedCell(slot.column, slot.view)
 
@@ -1338,7 +1343,8 @@ protocol DefaultTableRowViewAccessibility of AccessibilityProtocol:
       result.incl atFocused
     if ssSelected in rowView.xRow.states:
       result.incl atSelected
-    if rowView.xTableView.selectionMode() != tsmNone:
+    let tableView = rowView.tableView()
+    if not tableView.isNil and tableView.selectionMode() != tsmNone:
       result.incl atSelectable
 
   method isAccessibilityElement(rowView: TableRowView): bool =
@@ -1353,9 +1359,12 @@ protocol DefaultTableContentViewDrawing of ViewDrawingProtocol:
 
   method draw(contentView: TableContentView, context: DrawContext) =
     ## Synchronizes row and hosted-cell views with the visible content.
+    let tableView = contentView.tableView()
+    if tableView.isNil:
+      return
     discard context.visibleRect()
     contentView.syncVisibleRowViews()
-    contentView.tableView().syncVisibleTableCells()
+    tableView.syncVisibleTableCells()
 
 protocol DefaultTableContentViewHitTesting of ViewProtocol:
   ## Limits content hit testing to the content bounds.
@@ -1394,7 +1403,7 @@ protocol DefaultTableViewLayout of ViewLayoutProtocol:
 proc initTableRowView(tableView: TableView): TableRowView =
   result = TableRowView()
   initTableBaseChild(result, false)
-  result.xTableView = tableView
+  result.xTableView.target = tableView
   discard result.withProtocol(DefaultTableRowViewDrawing)
   discard result.withProtocol(DefaultTableRowViewLayout)
   discard result.withProtocol(DefaultTableRowViewHitTesting)
@@ -1403,7 +1412,7 @@ proc initTableRowView(tableView: TableView): TableRowView =
 proc initTableContentView*(tableView: TableView): TableContentView =
   result = TableContentView()
   initTableBaseChild(result, false)
-  result.xTableView = tableView
+  result.xTableView.target = tableView
   discard result.withProtocol(DefaultTableContentViewDrawing)
   discard result.withProtocol(DefaultTableContentViewHitTesting)
 

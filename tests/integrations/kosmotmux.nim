@@ -130,6 +130,10 @@ when defined(posix):
         check split.output.strip() in
           tmux(["list-panes", "-F", "#{pane_id}"]).output.splitLines()
         require frontend.documentTabs.closeTab(original)
+        check view.inputWriter.isNil
+        check view.viewportResized.isNil
+        awaitCondition(session.pendingCommands() == 0)
+        check session.screenInfo().scrollbackCount == 0
         check tmux(["has-session", "-t", "work"]).exitCode == 0
         awaitCondition(
           tmux(["list-clients", "-F", "#{client_name}"]).output.strip().len == 0

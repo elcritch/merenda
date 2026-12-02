@@ -50,7 +50,9 @@ import moepkg/config_mode as moeConfigMode
 import moepkg/help_viewer as moeHelpViewer
 import moepkg/highlight as moeHighlight
 from moepkg/buffer/file_io import loadFileWithContent
-from moepkg/buffer/core import BufferId, getLine, getTextString, len
+from moepkg/buffer/core import
+  BufferId, getLine, getTextString, len, setContentReplacedHook, setFileReadHook,
+  setRowsMovedHook
 from moepkg/command_handlers/visual_commands import visualDelete, operandArea
 from moepkg/registers import storeYanked
 from moepkg/color import EditorColorPairIndex
@@ -1018,6 +1020,11 @@ proc close*(editor: KosmoEditor) =
     editor.editor.hostResultFilter = nil
     editor.stopFrontendWork()
     editor.clearFrontendHooks()
+    # Moe's installed buffer hooks capture the engine that owns those buffers.
+    for buffer in editor.editor.buffers:
+      buffer.setRowsMovedHook(nil, nil)
+      buffer.setContentReplacedHook(nil)
+      buffer.setFileReadHook(nil)
     editor.editor = nil
 
 proc useEventDrivenGit*(editor: KosmoEditor) =

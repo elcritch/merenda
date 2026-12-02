@@ -5,6 +5,8 @@
 - Attach an existing tmux session with `kosmo --tmux work`, or add
   `--ssh user@host` for a remote session. Each pane opens in a native terminal
   tab with scrollback. Closing the window detaches from the session.
+- Release closed terminal tabs, Markdown previews, and editor panes in Kosmo.
+  Closing a window also releases its file browser and table views.
 - Markdown previews draw fenced `mermaid` diagrams as SVG with native FigDraw
   text and support zooming and panning inside the preview. The Atlas `mermaid`
   feature is enabled automatically for Kosmo. Fences that cannot be rendered

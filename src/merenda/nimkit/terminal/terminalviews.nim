@@ -1428,9 +1428,12 @@ proc initTerminalViewFields*(
     forwardedEvents = AllMonoTextRawEvents,
     capturedEvents = AllMonoTextRawEvents - {mtreKeyDown},
   )
-  let terminalView = view
+  var owner: BackRef[TerminalView]
+  owner.target = view
   view.rawEventHandler = proc(event: MonoTextRawEvent): bool =
-    terminalView.handleTerminalRawEvent(event)
+    let terminal = owner.target
+    if not terminal.isNil:
+      result = terminal.handleTerminalRawEvent(event)
   discard view.withProtocol(TerminalViewKeyEquivalents)
   discard view.withProtocol(TerminalViewInput)
   discard view.withProtocol(TerminalViewEditingCommands)

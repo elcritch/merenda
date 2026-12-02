@@ -4,6 +4,7 @@ import figdraw
 import ./fixtures/rendergeometry
 import sigils/core
 
+import merenda/foundation/backrefs
 import merenda/nimkit
 import merenda/nimkit/tables/tablebasics as tableBasics
 import merenda/nimkit/tables/tableviews as tableViewsApi
@@ -851,6 +852,33 @@ proc newTableStateProviderSpy(identifier: string): TableStateProviderSpy =
   discard result.withProtocol(TableStateProviderSpyMethods)
 
 suite "NimKit TableView":
+  test "retained table children do not keep their outline or window alive":
+    let column = newTableColumn("name")
+    var
+      retainedContent: TableContentView
+      outlineRef: BackRef[OutlineView]
+      windowRef: BackRef[Window]
+    block:
+      let outline = newOutlineView()
+      outline.outlineDataSource = outline
+      outline.outlineItems = [initOutlineItem("project", "Project")]
+      outline.addColumn(column)
+      outline.showsHeader = true
+      let window = newWindow("Outline lifetime", frame = rect(0, 0, 320, 240))
+      window.setContentView(outline)
+      discard window.buildRenders()
+      retainedContent = tableViewsApi.contentView(TableView(outline))
+      require retainedContent.xRowViews.len > 0
+      outlineRef.target = outline
+      windowRef.target = window
+      check column.tableView() == outline
+      check retainedContent.tableView() == outline
+      window.close()
+    check outlineRef.isNil
+    check windowRef.isNil
+    check column.tableView().isNil
+    check retainedContent.tableView().isNil
+
   test "table basics values work with table view model and persistence APIs":
     let
       row: tableViewsApi.TableRowValue = tableBasics.tableRow(
