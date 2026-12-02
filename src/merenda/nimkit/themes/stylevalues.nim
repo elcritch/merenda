@@ -443,7 +443,8 @@ proc newStyleTokenStore*(parent: StyleTokenStore = nil): StyleTokenStore =
   StyleTokenStore(parent: parent, values: initTable[string, StyleValue]())
 
 proc newStylePatch*(): StylePatch =
-  StylePatch(values: initTable[string, StyleValue]())
+  # Most rules set only a few properties, and a theme retains many patches.
+  StylePatch(values: initTable[string, StyleValue](2))
 
 proc cloneText*(value: string): string =
   result = newStringOfCap(value.len)
@@ -502,7 +503,7 @@ proc clone*(tokens: StyleTokenStore): StyleTokenStore =
 proc clone*(patch: StylePatch): StylePatch =
   if patch.isNil:
     return
-  result = newStylePatch()
+  result = StylePatch(values: initTable[string, StyleValue](patch.values.len))
   for name, value in patch.values:
     result.values[name.cloneText] = value.clone
 

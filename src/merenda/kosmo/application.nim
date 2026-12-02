@@ -9,7 +9,7 @@ Kosmo requires the "kosmo" feature. Enable it with Atlas:
 """
   .}
 
-import std/[math, monotimes, options, os, strutils, times, unicode]
+import std/[math, monotimes, options, os, strutils, tables, times, unicode]
 
 from figdraw import len, `[]`
 from sigils/hom import findFirst, isSome
@@ -20,7 +20,7 @@ import ../nimkit as nimkit
 import ../services/filesystem/[filesearch, listings, workspacefiles]
 import ../services/git/status as gitstatus
 from ../nimkit/text/textruneutils import utf8RunesForText
-from ../foundation/mainthreadwork import scheduleMainThreadWork
+from ../foundation/mainthreadwork import scheduleMainThreadWork, scheduleMainThreadTimer
 from ../nimkit/view/viewgeometry import setFrameFromLayout
 import ../nimkit/core/selectors as nimkitSelectors
 import
@@ -29,7 +29,7 @@ import
     gitdiff, githubviewer, hintsmode, inputtranslation, matterworkers, moe,
     moehighlighting, panedocuments, panekeys, quickopen, recovery, scrolling, searchbar,
     settings, shortcutpresentation, shortcuts, terminalsearch, textbackendlogging,
-    viewersearch, updater,
+    viewersearch, updater, tmuxcontrol,
   ]
 
 export

@@ -39,6 +39,32 @@ When the file tree has keyboard focus, `j` and `k` move down and up, and `h` and
 unmodified keys remain ordinary text in the file filter. Shifted browser shortcuts
 such as `Shift-H` keep their existing behavior.
 
+## Attach a tmux session
+
+On a POSIX client, either command opens the existing `work` session in its own
+Kosmo window.
+
+```sh
+kosmo --tmux work
+kosmo --tmux work --ssh me@devbox
+```
+
+The SSH form uses your OpenSSH configuration, including host aliases, keys and
+the agent. The host must accept a noninteractive SSH connection and have
+`tmux` on its path.
+
+Each tmux pane opens as a Kosmo terminal tab. Use Kosmo's native scrolling and
+search to browse up to 10,000 lines of history. You can select and copy text
+from the live screen or scrollback, then paste from the system clipboard using
+the usual Kosmo terminal shortcuts. While a tmux tab is selected,
+**New Terminal** creates a window in that session.
+Single-pane windows follow the Kosmo viewport size subject to tmux's window
+sizing policy. Split panes retain their server layout and appear in separate tabs.
+
+Closing a tab hides that pane in Kosmo. Closing the last tmux tab or the Kosmo
+window detaches the client. The programs keep running on the server, and you
+can reopen their tabs by attaching to the session again.
+
 ## File and Git notifications
 
 With the default `monitorsGitStatus = true`, dmon watches workspace roots and Git

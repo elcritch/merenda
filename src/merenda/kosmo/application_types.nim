@@ -239,7 +239,7 @@ type
 
   KosmoWindowLifecycle = ref object of nimkit.Responder
     monitorsGitStatus: bool
-    frontend: WeakRef[KosmoApplication]
+    frontend: backrefs.BackRef[KosmoApplication]
 
   KosmoDetachedWindowLifecycle = ref object of nimkit.Responder
     controller: WeakRef[KosmoDockController]
@@ -248,7 +248,17 @@ type
     controller: backrefs.BackRef[KosmoDockController]
     manager: backrefs.BackRef[KosmoWindowManager]
 
+  KosmoTmuxPane = object
+    pane: TmuxPane
+    document: KosmoPaneDocument
+    ready: bool
+    requestedColumns, requestedRows: int
+
   KosmoApplication* = ref object
+    backRefs: backrefs.BackRefSet[KosmoApplication]
+    tmux: TmuxClient
+    tmuxPanes: Table[string, KosmoTmuxPane]
+    cancelTmuxPoll: proc() {.closure.}
     application*: nimkit.Application
     window*: nimkit.Window
     editorView*: KosmoEditorView

@@ -1290,7 +1290,7 @@ proc openPaneDocument(
 proc openTerminalLink(lifecycle: KosmoWindowLifecycle, link: string) {.slot.} =
   if lifecycle.isNil or lifecycle.frontend.isNil:
     return
-  let frontend = lifecycle.frontend[]
+  let frontend = lifecycle.frontend{}
   if not frontend.isNil and not frontend.application.isNil:
     discard frontend.application.workspace().openUrl(link)
 
@@ -1317,7 +1317,7 @@ proc openTerminalFile(
     lifecycle: KosmoWindowLifecycle, location: nimkit.TerminalFileLocation
 ) {.slot.} =
   if not lifecycle.isNil and not lifecycle.frontend.isNil:
-    discard lifecycle.frontend[].openFileLocation(location)
+    discard lifecycle.frontend{}.openFileLocation(location)
 
 proc showHintMode(
     controller: KosmoDockController, kind: KosmoHintKind, action: KosmoHintAction
@@ -1370,9 +1370,9 @@ iterator gitDiffPanels(frontend: KosmoApplication): KosmoGitDiffPanel =
             yield KosmoGitDiffPanel(document.contentView)
 
 proc workspaceGitChanged(lifecycle: KosmoWindowLifecycle) {.slot.} =
-  if not lifecycle.frontend.isNil and not lifecycle.frontend[].xClosed:
+  if not lifecycle.frontend.isNil and not lifecycle.frontend{}.xClosed:
     # All panes share one Moe engine. Invalidate once, not once per pane.
-    let frontend = lifecycle.frontend[]
+    let frontend = lifecycle.frontend{}
     frontend.dockController.editor.notifyGitRepositoryChanged()
     for panel in frontend.gitDiffPanels():
       panel.scheduleRepositoryRefresh()
@@ -1380,8 +1380,8 @@ proc workspaceGitChanged(lifecycle: KosmoWindowLifecycle) {.slot.} =
       frontend.gitHubPanel.scheduleRepositoryRefresh()
 
 proc pollWorkspaceGit(lifecycle: KosmoWindowLifecycle) {.slot.} =
-  if not lifecycle.frontend.isNil and not lifecycle.frontend[].xClosed:
-    let frontend = lifecycle.frontend[]
+  if not lifecycle.frontend.isNil and not lifecycle.frontend{}.xClosed:
+    let frontend = lifecycle.frontend{}
     let controller = frontend.dockController
     for panel in frontend.gitDiffPanels():
       discard panel.pollRepositoryRefresh()
@@ -1420,6 +1420,23 @@ proc prepareInteractiveTerminal(options: var nimkit.TerminexSpawnOptions) =
       # login shell rebuild it, then replace that shell with the interactive one.
       options.command = "exec " & quoteShell(shell)
 
+proc configureTerminalView(
+    controller: KosmoDockController, terminalView: KosmoTerminalView, localFiles = true
+) =
+  if not controller.frontend.isNil:
+    let frontend = controller.frontend[]
+    terminalView.palette = frontend.xTerminalPalette
+    terminalView.optionAsMeta = frontend.xTerminalOptionAsMeta
+    terminalView.allowsLinkActivation = frontend.xTerminalLinksEnabled
+    terminalView.terminalInputPolicy = frontend.xTerminalInputPolicy
+    terminalView.connect(
+      nimkit.terminalHyperlinkWasActivated, frontend.xWindowLifecycle, openTerminalLink
+    )
+    if localFiles:
+      terminalView.connect(
+        nimkit.terminalFileWasActivated, frontend.xWindowLifecycle, openTerminalFile
+      )
+
 proc newTerminalDocument(
     controller: KosmoDockController, options: nimkit.TerminexSpawnOptions
 ): KosmoPaneDocument =
@@ -1431,18 +1448,9 @@ proc newTerminalDocument(
   let terminalView = newKosmoTerminalView()
   var resolvedOptions = options
   resolvedOptions.prepareInteractiveTerminal()
+  controller.configureTerminalView(terminalView)
   if not controller.frontend.isNil:
     let frontend = controller.frontend[]
-    terminalView.palette = frontend.xTerminalPalette
-    terminalView.optionAsMeta = frontend.xTerminalOptionAsMeta
-    terminalView.allowsLinkActivation = frontend.xTerminalLinksEnabled
-    terminalView.terminalInputPolicy = frontend.xTerminalInputPolicy
-    terminalView.connect(
-      nimkit.terminalHyperlinkWasActivated, frontend.xWindowLifecycle, openTerminalLink
-    )
-    terminalView.connect(
-      nimkit.terminalFileWasActivated, frontend.xWindowLifecycle, openTerminalFile
-    )
     if not frontend.xWindowManager.isNil:
       let manager = frontend.xWindowManager{}
       if not manager.cliServer.isNil:
@@ -1556,6 +1564,8 @@ proc openTerminal(
     return true
   discard document.close()
 
+include application_tmux
+
 proc newEditorTab*(frontend: KosmoApplication): bool {.discardable.} =
   ## Create and select an unnamed buffer in the preferred editor pane.
   if frontend.isNil or frontend.dockController.isNil:
@@ -1579,6 +1589,15 @@ proc newTerminal*(frontend: KosmoApplication): bool {.discardable.} =
   let
     controller = frontend.dockController
     group = controller.activePaneGroup()
+  if not group.isNil:
+    for binding in frontend.tmuxPanes.values:
+      if not binding.document.isNil and
+          binding.document.identifier == group.selectedTabIdentifier:
+        if not frontend.tmux.connected():
+          group.editorView.statusLabel.text = "tmux disconnected"
+          return
+        frontend.tmux.newWindow()
+        return true
   result = controller.openTerminal(group)
 
 proc showTerminal*(frontend: KosmoApplication): bool {.discardable.} =

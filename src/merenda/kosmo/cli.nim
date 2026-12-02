@@ -26,6 +26,7 @@ const
   KosmoUsage* = """
 Usage: kosmo [--bg | --new] [--] [file-or-folder ...]
        kosmo [-v | --version]
+       kosmo --tmux session [--ssh [user@]host]
        kosmo --add folder [folder ...]
        command-producing-diff | kosmo --diff
        kosmo --diff -c 'command-producing-diff'
@@ -38,6 +39,8 @@ Options:
   --bg        Start a new Kosmo instance detached from the shell.
   --new       Start a new Kosmo instance in the current process.
   --add       Add paths to the existing Kosmo window.
+  --tmux name Attach an existing tmux session in a new Kosmo window.
+  --ssh host  Connect to tmux over SSH using configured credentials.
   --diff      Render a unified Git diff read from standard input.
   -c, --command cmd
               With --diff, run cmd in the shell and show its output. Refresh
@@ -55,6 +58,7 @@ type KosmoStandaloneCommandLine* = object ## Parsed standalone command-line opti
   help*: bool
   version*: bool
   diff*: bool
+  tmuxSession*, sshHost*: string
   diffCommand*: string ## Shell command producing the diff for `--diff -c`.
   stdinName*: string
   errors*: seq[string]
@@ -111,8 +115,17 @@ proc parseKosmoCommandLine*(arguments: openArray[string]): KosmoStandaloneComman
     optionsEnded: bool
     hasFilePath: bool
     expectsDiffCommand: bool
+    tmuxOption: string
   for argument in arguments:
-    if expectsDiffCommand:
+    if tmuxOption.len > 0:
+      if argument.len == 0 or argument.startsWith("-"):
+        result.errors.add tmuxOption & " requires a value"
+      elif tmuxOption == "--tmux":
+        result.tmuxSession = argument
+      else:
+        result.sshHost = argument
+      tmuxOption = ""
+    elif expectsDiffCommand:
       expectsDiffCommand = false
       if argument.len == 0:
         result.errors.add "-c requires a command"
@@ -128,6 +141,11 @@ proc parseKosmoCommandLine*(arguments: openArray[string]): KosmoStandaloneComman
       of "--":
         optionsEnded = true
         result.arguments.add argument
+      of "--tmux", "--ssh":
+        if (argument == "--tmux" and result.tmuxSession.len > 0) or
+            (argument == "--ssh" and result.sshHost.len > 0):
+          result.errors.add "Specify " & argument & " only once"
+        tmuxOption = argument
       of KosmoBackgroundFlag:
         result.background = true
       of KosmoNewFlag:
@@ -164,6 +182,13 @@ proc parseKosmoCommandLine*(arguments: openArray[string]): KosmoStandaloneComman
           result.filePath = argument
           hasFilePath = true
         result.paths.add argument
+  if tmuxOption.len > 0:
+    result.errors.add tmuxOption & " requires a value"
+  if result.sshHost.len > 0 and result.tmuxSession.len == 0:
+    result.errors.add "--ssh requires --tmux"
+  if result.tmuxSession.len > 0 and
+      (result.add or result.diff or result.stdinName.len > 0 or result.paths.len > 0):
+    result.errors.add "--tmux cannot be combined with paths, --add, --diff, or --file"
   if expectsDiffCommand:
     result.errors.add "-c requires a command"
   if result.diffCommand.len > 0 and not result.diff:
