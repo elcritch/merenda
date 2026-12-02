@@ -4411,6 +4411,20 @@ proc markdownSearchDidLayout(
   discard snapshot
   view.revealPendingMarkdownSearch()
 
+protocol MarkdownSearchHost of TextSearchHostProtocol:
+  method textSearchSources(view: KosmoMarkdownView): seq[string] =
+    @[view.textView().stringValue()]
+
+  method revealTextSearchMatch(view: KosmoMarkdownView, match: KosmoViewerMatch) =
+    view.pendingFileSearchMatch = none(filesearch.FileSearchMatch)
+    view.pendingSearchRange = some(match.range)
+    view.revealPendingMarkdownSearch()
+
+  method clearTextSearchMatch(view: KosmoMarkdownView) =
+    view.pendingSearchRange = none(nimkit.TextRange)
+    view.pendingFileSearchMatch = none(filesearch.FileSearchMatch)
+    view.selectMarkdownRange(nimkit.initTextRange(0, 0))
+
 protocol MarkdownReaderPresentation of KosmoReaderPresentationProtocol:
   method readerThemeTarget(view: KosmoMarkdownView): Option[KosmoThemeTarget] =
     some(KosmoThemeTarget.Markdown)
@@ -4446,34 +4460,11 @@ proc newKosmoMarkdownView(editorView: KosmoEditorView): KosmoMarkdownView =
   discard result.withProtocol(MarkdownReaderPresentation)
   discard result.withProtocol(KosmoMarkdownHintSurface)
   discard result.withProtocol(MarkdownToolbarFocus)
+  discard result.withProtocol(MarkdownSearchHost)
   result.matterGrammarSources = editorView.editor.viewerGrammarSources()
   result.previewGrammarRevision = editorView.editor.viewerGrammarRevision()
   result.editorView.target = editorView
-  var owner: BackRef[KosmoMarkdownView]
-  owner.target = result
-  result.search = newKosmoViewerSearch(
-    result,
-    "Markdown",
-    proc(): seq[string] =
-      let view = owner.target
-      if not view.isNil:
-        result = @[view.textView().stringValue()]
-    ,
-    proc(match: KosmoViewerMatch) =
-      let view = owner.target
-      if not view.isNil:
-        view.pendingFileSearchMatch = none(filesearch.FileSearchMatch)
-        view.pendingSearchRange = some(match.range)
-        view.revealPendingMarkdownSearch()
-    ,
-    proc() =
-      let view = owner.target
-      if not view.isNil:
-        view.pendingSearchRange = none(nimkit.TextRange)
-        view.pendingFileSearchMatch = none(filesearch.FileSearchMatch)
-        view.selectMarkdownRange(nimkit.initTextRange(0, 0))
-    ,
-  )
+  result.search = newKosmoViewerSearch(result, "Markdown")
   result.connect(nimkit.markdownDidFinishParsing, result, markdownSearchDidParse)
   result.textView().layoutManager().connect(
     nimkit.layoutDidComplete, result, markdownSearchDidLayout

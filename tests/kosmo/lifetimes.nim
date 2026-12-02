@@ -7,6 +7,7 @@ import merenda/nimkit
 import merenda/kosmo/kosmo
 
 privateAccess(KosmoEditor)
+privateAccess(KosmoMarkdownView)
 
 suite "Kosmo view lifetimes":
   test "closing a terminal tab releases its view even with a saved input handler":
@@ -112,6 +113,7 @@ suite "Kosmo view lifetimes":
       files: BackRef[FileTree]
       savedTabs: DocumentTabs
       savedButton: Button
+      savedSearch: TextSearchController
     block:
       let frontend = newKosmoApplication(manager)
       app.addWindow(frontend.window)
@@ -125,6 +127,7 @@ suite "Kosmo view lifetimes":
       files.target = frontend.fileTree
       savedTabs = frontend.documentTabs
       savedButton = frontend.editorPane.markdownControls.modeButton
+      savedSearch = frontend.editorPane.markdownView.search
       check savedButton.target() == DynamicAgent(frontend.editorPane.markdownControls)
       require not files.isNil
       frontend.window.close()
@@ -139,5 +142,8 @@ suite "Kosmo view lifetimes":
     check tabs.isNil
     check savedButton.target().isNil
     check not savedButton.sendAction()
-    check preview.isNil
+    require preview.isNil
+    check not savedSearch.showSearch()
+    savedSearch.dismissSearch()
+    savedSearch.close()
     check files.isNil

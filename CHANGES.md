@@ -11,6 +11,8 @@
   Closing a window also releases its file browser and table views.
 - NimKit's `MonoTextView.rawEventAction` accepts a `nimcall` proc that receives
   the view and the input event. Existing `rawEventHandler` closures still work.
+- Kosmo's Markdown, Git diff, and GitHub viewers implement NimKit's
+  `TextSearchHostProtocol` to supply search text, reveal matches, and clear selections.
 - Markdown previews draw fenced `mermaid` diagrams as SVG with native FigDraw
   text and support zooming and panning inside the preview. The Atlas `mermaid`
   feature is enabled automatically for Kosmo. Fences that cannot be rendered

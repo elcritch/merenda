@@ -697,6 +697,22 @@ protocol KosmoGitHubHintSurface of KosmoHintSurfaceProtocol:
     ) do(hint: KosmoHint):
       discard runKosmoHintAction(hint, args.action, args.activation)
 
+protocol GitHubSearchHost of TextSearchHostProtocol:
+  method textSearchSources(panel: KosmoGitHubPanel): seq[string] =
+    @[panel.markdownView.textStorage().stringValue()]
+
+  method revealTextSearchMatch(panel: KosmoGitHubPanel, match: KosmoViewerMatch) =
+    panel.pendingSearchRange = some(match.range)
+    if revealTextMatch(
+      panel.markdownView.textView(), panel.markdownView.scrollView(), match.range
+    ):
+      panel.markdownView.selectMarkdownRange(match.range)
+      panel.pendingSearchRange = none(nimkit.TextRange)
+
+  method clearTextSearchMatch(panel: KosmoGitHubPanel) =
+    panel.pendingSearchRange = none(nimkit.TextRange)
+    panel.markdownView.selectMarkdownRange(nimkit.initTextRange(0, 0))
+
 proc newKosmoGitHubPanel(
     snapshot: GitHubSnapshot,
     executable: string,
@@ -727,6 +743,7 @@ proc newKosmoGitHubPanel(
   discard result.withProtocol(GitHubReaderPresentation)
   discard result.withProtocol(KosmoGitHubHintSurface)
   discard result.withProtocol(GitHubToolbarFocus)
+  discard result.withProtocol(GitHubSearchHost)
   result.markdownView.matterGrammarSources =
     installedVscodeGrammars().viewerGrammarSources()
   result.clipsToBounds = true
@@ -755,29 +772,7 @@ proc newKosmoGitHubPanel(
   let linkDelegate = GitHubLinkDelegate(panel: weakPanel)
   discard linkDelegate.withProtocol(GitHubLinks)
   result.markdownView.textView().delegate = linkDelegate
-  result.search = newKosmoViewerSearch(
-    result,
-    "GitHub",
-    proc(): seq[string] =
-      if not weakPanel.isNil:
-        result.add weakPanel[].markdownView.textStorage().stringValue()
-    ,
-    proc(match: KosmoViewerMatch) =
-      if not weakPanel.isNil:
-        let panel = weakPanel[]
-        panel.pendingSearchRange = some(match.range)
-        if revealTextMatch(
-          panel.markdownView.textView(), panel.markdownView.scrollView(), match.range
-        ):
-          panel.markdownView.selectMarkdownRange(match.range)
-          panel.pendingSearchRange = none(nimkit.TextRange)
-    ,
-    proc() =
-      if not weakPanel.isNil:
-        weakPanel[].pendingSearchRange = none(nimkit.TextRange)
-        weakPanel[].markdownView.selectMarkdownRange(nimkit.initTextRange(0, 0))
-    ,
-  )
+  result.search = newKosmoViewerSearch(result, "GitHub")
   result.markdownView.connect(nimkit.markdownDidFinishParsing, result, parsingFinished)
   result.markdownView.connect(
     nimkit.markdownHeadingDidToggle, result, githubHeadingToggled
