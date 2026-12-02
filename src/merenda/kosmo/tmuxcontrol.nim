@@ -67,9 +67,11 @@ proc startTmux*(session, host: string, socketPath = ""): TmuxClient =
     var program = "tmux"
     if host.len > 0:
       program = "ssh"
-      args = @[
-        "-T", "-o", "BatchMode=yes", "--", host, "exec tmux " & quoteShellCommand(args)
-      ]
+      var command = "exec tmux"
+      for arg in args:
+        # zsh expands a leading '=' in an unquoted tmux session target.
+        command.add " '" & arg.replace("'", "'\"'\"'") & "'"
+      args = @["-T", "-o", "BatchMode=yes", "--", host, command]
     result = TmuxClient(
       sessionName: session,
       child: startProcess(program, args = args, options = {poUsePath}),

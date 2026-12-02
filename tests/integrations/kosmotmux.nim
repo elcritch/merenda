@@ -14,7 +14,8 @@ when defined(posix):
         discard getCurrentSigilThread().pollAll(NonBlocking)
         discard drainMainThreadWork()
         sleep(2)
-      require condition
+      if not (condition):
+        raise newException(IOError, "Timed out waiting for " & astToStr(condition))
 
   suite "Kosmo tmux":
     test "attach restores native history and clipboard, tracks panes and detaches":
@@ -157,6 +158,12 @@ when defined(posix):
           remoteSocket = dir / "remote"
           localSocket = dir / "local"
           previousPath = getEnv("PATH")
+          zsh = findExe("zsh")
+          remoteShell =
+            if zsh.len > 0:
+              quoteShell(zsh) & " -f"
+            else:
+              "/bin/sh"
           manager = newKosmoWindowManager(newApplication("tmux CLI"))
           origin = newKosmoApplication(manager, monitorsGitStatus = false)
           active = newKosmoApplication(manager, monitorsGitStatus = false)
@@ -186,8 +193,8 @@ when defined(posix):
         writeFile(
           dir / "ssh",
           "#!/bin/sh\n" & "[ \"$5\" = dev@buildbox ] || exit 1\n" & "export PATH=" &
-            quoteShell(remoteBin & $PathSep & previousPath) & "\n" &
-            "exec /bin/sh -c \"$6\"\n",
+            quoteShell(remoteBin & $PathSep & previousPath) & "\n" & "exec " &
+            remoteShell & " -c \"$6\"\n",
         )
         for executable in [dir / "ssh", remoteBin / "tmux"]:
           setFilePermissions(executable, {fpUserRead, fpUserWrite, fpUserExec})
