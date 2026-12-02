@@ -14,11 +14,10 @@ requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
 # This revision loads Vulkan lazily so a missing driver can use OpenGL.
 #requires "gh:elcritch/siwin#fix/cocoa-stale-ime-state"
-requires "gh:elcritch/figdraw >= 0.49.0 [siwin]"
+requires "gh:elcritch/figdraw#feat/svg-text [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
-requires "sigils >= 0.39.3 [sigNameAsString, closures, siwin]"
-# Thetos 0.10.0 fails Sigils 0.39.3's selector exception checks.
-requires "gh:elcritch/thetos#cef29ed2044eaf51e131cb2d35425d806f71e5b1"
+requires "sigils >= 0.39.4 [sigNameAsString, closures, siwin]"
+requires "gh:elcritch/thetos >= 0.10.1"
 requires "gh:elcritch/variant#fix/ic-type-ids"
 requires "kiwiberry ^= 0.6.1"
 requires "cborious"
@@ -49,9 +48,13 @@ feature "terminal":
   # Terminex's threaded sessions use Chronos.
   requires "gh:status-im/nim-chronos >= 4.2.0"
 
+feature "mermaid":
+  requires "gh:elcritch/nimaid#feat/split-scene-renderers"
+
 feature "kosmo":
   requires "gh:status-im/nim-chronos >= 4.2.0"
   requires "gh:fox0430/moe#195dcd8946705eb6a7445bebfc3a18b075576aab"
+  requires "gh:elcritch/nimaid#feat/split-scene-renderers"
 
 feature "references":
   requires "https://github.com/ravynsoft/ravynos"
