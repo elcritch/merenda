@@ -38,6 +38,9 @@ requires "gh:elcritch/binny >= 0.12.0"
 feature "nifDemo":
   requires "gh:openpeeps/openparser >= 0.4.1"
 
+feature "nimonyDemo":
+  requires "gh:elcritch/binny >= 0.14.0"
+
 feature "uirelays":
   requires "gh:nim-lang/uirelays#688dd44"
 
