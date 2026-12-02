@@ -1254,6 +1254,7 @@ proc openPaneDocument(
     document: KosmoPaneDocument,
     insertAfterSelected = false,
     preserveVisibleTabs = false,
+    select = true,
 ): bool =
   if controller.isNil or group.isNil or document.isNil or document.identifier.len == 0 or
       document.contentView.isNil:
@@ -1263,7 +1264,8 @@ proc openPaneDocument(
     return
   for candidate in controller.groups:
     if not candidate.documentForIdentifier(document.identifier).isNil:
-      controller.activatePaneTab(candidate, document.identifier)
+      if select:
+        controller.activatePaneTab(candidate, document.identifier)
       return true
   if document.preferredFirstResponder.isNil:
     document.preferredFirstResponder = document.contentView
@@ -1280,6 +1282,9 @@ proc openPaneDocument(
     else:
       group.tabOrder.len,
   )
+  if not select:
+    group.editorView.syncTabs(group.editorView.editor.tabs())
+    return true
   group.selectedTabIdentifier = document.identifier
   if not preserveVisibleTabs:
     group.editorView.lastTabs.setLen(0)
@@ -1607,14 +1612,9 @@ proc newTerminal*(frontend: KosmoApplication): bool {.discardable.} =
     controller = frontend.dockController
     group = controller.activePaneGroup()
   if not group.isNil:
-    for binding in frontend.tmuxPanes.values:
-      if not binding.document.isNil and
-          binding.document.identifier == group.selectedTabIdentifier:
-        if not frontend.tmux.connected():
-          group.editorView.statusLabel.text = "tmux disconnected"
-          return
-        frontend.tmux.newWindow()
-        return true
+    for attachment in frontend.tmuxAttachments:
+      if attachment.hasSelectedPane(group):
+        return attachment.openTmuxWindow(group)
   result = controller.openTerminal(group)
 
 proc showTerminal*(frontend: KosmoApplication): bool {.discardable.} =

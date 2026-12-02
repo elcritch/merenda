@@ -76,11 +76,13 @@ proc runKosmoMain*() =
   elif commandLine.errors.len > 0:
     reportCliErrors(commandLine.errors)
     quit(1)
-  elif commandLine.tmuxSession.len > 0:
+  elif commandLine.tmux:
     let session = commandLine.tmuxSession
     let host = commandLine.sshHost
     if commandLine.background:
-      var args = @[KosmoNewFlag, "--tmux", session]
+      var args = @[KosmoNewFlag, "--tmux"]
+      if session.len > 0:
+        args.add session
       if host.len > 0:
         args.add ["--ssh", host]
       launchKosmoInBackground(args)

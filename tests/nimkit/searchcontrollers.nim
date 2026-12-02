@@ -289,3 +289,5 @@ suite "NimKit reusable search":
     check text.selectedRange().length == 0
     expect ValueError:
       discard newTextSearchController(host, "missing", TextSearchAdapter())
+    expect ValueError:
+      discard newTextSearchController(host, "missing host protocol")

@@ -39,31 +39,41 @@ When the file tree has keyboard focus, `j` and `k` move down and up, and `h` and
 unmodified keys remain ordinary text in the file filter. Shifted browser shortcuts
 such as `Shift-H` keep their existing behavior.
 
-## Attach a tmux session
+## Open a tmux session
 
-On a POSIX client, either command opens the existing `work` session in its own
-Kosmo window.
+On a POSIX client, supply a session name to attach to an existing session.
+Omit the name to create a fresh session. Both forms work locally and over SSH.
+Run the command from a Kosmo terminal to open tabs in that window. From another
+terminal, Kosmo uses its active window. If Kosmo is closed, it opens a window.
 
 ```sh
 kosmo --tmux work
 kosmo --tmux work --ssh me@devbox
+kosmo --tmux --ssh me@devbox
 ```
 
 The SSH form uses your OpenSSH configuration, including host aliases, keys and
 the agent. The host must accept a noninteractive SSH connection and have
 `tmux` on its path.
 
-Each tmux pane opens as a Kosmo terminal tab. Use Kosmo's native scrolling and
-search to browse up to 10,000 lines of history. You can select and copy text
+Each pane gets a tab labeled with its session and pane title, such as
+`tmux work · 0.0 shell`. Remote tabs show the SSH destination in their tooltip.
+Use Kosmo's native scrolling and search to browse up to 10,000 lines of history.
+You can select and copy text
 from the live screen or scrollback, then paste from the system clipboard using
 the usual Kosmo terminal shortcuts. While a tmux tab is selected,
 **New Terminal** creates a window in that session.
+Right-click a tmux tab and choose **Open tmux tab** to create a window in its
+session or reopen one of its hidden panes. Windows created by another tmux
+client appear in the tab strip while you continue editing.
 Single-pane windows follow the Kosmo viewport size subject to tmux's window
 sizing policy. Split panes retain their server layout and appear in separate tabs.
 
-Closing a tab hides that pane in Kosmo. Closing the last tmux tab or the Kosmo
-window detaches the client. The programs keep running on the server, and you
-can reopen their tabs by attaching to the session again.
+Closing a tab hides that pane in Kosmo. Closing the last tab for a session
+detaches it from that Kosmo window. The programs keep running on the server.
+Use the session name shown on the tab to reattach later or reveal hidden panes.
+If the connection drops, reattaching refreshes the existing tabs with the
+server's current screen and scrollback.
 
 ## File and Git notifications
 

@@ -1759,11 +1759,13 @@ func cliWindowId*(frontend: KosmoApplication): string =
     result = frontend.xCliWindowId
 
 func projectWindowTitle(rootPaths: openArray[string]): string =
+  const maxVisibleRoots = 3
   result = "Kosmo"
-  if rootPaths.len > 0:
-    result.add " • " & listings.fileBrowserDisplayName(rootPaths[0])
-    if rootPaths.len > 1:
-      result.add " + " & $(rootPaths.len - 1)
+  let visible = min(rootPaths.len, maxVisibleRoots)
+  for index in 0 ..< visible:
+    result.add " • " & listings.fileBrowserDisplayName(rootPaths[index])
+  if visible < rootPaths.len:
+    result.add " • … " & $(rootPaths.len - visible) & " more"
 
 proc updateProjectWindowTitle(frontend: KosmoApplication) =
   if not frontend.isNil and not frontend.window.isNil and not frontend.fileTree.isNil:
@@ -2530,8 +2532,14 @@ proc openCliRequest(
     result.errors.add "Kosmo has no active window manager"
     return
   if request.kind == kcrAttachTmux:
-    let destination = newKosmoApplication(manager, hasFileBrowser = false)
-    destination.show()
+    var destination = manager.frontendForCliRequest(request.originWindow)
+    if destination.isNil:
+      destination = newKosmoApplication(manager, hasFileBrowser = false)
+      destination.show()
+    else:
+      let group = destination.dockController.activePaneGroup()
+      if not group.isNil:
+        manager.application.activateWindow(group.window)
     try:
       destination.attachTmux(request.tmuxSession, request.sshHost)
     except CatchableError as error:
@@ -2685,7 +2693,9 @@ proc close*(frontend: KosmoApplication) =
   if frontend.isNil or frontend.xClosed:
     return
   frontend.xClosed = true
-  frontend.disconnectTmux()
+  for attachment in frontend.tmuxAttachments:
+    attachment.disconnectTmux()
+  frontend.tmuxAttachments.setLen(0)
   if not frontend.quickOpenPanel.isNil and frontend.quickOpenPanel.isOpen():
     frontend.quickOpenPanel.dismiss()
   if not frontend.xSettingsWindow.isNil:

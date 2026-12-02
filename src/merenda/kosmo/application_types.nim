@@ -68,7 +68,7 @@ type
     colorModeButton*: nimkit.Button
     decreaseFontButton*: nimkit.Button
     increaseFontButton*: nimkit.Button
-    editorView: WeakRef[KosmoEditorView]
+    editorView: BackRef[KosmoEditorView]
     xColorPreferences: array[KosmoThemeTarget, KosmoReaderColorPreference]
     xFontSize: float32
 
@@ -101,6 +101,9 @@ type
     hoverDeadline: Option[MonoTime]
     hoverRequestId: int
     hoverText: string
+
+  KosmoDocumentTabs = ref object of nimkit.DocumentTabs
+    editorView: BackRef[KosmoEditorView]
 
   KosmoEditorTabsHandler = ref object of nimkit.Responder
     editorView: BackRef[KosmoEditorView]
@@ -257,11 +260,18 @@ type
     ready: bool
     requestedColumns, requestedRows: int
 
+  KosmoTmuxAttachment = ref object
+    backRefs: backrefs.BackRefSet[KosmoTmuxAttachment]
+    client: TmuxClient
+    host, socketPath, identifier: string
+    panes: Table[string, KosmoTmuxPane]
+    attachGroup: KosmoEditorGroup
+    newWindowGroups: Table[string, KosmoEditorGroup]
+    cancelPoll: proc() {.closure.}
+
   KosmoApplication* = ref object
     backRefs: backrefs.BackRefSet[KosmoApplication]
-    tmux: TmuxClient
-    tmuxPanes: Table[string, KosmoTmuxPane]
-    cancelTmuxPoll: proc() {.closure.}
+    tmuxAttachments: seq[KosmoTmuxAttachment]
     application*: nimkit.Application
     window*: nimkit.Window
     editorView*: KosmoEditorView

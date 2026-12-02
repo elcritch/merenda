@@ -5,10 +5,19 @@
 - NimKit reuses the font and image ID sets sent to the renderer on placement-only
   scene updates, reducing the cost of moving image-heavy views.
 - Attach an existing tmux session with `kosmo --tmux work`, or add
-  `--ssh user@host` for a remote session. Each pane opens in a native terminal
-  tab with scrollback. Closing the window detaches from the session.
+  `--ssh user@host` for a remote session. Each pane opens in a labeled terminal
+  tab with scrollback in the originating or active Kosmo window. Closing the
+  session's last tab detaches it from that window. Omit the session name to
+  create a new tmux session locally or over SSH.
+- Right-click a Kosmo tmux tab to open a tmux window or reopen a hidden pane
+  in that session.
+- Use Terminex 0.4.3 to keep shell title updates out of command output.
 - Release closed terminal tabs, Markdown previews, and editor panes in Kosmo.
   Closing a window also releases its file browser and table views.
+- NimKit's `MonoTextView.rawEventAction` accepts a `nimcall` proc that receives
+  the view and the input event. Existing `rawEventHandler` closures still work.
+- Kosmo's Markdown, Git diff, and GitHub viewers implement NimKit's
+  `TextSearchHostProtocol` to supply search text, reveal matches, and clear selections.
 - Markdown previews draw fenced `mermaid` diagrams as SVG with native FigDraw
   text and support zooming and panning inside the preview. The Atlas `mermaid`
   feature is enabled automatically for Kosmo. Fences that cannot be rendered

@@ -26,7 +26,16 @@ suite "Kosmo command line":
     check parsed.tmuxSession == "my session"
     check parsed.sshHost == "me@dev"
     for args in [
-      @["--tmux"],
+      @["--tmux"], @["--tmux", "--ssh", "me@dev"], @["--ssh", "me@dev", "--tmux"]
+    ]:
+      let fresh = parseKosmoCommandLine(args)
+      check fresh.errors.len == 0
+      check fresh.tmux and fresh.tmuxSession.len == 0
+      check fresh.sshHost == (if args.len == 1: "" else: "me@dev")
+    for args in [
+      @["--tmux", "--tmux"],
+      @["--tmux", "--ssh"],
+      @["--tmux", "--diff"],
       @["--ssh", "dev"],
       @["--tmux", "s", "--diff"],
       @["--tmux", "s", "file"],

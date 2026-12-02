@@ -16,6 +16,7 @@ type
 
   TmuxClient* = ref object
     child: Process
+    sessionName*: string
     incoming, outgoing, diagnostic: string
     replies: Deque[Reply]
     guard: string
@@ -53,20 +54,28 @@ func connected*(client: TmuxClient): bool =
 
 proc startTmux*(session, host: string, socketPath = ""): TmuxClient =
   when defined(posix):
-    if session.len == 0 or '\0' in session or '\0' in host:
+    if '\0' in session or '\0' in host:
       raise newException(ValueError, "Invalid tmux connection target")
     var args: seq[string]
     if socketPath.len > 0:
       args.add ["-S", socketPath]
-    args.add ["-C", "attach-session", "-t", "=" & session]
+    args.add "-C"
+    if session.len == 0:
+      args.add "new-session"
+    else:
+      args.add ["attach-session", "-t", "=" & session]
     var program = "tmux"
     if host.len > 0:
       program = "ssh"
-      args = @[
-        "-T", "-o", "BatchMode=yes", "--", host, "exec tmux " & quoteShellCommand(args)
-      ]
-    result =
-      TmuxClient(child: startProcess(program, args = args, options = {poUsePath}))
+      var command = "exec tmux"
+      for arg in args:
+        # zsh expands a leading '=' in an unquoted tmux session target.
+        command.add " '" & arg.replace("'", "'\"'\"'") & "'"
+      args = @["-T", "-o", "BatchMode=yes", "--", host, command]
+    result = TmuxClient(
+      sessionName: session,
+      child: startProcess(program, args = args, options = {poUsePath}),
+    )
     try:
       for fd in [
         result.child.inputHandle, result.child.outputHandle, result.child.errorHandle
@@ -103,9 +112,6 @@ proc sendInput*(client: TmuxClient, pane, bytes: string): bool =
     client.command(line)
   true
 
-proc newWindow*(client: TmuxClient) =
-  client.command("new-window")
-
 proc resizeWindow*(client: TmuxClient, window: string, columns, rows: int) =
   if window.validId('@') and columns > 1 and rows > 1:
     client.command("refresh-client -C " & window & ":" & $columns & "x" & $rows)
@@ -125,7 +131,10 @@ func decodeOutput(text: string): string =
       result.add text[i]
       inc i
 
-proc listPanes(client: TmuxClient) =
+proc listPanes*(client: TmuxClient) =
+  ## Request the current session's panes and deliver them through onPanes.
+  if client.sessionName.len == 0:
+    return
   if client.listing:
     client.listAgain = true
     return
@@ -158,6 +167,15 @@ proc listPanes(client: TmuxClient) =
       client.onPanes(panes)
     if client.listAgain and client.connected():
       client.listAgain = false
+      client.listPanes()
+
+proc newWindow*(client: TmuxClient, created: proc(pane: string) {.closure.} = nil) =
+  client.command("new-window -P -F '#{pane_id}'") do(lines: seq[string], ok: bool):
+    if not ok:
+      client.diagnostic = lines.join("\n")
+    elif lines.len == 1 and lines[0].validId('%'):
+      if not created.isNil:
+        created(lines[0])
       client.listPanes()
 
 proc capture*(
@@ -253,9 +271,17 @@ proc receiveLine(client: TmuxClient, line: string) =
       else:
         line.replace("%exit", "tmux detached"),
     )
+  elif line.startsWith("%session-changed ") or line.startsWith("%session-renamed "):
+    client.command("display-message -p '#{session_name}'") do(
+      lines: seq[string], ok: bool
+    ):
+      if not ok or lines.len != 1 or lines[0].len == 0:
+        raise newException(IOError, "Could not read the tmux session name")
+      client.sessionName = lines[0]
+      client.listPanes()
   elif line.split(' ', maxsplit = 1)[0] in [
-    "%session-changed", "%window-add", "%window-close", "%window-renamed",
-    "%layout-change", "%window-linked", "%window-unlinked", "%unlinked-window-close",
+    "%window-add", "%window-close", "%window-renamed", "%layout-change",
+    "%window-linked", "%window-unlinked", "%unlinked-window-close",
   ]:
     client.listPanes()
 

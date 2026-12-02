@@ -3561,6 +3561,31 @@ protocol GitDiffReaderPresentation of KosmoReaderPresentationProtocol:
   method applyReaderStyle(panel: KosmoGitDiffPanel, style: nimkit.MarkdownStyle) =
     panel.markdownStyle = style
 
+proc clearSearchSelections(panel: KosmoGitDiffPanel) =
+  for section in panel.sections.values:
+    if not section.textView.isNil:
+      section.textView.selectedRange = nimkit.initTextRange(0, 0)
+
+protocol GitDiffSearchHost of TextSearchHostProtocol:
+  method textSearchSources(panel: KosmoGitDiffPanel): seq[string] =
+    for file in panel.snapshot.files:
+      result.add file.patch.replace("\r\n", "\n")
+
+  method revealTextSearchMatch(panel: KosmoGitDiffPanel, match: KosmoViewerMatch) =
+    if match.source notin 0 ..< panel.snapshot.files.len:
+      return
+    panel.clearSearchSelections()
+    panel.pendingSearchMatch = match
+    panel.searchRevealPending = true
+    if panel.isFileCollapsed(match.source):
+      panel.toggleFile(match.source)
+    discard panel.textViewForFile(match.source)
+    panel.revealPendingSearch()
+
+  method clearTextSearchMatch(panel: KosmoGitDiffPanel) =
+    panel.searchRevealPending = false
+    panel.clearSearchSelections()
+
 proc newKosmoGitDiffPanel(
     rootPath: string,
     markdownStyle: nimkit.MarkdownStyle,
@@ -3608,6 +3633,7 @@ proc newKosmoGitDiffPanel(
   discard result.withProtocol(GitDiffReaderPresentation)
   discard result.withProtocol(KosmoGitDiffHintSurface)
   discard result.withProtocol(GitDiffToolbarFocus)
+  discard result.withProtocol(GitDiffSearchHost)
   let document = GitDiffDocumentView(panel: result.unsafeWeakRef())
   document.initViewFields()
   discard document.withProtocol(GitDiffDocumentDrawing)
@@ -3649,35 +3675,7 @@ proc newKosmoGitDiffPanel(
   result.autoRefreshSwitch.toolTip = GitDiffRepositoryAutoRefreshToolTip
   result.autoRefreshSwitch.accessibilityIdentifier = "kosmo.gitDiff.autoRefresh"
   let weakPanel = result.unsafeWeakRef()
-  result.search = newKosmoViewerSearch(
-    result,
-    "Git diff",
-    proc(): seq[string] =
-      if not weakPanel.isNil:
-        for file in weakPanel[].snapshot.files:
-          result.add file.patch.replace("\r\n", "\n")
-    ,
-    proc(match: KosmoViewerMatch) =
-      if not weakPanel.isNil and match.source in 0 ..< weakPanel[].snapshot.files.len:
-        let panel = weakPanel[]
-        for section in panel.sections.values:
-          if not section.textView.isNil:
-            section.textView.selectedRange = nimkit.initTextRange(0, 0)
-        panel.pendingSearchMatch = match
-        panel.searchRevealPending = true
-        if panel.isFileCollapsed(match.source):
-          panel.toggleFile(match.source)
-        discard panel.textViewForFile(match.source)
-        panel.revealPendingSearch()
-    ,
-    proc() =
-      if not weakPanel.isNil:
-        weakPanel[].searchRevealPending = false
-        for section in weakPanel[].sections.values:
-          if not section.textView.isNil:
-            section.textView.selectedRange = nimkit.initTextRange(0, 0)
-    ,
-  )
+  result.search = newKosmoViewerSearch(result, "Git diff")
 
   let keyEquivalentMethod: nimkit.DynamicMethod = proc(
       self: nimkit.DynamicAgent, invocation: var nimkit.Invocation
