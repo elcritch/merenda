@@ -48,7 +48,8 @@ proc bindTmuxPane(
   connection.set(attachment, attachment.backRefs)
   let
     client = attachment.client
-    session = view.session()
+    # Input callbacks share the capture's environment and can outlive this session.
+    sessionId = view.session().workerIdentity()
   view.inputWriter = proc(bytes: string): bool =
     client.sendInput(id, bytes)
   view.viewportResized = proc(columns, rows: int) =
@@ -66,18 +67,22 @@ proc bindTmuxPane(
     if attachment.isNil or id notin attachment.panes:
       return
     let binding = attachment.panes[id]
-    let doc = binding.document
-    if not doc.isNil and KosmoTerminalView(doc.contentView).session() == session:
-      if reconnecting:
-        # Keep the last screen available if the connection drops during capture.
-        let next =
-          nimkit.newTerminalViewSession(binding.pane.columns, binding.pane.rows)
-        next.processOutput(bytes)
-        session.close()
-        KosmoTerminalView(doc.contentView).session = next
-      else:
-        session.processOutput(bytes)
-      attachment.panes[id].ready = true
+    if binding.document.isNil:
+      return
+    let
+      terminal = KosmoTerminalView(binding.document.contentView)
+      session = terminal.session()
+    if session.workerIdentity() != sessionId:
+      return # The tab was closed and reopened during capture.
+    if reconnecting:
+      # Keep the last screen available if the connection drops during capture.
+      let next = nimkit.newTerminalViewSession(binding.pane.columns, binding.pane.rows)
+      next.processOutput(bytes)
+      session.close()
+      terminal.session = next
+    else:
+      session.processOutput(bytes)
+    attachment.panes[id].ready = true
 
 proc openTmuxPane(
     frontend: KosmoApplication, attachment: KosmoTmuxAttachment, pane: TmuxPane
