@@ -17,6 +17,12 @@ proc detachIfNoTmuxTabs(frontend: KosmoApplication, attachment: KosmoTmuxAttachm
   if index >= 0:
     frontend.tmuxAttachments.del(index)
 
+proc hasSelectedPane(attachment: KosmoTmuxAttachment, group: KosmoEditorGroup): bool =
+  for binding in attachment.panes.values:
+    if not binding.document.isNil and
+        binding.document.identifier == group.selectedTabIdentifier:
+      return true
+
 func tmuxTabTitle(attachment: KosmoTmuxAttachment, pane: TmuxPane): string =
   "tmux " & attachment.client.sessionName & " · " & pane.title
 
@@ -32,19 +38,17 @@ proc addTmuxTabActions(
   menu: nimkit.Menu,
 )
 
-proc openTmuxPane(
-    frontend: KosmoApplication, attachment: KosmoTmuxAttachment, pane: TmuxPane
-): KosmoPaneDocument =
-  var
-    owner: backrefs.BackRef[KosmoApplication]
-    connection: backrefs.BackRef[KosmoTmuxAttachment]
-  owner.set(frontend, frontend.backRefs)
+proc bindTmuxPane(
+    attachment: KosmoTmuxAttachment,
+    id: string,
+    view: KosmoTerminalView,
+    reconnecting = false,
+) =
+  var connection: backrefs.BackRef[KosmoTmuxAttachment]
   connection.set(attachment, attachment.backRefs)
   let
     client = attachment.client
-    id = pane.id
-    view = newKosmoTerminalView(nimkit.newTerminalViewSession(pane.columns, pane.rows))
-  frontend.dockController.configureTerminalView(view, attachment.host.len == 0)
+    session = view.session()
   view.inputWriter = proc(bytes: string): bool =
     client.sendInput(id, bytes)
   view.viewportResized = proc(columns, rows: int) =
@@ -57,6 +61,36 @@ proc openTmuxPane(
       attachment.panes[id].requestedColumns = columns
       attachment.panes[id].requestedRows = rows
       client.resizeWindow(current.pane.window, columns, rows)
+  client.capture(id) do(bytes: string):
+    let attachment = connection{}
+    if attachment.isNil or id notin attachment.panes:
+      return
+    let binding = attachment.panes[id]
+    let doc = binding.document
+    if not doc.isNil and KosmoTerminalView(doc.contentView).session() == session:
+      if reconnecting:
+        # Keep the last screen available if the connection drops during capture.
+        let next =
+          nimkit.newTerminalViewSession(binding.pane.columns, binding.pane.rows)
+        next.processOutput(bytes)
+        session.close()
+        KosmoTerminalView(doc.contentView).session = next
+      else:
+        session.processOutput(bytes)
+      attachment.panes[id].ready = true
+
+proc openTmuxPane(
+    frontend: KosmoApplication, attachment: KosmoTmuxAttachment, pane: TmuxPane
+): KosmoPaneDocument =
+  var
+    owner: backrefs.BackRef[KosmoApplication]
+    connection: backrefs.BackRef[KosmoTmuxAttachment]
+  owner.set(frontend, frontend.backRefs)
+  connection.set(attachment, attachment.backRefs)
+  let
+    id = pane.id
+    view = newKosmoTerminalView(nimkit.newTerminalViewSession(pane.columns, pane.rows))
+  frontend.dockController.configureTerminalView(view, attachment.host.len == 0)
   result = newKosmoPaneDocument(
     identifier = attachment.identifier & "." & id,
     title = attachment.tmuxTabTitle(pane),
@@ -73,24 +107,19 @@ proc openTmuxPane(
   )
   result.onTabContextMenu = proc(document: KosmoPaneDocument, menu: nimkit.Menu) =
     addTmuxTabActions(owner, connection, document, menu)
-  client.capture(id) do(bytes: string):
-    let attachment = connection{}
-    if not attachment.isNil and id in attachment.panes:
-      let document = attachment.panes[id].document
-      if not document.isNil and document.contentView == nimkit.View(view):
-        view.session().processOutput(bytes)
-        attachment.panes[id].ready = true
+  attachment.bindTmuxPane(id, view)
 
 proc showTmuxPane(
     frontend: KosmoApplication,
     attachment: KosmoTmuxAttachment,
     group: KosmoEditorGroup,
     pane: TmuxPane,
+    select = true,
 ): KosmoPaneDocument =
   attachment.panes[pane.id] = KosmoTmuxPane(pane: pane)
   result = frontend.openTmuxPane(attachment, pane)
   attachment.panes[pane.id].document = result
-  discard frontend.dockController.openPaneDocument(group, result)
+  discard frontend.dockController.openPaneDocument(group, result, select = select)
 
 proc openTmuxWindow(attachment: KosmoTmuxAttachment, group: KosmoEditorGroup): bool =
   if not attachment.client.connected():
@@ -100,6 +129,32 @@ proc openTmuxWindow(attachment: KosmoTmuxAttachment, group: KosmoEditorGroup): b
     attachment.newWindowGroups[pane] = group
   true
 
+type TmuxTabActionContext =
+  tuple[connection: backrefs.BackRef[KosmoTmuxAttachment], tabId, paneId: string]
+
+proc performTmuxTabAction(
+    lifecycle: KosmoWindowLifecycle,
+    context: TmuxTabActionContext,
+    sender: nimkit.DynamicAgent,
+) =
+  dismissActionPopup(sender)
+  let
+    frontend = lifecycle.frontend{}
+    attachment = context.connection{}
+  if frontend.isNil or frontend.xClosed or attachment.isNil or
+      not attachment.client.connected():
+    return
+  for group in frontend.dockController.groups:
+    if not group.documentForIdentifier(context.tabId).isNil:
+      if context.paneId.len == 0:
+        discard attachment.openTmuxWindow(group)
+      elif context.paneId in attachment.panes and
+          attachment.panes[context.paneId].document.isNil:
+        discard frontend.showTmuxPane(
+          attachment, group, attachment.panes[context.paneId].pane
+        )
+      return
+
 proc addTmuxTabActions(
     owner: backrefs.BackRef[KosmoApplication],
     connection: backrefs.BackRef[KosmoTmuxAttachment],
@@ -107,7 +162,7 @@ proc addTmuxTabActions(
     menu: nimkit.Menu,
 ) =
   let attachment = connection{}
-  if attachment.isNil or not attachment.client.connected():
+  if owner.isNil or attachment.isNil or not attachment.client.connected():
     return
   let
     submenu = nimkit.newMenu("Open tmux tab")
@@ -117,22 +172,12 @@ proc addTmuxTabActions(
       selector = nimkit.actionSelector(sig"kosmo.editorTabs.openTmuxTab")
       action = nimkit.newMenuItem(title, selector)
     action.validates = false
-    action.target = nimkit.newActionTarget(selector) do(sender: nimkit.DynamicAgent):
-      dismissActionPopup(sender)
-      let
-        frontend = owner{}
-        attachment = connection{}
-      if frontend.isNil or frontend.xClosed or attachment.isNil or
-          not attachment.client.connected():
-        return
-      for group in frontend.dockController.groups:
-        if document in group.documents:
-          if paneId.len == 0:
-            discard attachment.openTmuxWindow(group)
-          elif paneId in attachment.panes and attachment.panes[paneId].document.isNil:
-            discard
-              frontend.showTmuxPane(attachment, group, attachment.panes[paneId].pane)
-          break
+    action.target = nimkit.newActionTarget(
+      selector,
+      owner{}.xWindowLifecycle,
+      (connection, document.identifier, paneId),
+      performTmuxTabAction,
+    )
     discard submenu.add(action)
 
   addAction("New tmux window", "")
@@ -154,7 +199,10 @@ proc addTmuxTabActions(
   discard menu.add(item)
 
 proc syncTmuxPanes(
-    frontend: KosmoApplication, attachment: KosmoTmuxAttachment, panes: seq[TmuxPane]
+    frontend: KosmoApplication,
+    attachment: KosmoTmuxAttachment,
+    panes: seq[TmuxPane],
+    reconnecting: bool,
 ) =
   let
     controller = frontend.dockController
@@ -167,6 +215,11 @@ proc syncTmuxPanes(
   attachment.attachGroup = nil
   if destination.isNil:
     return
+  let
+    responder = destination.window.firstResponder()
+    followsSession =
+      not attaching and attachment.hasSelectedPane(destination) and
+      (responder.isNil or responder == destination.pane.contentView)
   var
     openIds: seq[string]
     selection: KosmoPaneDocument
@@ -175,21 +228,26 @@ proc syncTmuxPanes(
     if pane.id notin attachment.panes or
         (attaching and attachment.panes[pane.id].document.isNil):
       var group: KosmoEditorGroup
-      discard attachment.newWindowGroups.pop(pane.id, group)
+      let requested = attachment.newWindowGroups.pop(pane.id, group)
       if group.isNil or group notin controller.groups:
         group = destination
-      discard frontend.showTmuxPane(attachment, group, pane)
+      discard frontend.showTmuxPane(
+        attachment, group, pane, select = requested or (followsSession and pane.active)
+      )
     else:
       let current = attachment.panes[pane.id]
       attachment.panes[pane.id].pane = pane
       let doc = current.document
       if doc.isNil:
         continue
-      if current.pane.columns != pane.columns or current.pane.rows != pane.rows:
-        KosmoTerminalView(doc.contentView).session().resize(pane.columns, pane.rows)
-      if current.pane.windowPanes != pane.windowPanes:
+      let view = KosmoTerminalView(doc.contentView)
+      if reconnecting:
+        attachment.bindTmuxPane(pane.id, view, reconnecting = true)
+      elif current.pane.columns != pane.columns or current.pane.rows != pane.rows:
+        view.session().resize(pane.columns, pane.rows)
+      if reconnecting or current.pane.windowPanes != pane.windowPanes:
         attachment.panes[pane.id].requestedColumns = 0
-        KosmoTerminalView(doc.contentView).resizeToFit()
+        view.resizeToFit()
       let title = attachment.tmuxTabTitle(pane)
       if doc.title != title:
         doc.title = title
@@ -222,17 +280,20 @@ proc syncTmuxPanes(
   if removed.len > 0:
     frontend.detachIfNoTmuxTabs(attachment)
 
-proc scheduleTmuxPoll(frontend: KosmoApplication, attachment: KosmoTmuxAttachment) =
-  let owner = frontend.unsafeWeakRef()
-  attachment.cancelPoll = scheduleMainThreadTimer(initDuration(milliseconds = 16)) do():
-    if owner.isNil or owner[].xClosed:
+proc scheduleTmuxPoll(
+    owner: backrefs.BackRef[KosmoApplication],
+    connection: backrefs.BackRef[KosmoTmuxAttachment],
+) =
+  connection{}.cancelPoll = scheduleMainThreadTimer(initDuration(milliseconds = 16)) do():
+    let frontend = owner{}
+    let attachment = connection{}
+    if frontend.isNil or frontend.xClosed or attachment.isNil:
       return
-    let frontend = owner[]
     attachment.cancelPoll = nil
     try:
       attachment.client.poll()
       if attachment.client.connected():
-        frontend.scheduleTmuxPoll(attachment)
+        scheduleTmuxPoll(owner, connection)
     except CatchableError as error:
       attachment.disconnectTmux()
       frontend.detachIfNoTmuxTabs(attachment)
@@ -250,28 +311,41 @@ proc attachTmux*(
   if frontend.isNil or frontend.xClosed:
     raise newException(ValueError, "Cannot attach tmux to a closed Kosmo window")
   let group = frontend.dockController.activePaneGroup()
-  for attachment in frontend.tmuxAttachments:
-    if session.len > 0 and attachment.client.sessionName == session and
-        attachment.host == host and attachment.socketPath == socketPath and
-        attachment.client.connected():
-      attachment.attachGroup = group
-      attachment.client.listPanes()
-      return
-  let
-    owner = frontend.unsafeWeakRef()
+  var attachment: KosmoTmuxAttachment
+  for candidate in frontend.tmuxAttachments:
+    if session.len > 0 and candidate.client.sessionName == session and
+        candidate.host == host and candidate.socketPath == socketPath:
+      if candidate.client.connected():
+        candidate.attachGroup = group
+        candidate.client.listPanes()
+        return
+      attachment = candidate
+      break
+  let client = startTmux(session, host, socketPath)
+  var reconnecting = not attachment.isNil
+  if attachment.isNil:
     attachment = KosmoTmuxAttachment(
-      host: host,
-      socketPath: socketPath,
-      identifier: "kosmo.tmux." & randomIdentifier(),
-      attachGroup: group,
-      client: startTmux(session, host, socketPath),
+      host: host, socketPath: socketPath, identifier: "kosmo.tmux." & randomIdentifier()
     )
-  frontend.tmuxAttachments.add attachment
+    frontend.tmuxAttachments.add attachment
+  else:
+    # Ignore live output until the new client has captured the panes still on the server.
+    for binding in attachment.panes.mvalues:
+      binding.ready = false
+  attachment.client = client
+  attachment.attachGroup = group
+  var
+    owner: backrefs.BackRef[KosmoApplication]
+    connection: backrefs.BackRef[KosmoTmuxAttachment]
+  owner.set(frontend, frontend.backRefs)
+  connection.set(attachment, attachment.backRefs)
   attachment.client.onPanes = proc(panes: seq[TmuxPane]) =
-    if not owner.isNil:
-      owner[].syncTmuxPanes(attachment, panes)
+    if not owner.isNil and not connection.isNil:
+      owner{}.syncTmuxPanes(connection{}, panes, reconnecting)
+      reconnecting = false
   attachment.client.onOutput = proc(id, bytes: string) =
-    if id in attachment.panes:
+    let attachment = connection{}
+    if not attachment.isNil and id in attachment.panes:
       let binding = attachment.panes[id]
       if binding.ready and not binding.document.isNil:
         KosmoTerminalView(binding.document.contentView).session().processOutput(bytes)
@@ -280,4 +354,4 @@ proc attachTmux*(
       "Creating tmux session"
     else:
       "Connecting to tmux session " & session
-  frontend.scheduleTmuxPoll(attachment)
+  scheduleTmuxPoll(owner, connection)

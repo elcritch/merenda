@@ -1913,6 +1913,7 @@ proc openPaneDocument(
   document: KosmoPaneDocument,
   insertAfterSelected = false,
   preserveVisibleTabs = false,
+  select = true,
 ): bool
 
 proc openTerminal(
@@ -2936,11 +2937,15 @@ protocol KosmoEditorTabsDelegate of nimkit.DocumentTabsDelegate:
       item: nimkit.DocumentTabItem,
       index: int,
   ) =
-    discard tabs
-    discard item
     discard index
     let view = handler.targetView()
     if not view.isNil:
+      if not view.dockGroup.isNil and tabs.selectedIdentifier.len > 0 and
+          tabs.selectedIdentifier == view.dockGroup[].selectedTabIdentifier and
+          tabs.selectedIdentifier != item.identifier:
+        # Closing a background tab preserves the current content and its responder.
+        view.syncTabs(view.editor.tabs())
+        return
       if handler.dockController.isNil:
         view.refresh()
       else:

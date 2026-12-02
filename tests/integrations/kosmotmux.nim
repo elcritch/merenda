@@ -1,8 +1,8 @@
 ## Exercise a real control client and the same terminal documents used by the UI.
 when defined(posix):
-  import std/[monotimes, os, strutils, tempfiles, times, unittest]
+  import std/[monotimes, os, sequtils, strutils, tempfiles, times, unittest]
   import sigils/threads
-  import merenda/foundation/mainthreadwork
+  import merenda/foundation/[backrefs, mainthreadwork]
   import merenda/kosmo/[cliopen, kosmo]
   import merenda/nimkit
   import merenda/services/backgroundprocesses
@@ -174,6 +174,57 @@ when defined(posix):
           tmux(["list-clients", "-F", "#{client_name}"]).output.strip().len == 0
         )
 
+    test "reconnecting restores the existing tab and captures output from the disconnect":
+      if findExe("tmux").len == 0:
+        skip()
+      else:
+        let
+          dir = createTempDir("kosmo-tmux-reconnect-", "")
+          socket = dir / "socket"
+          frontend = newKosmoApplication(
+            newApplication("tmux reconnect"), monitorsGitStatus = false
+          )
+        proc tmux(args: openArray[string]): BackgroundCommandResult =
+          runBackgroundCommand("tmux", @["-S", socket, "-f", "/dev/null"] & @args)
+
+        defer:
+          frontend.close()
+          discard tmux(["kill-server"])
+          removeDir(dir)
+        require tmux(
+          [
+            "new-session", "-d", "-s", "work",
+            "stty -echo; echo before-detach; exec cat",
+          ]
+        ).exitCode == 0
+        frontend.attachTmux("work", socketPath = socket)
+        awaitCondition(frontend.editorPane.contentView of KosmoTerminalView)
+        let
+          view = KosmoTerminalView(frontend.editorPane.contentView)
+          tab = frontend.documentTabs.selectedItem().identifier
+          count = frontend.documentTabs.len
+        proc lines(): seq[string] =
+          discard view.poll()
+          view.session().screen().plainText().splitLines()
+
+        awaitCondition("before-detach" in lines())
+        require tmux(["detach-client", "-s", "=work"]).exitCode == 0
+        awaitCondition(frontend.statusLabel.text.contains("tmux work:"))
+        check not view.sendInput("offline")
+        require tmux(["send-keys", "-t", "work:", "while-detached", "Enter"]).exitCode ==
+          0
+        awaitCondition(
+          "while-detached" in tmux(["capture-pane", "-p", "-t", "work:"]).output
+        )
+        frontend.attachTmux("work", socketPath = socket)
+        awaitCondition("while-detached" in lines())
+        check lines().count("before-detach") == 1
+        check frontend.documentTabs.len == count
+        check frontend.documentTabs.selectedItem().identifier == tab
+        check frontend.editorPane.contentView == View(view)
+        require view.sendInput("after-reconnect\r")
+        awaitCondition("after-reconnect" in lines())
+
     test "SSH attach routes tabs and context actions to the correct session":
       let tmuxExe = findExe("tmux")
       if tmuxExe.len == 0:
@@ -257,6 +308,20 @@ when defined(posix):
         check localTab.title == remoteTab.title
         check "dev@buildbox" notin localTab.toolTip
         let tabCount = origin.documentTabs.len
+        origin.documentTabs.selectedIdentifier = editorTab
+        require origin.window.makeFirstResponder(origin.documentTabs)
+        let editorFocus = origin.window.firstResponder()
+        let background = tmux(
+          remoteSocket, ["new-window", "-d", "-P", "-F", "#{window_id}", "exec cat"]
+        )
+        require background.exitCode == 0
+        awaitCondition(origin.documentTabs.len == tabCount + 1)
+        check origin.documentTabs.selectedIdentifier == editorTab
+        check origin.window.firstResponder() == editorFocus
+        require tmux(remoteSocket, ["kill-window", "-t", background.output.strip()]).exitCode ==
+          0
+        awaitCondition(origin.documentTabs.len == tabCount)
+        check origin.window.firstResponder() == editorFocus
         request.originWindow = ""
         let repeated = manager.openCliRequestForTesting(request)
         require repeated.delivered and repeated.errors.len == 0
@@ -268,10 +333,14 @@ when defined(posix):
         check tmux(remoteSocket, ["list-clients", "-F", "#{session_name}"]).output.strip() ==
           "figdraw"
         origin.documentTabs.selectedIdentifier = localTab.identifier
-        let openMenu = origin.openTmuxTabMenu(remoteTab.identifier)
-        check origin.documentTabs.selectedIdentifier == localTab.identifier
-        check openMenu.menu[0].title == "New tmux window"
-        check openMenu.menu[0].perform(origin.window, openMenu.popup)
+        var submenu: BackRef[Menu]
+        block:
+          let openMenu = origin.openTmuxTabMenu(remoteTab.identifier)
+          submenu.target = openMenu.menu
+          check origin.documentTabs.selectedIdentifier == localTab.identifier
+          check openMenu.menu[0].title == "New tmux window"
+          check openMenu.menu[0].perform(origin.window, openMenu.popup)
+        check submenu.isNil
         awaitCondition(
           tmux(remoteSocket, ["list-windows"]).output.strip().splitLines().len == 2
         )
