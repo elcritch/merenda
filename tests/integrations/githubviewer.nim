@@ -40,33 +40,39 @@ proc waitForMarker(path: string): bool =
 when defined(posix):
   template withGitHubLoginProfile(root: untyped, body: untyped) =
     block:
-      let root = createTempDir("kosmo-github-login 'quoted' $(touch INJECTED)-", "")
-      var previousEnvironment: seq[tuple[name, value: string, existed: bool]]
-      for name in ["SHELL", "PATH", "HOME", "ZDOTDIR"]:
-        previousEnvironment.add (name, getEnv(name), existsEnv(name))
-      defer:
-        for variable in previousEnvironment:
-          if variable.existed:
-            putEnv(variable.name, variable.value)
-          else:
-            delEnv(variable.name)
-        removeDir(root)
-      let bin = root / "profile bin"
-      createDir(bin)
-      createSymlink(getAppFilename(), bin / "gh")
-      let profile =
-        "export PATH=" & quoteShell(bin & ":/usr/bin:/bin") & "\n" &
-        "export GH_REPO=wrong/project GH_PROMPT_DISABLED=0 GH_PAGER=less\n" & "cd /\n"
       when defined(macosx):
-        putEnv("SHELL", "/bin/zsh")
-        putEnv("ZDOTDIR", root)
-        writeFile(root / ".zprofile", profile)
+        let loginShell = findExe("zsh")
       else:
-        putEnv("SHELL", "/bin/bash")
-        writeFile(root / ".bash_profile", profile)
-      putEnv("HOME", root)
-      putEnv("PATH", "/usr/bin:/bin")
-      body
+        let loginShell = findExe("bash")
+      if loginShell.len == 0:
+        skip()
+      else:
+        let root = createTempDir("kosmo-github-login 'quoted' $(touch INJECTED)-", "")
+        var previousEnvironment: seq[tuple[name, value: string, existed: bool]]
+        for name in ["SHELL", "PATH", "HOME", "ZDOTDIR"]:
+          previousEnvironment.add (name, getEnv(name), existsEnv(name))
+        defer:
+          for variable in previousEnvironment:
+            if variable.existed:
+              putEnv(variable.name, variable.value)
+            else:
+              delEnv(variable.name)
+          removeDir(root)
+        let bin = root / "profile bin"
+        createDir(bin)
+        createSymlink(getAppFilename(), bin / "gh")
+        let profile =
+          "export PATH=" & quoteShell(bin & ":/usr/bin:/bin") & "\n" &
+          "export GH_REPO=wrong/project GH_PROMPT_DISABLED=0 GH_PAGER=less\n" & "cd /\n"
+        putEnv("SHELL", absolutePath(loginShell))
+        when defined(macosx):
+          putEnv("ZDOTDIR", root)
+          writeFile(root / ".zprofile", profile)
+        else:
+          writeFile(root / ".bash_profile", profile)
+        putEnv("HOME", root)
+        putEnv("PATH", "/usr/bin:/bin")
+        body
 
 suite "GitHub CLI document integration":
   when defined(posix):
