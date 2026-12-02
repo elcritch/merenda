@@ -1759,11 +1759,13 @@ func cliWindowId*(frontend: KosmoApplication): string =
     result = frontend.xCliWindowId
 
 func projectWindowTitle(rootPaths: openArray[string]): string =
+  const maxVisibleRoots = 3
   result = "Kosmo"
-  if rootPaths.len > 0:
-    result.add " • " & listings.fileBrowserDisplayName(rootPaths[0])
-    if rootPaths.len > 1:
-      result.add " + " & $(rootPaths.len - 1)
+  let visible = min(rootPaths.len, maxVisibleRoots)
+  for index in 0 ..< visible:
+    result.add " • " & listings.fileBrowserDisplayName(rootPaths[index])
+  if visible < rootPaths.len:
+    result.add " • … " & $(rootPaths.len - visible) & " more"
 
 proc updateProjectWindowTitle(frontend: KosmoApplication) =
   if not frontend.isNil and not frontend.window.isNil and not frontend.fileTree.isNil:
