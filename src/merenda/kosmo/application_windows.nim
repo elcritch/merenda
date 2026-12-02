@@ -2526,6 +2526,16 @@ proc openCliRequest(
   if manager.isNil:
     result.errors.add "Kosmo has no active window manager"
     return
+  if request.kind == kcrAttachTmux:
+    let destination = newKosmoApplication(manager, hasFileBrowser = false)
+    destination.show()
+    try:
+      destination.attachTmux(request.tmuxSession, request.sshHost)
+    except CatchableError as error:
+      destination.statusLabel.text = error.msg
+      result.errors.add error.msg
+    result.delivered = true
+    return
   if request.kind == kcrOpenStdin:
     var destination = manager.frontendForCliRequest(request.originWindow)
     if destination.isNil:
@@ -2672,6 +2682,7 @@ proc close*(frontend: KosmoApplication) =
   if frontend.isNil or frontend.xClosed:
     return
   frontend.xClosed = true
+  frontend.disconnectTmux()
   if not frontend.quickOpenPanel.isNil and frontend.quickOpenPanel.isOpen():
     frontend.quickOpenPanel.dismiss()
   if not frontend.xSettingsWindow.isNil:

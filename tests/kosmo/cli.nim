@@ -19,6 +19,21 @@ suite "Kosmo command line":
     ]:
       check parseKosmoCommandLine(args).errors.len > 0
 
+  test "tmux consumes session and SSH destination and rejects competing startup modes":
+    let parsed = parseKosmoCommandLine(["--ssh", "me@dev", "--tmux", "my session"])
+    check parsed.errors.len == 0
+    check parsed.paths.len == 0
+    check parsed.tmuxSession == "my session"
+    check parsed.sshHost == "me@dev"
+    for args in [
+      @["--tmux"],
+      @["--ssh", "dev"],
+      @["--tmux", "s", "--diff"],
+      @["--tmux", "s", "file"],
+      @["--tmux", "s", "--ssh"],
+    ]:
+      check parseKosmoCommandLine(args).errors.len > 0
+
   test "diff commands are parsed only with --diff":
     let parsed = parseKosmoCommandLine(@["--diff", "-c", "git diff HEAD~3 -- src"])
     check parsed.diff

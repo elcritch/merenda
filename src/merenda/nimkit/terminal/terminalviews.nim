@@ -36,6 +36,9 @@ type
     row, firstColumn, lastColumn: int
 
   TerminalView* = ref object of MonoTextView
+    ## An externally driven session feeds processOutput and owns its grid size.
+    inputWriter*: proc(bytes: string): bool {.closure.}
+    viewportResized*: proc(columns, rows: int) {.closure.}
     xSession: TerminalViewSession
     xPalette: TerminalPalette
     xSelection: TerminalSelection
@@ -400,7 +403,11 @@ proc writeTerminalInput(view: TerminalView, input: string, followOutput: bool): 
   if view.isNil or view.xSession.isNil or input.len == 0:
     return false
   try:
-    view.xSession.write(input)
+    if view.inputWriter.isNil:
+      view.xSession.write(input)
+    elif not view.inputWriter(input):
+      view.xLastInputError = "Terminal transport declined input"
+      return false
     view.xLastInputError.setLen(0)
     if followOutput:
       view.xScrollPosition = 0.0'f32
@@ -858,7 +865,9 @@ proc resizeToFit*(view: TerminalView) =
     columns = max(int(floor(availableWidth / metrics.cellWidth)), 1)
     rows = max(int(floor(availableHeight / metrics.lineHeight)), 1)
     info = view.xSession.screenInfo()
-  if columns != info.columns or rows != info.rows:
+  if not view.viewportResized.isNil:
+    view.viewportResized(columns, rows)
+  elif columns != info.columns or rows != info.rows:
     view.xSession.resize(columns, rows)
     view.xLastGeneration = high(uint64)
     view.syncTerminalScreen()
@@ -1157,7 +1166,7 @@ proc readTerminalOutput(view: TerminalView): bool =
   if view.xOutputEpoch != epoch or view.xPollingWindow.target != owner or
       view.xSession != session:
     return
-  if not session.running():
+  if not session.running() and view.inputWriter.isNil:
     # Callers may close the session directly while its view remains attached.
     view.stopTerminalPolling()
     return
@@ -1196,7 +1205,7 @@ proc terminalTicked(view: TerminalView, delta: Duration) {.slot.} =
   let maintenanceDue = view.xMaintenanceElapsed >= initDuration(milliseconds = 500)
   if maintenanceDue and (
     view.xOutputClosed or view.xSession.pendingWriteBytes() > 0 or
-    not view.xSession.running()
+    (not view.xSession.running() and view.inputWriter.isNil)
   ):
     # Only consume worker snapshots here; transport maintenance stays on the
     # dispatcher. Direct close must still detach the view subscription.
@@ -1258,7 +1267,8 @@ proc stopTerminalPolling(view: TerminalView) =
   inc view.xOutputEpoch
 
 proc startTerminalPolling(view: TerminalView) =
-  if view.isNil or view.xSession.isNil or not view.xSession.running() or
+  if view.isNil or view.xSession.isNil or
+      (not view.xSession.running() and view.inputWriter.isNil) or
       not view.xPollingWindow.isNil:
     return
   let responder = view.window()

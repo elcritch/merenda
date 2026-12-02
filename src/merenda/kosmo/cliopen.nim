@@ -25,6 +25,7 @@ type
     kcrShowDiff
     kcrOpenStdin
     kcrShowDiffCommand
+    kcrAttachTmux
 
   KosmoCliOpenRequest* = object
     requestId*: string
@@ -37,6 +38,7 @@ type
     diffCommand*: string
     stdinName*: string
     stdinText*: string
+    tmuxSession*, sshHost*: string
 
   KosmoCliOpenResponse* = object
     delivered*: bool
@@ -140,6 +142,8 @@ proc requestJson(endpoint: KosmoCliEndpoint, request: KosmoCliOpenRequest): Json
     "diffCommand": request.diffCommand,
     "stdinName": request.stdinName,
     "stdinText": request.stdinText,
+    "tmuxSession": request.tmuxSession,
+    "sshHost": request.sshHost,
   }
 
 proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequest =
@@ -161,6 +165,8 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
   result.diffCommand = node{"diffCommand"}.getStr()
   result.stdinName = node{"stdinName"}.getStr()
   result.stdinText = node{"stdinText"}.getStr()
+  result.tmuxSession = node{"tmuxSession"}.getStr()
+  result.sshHost = node{"sshHost"}.getStr()
   for path in node["paths"]:
     result.paths.add path.getStr()
   if result.requestId.len == 0:
@@ -182,6 +188,9 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
         not result.workingDirectory.isAbsolute() or result.diffCommand.len == 0 or
         result.diffCommand.len > KosmoCliMaxDiffCommandBytes:
       raise newException(ValueError, "Invalid Kosmo CLI diff command request")
+  of kcrAttachTmux:
+    if result.tmuxSession.len notin 1 .. 1024 or result.sshHost.len > 1024:
+      raise newException(ValueError, "Invalid tmux connection target")
   of kcrOpenStdin:
     if result.stdinName.len == 0 or result.stdinText.len > KosmoCliMaxDiffBytes or
         not result.workingDirectory.isAbsolute() or result.paths.len > 0:
@@ -263,6 +272,16 @@ proc sendToRunningKosmo(
         return
     except CatchableError:
       discard
+
+proc attachTmuxInRunningKosmo*(session, host: string): KosmoCliOpenResponse =
+  sendToRunningKosmo(
+    KosmoCliOpenRequest(
+      requestId: randomIdentifier(),
+      kind: kcrAttachTmux,
+      tmuxSession: session,
+      sshHost: host,
+    )
+  )
 
 proc openInRunningKosmo*(
     paths: openArray[string],

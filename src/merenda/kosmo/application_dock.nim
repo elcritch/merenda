@@ -1419,6 +1419,23 @@ proc prepareInteractiveTerminal(options: var nimkit.TerminexSpawnOptions) =
       # login shell rebuild it, then replace that shell with the interactive one.
       options.command = "exec " & quoteShell(shell)
 
+proc configureTerminalView(
+    controller: KosmoDockController, terminalView: KosmoTerminalView, localFiles = true
+) =
+  if not controller.frontend.isNil:
+    let frontend = controller.frontend[]
+    terminalView.palette = frontend.xTerminalPalette
+    terminalView.optionAsMeta = frontend.xTerminalOptionAsMeta
+    terminalView.allowsLinkActivation = frontend.xTerminalLinksEnabled
+    terminalView.terminalInputPolicy = frontend.xTerminalInputPolicy
+    terminalView.connect(
+      nimkit.terminalHyperlinkWasActivated, frontend.xWindowLifecycle, openTerminalLink
+    )
+    if localFiles:
+      terminalView.connect(
+        nimkit.terminalFileWasActivated, frontend.xWindowLifecycle, openTerminalFile
+      )
+
 proc newTerminalDocument(
     controller: KosmoDockController, options: nimkit.TerminexSpawnOptions
 ): KosmoPaneDocument =
@@ -1430,18 +1447,9 @@ proc newTerminalDocument(
   let terminalView = newKosmoTerminalView()
   var resolvedOptions = options
   resolvedOptions.prepareInteractiveTerminal()
+  controller.configureTerminalView(terminalView)
   if not controller.frontend.isNil:
     let frontend = controller.frontend[]
-    terminalView.palette = frontend.xTerminalPalette
-    terminalView.optionAsMeta = frontend.xTerminalOptionAsMeta
-    terminalView.allowsLinkActivation = frontend.xTerminalLinksEnabled
-    terminalView.terminalInputPolicy = frontend.xTerminalInputPolicy
-    terminalView.connect(
-      nimkit.terminalHyperlinkWasActivated, frontend.xWindowLifecycle, openTerminalLink
-    )
-    terminalView.connect(
-      nimkit.terminalFileWasActivated, frontend.xWindowLifecycle, openTerminalFile
-    )
     if not frontend.xWindowManager.isNil:
       let manager = frontend.xWindowManager{}
       if not manager.cliServer.isNil:
@@ -1555,6 +1563,8 @@ proc openTerminal(
     return true
   discard document.close()
 
+include application_tmux
+
 proc newEditorTab*(frontend: KosmoApplication): bool {.discardable.} =
   ## Create and select an unnamed buffer in the preferred editor pane.
   if frontend.isNil or frontend.dockController.isNil:
@@ -1578,6 +1588,15 @@ proc newTerminal*(frontend: KosmoApplication): bool {.discardable.} =
   let
     controller = frontend.dockController
     group = controller.activePaneGroup()
+  if not group.isNil:
+    for binding in frontend.tmuxPanes.values:
+      if not binding.document.isNil and
+          binding.document.identifier == group.selectedTabIdentifier:
+        if not frontend.tmux.connected():
+          group.editorView.statusLabel.text = "tmux disconnected"
+          return
+        frontend.tmux.newWindow()
+        return true
   result = controller.openTerminal(group)
 
 proc showTerminal*(frontend: KosmoApplication): bool {.discardable.} =

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Attach an existing tmux session with `kosmo --tmux work`, or add
+  `--ssh user@host` for a remote session. Each pane opens in a native terminal
+  tab with scrollback. Closing the window detaches from the session.
+
 - Import NimKit by area, for example `merenda/nimkit/[controls, text, view]`.
   The full toolkit remains available from `merenda/nimkit`.
 - The experimental NimKit shared library supports the button, checkbox, radio,

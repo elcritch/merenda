@@ -76,6 +76,30 @@ proc runKosmoMain*() =
   elif commandLine.errors.len > 0:
     reportCliErrors(commandLine.errors)
     quit(1)
+  elif commandLine.tmuxSession.len > 0:
+    let session = commandLine.tmuxSession
+    let host = commandLine.sshHost
+    if commandLine.background:
+      var args = @[KosmoNewFlag, "--tmux", session]
+      if host.len > 0:
+        args.add ["--ssh", host]
+      launchKosmoInBackground(args)
+      return
+    if commandLine.reusesRunningInstance():
+      let response = attachTmuxInRunningKosmo(session, host)
+      if response.delivered:
+        reportCliErrors(response.errors)
+        quit(if response.errors.len == 0: 0 else: 1)
+    runKosmoRequest(
+      some(
+        KosmoCliOpenRequest(
+          requestId: randomIdentifier(),
+          kind: kcrAttachTmux,
+          tmuxSession: session,
+          sshHost: host,
+        )
+      )
+    )
   elif commandLine.stdinName.len > 0:
     if commandLine.background:
       stderr.writeLine("Kosmo --bg cannot detach piped --file input; use --new")

@@ -248,7 +248,16 @@ type
     controller: backrefs.BackRef[KosmoDockController]
     manager: backrefs.BackRef[KosmoWindowManager]
 
+  KosmoTmuxPane = object
+    pane: TmuxPane
+    document: KosmoPaneDocument
+    ready: bool
+    requestedColumns, requestedRows: int
+
   KosmoApplication* = ref object
+    tmux: TmuxClient
+    tmuxPanes: Table[string, KosmoTmuxPane]
+    cancelTmuxPoll: proc() {.closure.}
     application*: nimkit.Application
     window*: nimkit.Window
     editorView*: KosmoEditorView
