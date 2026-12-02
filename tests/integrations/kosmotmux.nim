@@ -8,7 +8,7 @@ when defined(posix):
   import merenda/services/backgroundprocesses
 
   suite "Kosmo tmux":
-    test "attach restores history, routes input by pane, tracks windows and detaches":
+    test "attach restores native history and clipboard, tracks panes and detaches":
       if findExe("tmux").len == 0:
         skip()
       else:
@@ -53,9 +53,13 @@ when defined(posix):
             require condition
 
         awaitCondition("READY" in tmux(["capture-pane", "-p"]).output)
-        let frontend =
-          newKosmoApplication(newApplication("tmux test"), monitorsGitStatus = false)
+        let
+          frontend =
+            newKosmoApplication(newApplication("tmux test"), monitorsGitStatus = false)
+          pasteboard = generalPasteboard()
+          previousClipboard = pasteboard.plainText()
         defer:
+          discard pasteboard.replaceWithPlainText(previousClipboard)
           frontend.close()
         frontend.attachTmux("work", socketPath = socket)
         awaitCondition(frontend.editorPane.contentView of KosmoTerminalView)
@@ -68,12 +72,28 @@ when defined(posix):
           session.screen().plainText()
 
         awaitCondition("READY" in text() and session.screenInfo().alternateScreen)
-        require view.sendInput("café \\ %window-add @99\r")
-        awaitCondition("reply café \\ %window-add @99" in text())
+        let payload = "café \\ %window-add @99"
+        require pasteboard.replaceWithPlainText(payload)
+        require view.performTerminalKeyEquivalent(
+          KeyEvent(key: keyV, modifiers: terminalShortcutModifiers())
+        )
+        require view.sendInput("\r")
+        awaitCondition("reply " & payload in text())
         check not session.screenInfo().alternateScreen
         check "shell-screen" in text()
-        check "history-0" in text()
-        check session.screenInfo().scrollbackCount > 0
+        let historyRow = text().splitLines().find("history-0")
+        require historyRow in 0 ..< session.screenInfo().scrollbackCount
+        view.selectTerminalRange(
+          TerminalSelection(
+            anchor: initTerminalPosition(historyRow, 0),
+            extent: initTerminalPosition(historyRow, "history-0".len),
+          )
+        )
+        check view.scrollPosition() > 0.0'f32
+        require view.performTerminalKeyEquivalent(
+          KeyEvent(key: keyC, modifiers: terminalShortcutModifiers())
+        )
+        check pasteboard.plainText() == "history-0"
         require frontend.newTerminal()
         awaitCondition(frontend.documentTabs.selectedItem().identifier != original)
         let
