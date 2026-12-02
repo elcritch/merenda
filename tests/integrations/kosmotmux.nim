@@ -76,13 +76,20 @@ when defined(posix):
         check session.screenInfo().scrollbackCount > 0
         require frontend.newTerminal()
         awaitCondition(frontend.documentTabs.selectedItem().identifier != original)
-        let second = frontend.documentTabs.selectedItem().identifier
+        let
+          second = frontend.documentTabs.selectedItem().identifier
+          secondPane = second.split('.')[^1]
+          windowId = tmux(["display-message", "-p", "-t", secondPane, "#{window_id}"])
+          secondWindow = windowId.output.strip()
+        require windowId.exitCode == 0
+        require secondWindow.startsWith("@")
         require view.sendInput("first-pane-only\r")
         awaitCondition("first-pane-only" in text())
-        check "first-pane-only" notin tmux(["capture-pane", "-p"]).output
-        require tmux(["rename-window", "renamed"]).exitCode == 0
+        check "first-pane-only" notin
+          tmux(["capture-pane", "-p", "-t", secondPane]).output
+        require tmux(["rename-window", "-t", secondWindow, "renamed"]).exitCode == 0
         awaitCondition(frontend.documentTabs[second].title.endsWith("renamed"))
-        require tmux(["kill-window"]).exitCode == 0
+        require tmux(["kill-window", "-t", secondWindow]).exitCode == 0
         awaitCondition(frontend.documentTabs[second].isNil)
 
         let

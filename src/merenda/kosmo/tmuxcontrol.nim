@@ -255,7 +255,7 @@ proc receiveLine(client: TmuxClient, line: string) =
     )
   elif line.split(' ', maxsplit = 1)[0] in [
     "%session-changed", "%window-add", "%window-close", "%window-renamed",
-    "%layout-change", "%window-linked", "%window-unlinked",
+    "%layout-change", "%window-linked", "%window-unlinked", "%unlinked-window-close",
   ]:
     client.listPanes()
 
