@@ -954,7 +954,6 @@ proc startGitStatusMonitoring*(
   result.connect(gitstatus.gitRepositoryDidUpdate, tree, repositoryUpdated)
   tree.xGitStatusService = result
   result.rootPaths = tree.xRootPaths
-  tree.xWorkspaceFiles.connect(workspaceRepositoryDidChange, tree, workspaceGitChanged)
   tree.xWorkspaceFiles.startMonitoring()
 
 proc refreshGitStatus*(tree: FileTree): bool {.discardable.} =
@@ -975,9 +974,6 @@ proc stopGitStatusMonitoring*(tree: FileTree) =
   tree.xWorkspaceFiles.stopMonitoring()
   if tree.xGitStatusService.isNil:
     return
-  tree.xWorkspaceFiles.disconnect(
-    workspaceRepositoryDidChange, tree, workspaceGitChanged
-  )
   tree.xGitStatusService.disconnect(
     gitstatus.gitStatusDidRefresh, tree, applyRefreshedGitStatus
   )
@@ -1573,6 +1569,9 @@ proc newFileTree*(
   result.indentationPerLevel = indentationPerLevel
   result.xWorkspaceFiles = newWorkspaceFiles(entryLimit = directoryEntryLimit)
   result.xWorkspaceFiles.connect(workspaceFilesDidChange, result, applyWorkspaceFiles)
+  result.xWorkspaceFiles.connect(
+    workspaceRepositoryDidChange, result, workspaceGitChanged
+  )
   result.xGitFileStates = initTable[string, gitstatus.GitFileState]()
   result.xGitDescendantStates = initTable[string, gitstatus.GitFileState]()
   result.xGitChildren = initTable[string, seq[string]]()

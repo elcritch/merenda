@@ -28,9 +28,12 @@ type
     search: KosmoViewerSearch
     pendingSearchRange: Option[nimkit.TextRange]
     pendingFileSearchMatch: Option[filesearch.FileSearchMatch]
-    editorView: WeakRef[KosmoEditorView]
+    editorView: BackRef[KosmoEditorView]
     previewWatch: KosmoMarkdownCacheWatch
     previewGrammarRevision: uint64
+
+  KosmoMarkdownLinkHandler = ref object of nimkit.Responder
+    pane: BackRef[KosmoEditorPane]
 
   KosmoMarkdownCacheWatch = ref object of nimkit.DynamicAgent
     controller: backrefs.BackRef[KosmoDockController]
@@ -100,7 +103,7 @@ type
     hoverText: string
 
   KosmoEditorTabsHandler = ref object of nimkit.Responder
-    editorView: WeakRef[KosmoEditorView]
+    editorView: BackRef[KosmoEditorView]
     dockController: WeakRef[KosmoDockController]
     appearanceWindow: WeakRef[nimkit.Window]
     keyboardTabbing: bool
@@ -163,7 +166,7 @@ type
     groups: seq[KosmoEditorGroup]
     hosts: seq[KosmoDockHost]
     xActiveGroup: KosmoEditorGroup
-    projectedEditorView: WeakRef[KosmoEditorView]
+    projectedEditorView: BackRef[KosmoEditorView]
     nextGroupIdentifier: int
     nextDocumentIdentifier: int
     markdownPreviewByteBudget: Natural

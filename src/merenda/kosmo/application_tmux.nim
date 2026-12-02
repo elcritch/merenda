@@ -39,7 +39,7 @@ proc openTmuxPane(
     tooltip = "tmux pane " & id,
     contentView = view,
     onClose = proc(document: KosmoPaneDocument): bool =
-      KosmoTerminalView(document.contentView).close()
+      discard document.closeTerminalDocument()
       if not owner.isNil and id in owner[].tmuxPanes:
         # Keep a hidden entry until this pane disappears from the server.
         owner[].tmuxPanes[id].document = nil
