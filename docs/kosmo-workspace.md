@@ -39,15 +39,17 @@ When the file tree has keyboard focus, `j` and `k` move down and up, and `h` and
 unmodified keys remain ordinary text in the file filter. Shifted browser shortcuts
 such as `Shift-H` keep their existing behavior.
 
-## Attach a tmux session
+## Open a tmux session
 
-On a POSIX client, either command opens the existing `work` session as terminal
-tabs. Run it from a Kosmo terminal to open the tabs in that window. From another
+On a POSIX client, supply a session name to attach to an existing session.
+Omit the name to create a fresh session. Both forms work locally and over SSH.
+Run the command from a Kosmo terminal to open tabs in that window. From another
 terminal, Kosmo uses its active window. If Kosmo is closed, it opens a window.
 
 ```sh
 kosmo --tmux work
 kosmo --tmux work --ssh me@devbox
+kosmo --tmux --ssh me@devbox
 ```
 
 The SSH form uses your OpenSSH configuration, including host aliases, keys and
@@ -66,7 +68,7 @@ sizing policy. Split panes retain their server layout and appear in separate tab
 
 Closing a tab hides that pane in Kosmo. Closing the last tab for a session
 detaches it from that Kosmo window. The programs keep running on the server.
-Repeat the attach command to show any hidden panes and focus the session's active pane.
+Use the session name shown on the tab to reattach later or reveal hidden panes.
 
 ## File and Git notifications
 

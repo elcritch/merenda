@@ -17,7 +17,12 @@ proc detachIfNoTmuxTabs(frontend: KosmoApplication, attachment: KosmoTmuxAttachm
     frontend.tmuxAttachments.del(index)
 
 func tmuxTabTitle(attachment: KosmoTmuxAttachment, pane: TmuxPane): string =
-  "tmux " & attachment.session & " · " & pane.title
+  "tmux " & attachment.client.sessionName & " · " & pane.title
+
+func tmuxTabTooltip(attachment: KosmoTmuxAttachment, id: string): string =
+  result = "tmux " & attachment.client.sessionName & ", pane " & id
+  if attachment.host.len > 0:
+    result.add " on " & attachment.host
 
 proc openTmuxPane(
     frontend: KosmoApplication, attachment: KosmoTmuxAttachment, pane: TmuxPane
@@ -44,13 +49,10 @@ proc openTmuxPane(
       attachment.panes[id].requestedColumns = columns
       attachment.panes[id].requestedRows = rows
       client.resizeWindow(current.pane.window, columns, rows)
-  var tooltip = "tmux " & attachment.session & ", pane " & id
-  if attachment.host.len > 0:
-    tooltip.add " on " & attachment.host
   result = newKosmoPaneDocument(
     identifier = attachment.identifier & "." & id,
     title = attachment.tmuxTabTitle(pane),
-    tooltip = tooltip,
+    tooltip = attachment.tmuxTabTooltip(id),
     contentView = view,
     onClose = proc(document: KosmoPaneDocument): bool =
       discard document.closeTerminalDocument()
@@ -108,6 +110,7 @@ proc syncTmuxPanes(
       let title = attachment.tmuxTabTitle(pane)
       if doc.title != title:
         doc.title = title
+        doc.tooltip = attachment.tmuxTabTooltip(pane.id)
         for group in controller.groups:
           if doc in group.documents:
             group.editorView.syncTabs(group.editorView.editor.tabs())
@@ -148,27 +151,30 @@ proc scheduleTmuxPoll(frontend: KosmoApplication, attachment: KosmoTmuxAttachmen
     except CatchableError as error:
       attachment.disconnectTmux()
       frontend.detachIfNoTmuxTabs(attachment)
-      let message = "tmux " & attachment.session & ": " & error.msg
+      var message = "tmux"
+      if attachment.client.sessionName.len > 0:
+        message.add " " & attachment.client.sessionName
+      message.add ": " & error.msg
       frontend.dockController.editor.setHostMessage(message)
       frontend.statusLabel.text = message
 
 proc attachTmux*(
     frontend: KosmoApplication, session: string, host = "", socketPath = ""
 ) =
-  ## Open the session's panes as tabs, or reveal them again on a repeat attach.
+  ## Open a named session's panes as tabs. An empty name creates a new session.
   if frontend.isNil or frontend.xClosed:
     raise newException(ValueError, "Cannot attach tmux to a closed Kosmo window")
   let group = frontend.dockController.activePaneGroup()
   for attachment in frontend.tmuxAttachments:
-    if attachment.session == session and attachment.host == host and
-        attachment.socketPath == socketPath and attachment.client.connected():
+    if session.len > 0 and attachment.client.sessionName == session and
+        attachment.host == host and attachment.socketPath == socketPath and
+        attachment.client.connected():
       attachment.attachGroup = group
       attachment.client.listPanes()
       return
   let
     owner = frontend.unsafeWeakRef()
     attachment = KosmoTmuxAttachment(
-      session: session,
       host: host,
       socketPath: socketPath,
       identifier: "kosmo.tmux." & randomIdentifier(),
@@ -184,5 +190,9 @@ proc attachTmux*(
       let binding = attachment.panes[id]
       if binding.ready and not binding.document.isNil:
         KosmoTerminalView(binding.document.contentView).session().processOutput(bytes)
-  frontend.statusLabel.text = "Connecting to tmux session " & session
+  frontend.statusLabel.text =
+    if session.len == 0:
+      "Creating tmux session"
+    else:
+      "Connecting to tmux session " & session
   frontend.scheduleTmuxPoll(attachment)

@@ -189,7 +189,7 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
         result.diffCommand.len > KosmoCliMaxDiffCommandBytes:
       raise newException(ValueError, "Invalid Kosmo CLI diff command request")
   of kcrAttachTmux:
-    if result.tmuxSession.len notin 1 .. 1024 or result.sshHost.len > 1024:
+    if result.tmuxSession.len > 1024 or result.sshHost.len > 1024:
       raise newException(ValueError, "Invalid tmux connection target")
   of kcrOpenStdin:
     if result.stdinName.len == 0 or result.stdinText.len > KosmoCliMaxDiffBytes or
@@ -273,15 +273,22 @@ proc sendToRunningKosmo(
     except CatchableError:
       discard
 
-proc attachTmuxInRunningKosmo*(session, host: string): KosmoCliOpenResponse =
+proc attachTmuxInRunningKosmo*(
+    session, host: string,
+    preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
+    originWindow = getEnv(KosmoCliWindowEnvironment),
+    registryDirectory = defaultKosmoCliRegistryDirectory(),
+): KosmoCliOpenResponse =
   sendToRunningKosmo(
     KosmoCliOpenRequest(
       requestId: randomIdentifier(),
       kind: kcrAttachTmux,
-      originWindow: getEnv(KosmoCliWindowEnvironment),
+      originWindow: originWindow,
       tmuxSession: session,
       sshHost: host,
-    )
+    ),
+    preferredEndpoint,
+    registryDirectory,
   )
 
 proc openInRunningKosmo*(

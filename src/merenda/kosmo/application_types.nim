@@ -263,7 +263,7 @@ type
   KosmoTmuxAttachment = ref object
     backRefs: backrefs.BackRefSet[KosmoTmuxAttachment]
     client: TmuxClient
-    session, host, socketPath, identifier: string
+    host, socketPath, identifier: string
     panes: Table[string, KosmoTmuxPane]
     attachGroup: KosmoEditorGroup
     cancelPoll: proc() {.closure.}

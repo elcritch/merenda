@@ -173,6 +173,8 @@ when defined(posix):
           require tmux(
             socket, ["new-session", "-d", "-s", "figdraw", "-n", "draw", "exec cat"]
           ).exitCode == 0
+          require tmux(socket, ["set-option", "-g", "default-command", "exec cat"]).exitCode ==
+            0
 
         # Run the SSH command on a second private tmux server. Both have pane %0.
         createDir(remoteBin)
@@ -237,3 +239,35 @@ when defined(posix):
         require origin.documentTabs.closeTab(localTab.identifier)
         awaitCondition(tmux(localSocket, ["list-clients"]).output.strip().len == 0)
         check tmux(remoteSocket, ["list-clients"]).output.strip().len > 0
+
+        # Two unnamed requests issued together must create separate remote sessions.
+        request.tmuxSession = ""
+        for i in 0 ..< 2:
+          let created = manager.openCliRequestForTesting(request)
+          require created.delivered and created.errors.len == 0
+        proc sessionNames(): seq[string] =
+          tmux(remoteSocket, ["list-sessions", "-F", "#{session_name}"]).output
+            .strip()
+            .splitLines()
+
+        awaitCondition(sessionNames().len == 3)
+        proc tabForSession(name: string): string =
+          for tab in origin.documentTabs.items:
+            if tab.title.startsWith("tmux " & name & " · "):
+              return tab.identifier
+
+        let names = sessionNames()
+        for name in names:
+          awaitCondition(tabForSession(name).len > 0)
+        for name in names:
+          if name == "figdraw":
+            continue
+          let id = tabForSession(name)
+          check "dev@buildbox" in origin.documentTabs[id].toolTip
+          let count = origin.documentTabs.len
+          request.tmuxSession = name
+          require manager.openCliRequestForTesting(request).errors.len == 0
+          awaitCondition(origin.documentTabs.selectedItem().identifier == id)
+          check origin.documentTabs.len == count
+          require origin.documentTabs.closeTab(id)
+          check tmux(remoteSocket, ["has-session", "-t", "=" & name]).exitCode == 0

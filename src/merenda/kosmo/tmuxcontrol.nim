@@ -16,6 +16,7 @@ type
 
   TmuxClient* = ref object
     child: Process
+    sessionName*: string
     incoming, outgoing, diagnostic: string
     replies: Deque[Reply]
     guard: string
@@ -53,20 +54,26 @@ func connected*(client: TmuxClient): bool =
 
 proc startTmux*(session, host: string, socketPath = ""): TmuxClient =
   when defined(posix):
-    if session.len == 0 or '\0' in session or '\0' in host:
+    if '\0' in session or '\0' in host:
       raise newException(ValueError, "Invalid tmux connection target")
     var args: seq[string]
     if socketPath.len > 0:
       args.add ["-S", socketPath]
-    args.add ["-C", "attach-session", "-t", "=" & session]
+    args.add "-C"
+    if session.len == 0:
+      args.add "new-session"
+    else:
+      args.add ["attach-session", "-t", "=" & session]
     var program = "tmux"
     if host.len > 0:
       program = "ssh"
       args = @[
         "-T", "-o", "BatchMode=yes", "--", host, "exec tmux " & quoteShellCommand(args)
       ]
-    result =
-      TmuxClient(child: startProcess(program, args = args, options = {poUsePath}))
+    result = TmuxClient(
+      sessionName: session,
+      child: startProcess(program, args = args, options = {poUsePath}),
+    )
     try:
       for fd in [
         result.child.inputHandle, result.child.outputHandle, result.child.errorHandle
@@ -127,6 +134,8 @@ func decodeOutput(text: string): string =
 
 proc listPanes*(client: TmuxClient) =
   ## Request the current session's panes and deliver them through onPanes.
+  if client.sessionName.len == 0:
+    return
   if client.listing:
     client.listAgain = true
     return
@@ -254,9 +263,17 @@ proc receiveLine(client: TmuxClient, line: string) =
       else:
         line.replace("%exit", "tmux detached"),
     )
+  elif line.startsWith("%session-changed ") or line.startsWith("%session-renamed "):
+    client.command("display-message -p '#{session_name}'") do(
+      lines: seq[string], ok: bool
+    ):
+      if not ok or lines.len != 1 or lines[0].len == 0:
+        raise newException(IOError, "Could not read the tmux session name")
+      client.sessionName = lines[0]
+      client.listPanes()
   elif line.split(' ', maxsplit = 1)[0] in [
-    "%session-changed", "%window-add", "%window-close", "%window-renamed",
-    "%layout-change", "%window-linked", "%window-unlinked", "%unlinked-window-close",
+    "%window-add", "%window-close", "%window-renamed", "%layout-change",
+    "%window-linked", "%window-unlinked", "%unlinked-window-close",
   ]:
     client.listPanes()
 
