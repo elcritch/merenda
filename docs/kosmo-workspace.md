@@ -41,8 +41,9 @@ such as `Shift-H` keep their existing behavior.
 
 ## Attach a tmux session
 
-On a POSIX client, either command opens the existing `work` session in its own
-Kosmo window.
+On a POSIX client, either command opens the existing `work` session as terminal
+tabs. Run it from a Kosmo terminal to open the tabs in that window. From another
+terminal, Kosmo uses its active window. If Kosmo is closed, it opens a window.
 
 ```sh
 kosmo --tmux work
@@ -53,17 +54,19 @@ The SSH form uses your OpenSSH configuration, including host aliases, keys and
 the agent. The host must accept a noninteractive SSH connection and have
 `tmux` on its path.
 
-Each tmux pane opens as a Kosmo terminal tab. Use Kosmo's native scrolling and
-search to browse up to 10,000 lines of history. You can select and copy text
+Each pane gets a tab labeled with its session and pane title, such as
+`tmux work · 0.0 shell`. Remote tabs show the SSH destination in their tooltip.
+Use Kosmo's native scrolling and search to browse up to 10,000 lines of history.
+You can select and copy text
 from the live screen or scrollback, then paste from the system clipboard using
 the usual Kosmo terminal shortcuts. While a tmux tab is selected,
 **New Terminal** creates a window in that session.
 Single-pane windows follow the Kosmo viewport size subject to tmux's window
 sizing policy. Split panes retain their server layout and appear in separate tabs.
 
-Closing a tab hides that pane in Kosmo. Closing the last tmux tab or the Kosmo
-window detaches the client. The programs keep running on the server, and you
-can reopen their tabs by attaching to the session again.
+Closing a tab hides that pane in Kosmo. Closing the last tab for a session
+detaches it from that Kosmo window. The programs keep running on the server.
+Repeat the attach command to show any hidden panes and focus the session's active pane.
 
 ## File and Git notifications
 

@@ -125,7 +125,8 @@ func decodeOutput(text: string): string =
       result.add text[i]
       inc i
 
-proc listPanes(client: TmuxClient) =
+proc listPanes*(client: TmuxClient) =
+  ## Request the current session's panes and deliver them through onPanes.
   if client.listing:
     client.listAgain = true
     return

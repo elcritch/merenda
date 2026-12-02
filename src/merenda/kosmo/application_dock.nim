@@ -1607,14 +1607,15 @@ proc newTerminal*(frontend: KosmoApplication): bool {.discardable.} =
     controller = frontend.dockController
     group = controller.activePaneGroup()
   if not group.isNil:
-    for binding in frontend.tmuxPanes.values:
-      if not binding.document.isNil and
-          binding.document.identifier == group.selectedTabIdentifier:
-        if not frontend.tmux.connected():
-          group.editorView.statusLabel.text = "tmux disconnected"
-          return
-        frontend.tmux.newWindow()
-        return true
+    for attachment in frontend.tmuxAttachments:
+      for binding in attachment.panes.values:
+        if not binding.document.isNil and
+            binding.document.identifier == group.selectedTabIdentifier:
+          if not attachment.client.connected():
+            group.editorView.statusLabel.text = "tmux disconnected"
+            return
+          attachment.client.newWindow()
+          return true
   result = controller.openTerminal(group)
 
 proc showTerminal*(frontend: KosmoApplication): bool {.discardable.} =

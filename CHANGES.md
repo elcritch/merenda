@@ -5,8 +5,9 @@
 - NimKit reuses the font and image ID sets sent to the renderer on placement-only
   scene updates, reducing the cost of moving image-heavy views.
 - Attach an existing tmux session with `kosmo --tmux work`, or add
-  `--ssh user@host` for a remote session. Each pane opens in a native terminal
-  tab with scrollback. Closing the window detaches from the session.
+  `--ssh user@host` for a remote session. Each pane opens in a labeled terminal
+  tab with scrollback in the originating or active Kosmo window. Closing the
+  session's last tab detaches it from that window.
 - Release closed terminal tabs, Markdown previews, and editor panes in Kosmo.
   Closing a window also releases its file browser and table views.
 - NimKit's `MonoTextView.rawEventAction` accepts a `nimcall` proc that receives

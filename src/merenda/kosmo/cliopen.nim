@@ -278,6 +278,7 @@ proc attachTmuxInRunningKosmo*(session, host: string): KosmoCliOpenResponse =
     KosmoCliOpenRequest(
       requestId: randomIdentifier(),
       kind: kcrAttachTmux,
+      originWindow: getEnv(KosmoCliWindowEnvironment),
       tmuxSession: session,
       sshHost: host,
     )

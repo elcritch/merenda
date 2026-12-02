@@ -260,11 +260,17 @@ type
     ready: bool
     requestedColumns, requestedRows: int
 
+  KosmoTmuxAttachment = ref object
+    backRefs: backrefs.BackRefSet[KosmoTmuxAttachment]
+    client: TmuxClient
+    session, host, socketPath, identifier: string
+    panes: Table[string, KosmoTmuxPane]
+    attachGroup: KosmoEditorGroup
+    cancelPoll: proc() {.closure.}
+
   KosmoApplication* = ref object
     backRefs: backrefs.BackRefSet[KosmoApplication]
-    tmux: TmuxClient
-    tmuxPanes: Table[string, KosmoTmuxPane]
-    cancelTmuxPoll: proc() {.closure.}
+    tmuxAttachments: seq[KosmoTmuxAttachment]
     application*: nimkit.Application
     window*: nimkit.Window
     editorView*: KosmoEditorView

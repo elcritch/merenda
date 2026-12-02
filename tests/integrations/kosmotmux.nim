@@ -3,9 +3,18 @@ when defined(posix):
   import std/[monotimes, os, strutils, tempfiles, times, unittest]
   import sigils/threads
   import merenda/foundation/mainthreadwork
-  import merenda/kosmo/kosmo
+  import merenda/kosmo/[cliopen, kosmo]
   import merenda/nimkit
   import merenda/services/backgroundprocesses
+
+  template awaitCondition(condition: untyped) =
+    block:
+      let deadline = getMonoTime() + initDuration(seconds = 15)
+      while not (condition) and getMonoTime() < deadline:
+        discard getCurrentSigilThread().pollAll(NonBlocking)
+        discard drainMainThreadWork()
+        sleep(2)
+      require condition
 
   suite "Kosmo tmux":
     test "attach restores native history and clipboard, tracks panes and detaches":
@@ -43,15 +52,6 @@ when defined(posix):
           ]
         )
         require started.exitCode == 0
-        template awaitCondition(condition: untyped) =
-          block:
-            let deadline = getMonoTime() + initDuration(seconds = 15)
-            while not (condition) and getMonoTime() < deadline:
-              discard getCurrentSigilThread().pollAll(NonBlocking)
-              discard drainMainThreadWork()
-              sleep(2)
-            require condition
-
         awaitCondition("READY" in tmux(["capture-pane", "-p"]).output)
         let
           frontend =
@@ -116,8 +116,12 @@ when defined(posix):
           originalPane = tmux(["display-message", "-p", "#{pane_id}"]).output.strip()
           split = tmux(["split-window", "-P", "-F", "#{pane_id}", "exec cat"])
         require split.exitCode == 0
-        let splitTab = "kosmo.tmux." & split.output.strip()
-        awaitCondition(not frontend.documentTabs[splitTab].isNil)
+        awaitCondition(
+          frontend.documentTabs.selectedItem().identifier.endsWith(
+            "." & split.output.strip()
+          )
+        )
+        let splitTab = frontend.documentTabs.selectedItem().identifier
         let size = tmux(["display-message", "-p", "-t", originalPane, "#{pane_height}"])
         require size.exitCode == 0
         let paneRows = parseInt(size.output.strip())
@@ -129,6 +133,9 @@ when defined(posix):
         require frontend.documentTabs.closeTab(splitTab)
         check split.output.strip() in
           tmux(["list-panes", "-F", "#{pane_id}"]).output.splitLines()
+        frontend.attachTmux("work", socketPath = socket)
+        awaitCondition(not frontend.documentTabs[splitTab].isNil)
+        require frontend.documentTabs.closeTab(splitTab)
         require frontend.documentTabs.closeTab(original)
         check view.inputWriter.isNil
         check view.viewportResized.isNil
@@ -138,3 +145,95 @@ when defined(posix):
         awaitCondition(
           tmux(["list-clients", "-F", "#{client_name}"]).output.strip().len == 0
         )
+
+    test "SSH attach opens labeled tabs in the originating or active window":
+      let tmuxExe = findExe("tmux")
+      if tmuxExe.len == 0:
+        skip()
+      else:
+        let
+          dir = createTempDir("kosmo-tmux-cli-", "")
+          remoteBin = dir / "remote-bin"
+          remoteSocket = dir / "remote"
+          localSocket = dir / "local"
+          previousPath = getEnv("PATH")
+          manager = newKosmoWindowManager(newApplication("tmux CLI"))
+          origin = newKosmoApplication(manager, monitorsGitStatus = false)
+          active = newKosmoApplication(manager, monitorsGitStatus = false)
+        proc tmux(socket: string, args: openArray[string]): BackgroundCommandResult =
+          runBackgroundCommand(tmuxExe, @["-S", socket, "-f", "/dev/null"] & @args)
+
+        defer:
+          manager.close()
+          putEnv("PATH", previousPath)
+          discard tmux(remoteSocket, ["kill-server"])
+          discard tmux(localSocket, ["kill-server"])
+          removeDir(dir)
+        for socket in [remoteSocket, localSocket]:
+          require tmux(
+            socket, ["new-session", "-d", "-s", "figdraw", "-n", "draw", "exec cat"]
+          ).exitCode == 0
+
+        # Run the SSH command on a second private tmux server. Both have pane %0.
+        createDir(remoteBin)
+        writeFile(
+          remoteBin / "tmux",
+          "#!/bin/sh\nexec " & quoteShellCommand([tmuxExe, "-S", remoteSocket]) &
+            " \"$@\"\n",
+        )
+        writeFile(
+          dir / "ssh",
+          "#!/bin/sh\n" & "[ \"$5\" = dev@buildbox ] || exit 1\n" & "export PATH=" &
+            quoteShell(remoteBin & $PathSep & previousPath) & "\n" &
+            "exec /bin/sh -c \"$6\"\n",
+        )
+        for executable in [dir / "ssh", remoteBin / "tmux"]:
+          setFilePermissions(executable, {fpUserRead, fpUserWrite, fpUserExec})
+        putEnv("PATH", dir & $PathSep & previousPath)
+
+        origin.show()
+        require origin.newEditorTab()
+        let editorTab = origin.documentTabs.selectedItem().identifier
+        active.show()
+        var request = KosmoCliOpenRequest(
+          kind: kcrAttachTmux,
+          originWindow: origin.cliWindowId(),
+          tmuxSession: "figdraw",
+          sshHost: "dev@buildbox",
+        )
+        let routed = manager.openCliRequestForTesting(request)
+        require routed.delivered and routed.errors.len == 0
+        check manager.managedWindows().len == 2
+        awaitCondition(origin.editorPane.contentView of KosmoTerminalView)
+        let remoteTab = origin.documentTabs.selectedItem()
+        check remoteTab.title == "tmux figdraw · 0.0 draw"
+        check "dev@buildbox" in remoteTab.toolTip
+        check not origin.documentTabs[editorTab].isNil
+        check not (active.editorPane.contentView of KosmoTerminalView)
+
+        origin.attachTmux("figdraw", socketPath = localSocket)
+        awaitCondition(
+          origin.documentTabs.selectedItem().identifier != remoteTab.identifier
+        )
+        let localTab = origin.documentTabs.selectedItem()
+        check localTab.title == remoteTab.title
+        check "dev@buildbox" notin localTab.toolTip
+        let tabCount = origin.documentTabs.len
+        request.originWindow = ""
+        let repeated = manager.openCliRequestForTesting(request)
+        require repeated.delivered and repeated.errors.len == 0
+        awaitCondition(
+          origin.documentTabs.selectedItem().identifier == remoteTab.identifier
+        )
+        check origin.documentTabs.len == tabCount
+        check manager.managedWindows().len == 2
+        check tmux(remoteSocket, ["list-clients", "-F", "#{session_name}"]).output.strip() ==
+          "figdraw"
+        require origin.newTerminal()
+        awaitCondition(
+          tmux(remoteSocket, ["list-windows"]).output.strip().splitLines().len == 2
+        )
+        check tmux(localSocket, ["list-windows"]).output.strip().splitLines().len == 1
+        require origin.documentTabs.closeTab(localTab.identifier)
+        awaitCondition(tmux(localSocket, ["list-clients"]).output.strip().len == 0)
+        check tmux(remoteSocket, ["list-clients"]).output.strip().len > 0

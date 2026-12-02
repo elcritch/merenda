@@ -39,7 +39,7 @@ Options:
   --bg        Start a new Kosmo instance detached from the shell.
   --new       Start a new Kosmo instance in the current process.
   --add       Add paths to the existing Kosmo window.
-  --tmux name Attach an existing tmux session in a new Kosmo window.
+  --tmux name Open an existing tmux session as tabs in the current Kosmo window.
   --ssh host  Connect to tmux over SSH using configured credentials.
   --diff      Render a unified Git diff read from standard input.
   -c, --command cmd
