@@ -750,7 +750,7 @@ proc changeJustifyMarkdown(
     lifecycle: KosmoWindowLifecycle, sender: nimkit.DynamicAgent
 ) {.nimcall.} =
   if not lifecycle.frontend.isNil and sender of nimkit.Button:
-    lifecycle.frontend[].justifyMarkdown = nimkit.Button(sender).state == nimkit.bsOn
+    lifecycle.frontend{}.justifyMarkdown = nimkit.Button(sender).state == nimkit.bsOn
 
 proc showSettings*(frontend: KosmoApplication): bool {.discardable.} =
   ## Present Kosmo's settings, including Merenda's Appearance and Typography
@@ -1642,7 +1642,7 @@ protocol KosmoWindowLifecycleDelegate of nimkit.WindowDelegateProtocol:
   method windowDidClose(lifecycle: KosmoWindowLifecycle, window: nimkit.Window) =
     discard window
     if not lifecycle.frontend.isNil:
-      lifecycle.frontend[].close()
+      lifecycle.frontend{}.close()
 
 func persistedFontName(appearance: nimkit.Appearance, role: nimkit.FontRole): string =
   appearance.fontName(role)
@@ -2079,9 +2079,10 @@ proc newKosmoApplication*(
       primary: true,
     )
   result.dockController = controller
-  result.xWindowLifecycle = KosmoWindowLifecycle(
-    frontend: result.unsafeWeakRef(), monitorsGitStatus: monitorsGitStatus
-  )
+  var frontendRef: backrefs.BackRef[KosmoApplication]
+  frontendRef.set(result, result.backRefs)
+  result.xWindowLifecycle =
+    KosmoWindowLifecycle(frontend: frontendRef, monitorsGitStatus: monitorsGitStatus)
   nimkit.initResponder(result.xWindowLifecycle)
   discard result.xWindowLifecycle.withProtocol(KosmoWindowLifecycleDelegate)
   result.window.delegate = result.xWindowLifecycle
@@ -2092,14 +2093,13 @@ proc newKosmoApplication*(
   documentView.statusBar.observeWindow(result.window)
   documentView.statusBar.configureKeyModeChoice(controller)
   documentView.statusBar.configureNimdexButton(controller)
-  let weakFrontend = result.unsafeWeakRef()
   if hasFileBrowser:
     documentView.statusBar.fileButton.target = nimkit.newActionTarget(
       nimkit.actionSelector(sig"kosmo.toggleFilesSidebar"),
       proc(sender: nimkit.DynamicAgent) =
         discard sender
-        if not weakFrontend.isNil:
-          weakFrontend[].toggleSidebarTab(0)
+        if not frontendRef.isNil:
+          frontendRef{}.toggleSidebarTab(0)
       ,
     )
     documentView.statusBar.fileButton.action =
@@ -2108,8 +2108,8 @@ proc newKosmoApplication*(
       nimkit.actionSelector(sig"kosmo.toggleFindSidebar"),
       proc(sender: nimkit.DynamicAgent) =
         discard sender
-        if not weakFrontend.isNil:
-          weakFrontend[].toggleSidebarTab(1)
+        if not frontendRef.isNil:
+          frontendRef{}.toggleSidebarTab(1)
       ,
     )
     documentView.statusBar.findButton.action =
@@ -2117,27 +2117,29 @@ proc newKosmoApplication*(
   result.syncSidebarButtons()
   quickOpenPanel.observeWindow(result.window)
   documentView.onShowFileExplorer = proc() =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].showFileExplorer()
+    if not frontendRef.isNil:
+      discard frontendRef{}.showFileExplorer()
   documentView.onRevealActiveFile = proc() =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].revealActiveFile()
+    if not frontendRef.isNil:
+      discard frontendRef{}.revealActiveFile()
   documentView.onFindInFiles = proc(replacing: bool) =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].showFindInFiles(replacing = replacing)
+    if not frontendRef.isNil:
+      discard frontendRef{}.showFindInFiles(replacing = replacing)
   documentView.onQuickOpen = proc() =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].showQuickOpen()
+    if not frontendRef.isNil:
+      discard frontendRef{}.showQuickOpen()
   documentView.onNewTerminal = proc() =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].newTerminal()
+    if not frontendRef.isNil:
+      discard frontendRef{}.newTerminal()
   documentView.onShowTerminal = proc() =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].showTerminal()
+    if not frontendRef.isNil:
+      discard frontendRef{}.showTerminal()
   documentView.onFocusPanel = proc(panelNumber: int) =
-    discard controller.focusPanel(panelNumber)
+    if not frontendRef.isNil:
+      discard frontendRef{}.dockController.focusPanel(panelNumber)
   documentView.onFocusToolbar = proc(): bool =
-    result = controller.focusToolToolbar()
+    if not frontendRef.isNil:
+      result = frontendRef{}.dockController.focusToolToolbar()
   controller.hosts.add mainHost
   result.refreshInterfaceAppearance(manager.interfaceAppearance())
   controller.installShortcutBindings(result.window)
@@ -2150,7 +2152,6 @@ proc newKosmoApplication*(
     addToWorkspace = true,
   )
 
-  let frontend = result.unsafeWeakRef()
   result.configureKosmoApplicationMenu()
   result.configureKosmoStandardActionMenus()
   result.configureKosmoWorkspaceMenu()
@@ -2161,9 +2162,9 @@ proc newKosmoApplication*(
   ]:
     item.target = manager
   fileTree.onOpenFile = proc(path: string, disposition: FileTreeOpenDisposition) =
-    if frontend.isNil:
+    if frontendRef.isNil:
       return
-    let activeView = frontend[].dockController.editorDestinationView()
+    let activeView = frontendRef{}.dockController.editorDestinationView()
     if activeView.isNil:
       return
     case disposition
@@ -2172,63 +2173,63 @@ proc newKosmoApplication*(
     of fodPermanent:
       discard activeView.openFile(path)
   fileTree.onItemAction = proc(path: string, action: FileTreeItemAction) =
-    if not frontend.isNil:
-      frontend[].performFileTreeAction(path, action)
+    if not frontendRef.isNil:
+      frontendRef{}.performFileTreeAction(path, action)
   var branchManager: backrefs.BackRef[KosmoWindowManager]
   branchManager.target = manager
   fileBrowserPanel.onSelectBranch = proc(root, branch: string) =
-    if not frontend.isNil and not branchManager.isNil and
-        frontend[].canChangeGitWorkTree(branchManager{}, "Cannot switch branch"):
-      discard fileTree.switchBranch(root, branch)
+    if not frontendRef.isNil and not branchManager.isNil and
+        frontendRef{}.canChangeGitWorkTree(branchManager{}, "Cannot switch branch"):
+      discard frontendRef{}.fileTree.switchBranch(root, branch)
   fileBrowserPanel.onCheckOutRemoteBranch = proc(root, remoteBranch: string) =
-    if not frontend.isNil and not branchManager.isNil and
-        frontend[].canChangeGitWorkTree(
+    if not frontendRef.isNil and not branchManager.isNil and
+        frontendRef{}.canChangeGitWorkTree(
           branchManager{}, "Cannot check out remote branch"
         ):
-      discard fileTree.checkOutRemoteBranch(root, remoteBranch)
+      discard frontendRef{}.fileTree.checkOutRemoteBranch(root, remoteBranch)
   fileTree.onBranchSwitched = proc(root, branch: string, code: int, output: string) =
-    if frontend.isNil or branchManager.isNil:
+    if frontendRef.isNil or branchManager.isNil:
       return
     branchManager{}.reloadGitWorkTrees()
     if code != 0:
-      frontend[].showGitActionError("Could not switch branch", output.strip())
+      frontendRef{}.showGitActionError("Could not switch branch", output.strip())
   fileBrowserPanel.onCompareBranch = proc(root, branch: string) =
-    if not frontend.isNil:
-      frontend[].showBranchComparison(root, branch)
+    if not frontendRef.isNil:
+      frontendRef{}.showBranchComparison(root, branch)
   fileBrowserPanel.onRemoveBranches = proc(
       root, base: string, branches: seq[gitstatus.GitBranchInfo], cleanup, bulk: bool
   ) =
-    if not frontend.isNil and branches.len > 0:
+    if not frontendRef.isNil and branches.len > 0:
       let selected =
-        frontend[].confirmBranchRemoval(root, base, branches, cleanup, bulk)
-      if fileTree.removeBranches(root, selected, cleanup):
-        statusLabel.text = "Removing local branches…"
+        frontendRef{}.confirmBranchRemoval(root, base, branches, cleanup, bulk)
+      if frontendRef{}.fileTree.removeBranches(root, selected, cleanup):
+        frontendRef{}.statusLabel.text = "Removing local branches…"
   fileBrowserPanel.onUpdateRepository = proc(
       root, branch: string, action: gitstatus.GitRepositoryAction
   ) =
-    if frontend.isNil or branchManager.isNil:
+    if frontendRef.isNil or branchManager.isNil:
       return
     if action == gitstatus.GitRepositoryAction.PullCurrentBranch and
-        not frontend[].canChangeGitWorkTree(
+        not frontendRef{}.canChangeGitWorkTree(
           branchManager{}, "Cannot pull current branch"
         ):
       return
-    if fileTree.performGitAction(root, branch, action):
-      statusLabel.text = "Updating Git repository…"
+    if frontendRef{}.fileTree.performGitAction(root, branch, action):
+      frontendRef{}.statusLabel.text = "Updating Git repository…"
   var opensCreatedWorktree = false
   fileBrowserPanel.onCreateWorktree = proc(
       root: string, request: gitstatus.GitWorktreeRequest
   ) =
-    if frontend.isNil:
+    if frontendRef.isNil:
       return
-    let choice = frontend[].promptWorktreeCreation(request)
-    if choice.confirmed and fileTree.createWorktree(root, choice.request):
+    let choice = frontendRef{}.promptWorktreeCreation(request)
+    if choice.confirmed and frontendRef{}.fileTree.createWorktree(root, choice.request):
       opensCreatedWorktree = choice.open
-      statusLabel.text = "Creating worktree…"
+      frontendRef{}.statusLabel.text = "Creating worktree…"
   fileBrowserPanel.onOpenTerminal = proc(directory: string) =
-    if frontend.isNil or frontend[].dockController.isNil:
+    if frontendRef.isNil or frontendRef{}.dockController.isNil:
       return
-    let controller = frontend[].dockController
+    let controller = frontendRef{}.dockController
     discard controller.openTerminal(
       controller.activePaneGroup(),
       nimkit.initTerminalSpawnOptions(workingDirectory = directory),
@@ -2236,23 +2237,24 @@ proc newKosmoApplication*(
   fileBrowserPanel.onRemoveWorktree = proc(
       root: string, worktree: gitstatus.GitWorktreeInfo
   ) =
-    if frontend.isNil or branchManager.isNil or
-        not frontend[].canRemoveWorktree(branchManager{}, worktree):
+    if frontendRef.isNil or branchManager.isNil or
+        not frontendRef{}.canRemoveWorktree(branchManager{}, worktree):
       return
-    let choice = frontend[].confirmWorktreeRemoval(worktree)
-    if choice.confirmed and fileTree.removeWorktree(root, worktree, choice.force):
-      statusLabel.text = "Removing worktree…"
+    let choice = frontendRef{}.confirmWorktreeRemoval(worktree)
+    if choice.confirmed and
+        frontendRef{}.fileTree.removeWorktree(root, worktree, choice.force):
+      frontendRef{}.statusLabel.text = "Removing worktree…"
   fileTree.onRepositoryUpdated = proc(
       root, branch: string,
       action: gitstatus.GitRepositoryAction,
       code: int,
       output: string,
   ) =
-    if frontend.isNil or branchManager.isNil:
+    if frontendRef.isNil or branchManager.isNil:
       return
     if action == gitstatus.GitRepositoryAction.PullCurrentBranch:
       branchManager{}.reloadGitWorkTrees()
-    statusLabel.text =
+    frontendRef{}.statusLabel.text =
       if code == 0:
         case action
         of gitstatus.GitRepositoryAction.PullCurrentBranch:
@@ -2279,7 +2281,7 @@ proc newKosmoApplication*(
         else:
           "Git update failed"
     if code != 0:
-      frontend[].showGitActionError(statusLabel.text, output.strip())
+      frontendRef{}.showGitActionError(frontendRef{}.statusLabel.text, output.strip())
     if action == gitstatus.GitRepositoryAction.CreateWorktree:
       if code == 0 and opensCreatedWorktree:
         discard branchManager{}.openProject(output)
@@ -2287,19 +2289,19 @@ proc newKosmoApplication*(
   searchPanel.onOpenResult = proc(
       match: filesearch.FileSearchMatch, disposition: FileTreeOpenDisposition
   ) =
-    if frontend.isNil:
+    if frontendRef.isNil:
       return
-    let activeView = frontend[].dockController.editorDestinationView()
+    let activeView = frontendRef{}.dockController.editorDestinationView()
     if not activeView.isNil:
       discard activeView.openSearchResult(match, disposition)
   searchPanel.canReplaceFile = proc(path: string): bool =
-    if frontend.isNil:
+    if frontendRef.isNil:
       return false
-    not frontend[].dockController.editor.hasUnsavedFileChanges(path)
+    not frontendRef{}.dockController.editor.hasUnsavedFileChanges(path)
   searchPanel.onFileReplaced = proc(path: string) =
-    if not frontend.isNil:
-      frontend[].dockController.editor.reloadUnmodifiedFile(path)
-      for group in frontend[].dockController.groups:
+    if not frontendRef.isNil:
+      frontendRef{}.dockController.editor.reloadUnmodifiedFile(path)
+      for group in frontendRef{}.dockController.groups:
         group.editorView.refresh()
   editorView.editor.configureClipboard(
     read = proc(selection: KosmoClipboardSelection): string =

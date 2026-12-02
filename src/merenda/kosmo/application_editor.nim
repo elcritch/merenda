@@ -1338,27 +1338,25 @@ func kosmoPaneOutlineColor(base: nimkit.Appearance): nimkit.Color =
   )
 
 proc installKosmoPaneIndicatorStyle(
-    appearance: var nimkit.Appearance, base: nimkit.Appearance
+    builder: var nimkit.ThemeBuilder, base: nimkit.Appearance
 ) =
   let selector = nimkit.initStyleSelector(nimkit.srBox, id = KosmoPaneIndicatorStyleId)
-  appearance.setStyle(selector, nimkit.StyleBorderColor, base.kosmoPaneOutlineColor())
-  appearance.setStyle(selector, nimkit.StyleBorderWidth, KosmoPaneOutlineWidth)
-  appearance.setStyle(selector, nimkit.StyleCornerRadius, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleBorderColor, base.kosmoPaneOutlineColor())
+  builder.setStyle(selector, nimkit.StyleBorderWidth, KosmoPaneOutlineWidth)
+  builder.setStyle(selector, nimkit.StyleCornerRadius, 0.0'f32)
 
-proc installKosmoMarkdownControlsStyle(appearance: var nimkit.Appearance) =
+proc installKosmoMarkdownControlsStyle(builder: var nimkit.ThemeBuilder) =
   let
     controlsSelector =
       nimkit.initStyleSelector(nimkit.srBox, id = KosmoMarkdownControlsStyleId)
     buttonSelector = nimkit.initStyleSelector(
       nimkit.srButton, classes = @[KosmoMarkdownControlButtonStyleClass]
     )
-  appearance.setStyle(controlsSelector, nimkit.StylePadding, nimkit.insets(4.0'f32))
-  appearance.setStyle(controlsSelector, nimkit.StyleBorderWidth, 0.0'f32)
-  appearance.setStyle(controlsSelector, nimkit.StyleCornerRadius, 0.0'f32)
-  appearance.setStyle(
-    controlsSelector, nimkit.StyleBoxShadows, newSeq[nimkit.BoxShadow]()
-  )
-  appearance.setStyle(
+  builder.setStyle(controlsSelector, nimkit.StylePadding, nimkit.insets(4.0'f32))
+  builder.setStyle(controlsSelector, nimkit.StyleBorderWidth, 0.0'f32)
+  builder.setStyle(controlsSelector, nimkit.StyleCornerRadius, 0.0'f32)
+  builder.setStyle(controlsSelector, nimkit.StyleBoxShadows, newSeq[nimkit.BoxShadow]())
+  builder.setStyle(
     buttonSelector, nimkit.StyleTextInsets, nimkit.insets(0.0'f32, 2.0'f32)
   )
 
@@ -1384,7 +1382,7 @@ proc refreshMatterHighlighting(view: KosmoEditorView) {.slot.} =
       owner.refresh()
 
 proc applyKosmoEditorStyle(view: KosmoEditorView, base: nimkit.Appearance) =
-  var appearance = base
+  var builder = nimkit.initThemeBuilder(base.theme)
   let
     selector = nimkit.initStyleSelector(nimkit.srMonoTextView, id = KosmoEditorStyleId)
     previewTabSelector = nimkit.initStyleSelector(
@@ -1419,30 +1417,31 @@ proc applyKosmoEditorStyle(view: KosmoEditorView, base: nimkit.Appearance) =
       normalTabTextColor.b,
       normalTabTextColor.a * KosmoInactiveTabTextOpacity,
     )
-  appearance.setStyle(
+  builder.setStyle(
     selector,
     nimkit.StyleCursorColor,
     nimkit.color(cursorColor.r, cursorColor.g, cursorColor.b, KosmoCursorOpacity),
   )
-  appearance.setStyle(selector, nimkit.StyleFocusRingWidth, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleFocusRingInset, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleCornerRadius, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleCornerRadiusTopLeft, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleCornerRadiusTopRight, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleCornerRadiusBottomLeft, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleCornerRadiusBottomRight, 0.0'f32)
-  appearance.setStyle(
+  builder.setStyle(selector, nimkit.StyleFocusRingWidth, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleFocusRingInset, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleCornerRadius, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleCornerRadiusTopLeft, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleCornerRadiusTopRight, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleCornerRadiusBottomLeft, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleCornerRadiusBottomRight, 0.0'f32)
+  builder.setStyle(
     previewTabSelector, nimkit.StyleFontSlant, nimkit.styleKeyword(nimkit.fsItalic)
   )
-  appearance.setStyle(inactiveTabSelector, nimkit.StyleFill, normalTabFill)
-  appearance.setStyle(inactiveTabSelector, nimkit.StyleTextColor, inactiveTabTextColor)
-  appearance.setStyle(
+  builder.setStyle(inactiveTabSelector, nimkit.StyleFill, normalTabFill)
+  builder.setStyle(inactiveTabSelector, nimkit.StyleTextColor, inactiveTabTextColor)
+  builder.setStyle(
     inactiveTabSelector,
     nimkit.StyleSelectionIndicatorFill,
     nimkit.fill(inactiveAccentColor),
   )
-  appearance.installKosmoPaneIndicatorStyle(base)
-  appearance.installKosmoMarkdownControlsStyle()
+  builder.installKosmoPaneIndicatorStyle(base)
+  builder.installKosmoMarkdownControlsStyle()
+  let appearance = nimkit.Appearance(theme: builder.finish())
   view.styleId = KosmoEditorStyleId
   view.appearance = appearance
   view.fontSize = monoFontSize
@@ -3404,7 +3403,7 @@ proc newKosmoMarkdownControls(view: KosmoEditorView): KosmoMarkdownControls =
   increaseFontButton.action = increaseFontAction
 
 proc applyKosmoSidebarStyle(pane: KosmoSidebarPane, base: nimkit.Appearance) =
-  var appearance = base
+  var builder = nimkit.initThemeBuilder(base.theme)
   let
     tabContext = nimkit.controlStyle(nimkit.srTab)
     selectedTabContext = nimkit.controlStyle(nimkit.srTab, {nimkit.ssSelected})
@@ -3444,42 +3443,43 @@ proc applyKosmoSidebarStyle(pane: KosmoSidebarPane, base: nimkit.Appearance) =
       selectedTabTextColor.b,
       selectedTabTextColor.a * KosmoInactiveTabAccentOpacity,
     )
-  appearance.setStyle(inactiveTabSelector, nimkit.StyleFill, normalTabFill)
-  appearance.setStyle(inactiveTabSelector, nimkit.StyleTextColor, inactiveTabTextColor)
-  appearance.setStyle(
+  builder.setStyle(inactiveTabSelector, nimkit.StyleFill, normalTabFill)
+  builder.setStyle(inactiveTabSelector, nimkit.StyleTextColor, inactiveTabTextColor)
+  builder.setStyle(
     inactiveTabSelector,
     nimkit.StyleSelectionIndicatorFill,
     nimkit.fill(inactiveTabIndicatorColor),
   )
-  appearance.setStyle(activeTabSelector, nimkit.StyleFill, selectedTabFill)
-  appearance.setStyle(activeTabSelector, nimkit.StyleTextColor, selectedTabTextColor)
-  appearance.setStyle(
+  builder.setStyle(activeTabSelector, nimkit.StyleFill, selectedTabFill)
+  builder.setStyle(activeTabSelector, nimkit.StyleTextColor, selectedTabTextColor)
+  builder.setStyle(
     activeTabSelector, nimkit.StyleSelectionIndicatorFill, selectedTabIndicatorFill
   )
-  appearance.setStyle(
+  builder.setStyle(
     cancelButtonSelector,
     nimkit.StyleFill,
     nimkit.fill(nimkit.color(0.12, 0.13, 0.16, 1.0)),
   )
-  appearance.setStyle(
+  builder.setStyle(
     cancelButtonSelector, nimkit.StyleBorderColor, nimkit.color(0.38, 0.40, 0.46, 1.0)
   )
-  appearance.setStyle(
+  builder.setStyle(
     cancelButtonSelector, nimkit.StyleTextColor, nimkit.color(0.88, 0.89, 0.92, 1.0)
   )
-  appearance.setStyle(cancelButtonSelector, nimkit.StyleBorderWidth, 1.0'f32)
-  appearance.setStyle(cancelButtonSelector, nimkit.StyleCornerRadius, 10.0'f32)
-  appearance.setStyle(
+  builder.setStyle(cancelButtonSelector, nimkit.StyleBorderWidth, 1.0'f32)
+  builder.setStyle(cancelButtonSelector, nimkit.StyleCornerRadius, 10.0'f32)
+  builder.setStyle(
     cancelButtonSelector,
     nimkit.StyleChrome,
     nimkit.styleKeyword(nimkit.DefaultChromeName),
   )
-  appearance.setStyle(
+  builder.setStyle(
     highlightedCancelButtonSelector,
     nimkit.StyleFill,
     nimkit.fill(nimkit.color(0.22, 0.23, 0.27, 1.0)),
   )
-  appearance.installKosmoPaneIndicatorStyle(base)
+  builder.installKosmoPaneIndicatorStyle(base)
+  let appearance = nimkit.Appearance(theme: builder.finish())
   pane.activeIndicator.appearance = appearance
   pane.tabs.appearance = appearance
   pane.searchPanel.cancelButton.appearance = appearance
@@ -3801,7 +3801,7 @@ protocol KosmoStatusBarLayout of nimkit.ViewLayoutProtocol:
       )
 
 proc applyKosmoStatusBarStyle(bar: KosmoStatusBar, base: nimkit.Appearance) =
-  var appearance = base
+  var builder = nimkit.initThemeBuilder(base.theme)
   let
     context = nimkit.controlStyle(
       nimkit.srTextField,
@@ -3820,23 +3820,22 @@ proc applyKosmoStatusBarStyle(bar: KosmoStatusBar, base: nimkit.Appearance) =
         8.0'f32
       else:
         2.0'f32 + KosmoStatusIconWidth * 2 + 10
-  appearance.setStyle(selector, nimkit.StyleFontSize, fontSize + 1.0'f32)
-  appearance.setStyle(
-    selector, nimkit.StyleTextInsets, nimkit.insets(0.0'f32, textInset)
-  )
-  bar.label.appearance = appearance
+  builder.setStyle(selector, nimkit.StyleFontSize, fontSize + 1.0'f32)
+  builder.setStyle(selector, nimkit.StyleTextInsets, nimkit.insets(0.0'f32, textInset))
   let choiceSelector =
     nimkit.initStyleSelector(nimkit.srComboBox, id = KosmoKeyModeSelectorIdentifier)
-  appearance.setStyle(
+  builder.setStyle(
     choiceSelector, nimkit.StyleFontSize, max(fontSize - 2.0'f32, 10.0'f32)
   )
-  appearance.setStyle(choiceSelector, nimkit.StyleTextInsets, nimkit.insets(0.0, 4.0))
-  appearance.setStyle(choiceSelector, nimkit.StyleIndicatorSize, 16.0'f32)
-  appearance.setStyle(choiceSelector, nimkit.StyleMinimumSize, nimkit.initSize(0, 20))
-  bar.keyModeChoice.appearance = appearance
+  builder.setStyle(choiceSelector, nimkit.StyleTextInsets, nimkit.insets(0.0, 4.0))
+  builder.setStyle(choiceSelector, nimkit.StyleIndicatorSize, 16.0'f32)
+  builder.setStyle(choiceSelector, nimkit.StyleMinimumSize, nimkit.initSize(0, 20))
   let nimdexSelector =
     nimkit.initStyleSelector(nimkit.srBox, id = KosmoNimdexSectionStyleId)
-  appearance.setStyle(nimdexSelector, nimkit.StyleBorderWidth, 0.0'f32)
+  builder.setStyle(nimdexSelector, nimkit.StyleBorderWidth, 0.0'f32)
+  let appearance = nimkit.Appearance(theme: builder.finish())
+  bar.label.appearance = appearance
+  bar.keyModeChoice.appearance = appearance
   bar.nimdexSection.appearance = appearance
 
 protocol KosmoStatusBarAppearanceObserver of nimkit.WindowAppearanceEvents:

@@ -1290,7 +1290,7 @@ proc openPaneDocument(
 proc openTerminalLink(lifecycle: KosmoWindowLifecycle, link: string) {.slot.} =
   if lifecycle.isNil or lifecycle.frontend.isNil:
     return
-  let frontend = lifecycle.frontend[]
+  let frontend = lifecycle.frontend{}
   if not frontend.isNil and not frontend.application.isNil:
     discard frontend.application.workspace().openUrl(link)
 
@@ -1317,7 +1317,7 @@ proc openTerminalFile(
     lifecycle: KosmoWindowLifecycle, location: nimkit.TerminalFileLocation
 ) {.slot.} =
   if not lifecycle.isNil and not lifecycle.frontend.isNil:
-    discard lifecycle.frontend[].openFileLocation(location)
+    discard lifecycle.frontend{}.openFileLocation(location)
 
 proc showHintMode(
     controller: KosmoDockController, kind: KosmoHintKind, action: KosmoHintAction
@@ -1370,9 +1370,9 @@ iterator gitDiffPanels(frontend: KosmoApplication): KosmoGitDiffPanel =
             yield KosmoGitDiffPanel(document.contentView)
 
 proc workspaceGitChanged(lifecycle: KosmoWindowLifecycle) {.slot.} =
-  if not lifecycle.frontend.isNil and not lifecycle.frontend[].xClosed:
+  if not lifecycle.frontend.isNil and not lifecycle.frontend{}.xClosed:
     # All panes share one Moe engine. Invalidate once, not once per pane.
-    let frontend = lifecycle.frontend[]
+    let frontend = lifecycle.frontend{}
     frontend.dockController.editor.notifyGitRepositoryChanged()
     for panel in frontend.gitDiffPanels():
       panel.scheduleRepositoryRefresh()
@@ -1380,8 +1380,8 @@ proc workspaceGitChanged(lifecycle: KosmoWindowLifecycle) {.slot.} =
       frontend.gitHubPanel.scheduleRepositoryRefresh()
 
 proc pollWorkspaceGit(lifecycle: KosmoWindowLifecycle) {.slot.} =
-  if not lifecycle.frontend.isNil and not lifecycle.frontend[].xClosed:
-    let frontend = lifecycle.frontend[]
+  if not lifecycle.frontend.isNil and not lifecycle.frontend{}.xClosed:
+    let frontend = lifecycle.frontend{}
     let controller = frontend.dockController
     for panel in frontend.gitDiffPanels():
       discard panel.pollRepositoryRefresh()

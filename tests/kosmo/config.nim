@@ -241,6 +241,16 @@ suite "Kosmo configuration":
     let item = app.mainMenu().menuItemForAction(KosmoNewFileAction)
     check item.target().isNil
 
+  test "workspace callbacks do not retain the closed window's content":
+    let app = newApplication("Closed workspace views")
+    let manager = newKosmoWindowManager(app)
+    var content: BackRef[View]
+    block:
+      let frontend = newKosmoApplication(manager, monitorsGitStatus = false)
+      content.target = frontend.contentView
+      manager.close()
+    check content.isNil
+
   test "installs bundled fonts as Kosmo defaults":
     let
       root = createTempDir("merenda-kosmo-fonts-", "")
