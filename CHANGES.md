@@ -5,7 +5,13 @@
 - Attach an existing tmux session with `kosmo --tmux work`, or add
   `--ssh user@host` for a remote session. Each pane opens in a native terminal
   tab with scrollback. Closing the window detaches from the session.
-
+- Markdown previews draw fenced `mermaid` diagrams as SVG with native FigDraw
+  text and support zooming and panning inside the preview. The Atlas `mermaid`
+  feature is enabled automatically for Kosmo. Fences that cannot be rendered
+  remain visible as code.
+- Markdown previews use the zoomable SVG viewer for linked and embedded SVGs.
+  Kosmo opens SVG and Mermaid files with its source and preview toolbar.
+- Require Sigils 0.39.4 and Thetos 0.10.1 or later.
 - Import NimKit by area, for example `merenda/nimkit/[controls, text, view]`.
   The full toolkit remains available from `merenda/nimkit`.
 - The experimental NimKit shared library supports the button, checkbox, radio,

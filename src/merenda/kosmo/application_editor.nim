@@ -133,11 +133,33 @@ func isMarkdownFilePath*(path: string): bool =
   splitFile(path).ext.toLowerAscii() in
     [".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdwn", ".mdtxt", ".mdtext"]
 
-func isMarkdownTab(tab: KosmoTab): bool =
-  tab.filePath.isSome and tab.filePath.get.isMarkdownFilePath()
+func diagramPreviewLanguage(path: string): string =
+  case path.splitFile.ext.toLowerAscii()
+  of ".svg": "svg"
+  of ".mmd", ".mermaid": "mermaid"
+  else: ""
+
+func isPreviewableTab(tab: KosmoTab): bool =
+  tab.filePath.isSome and (
+    tab.filePath.get.isMarkdownFilePath() or
+    tab.filePath.get.diagramPreviewLanguage().len > 0
+  )
+
+func markdownPreviewSource(source: sink string, language: string): string =
+  if language.len == 0:
+    return source
+  var longest, run = 0
+  for character in source:
+    if character == '`':
+      inc run
+      longest = max(longest, run)
+    else:
+      run = 0
+  let fence = '`'.repeat(max(3, longest + 1))
+  fence & language & "\n" & source & "\n" & fence & "\n"
 
 func markdownMode*(view: KosmoEditorView, id: KosmoBufferId): KosmoMarkdownMode =
-  ## Return the pane-local presentation mode for a Markdown buffer.
+  ## Return the pane-local source or preview mode for a buffer.
   if not view.isNil and id in view.markdownSyntaxBufferIds: kmmSyntax else: kmmPreview
 
 proc readerColorMode(
@@ -293,16 +315,27 @@ proc markdownPresentationStyle*(
   for size in result.headingFontSizes.mitems:
     size *= scale
 
-proc syncMarkdownControls(pane: KosmoEditorPane, visible: bool, mode = kmmPreview) =
+proc syncMarkdownControls(
+    pane: KosmoEditorPane, visible: bool, mode = kmmPreview, sourceName = "Markdown"
+) =
   if pane.isNil or pane.markdownControls.isNil:
     return
   let controls = pane.markdownControls
   controls.hidden = not visible
   if not visible:
     return
-  controls.modeButton.title = if mode == kmmPreview: "</>" else: "MD"
+  controls.modeButton.title =
+    if mode == kmmPreview:
+      "</>"
+    elif sourceName == "Markdown":
+      "MD"
+    else:
+      "View"
   controls.modeButton.accessibilityLabel =
-    if mode == kmmPreview: "Edit Markdown source" else: "Preview Markdown"
+    if mode == kmmPreview:
+      "Edit " & sourceName & " source"
+    else:
+      "Preview " & sourceName
   controls.modeButton.toolTip = controls.modeButton.accessibilityLabel()
   controls.syncMarkdownColorButton()
   controls.decreaseFontButton.enabled =
@@ -691,6 +724,7 @@ proc sharedMarkdownOwner(
     view: KosmoMarkdownView,
     id: KosmoBufferId,
     version: int,
+    language: string,
 ): nimkit.MarkdownDocumentOwner =
   if controller.isNil or controller.markdownCacheClosed or
       view.syntaxHighlighter() !=
@@ -710,7 +744,9 @@ proc sharedMarkdownOwner(
   var grammars = controller.editor.viewerGrammarSources()
   try:
     result = nimkit.newMarkdownDocumentOwner(
-      move(source.get()), view.markdownConfig(), move(grammars)
+      markdownPreviewSource(move(source.get()), language),
+      view.markdownConfig(),
+      move(grammars),
     )
     if not view.canAdoptMarkdownDocument(result):
       result = nil
@@ -1512,12 +1548,18 @@ proc syncSelectedEditorContent(
   for tab in tabs:
     if tab.id != selectedId:
       continue
-    if not tab.isMarkdownTab:
+    if not tab.isPreviewableTab:
       group.pane.syncMarkdownControls(false)
       group.pane.setContentView(view)
       return keckSyntax
     let mode = view.markdownMode(selectedId)
-    group.pane.syncMarkdownControls(true, mode)
+    let language = tab.filePath.get.diagramPreviewLanguage()
+    let sourceName =
+      case language
+      of "svg": "SVG"
+      of "mermaid": "Mermaid"
+      else: "Markdown"
+    group.pane.syncMarkdownControls(true, mode, sourceName)
     if not stillSelected():
       return keckStale
     if mode == kmmPreview:
@@ -1571,7 +1613,9 @@ proc syncSelectedEditorContent(
           if controller.isNil:
             nil
           else:
-            controller[].sharedMarkdownOwner(markdownView, selectedId, version.get)
+            controller[].sharedMarkdownOwner(
+              markdownView, selectedId, version.get, language
+            )
         var adopted = false
         if not owner.isNil:
           # A new revision resets folding unless an exact-version state was saved.
@@ -1583,10 +1627,11 @@ proc syncSelectedEditorContent(
           if source.isNone:
             group.pane.setContentView(view)
             return keckSyntax
+          var previewSource = markdownPreviewSource(move(source.get()), language)
           if hasState:
-            discard markdownView.resumeMarkdown(move(source.get()), state)
+            discard markdownView.resumeMarkdown(move previewSource, state)
           else:
-            markdownView.markdown = move(source.get())
+            markdownView.markdown = move previewSource
           if not currentPreview():
             return keckStale
         let currentIndex = previewIndex()
@@ -1704,7 +1749,7 @@ proc refresh*(view: KosmoEditorView) =
 
 proc toggleMarkdownMode(view: KosmoEditorView, id: KosmoBufferId): bool =
   for tab in view.editor.tabs():
-    if tab.id != id or not tab.isMarkdownTab:
+    if tab.id != id or not tab.isPreviewableTab:
       continue
     if view.markdownMode(id) == kmmPreview:
       view.markdownSyntaxBufferIds.add id
@@ -1715,14 +1760,14 @@ proc toggleMarkdownMode(view: KosmoEditorView, id: KosmoBufferId): bool =
     return true
 
 proc selectedMarkdownTabId(view: KosmoEditorView): Option[KosmoBufferId] =
-  ## Return the selected tab's buffer id when it is a Markdown document.
+  ## Return the selected buffer's id when it has a rendered preview.
   if view.dockGroup.isNil or view.editor.isNil:
     return
   var id: KosmoBufferId
   if not view.dockGroup[].selectedTabIdentifier.parseTabIdentifier(id):
     return
   for tab in view.editor.tabs():
-    if tab.id == id and tab.isMarkdownTab:
+    if tab.id == id and tab.isPreviewableTab:
       return some(id)
 
 proc previewScope(view: KosmoEditorView): string =
@@ -2667,7 +2712,7 @@ proc tabRichTextThemeTarget(
   var id: KosmoBufferId
   if identifier.parseTabIdentifier(id):
     for tab in view.editor.tabs():
-      if tab.id == id and tab.isMarkdownTab:
+      if tab.id == id and tab.isPreviewableTab:
         return some(KosmoThemeTarget.Markdown)
   else:
     let document = view.dockGroup[].documentForIdentifier(identifier)
@@ -3157,7 +3202,7 @@ proc selectedMarkdownBufferId(controls: KosmoMarkdownControls): Option[KosmoBuff
   if not view.dockGroup[].selectedTabIdentifier.parseTabIdentifier(id):
     return
   for tab in view.editor.tabs():
-    if tab.id == id and tab.isMarkdownTab:
+    if tab.id == id and tab.isPreviewableTab:
       return some(id)
 
 proc focusMarkdownContent(controls: KosmoMarkdownControls) =

@@ -457,6 +457,46 @@ suite "Kosmo":
     check "## Unsaved" in frontend.editorPane.markdownView.markdown
     check controls.hidden
 
+  test "SVG and Mermaid files can switch between preview and source":
+    let
+      root = createTempDir("merenda-kosmo-diagram-tabs-", "")
+      svgPath = root / "diagram.svg"
+      mermaidPath = root / "flow.mmd"
+      app = newApplication("Kosmo Diagram Tabs Test")
+      frontend = newKosmoApplication(app, monitorsGitStatus = false)
+    defer:
+      frontend.close()
+      removeDir(root)
+    writeFile(
+      svgPath, "<svg viewBox='0 0 140 40'><text x='6' y='22'>SVG label</text></svg>"
+    )
+    writeFile(mermaidPath, "flowchart LR\n  A[Mermaid label] --> B[Done]\n")
+    frontend.window.setContentView(frontend.contentView)
+    frontend.contentView.frame = rect(0, 0, 720, 480)
+    frontend.contentView.layoutSubtreeIfNeeded()
+
+    for (path, name, label) in [
+      (svgPath, "SVG", "SVG label"), (mermaidPath, "Mermaid", "Mermaid label")
+    ]:
+      require frontend.openPath(path)
+      let
+        pane = frontend.editorPane
+        preview = pane.markdownView
+        controls = pane.markdownControls
+      require not preview.isNil
+      require preview.waitForMarkdownParsing()
+      check pane.contentView == View(preview)
+      check not controls.hidden
+      check controls.modeButton.accessibilityLabel() == "Edit " & name & " source"
+      check label in View(preview).renderedTexts()
+
+      let button = controls.modeButton
+      discard button.send(performClick(), ActionArgs(sender: button))
+      check pane.contentView == View(frontend.editorView)
+      check button.accessibilityLabel() == "Preview " & name
+      discard button.send(performClick(), ActionArgs(sender: button))
+      check pane.contentView == View(preview)
+
   test "Markdown preview opens local links through Kosmo tabs":
     let
       root = createTempDir("merenda-kosmo-markdown-links-", "")

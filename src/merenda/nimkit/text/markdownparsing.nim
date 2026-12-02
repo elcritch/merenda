@@ -5,7 +5,7 @@ import std/[lists, locks, strutils, tables]
 import markdown as markdownParser
 import sigils/[core, threads]
 import ../../foundation/backgroundworkers
-import ./[matterhighlighting, syntaxhighlighting, texttypes]
+import ./[markdownmermaid, matterhighlighting, syntaxhighlighting, texttypes]
 
 type
   MarkdownParseDialect* = enum
@@ -239,6 +239,8 @@ proc requestMarkdownParse(
       of mpdGitHub:
         markdownParser.initGfmConfig(escape = escape, keepHtml = keepHtml)
     parseResult.root = source.parseMarkdownRoot(config)
+    when MarkdownMermaidEnabled:
+      parseResult.root.prepareMermaidDiagrams()
     if highlightMatter:
       var seen: Table[MarkdownCodeSource, int]
       parseResult.root.collectCodeBlocks(worker.codes, parseResult.codeIndices, seen)

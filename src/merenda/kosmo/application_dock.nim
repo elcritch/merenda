@@ -1304,7 +1304,8 @@ proc openFileLocation(
     let target = controller.activeEditorView()
     if location.line > 0:
       for tab in controller.editor.tabs():
-        if tab.active and tab.isMarkdownTab and target.markdownMode(tab.id) == kmmPreview:
+        if tab.active and tab.isPreviewableTab and
+            target.markdownMode(tab.id) == kmmPreview:
           discard target.toggleMarkdownMode(tab.id)
       discard controller.editor.revealLocation(
         location.line - 1, max(location.column - 1, 0), centered = true
