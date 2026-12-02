@@ -4,6 +4,7 @@ from figdraw import
   FigFont, GlyphArrangement, GlyphTopLeft, Vec2, figUiScale, fill, font, fs, glyphCount,
   glyphFont, glyphRect, hash, placeGlyphs, rect, selectedTextBackend, typeset, vec2
 
+import ../../foundation/backrefs
 import ../accessibility/accessibilityprotocols
 from ../app/windows import Window, makeFirstResponder
 import ../drawing
@@ -87,6 +88,9 @@ type
 
   MonoTextRawEventHandler* = proc(event: MonoTextRawEvent): bool {.closure.}
 
+  MonoTextRawAction* =
+    proc(view: MonoTextView, event: MonoTextRawEvent): bool {.nimcall.}
+
   MonoTextRawEventPolicy* = object
     forwardedEvents*: MonoTextRawEventKinds
     capturedEvents*: MonoTextRawEventKinds
@@ -132,6 +136,7 @@ type
     xEditable: bool
     xForwardedRawEvents: MonoTextRawEventKinds
     xCapturedRawEvents: MonoTextRawEventKinds
+    xRawEventAction: MonoTextRawAction
     xRawEventHandler: MonoTextRawEventHandler
     xSuppressNextTextInput: bool
     xCursorRow: int
@@ -1000,11 +1005,31 @@ proc `capturedRawEvents=`*(view: MonoTextView, events: MonoTextRawEventKinds) =
   view.focusable = view.xEditable or view.xForwardedRawEvents != {}
 
 proc rawEventHandler*(view: MonoTextView): MonoTextRawEventHandler =
-  view.xRawEventHandler
+  ## Return the installed handler, or a weak snapshot of the installed action.
+  let action = view.xRawEventAction
+  if action.isNil:
+    return view.xRawEventHandler
+  var owner: BackRef[MonoTextView]
+  owner.target = view
+  result = proc(event: MonoTextRawEvent): bool =
+    let target = owner.target
+    if not target.isNil:
+      result = action(target, event)
 
 proc `rawEventHandler=`*(view: MonoTextView, handler: MonoTextRawEventHandler) =
+  view.xRawEventAction = nil
   view.xRawEventHandler = handler
   if not handler.isNil and view.xForwardedRawEvents == {}:
+    view.forwardedRawEvents = AllMonoTextRawEvents
+
+proc rawEventAction*(view: MonoTextView): MonoTextRawAction =
+  view.xRawEventAction
+
+proc `rawEventAction=`*(view: MonoTextView, action: MonoTextRawAction) =
+  ## Install a noncapturing receiver action in place of the previous callback.
+  view.xRawEventAction = action
+  view.xRawEventHandler = nil
+  if not action.isNil and view.xForwardedRawEvents == {}:
     view.forwardedRawEvents = AllMonoTextRawEvents
 
 proc cursorRow*(view: MonoTextView): int =
@@ -1301,7 +1326,10 @@ proc makeRawEvent(
 proc forwardRawEvent(view: MonoTextView, event: MonoTextRawEvent): bool =
   if event.kind notin view.xForwardedRawEvents:
     return false
-  if not view.xRawEventHandler.isNil and view.xRawEventHandler(event):
+  if not view.xRawEventAction.isNil:
+    if view.xRawEventAction(view, event):
+      return true
+  elif not view.xRawEventHandler.isNil and view.xRawEventHandler(event):
     return true
   event.kind in view.xCapturedRawEvents
 

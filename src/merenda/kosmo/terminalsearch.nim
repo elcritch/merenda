@@ -300,6 +300,19 @@ protocol KosmoTerminalHintSurface of KosmoHintSurfaceProtocol:
     ) do(hint: KosmoHint):
       discard runKosmoHintAction(hint, request.action, request.activation)
 
+proc kosmoTerminalRawAction(
+    view: nimkit.MonoTextView, event: nimkit.MonoTextRawEvent
+): bool {.nimcall.} =
+  let terminal = KosmoTerminalView(view)
+  if event.kind == nimkit.mtreKeyDown and terminal.interceptTerminalKey(event.keyEvent):
+    return true
+  if event.kind == nimkit.mtreScrollWheel and
+      nimkit.kmControl in event.scrollEvent.modifiers:
+    var accelerated = event
+    accelerated.scrollEvent.deltaY *= KosmoControlScrollMultiplier
+    return terminal.handleTerminalRawEvent(accelerated)
+  terminal.handleTerminalRawEvent(event)
+
 proc newKosmoTerminalView*(
     session: nimkit.TerminalViewSession = nil,
     frame: nimkit.Rect = nimkit.AutoRect,
@@ -310,21 +323,8 @@ proc newKosmoTerminalView*(
   result.initTerminalViewFields(session, frame, palette)
   var terminalOwner: BackRef[KosmoTerminalView]
   terminalOwner.target = result
-  let
-    rawHandler = result.rawEventHandler()
-    focusHandler = result.localMethod(nimkit.didResignFirstResponder())
-  result.rawEventHandler = proc(event: nimkit.MonoTextRawEvent): bool =
-    let terminal = terminalOwner.target
-    if not terminal.isNil:
-      if event.kind == nimkit.mtreKeyDown and
-          terminal.interceptTerminalKey(event.keyEvent):
-        return true
-      if event.kind == nimkit.mtreScrollWheel and
-          nimkit.kmControl in event.scrollEvent.modifiers:
-        var accelerated = event
-        accelerated.scrollEvent.deltaY *= KosmoControlScrollMultiplier
-        return rawHandler(accelerated)
-      result = rawHandler(event)
+  result.rawEventAction = kosmoTerminalRawAction
+  let focusHandler = result.localMethod(nimkit.didResignFirstResponder())
   discard result.replaceMethod(
     nimkit.didResignFirstResponder(),
     proc(self: nimkit.DynamicAgent, invocation: var nimkit.Invocation) =

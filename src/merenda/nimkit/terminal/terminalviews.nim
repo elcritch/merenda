@@ -1090,7 +1090,8 @@ proc performTerminalKeyEquivalent*(view: TerminalView, event: KeyEvent): bool =
       return
   view.handleTerminalKeyDown(event)
 
-proc handleTerminalRawEvent(view: TerminalView, event: MonoTextRawEvent): bool =
+proc handleTerminalRawEvent*(view: TerminalView, event: MonoTextRawEvent): bool =
+  ## Apply the terminal's default input handling.
   case event.kind
   of mtreMouseDown, mtreMouseDragged, mtreMouseUp:
     if view.handleTrackedMouse(event):
@@ -1394,6 +1395,9 @@ protocol TerminalViewLifecycle of ViewLifecycleProtocol:
   ) {.slotFor: viewDidMoveToWindow.} =
     view.startTerminalPolling()
 
+proc terminalRawAction(view: MonoTextView, event: MonoTextRawEvent): bool {.nimcall.} =
+  TerminalView(view).handleTerminalRawEvent(event)
+
 proc initTerminalViewFields*(
     view: TerminalView,
     session: TerminalViewSession = nil,
@@ -1428,12 +1432,7 @@ proc initTerminalViewFields*(
     forwardedEvents = AllMonoTextRawEvents,
     capturedEvents = AllMonoTextRawEvents - {mtreKeyDown},
   )
-  var owner: BackRef[TerminalView]
-  owner.target = view
-  view.rawEventHandler = proc(event: MonoTextRawEvent): bool =
-    let terminal = owner.target
-    if not terminal.isNil:
-      result = terminal.handleTerminalRawEvent(event)
+  view.rawEventAction = terminalRawAction
   discard view.withProtocol(TerminalViewKeyEquivalents)
   discard view.withProtocol(TerminalViewInput)
   discard view.withProtocol(TerminalViewEditingCommands)

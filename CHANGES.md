@@ -9,6 +9,8 @@
   tab with scrollback. Closing the window detaches from the session.
 - Release closed terminal tabs, Markdown previews, and editor panes in Kosmo.
   Closing a window also releases its file browser and table views.
+- NimKit's `MonoTextView.rawEventAction` accepts a `nimcall` proc that receives
+  the view and the input event. Existing `rawEventHandler` closures still work.
 - Markdown previews draw fenced `mermaid` diagrams as SVG with native FigDraw
   text and support zooming and panning inside the preview. The Atlas `mermaid`
   feature is enabled automatically for Kosmo. Fences that cannot be rendered
