@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- NimKit reuses the font and image ID sets sent to the renderer on placement-only
+  scene updates, reducing the cost of moving image-heavy views.
 - Attach an existing tmux session with `kosmo --tmux work`, or add
   `--ssh user@host` for a remote session. Each pane opens in a native terminal
   tab with scrollback. Closing the window detaches from the session.
