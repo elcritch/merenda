@@ -502,6 +502,17 @@ suite "nimkit image resources":
     check unrelatedImage.imageId().Hash notin recovery.context.entries
     check manager.metrics.generationRecoveryCount >= 1
 
+    recovery.renderer.rebuildImageAtlas()
+    manager.prepareSnapshot(recovery.renderer, initRenderResourceManifest().snapshot())
+    check retainedImage.imageId().Hash notin recovery.context.entries
+
+    recovery.renderer.rebuildImageAtlas()
+    manager.prepareSnapshot(
+      recovery.renderer, default(RenderResourceManifest).snapshot()
+    )
+    check retainedImage.imageId().Hash in recovery.context.entries
+    check unrelatedImage.imageId().Hash in recovery.context.entries
+
   test "live manifests retain renderer-generated atlas entries":
     let
       manager = newRenderResourceManager()
