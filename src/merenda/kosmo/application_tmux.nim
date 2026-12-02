@@ -5,6 +5,7 @@ proc disconnectTmux(attachment: KosmoTmuxAttachment) =
     attachment.cancelPoll()
     attachment.cancelPoll = nil
   attachment.attachGroup = nil
+  attachment.newWindowGroups.clear()
   attachment.client.close()
 
 proc detachIfNoTmuxTabs(frontend: KosmoApplication, attachment: KosmoTmuxAttachment) =
@@ -23,6 +24,13 @@ func tmuxTabTooltip(attachment: KosmoTmuxAttachment, id: string): string =
   result = "tmux " & attachment.client.sessionName & ", pane " & id
   if attachment.host.len > 0:
     result.add " on " & attachment.host
+
+proc addTmuxTabActions(
+  owner: backrefs.BackRef[KosmoApplication],
+  connection: backrefs.BackRef[KosmoTmuxAttachment],
+  document: KosmoPaneDocument,
+  menu: nimkit.Menu,
+)
 
 proc openTmuxPane(
     frontend: KosmoApplication, attachment: KosmoTmuxAttachment, pane: TmuxPane
@@ -58,18 +66,92 @@ proc openTmuxPane(
       discard document.closeTerminalDocument()
       let attachment = connection{}
       if not owner.isNil and not attachment.isNil and id in attachment.panes:
-        # Keep a hidden entry until another explicit attach or a server-side close.
+        # Keep the pane available for reopening until the server closes it.
         attachment.panes[id].document = nil
         owner{}.detachIfNoTmuxTabs(attachment)
       true,
   )
+  result.onTabContextMenu = proc(document: KosmoPaneDocument, menu: nimkit.Menu) =
+    addTmuxTabActions(owner, connection, document, menu)
   client.capture(id) do(bytes: string):
     let attachment = connection{}
     if not attachment.isNil and id in attachment.panes:
       let document = attachment.panes[id].document
-      if not document.isNil:
-        KosmoTerminalView(document.contentView).session().processOutput(bytes)
+      if not document.isNil and document.contentView == nimkit.View(view):
+        view.session().processOutput(bytes)
         attachment.panes[id].ready = true
+
+proc showTmuxPane(
+    frontend: KosmoApplication,
+    attachment: KosmoTmuxAttachment,
+    group: KosmoEditorGroup,
+    pane: TmuxPane,
+): KosmoPaneDocument =
+  attachment.panes[pane.id] = KosmoTmuxPane(pane: pane)
+  result = frontend.openTmuxPane(attachment, pane)
+  attachment.panes[pane.id].document = result
+  discard frontend.dockController.openPaneDocument(group, result)
+
+proc openTmuxWindow(attachment: KosmoTmuxAttachment, group: KosmoEditorGroup): bool =
+  if not attachment.client.connected():
+    group.editorView.statusLabel.text = "tmux disconnected"
+    return
+  attachment.client.newWindow do(pane: string):
+    attachment.newWindowGroups[pane] = group
+  true
+
+proc addTmuxTabActions(
+    owner: backrefs.BackRef[KosmoApplication],
+    connection: backrefs.BackRef[KosmoTmuxAttachment],
+    document: KosmoPaneDocument,
+    menu: nimkit.Menu,
+) =
+  let attachment = connection{}
+  if attachment.isNil or not attachment.client.connected():
+    return
+  let
+    submenu = nimkit.newMenu("Open tmux tab")
+    item = nimkit.newMenuItem(submenu.title)
+  proc addAction(title, paneId: string) =
+    let
+      selector = nimkit.actionSelector(sig"kosmo.editorTabs.openTmuxTab")
+      action = nimkit.newMenuItem(title, selector)
+    action.validates = false
+    action.target = nimkit.newActionTarget(selector) do(sender: nimkit.DynamicAgent):
+      dismissActionPopup(sender)
+      let
+        frontend = owner{}
+        attachment = connection{}
+      if frontend.isNil or frontend.xClosed or attachment.isNil or
+          not attachment.client.connected():
+        return
+      for group in frontend.dockController.groups:
+        if document in group.documents:
+          if paneId.len == 0:
+            discard attachment.openTmuxWindow(group)
+          elif paneId in attachment.panes and attachment.panes[paneId].document.isNil:
+            discard
+              frontend.showTmuxPane(attachment, group, attachment.panes[paneId].pane)
+          break
+    discard submenu.add(action)
+
+  addAction("New tmux window", "")
+  var hidden: seq[TmuxPane]
+  for binding in attachment.panes.values:
+    if binding.document.isNil:
+      hidden.add binding.pane
+  if hidden.len > 0:
+    submenu.addSeparator()
+    hidden.sort(
+      proc(left, right: TmuxPane): int =
+        cmp(left.title, right.title)
+    )
+    for pane in hidden:
+      addAction(pane.title, pane.id)
+  item.submenu = submenu
+  item.validates = false
+  menu.addSeparator()
+  discard menu.add(item)
 
 proc syncTmuxPanes(
     frontend: KosmoApplication, attachment: KosmoTmuxAttachment, panes: seq[TmuxPane]
@@ -92,10 +174,11 @@ proc syncTmuxPanes(
     openIds.add pane.id
     if pane.id notin attachment.panes or
         (attaching and attachment.panes[pane.id].document.isNil):
-      attachment.panes[pane.id] = KosmoTmuxPane(pane: pane)
-      let doc = frontend.openTmuxPane(attachment, pane)
-      attachment.panes[pane.id].document = doc
-      discard controller.openPaneDocument(destination, doc)
+      var group: KosmoEditorGroup
+      discard attachment.newWindowGroups.pop(pane.id, group)
+      if group.isNil or group notin controller.groups:
+        group = destination
+      discard frontend.showTmuxPane(attachment, group, pane)
     else:
       let current = attachment.panes[pane.id]
       attachment.panes[pane.id].pane = pane
@@ -116,6 +199,8 @@ proc syncTmuxPanes(
             group.editorView.syncTabs(group.editorView.editor.tabs())
     if attaching and pane.active:
       selection = attachment.panes[pane.id].document
+  # A pane may close before the listing requested by its creation arrives.
+  attachment.newWindowGroups.clear()
   if not selection.isNil:
     for group in controller.groups:
       if selection in group.documents:

@@ -63,6 +63,8 @@ You can select and copy text
 from the live screen or scrollback, then paste from the system clipboard using
 the usual Kosmo terminal shortcuts. While a tmux tab is selected,
 **New Terminal** creates a window in that session.
+Right-click a tmux tab and choose **Open tmux tab** to create a window in its
+session or reopen one of its hidden panes.
 Single-pane windows follow the Kosmo viewport size subject to tmux's window
 sizing policy. Split panes retain their server layout and appear in separate tabs.
 

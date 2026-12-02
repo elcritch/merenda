@@ -2804,6 +2804,10 @@ proc tabContextMenu(
         if not view.isNil:
           duplicateTabTo(weakHandler[], view, identifier, nimkit.dpBottom)
     discard result.add(belowItem)
+  if not view.dockGroup.isNil:
+    let document = view.dockGroup[].documentForIdentifier(identifier)
+    if not document.isNil and not document.onTabContextMenu.isNil:
+      document.onTabContextMenu(document, result)
   let target = view.tabRichTextThemeTarget(identifier)
   if target.isSome and not view.dockGroup.isNil:
     let

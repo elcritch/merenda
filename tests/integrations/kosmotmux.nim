@@ -17,6 +17,31 @@ when defined(posix):
       if not (condition):
         raise newException(IOError, "Timed out waiting for " & astToStr(condition))
 
+  proc openTmuxTabMenu(
+      frontend: KosmoApplication, identifier: string
+  ): tuple[menu: Menu, popup: PopupMenuButton] =
+    let
+      tabs = frontend.documentTabs
+      index = tabs.identifiers().find(identifier)
+    if index < 0:
+      raise newException(ValueError, "Missing tmux tab")
+    frontend.contentView.layoutSubtreeIfNeeded()
+    let
+      tab = tabs.tabRect(index)
+      center = initPoint(
+        tab.origin.x + tab.size.width * 0.5'f32,
+        tab.origin.y + tab.size.height * 0.5'f32,
+      )
+    if not frontend.window.rightMouseDownAt(tabs.pointToWindow(center)):
+      raise newException(ValueError, "Right-click did not reach tmux tab " & identifier)
+    for child in frontend.contentView.subviews():
+      if child of PopupMenuButton:
+        let popup = PopupMenuButton(child)
+        for action in popup.menu().items():
+          if action.title == "Open tmux tab" and not action.submenu.isNil:
+            return (action.submenu, popup)
+    raise newException(ValueError, "Missing Open tmux tab submenu for " & identifier)
+
   suite "Kosmo tmux":
     test "attach restores native history and clipboard, tracks panes and detaches":
       if findExe("tmux").len == 0:
@@ -49,7 +74,7 @@ when defined(posix):
             "-c",
             "i=0; while [ $i -lt 40 ]; do echo history-$i; i=$((i+1)); done; " &
               "printf 'shell-screen\\033[?1049h\\033[HREADY'; IFS= read -r answer; " &
-              "printf '\\033[?1049l\\r\\nreply %s\\n' \"$answer\"; exec cat",
+              "printf '\\033[?1049l\\r\\n\\033kprintf\\033\\\\reply %s\\n' \"$answer\"; exec cat",
           ]
         )
         require started.exitCode == 0
@@ -80,6 +105,8 @@ when defined(posix):
         )
         require view.sendInput("\r")
         awaitCondition("reply " & payload in text())
+        check "reply " & payload in text().splitLines()
+        check session.screenInfo().title == "printf"
         check not session.screenInfo().alternateScreen
         check "shell-screen" in text()
         let historyRow = text().splitLines().find("history-0")
@@ -147,7 +174,7 @@ when defined(posix):
           tmux(["list-clients", "-F", "#{client_name}"]).output.strip().len == 0
         )
 
-    test "SSH attach opens labeled tabs in the originating or active window":
+    test "SSH attach routes tabs and context actions to the correct session":
       let tmuxExe = findExe("tmux")
       if tmuxExe.len == 0:
         skip()
@@ -201,6 +228,8 @@ when defined(posix):
         putEnv("PATH", dir & $PathSep & previousPath)
 
         origin.show()
+        origin.contentView.frame = rect(0, 0, 900, 600)
+        origin.contentView.layoutSubtreeIfNeeded()
         require origin.newEditorTab()
         let editorTab = origin.documentTabs.selectedItem().identifier
         active.show()
@@ -238,11 +267,23 @@ when defined(posix):
         check manager.managedWindows().len == 2
         check tmux(remoteSocket, ["list-clients", "-F", "#{session_name}"]).output.strip() ==
           "figdraw"
-        require origin.newTerminal()
+        origin.documentTabs.selectedIdentifier = localTab.identifier
+        let openMenu = origin.openTmuxTabMenu(remoteTab.identifier)
+        check origin.documentTabs.selectedIdentifier == localTab.identifier
+        check openMenu.menu[0].title == "New tmux window"
+        check openMenu.menu[0].perform(origin.window, openMenu.popup)
         awaitCondition(
           tmux(remoteSocket, ["list-windows"]).output.strip().splitLines().len == 2
         )
         check tmux(localSocket, ["list-windows"]).output.strip().splitLines().len == 1
+        awaitCondition(origin.documentTabs.len == tabCount + 1)
+        let newTab = origin.documentTabs.selectedItem()
+        check "dev@buildbox" in newTab.toolTip
+        check origin.documentTabs.closeTab(newTab.identifier)
+        let reopenMenu = origin.openTmuxTabMenu(remoteTab.identifier)
+        check reopenMenu.menu.len == 3
+        check reopenMenu.menu[2].perform(origin.window, reopenMenu.popup)
+        check origin.documentTabs.selectedIdentifier == newTab.identifier
         require origin.documentTabs.closeTab(localTab.identifier)
         awaitCondition(tmux(localSocket, ["list-clients"]).output.strip().len == 0)
         check tmux(remoteSocket, ["list-clients"]).output.strip().len > 0

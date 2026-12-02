@@ -9,7 +9,7 @@ Kosmo requires the "kosmo" feature. Enable it with Atlas:
 """
   .}
 
-import std/[math, monotimes, options, os, strutils, tables, times, unicode]
+import std/[algorithm, math, monotimes, options, os, strutils, tables, times, unicode]
 
 from figdraw import len, `[]`
 from sigils/hom import findFirst, isSome

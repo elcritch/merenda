@@ -17,6 +17,8 @@ type KosmoPaneDocument* = ref object
   onClose*: proc(document: KosmoPaneDocument): bool {.closure.}
   onSave*: proc(document: KosmoPaneDocument): bool {.closure.}
   onDuplicate*: proc(document: KosmoPaneDocument): KosmoPaneDocument {.closure.}
+  onTabContextMenu*: proc(document: KosmoPaneDocument, menu: nimkit.Menu) {.closure.}
+    ## Add actions for this document when its tab context menu opens.
   onPresentationChanged*:
     proc(document: KosmoPaneDocument, pane: nimkit.View) {.closure.}
     ## Refresh pane-specific fonts and colors when the host updates its content.

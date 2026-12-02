@@ -112,9 +112,6 @@ proc sendInput*(client: TmuxClient, pane, bytes: string): bool =
     client.command(line)
   true
 
-proc newWindow*(client: TmuxClient) =
-  client.command("new-window")
-
 proc resizeWindow*(client: TmuxClient, window: string, columns, rows: int) =
   if window.validId('@') and columns > 1 and rows > 1:
     client.command("refresh-client -C " & window & ":" & $columns & "x" & $rows)
@@ -170,6 +167,15 @@ proc listPanes*(client: TmuxClient) =
       client.onPanes(panes)
     if client.listAgain and client.connected():
       client.listAgain = false
+      client.listPanes()
+
+proc newWindow*(client: TmuxClient, created: proc(pane: string) {.closure.} = nil) =
+  client.command("new-window -P -F '#{pane_id}'") do(lines: seq[string], ok: bool):
+    if not ok:
+      client.diagnostic = lines.join("\n")
+    elif lines.len == 1 and lines[0].validId('%'):
+      if not created.isNil:
+        created(lines[0])
       client.listPanes()
 
 proc capture*(

@@ -9,6 +9,9 @@
   tab with scrollback in the originating or active Kosmo window. Closing the
   session's last tab detaches it from that window. Omit the session name to
   create a new tmux session locally or over SSH.
+- Right-click a Kosmo tmux tab to open a tmux window or reopen a hidden pane
+  in that session.
+- Use Terminex 0.4.3 to keep shell title updates out of command output.
 - Release closed terminal tabs, Markdown previews, and editor panes in Kosmo.
   Closing a window also releases its file browser and table views.
 - NimKit's `MonoTextView.rawEventAction` accepts a `nimcall` proc that receives

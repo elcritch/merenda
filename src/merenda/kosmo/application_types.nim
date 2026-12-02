@@ -266,6 +266,7 @@ type
     host, socketPath, identifier: string
     panes: Table[string, KosmoTmuxPane]
     attachGroup: KosmoEditorGroup
+    newWindowGroups: Table[string, KosmoEditorGroup]
     cancelPoll: proc() {.closure.}
 
   KosmoApplication* = ref object
