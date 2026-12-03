@@ -231,13 +231,18 @@ suite "Kosmo CLI open transport":
       server.close()
     # Without pumping this thread's event loop, the server never answers.
     let started = getMonoTime()
-    discard sendClaudeEventToRunningKosmo(
+    let response = sendClaudeEventToRunningKosmo(
       """{"hook_event_name":"Stop"}""",
       preferredEndpoint = server.endpointPath(),
       registryDirectory = registry,
       timeoutMilliseconds = 200,
     )
-    check getMonoTime() - started < initDuration(seconds = 2)
+    let elapsed = getMonoTime() - started
+    # The request connected and then timed out waiting for a confirmation.
+    check response.delivered
+    check response.errors == @["Kosmo did not confirm the CLI open request"]
+    check elapsed >= initDuration(milliseconds = 150)
+    check elapsed < initDuration(seconds = 1)
 
   test "authenticated requests reach the newest responsive process":
     let

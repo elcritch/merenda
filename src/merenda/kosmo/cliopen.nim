@@ -251,20 +251,36 @@ proc endpointCandidates(registryDirectory, preferredEndpoint: string): seq[strin
     for instance in instances:
       result.addEndpointCandidate(seen, instance[1])
 
+proc remainingMilliseconds(deadline: MonoTime): int =
+  max(int((deadline - getMonoTime()).inMilliseconds), 1)
+
 proc sendRequest(
-    endpoint: KosmoCliEndpoint,
-    request: KosmoCliOpenRequest,
-    connectTimeoutMilliseconds = KosmoCliConnectTimeoutMilliseconds,
-    responseTimeoutMilliseconds = KosmoCliResponseTimeoutMilliseconds,
+    endpoint: KosmoCliEndpoint, request: KosmoCliOpenRequest, deadline = MonoTime()
 ): KosmoCliOpenResponse =
+  ## A nonzero `deadline` bounds connecting and waiting for the response together;
+  ## otherwise each step uses its standard timeout.
+  let bounded = deadline != MonoTime()
   let socket = newSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, buffered = false)
   defer:
     socket.close()
-  socket.connect("127.0.0.1", Port(endpoint.port), timeout = connectTimeoutMilliseconds)
+  socket.connect(
+    "127.0.0.1",
+    Port(endpoint.port),
+    timeout =
+      if bounded:
+        deadline.remainingMilliseconds()
+      else:
+        KosmoCliConnectTimeoutMilliseconds,
+  )
   socket.send($endpoint.requestJson(request) & "\n")
   try:
     let response = socket.recvLine(
-      timeout = responseTimeoutMilliseconds, maxLength = KosmoCliMaxMessageBytes
+      timeout =
+        if bounded:
+          deadline.remainingMilliseconds()
+        else:
+          KosmoCliResponseTimeoutMilliseconds,
+      maxLength = KosmoCliMaxMessageBytes,
     )
     if response.len == 0:
       raise newException(IOError, "Kosmo closed the CLI connection without a response")
@@ -286,10 +302,9 @@ proc sendToRunningKosmo(
     try:
       let endpoint = readEndpoint(path)
       if timeoutMilliseconds > 0:
-        let remaining = int((deadline - getMonoTime()).inMilliseconds)
-        if remaining <= 0:
+        if getMonoTime() >= deadline:
           return
-        result = endpoint.sendRequest(request, remaining, remaining)
+        result = endpoint.sendRequest(request, deadline)
       else:
         result = endpoint.sendRequest(request)
       if result.delivered:

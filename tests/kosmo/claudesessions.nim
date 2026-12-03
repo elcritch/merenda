@@ -1,11 +1,13 @@
 ## Claude Code transcript parsing, the Claude sessions tab, and hook relay.
 
-import std/[json, os, strutils, tempfiles, times, unittest]
+import std/[json, monotimes, os, strutils, tempfiles, times, unittest]
 
 import sigils/[core, threads]
 import merenda/nimkit
 import merenda/kosmo/kosmo
 import merenda/foundation/mainthreadwork
+when defined(posix):
+  from std/posix import mkfifo
 
 const SessionId = "5f0c2a8e-0000-4000-8000-000000000001"
 
@@ -153,8 +155,8 @@ proc tabTitle(tabs: DocumentTabs, prefix: string): string =
       return item.title
 
 proc waitFor(condition: proc(): bool): bool =
-  let deadline = epochTime() + 60
-  while epochTime() < deadline:
+  let deadline = getMonoTime() + initDuration(seconds = 60)
+  while getMonoTime() < deadline:
     if condition():
       return true
     discard getCurrentSigilThread().pollAll(NonBlocking)
@@ -211,6 +213,10 @@ suite "Claude Code transcripts":
     require edits.len == 3
     for edit in edits:
       check edit.status == cesApplied
+    # An unusable hunk falls back to the tool input.
+    check edits[0].patch.endsWith("@@ -1,1 +1,0 @@\n-x\n")
+    # Neither the result nor the input describes a change.
+    check edits[1].patch.len == 0
     let snapshot = parseGitDiff(edits[2].patch, cwd)
     require snapshot.files.len == 1
     check snapshot.files[0].path == "../shared/c.nim"
@@ -232,6 +238,21 @@ suite "Claude Code transcripts":
     file.close()
     check claudeTranscriptStamps(project, "", config) != following
     check claudeTranscriptStamps(project, latest, config) == pinned
+
+  when defined(posix):
+    test "named pipes are not read as sessions":
+      let
+        config = createTempDir("kosmo-claude-fifo-", "")
+        project = "/work/project"
+        latest = writeSession(config, project)
+        fifo = latest.parentDir() / "pipe.jsonl"
+      defer:
+        removeDir(config)
+      require mkfifo(fifo.cstring, 0o600) == 0
+      let sessions = listClaudeSessions(project, config)
+      require sessions.len == 1
+      check sessions[0].path == latest
+      check readClaudeSession(fifo).errorMessage.len > 0
 
   test "combined prompt patches keep one Git Diff section per file":
     let session = parseClaudeSession(transcript("/work/project"))
@@ -291,6 +312,10 @@ suite "Claude Code transcripts":
     check status.activity == caWaiting
     check status.detail == "Approve Bash"
     status.applyHookEvent(hookEvent("Stop", "/p"))
+    check status.activity == caIdle
+    status.applyHookEvent(
+      hookEvent("Notification", "/p", %*{"notification_type": "idle_prompt"})
+    )
     check status.activity == caIdle
     expect ValueError:
       discard parseClaudeHookEvent("{}")

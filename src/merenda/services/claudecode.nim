@@ -6,6 +6,8 @@
 ## failing. Hook events use Claude Code's documented hook input fields.
 
 import std/[algorithm, json, os, strutils, tables, times]
+when defined(posix):
+  from std/posix import Stat, S_ISREG, stat
 
 const
   ClaudeConfigDirectoryEnvironment* = "CLAUDE_CONFIG_DIR"
@@ -224,13 +226,18 @@ proc applyToolResult(edit: var ClaudeEdit, input, output: JsonNode, root: string
       nil
     else:
       output{"structuredPatch"}
-  if not hunks.isNil and hunks.kind == JArray and hunks.len > 0:
-    for hunk in hunks:
-      edit.patch.add "@@ -" & $hunk{"oldStart"}.getInt() & "," &
-        $hunk{"oldLines"}.getInt() & " +" & $hunk{"newStart"}.getInt() & "," &
-        $hunk{"newLines"}.getInt() & " @@\n"
-      for line in hunk{"lines"}.arrayItems():
-        edit.addPatchLine(line.getStr())
+  var recordedHunks: int
+  for hunk in hunks.arrayItems():
+    let lines = hunk{"lines"}
+    if lines.isNil or lines.kind != JArray or lines.len == 0:
+      continue
+    inc recordedHunks
+    edit.patch.add "@@ -" & $hunk{"oldStart"}.getInt() & "," & $hunk{"oldLines"}.getInt() &
+      " +" & $hunk{"newStart"}.getInt() & "," & $hunk{"newLines"}.getInt() & " @@\n"
+    for line in lines:
+      edit.addPatchLine(line.getStr())
+  if recordedHunks > 0:
+    discard
   elif edit.tool == "Write":
     let lines = input{"content"}.getStr().contentLines()
     if edit.created:
@@ -246,6 +253,9 @@ proc applyToolResult(edit: var ClaudeEdit, input, output: JsonNode, root: string
       )
   else:
     edit.addReplacementHunk(input{"old_string"}.getStr(), input{"new_string"}.getStr())
+  if edit.additions + edit.deletions == 0 and not edit.created:
+    # Neither the result nor the input describes a change to show.
+    edit.patch.setLen(0)
 
 func isEditingTool(name: string): bool =
   name in ["Edit", "MultiEdit", "Write"]
@@ -343,9 +353,24 @@ proc parseClaudeSession*(content: string, path = ""): ClaudeSession =
   if result.title.len == 0:
     result.title = firstPrompt.truncated(80)
 
+proc isRegularFile(path: string): bool =
+  ## Whether `path` is, or links to, a regular file. Reading a named pipe or
+  ## device would block the worker indefinitely. `getFileInfo` reports those
+  ## as `pcFile`, so POSIX systems check the mode directly.
+  when defined(posix):
+    var status: Stat
+    result = stat(path.cstring, status) == 0 and S_ISREG(status.st_mode)
+  else:
+    try:
+      result = getFileInfo(path, followSymlink = true).kind == pcFile
+    except OSError:
+      discard
+
 proc readClaudeSession*(path: string): ClaudeSession =
   ## Read and parse one transcript; I/O failures are reported in `errorMessage`.
   try:
+    if not path.isRegularFile():
+      raise newException(IOError, "Not a regular file: " & path)
     result = parseClaudeSession(readFile(path), path)
   except CatchableError as error:
     result.path = path
@@ -388,7 +413,9 @@ proc listClaudeSessions*(
     if kind notin {pcFile, pcLinkToFile} or not path.endsWith(".jsonl"):
       continue
     try:
-      let info = getFileInfo(path)
+      if not path.isRegularFile():
+        continue
+      let info = getFileInfo(path, followSymlink = true)
       result.add ClaudeSessionSummary(
         id: path.splitFile().name,
         path: path,
@@ -523,9 +550,10 @@ func applyHookEvent*(status: var ClaudeSessionStatus, event: ClaudeHookEvent) =
     status.detail = event.message.firstLine().truncated(120)
   of "Notification":
     # Older Claude Code versions omit the type; their notifications all ask
-    # for input. Informational types such as `auth_success` leave activity as is.
+    # for input. `idle_prompt` only reports that an idle session is still idle,
+    # and informational types such as `auth_success` leave activity as is.
     if event.notificationType in
-        ["", "permission_prompt", "idle_prompt", "elicitation_dialog"]:
+        ["", "permission_prompt", "elicitation_dialog", "elicitation_url_dialog"]:
       status.activity = caWaiting
       status.detail = event.message.firstLine().truncated(120)
   of "Stop":

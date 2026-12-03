@@ -67,6 +67,7 @@ type
     closed*: bool
     hasSnapshot: bool
     refreshPending: bool
+    checking: bool ## A worker is comparing transcript stamps.
     refreshDeadline, nextPoll: MonoTime
     transcriptStamps: seq[ClaudeFileStamp]
     diffHandler: ClaudeDiffHandler
@@ -90,6 +91,31 @@ proc sessionsFinished(
   stamps: seq[ClaudeFileStamp],
   generation: uint64,
 ) {.signal.}
+
+proc checkTranscripts(
+  worker: AgentProxy[ClaudeWorker],
+  projectPath, configDirectory, selectedPath: string,
+  stamps: seq[ClaudeFileStamp],
+  generation: uint64,
+  control: SharedPtr[ClaudeRequestControl],
+) {.signal.}
+
+proc transcriptsChecked(
+  worker: ClaudeWorker, changed: bool, generation: uint64
+) {.signal.}
+
+proc checkTranscripts(
+    worker: ClaudeWorker,
+    projectPath, configDirectory, selectedPath: string,
+    stamps: seq[ClaudeFileStamp],
+    generation: uint64,
+    control: SharedPtr[ClaudeRequestControl],
+) {.slot.} =
+  ## Compare file metadata off the UI thread; a project can hold many sessions.
+  let changed =
+    claudeTranscriptStamps(projectPath, selectedPath, configDirectory) != stamps
+  if not control[].cancelled.load(moAcquire):
+    emit worker.transcriptsChecked(changed, generation)
 
 proc readSessions(
     worker: ClaudeWorker,
@@ -146,7 +172,9 @@ func editLabel(edit: ClaudeEdit): string =
   of cesFailed:
     edit.tool & " · not applied"
   of cesApplied:
-    if edit.created:
+    if edit.patch.len == 0:
+      edit.tool & " · diff unavailable"
+    elif edit.created:
       "Created · +" & $edit.additions
     else:
       edit.tool & " · +" & $edit.additions & " −" & $edit.deletions
@@ -215,7 +243,7 @@ proc sessionMarkdown(panel: KosmoClaudePanel): string =
       continue
     for edit in prompt.edits:
       let path = panel.displayPath(edit.filePath).markdownText()
-      if edit.status == cesApplied:
+      if edit.status == cesApplied and edit.patch.len > 0:
         result.add "- [" & path & "](" & ClaudeEditLinkPrefix & edit.toolUseId & ") " &
           edit.editLabel().markdownText() & " · [open](" & ClaudeOpenLinkPrefix &
           edit.toolUseId & ")\n"
@@ -328,6 +356,7 @@ proc refresh*(panel: KosmoClaudePanel) =
   panel.control[].cancelled.store(false, moRelaxed)
   inc panel.generation
   panel.refreshPending = false
+  panel.checking = false
   panel.loading = true
   panel.nextPoll = getMonoTime() + ClaudePollInterval
   panel.syncControls()
@@ -343,21 +372,32 @@ proc scheduleRefresh*(panel: KosmoClaudePanel) =
   panel.refreshPending = true
   panel.refreshDeadline = getMonoTime() + ClaudeRefreshDebounceInterval
 
+proc transcriptsChecked(
+    panel: KosmoClaudePanel, changed: bool, generation: uint64
+) {.slot.} =
+  if panel.closed or generation != panel.generation:
+    return
+  panel.checking = false
+  panel.nextPoll = getMonoTime() + ClaudePollInterval
+  if changed and not panel.refreshPending:
+    panel.refreshPending = true
+    panel.refreshDeadline = getMonoTime()
+
 proc pollTranscripts*(panel: KosmoClaudePanel): bool {.discardable.} =
-  ## Refresh after a pending change or when the transcripts change on disk.
+  ## Refresh after a pending change, and periodically ask the worker whether
+  ## the transcripts changed on disk. At most one check is in flight.
   if panel.isNil or panel.closed or panel.worker.isNil or panel.loading:
     return
   let now = getMonoTime()
-  if not panel.refreshPending and now >= panel.nextPoll:
-    panel.nextPoll = now + ClaudePollInterval
-    if claudeTranscriptStamps(
-      panel.projectPath, panel.selectedPath, panel.configDirectory
-    ) != panel.transcriptStamps:
-      panel.refreshPending = true
-      panel.refreshDeadline = now
   if panel.refreshPending and now >= panel.refreshDeadline:
     panel.refresh()
-    result = true
+    return true
+  if not panel.refreshPending and not panel.checking and now >= panel.nextPoll:
+    panel.checking = true
+    emit panel.worker.checkTranscripts(
+      panel.projectPath, panel.configDirectory, panel.selectedPath,
+      panel.transcriptStamps, panel.generation, panel.control,
+    )
 
 func belongsToProject(panel: KosmoClaudePanel, event: ClaudeHookEvent): bool =
   if event.transcriptPath.len > 0:
@@ -448,6 +488,8 @@ proc close*(panel: KosmoClaudePanel) {.slot.} =
   if not panel.worker.isNil:
     panel.worker.disconnect(sessionsFinished, panel)
     panel.worker.disconnect(readSessions, panel.worker)
+    panel.worker.disconnect(transcriptsChecked, panel)
+    panel.worker.disconnect(checkTranscripts, panel.worker)
   panel.diffHandler = nil
   panel.openFileHandler = nil
   panel.keyEquivalentHandler = nil
@@ -659,6 +701,10 @@ proc newKosmoClaudePanel*(
     var worker = ClaudeWorker()
     result.worker = worker.moveToThread(backgroundWorkerPool())
     connectThreaded(result.worker, readSessions, result.worker, readSessions)
+    connectThreaded(result.worker, checkTranscripts, result.worker, checkTranscripts)
+    connectThreaded(
+      result.worker, transcriptsChecked, result, KosmoClaudePanel.transcriptsChecked()
+    )
     connectThreaded(
       result.worker, sessionsFinished, result, KosmoClaudePanel.sessionsFinished()
     )
