@@ -60,10 +60,11 @@ Add this to `~/.claude/settings.json`, or to a project's
 ```
 
 `kosmo --claude-hook` reads the hook's JSON from standard input. It sends only
-the event name, session, working directory, tool name, edited file path, and up
-to 2,000 characters of the prompt or notification message to a running Kosmo.
-It never starts Kosmo, prints nothing, and always exits successfully, so it
-cannot block or fail a Claude Code session. When `claude` runs inside a Kosmo
+the event name, session, working directory, tool name, edited file path,
+notification type, and up to 2,000 characters of the prompt or notification message to a running Kosmo.
+It never starts Kosmo, prints nothing, gives up after one second if Kosmo
+doesn't respond, and always exits successfully, so it can't stall or fail a
+Claude Code session. When `claude` runs inside a Kosmo
 terminal, the event goes to that Kosmo process; otherwise it goes to the most
 recently started one.
 
