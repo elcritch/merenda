@@ -13,6 +13,7 @@ const
   KosmoCliMaxPaths* = 64
   KosmoCliMaxDiffBytes* = 8 * 1024 * 1024
   KosmoCliMaxDiffCommandBytes* = 64 * 1024
+  KosmoCliMaxClaudeEventBytes* = 64 * 1024
   KosmoCliMaxMessageBytes* = KosmoCliMaxDiffBytes * 6 + 64 * 1024
   KosmoCliConnectTimeoutMilliseconds* = 2_000
   KosmoCliResponseTimeoutMilliseconds* = 10_000
@@ -26,6 +27,7 @@ type
     kcrOpenStdin
     kcrShowDiffCommand
     kcrAttachTmux
+    kcrClaudeEvent
 
   KosmoCliOpenRequest* = object
     requestId*: string
@@ -39,6 +41,7 @@ type
     stdinName*: string
     stdinText*: string
     tmuxSession*, sshHost*: string
+    claudeEvent*: string ## Compact Claude Code hook event JSON.
 
   KosmoCliOpenResponse* = object
     delivered*: bool
@@ -144,6 +147,7 @@ proc requestJson(endpoint: KosmoCliEndpoint, request: KosmoCliOpenRequest): Json
     "stdinText": request.stdinText,
     "tmuxSession": request.tmuxSession,
     "sshHost": request.sshHost,
+    "claudeEvent": request.claudeEvent,
   }
 
 proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequest =
@@ -167,6 +171,7 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
   result.stdinText = node{"stdinText"}.getStr()
   result.tmuxSession = node{"tmuxSession"}.getStr()
   result.sshHost = node{"sshHost"}.getStr()
+  result.claudeEvent = node{"claudeEvent"}.getStr()
   for path in node["paths"]:
     result.paths.add path.getStr()
   if result.requestId.len == 0:
@@ -191,6 +196,10 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
   of kcrAttachTmux:
     if result.tmuxSession.len > 1024 or result.sshHost.len > 1024:
       raise newException(ValueError, "Invalid tmux connection target")
+  of kcrClaudeEvent:
+    if result.paths.len > 0 or result.claudeEvent.len == 0 or
+        result.claudeEvent.len > KosmoCliMaxClaudeEventBytes:
+      raise newException(ValueError, "Invalid Kosmo CLI Claude event request")
   of kcrOpenStdin:
     if result.stdinName.len == 0 or result.stdinText.len > KosmoCliMaxDiffBytes or
         not result.workingDirectory.isAbsolute() or result.paths.len > 0:
@@ -360,6 +369,27 @@ proc showDiffCommandInRunningKosmo*(
       originWindow: originWindow,
       workingDirectory: workingDirectory,
       diffCommand: command,
+    ),
+    preferredEndpoint,
+    registryDirectory,
+  )
+
+proc sendClaudeEventToRunningKosmo*(
+    event: string,
+    preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
+    originWindow = getEnv(KosmoCliWindowEnvironment),
+    registryDirectory = defaultKosmoCliRegistryDirectory(),
+): KosmoCliOpenResponse =
+  ## Forward a compact Claude Code hook event to a responsive Kosmo process.
+  if event.len == 0 or event.len > KosmoCliMaxClaudeEventBytes:
+    result.errors.add "Claude Code hook events must be between 1 byte and 64 KiB"
+    return
+  sendToRunningKosmo(
+    KosmoCliOpenRequest(
+      requestId: randomIdentifier(),
+      kind: kcrClaudeEvent,
+      originWindow: originWindow,
+      claudeEvent: event,
     ),
     preferredEndpoint,
     registryDirectory,

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Kosmo's **Show Claude Sessions** tab (`primary-Shift-K`) lists the prompts in
+  a project's Claude Code sessions, newest first, with the files each prompt
+  edited. Select an edit to see its diff in a separate Claude Diff tab, or
+  combine a prompt's or the whole session's edits. Add `kosmo --claude-hook`
+  as a Claude Code hook to refresh the tab immediately and show whether Claude
+  is working or waiting for input. See [Claude Code sessions](docs/claude-code.md).
 - Kosmo scrolls smoothly while agents or other tools edit files and run Git.
   Git status refreshes no longer rebuild the branch menu unless branches or
   worktrees change. NimKit only reinstalls the native macOS menu bar when a

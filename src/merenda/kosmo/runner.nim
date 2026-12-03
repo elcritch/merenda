@@ -2,6 +2,7 @@
 
 import std/[options, os]
 
+import ../services/claudecode
 import ./[application, cli, cliopen]
 when defined(windows):
   import std/strutils
@@ -53,6 +54,14 @@ proc runKosmo*(filePath = "") =
   else:
     runKosmo(newSeq[string]())
 
+proc forwardClaudeHook() =
+  ## Relay a hook event without ever blocking or failing the Claude Code session.
+  try:
+    let event = parseClaudeHookEvent(stdin.readKosmoCliText(KosmoCliMaxDiffBytes))
+    discard sendClaudeEventToRunningKosmo(event.toJson())
+  except CatchableError:
+    discard
+
 proc reportCliErrors(errors: openArray[string]) =
   for message in errors:
     stderr.writeLine(message)
@@ -67,6 +76,9 @@ proc runKosmoMain*() =
     if arguments.len == 2 and arguments[0] == KosmoLspExecFlag and
         arguments[1].startsWith("tcp://"):
       runLspTcpChild(arguments[1])
+  if arguments.len == 1 and arguments[0] == KosmoClaudeHookFlag:
+    forwardClaudeHook()
+    return
   kosmoLspLauncherExecutable = getAppFilename()
   let commandLine = parseKosmoCommandLine(arguments)
   if commandLine.help:

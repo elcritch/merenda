@@ -1382,6 +1382,24 @@ iterator gitDiffPanels(frontend: KosmoApplication): KosmoGitDiffPanel =
           if document.contentView of KosmoGitDiffPanel:
             yield KosmoGitDiffPanel(document.contentView)
 
+iterator claudeDocuments(
+    frontend: KosmoApplication
+): (KosmoEditorGroup, KosmoPaneDocument, KosmoClaudePanel) =
+  if not frontend.isNil and not frontend.xClosed and not frontend.dockController.isNil:
+    for group in frontend.dockController.groups:
+      if not group.window.isNil and not group.window.isClosed():
+        for document in group.documents:
+          if document.contentView of KosmoClaudePanel:
+            yield (group, document, KosmoClaudePanel(document.contentView))
+
+proc syncClaudeTitle(
+    group: KosmoEditorGroup, document: KosmoPaneDocument, panel: KosmoClaudePanel
+) =
+  let title = panel.tabTitle()
+  if document.title != title:
+    document.title = title
+    group.editorView.syncTabs(group.editorView.editor.tabs())
+
 proc workspaceGitChanged(lifecycle: KosmoWindowLifecycle) {.slot.} =
   if not lifecycle.frontend.isNil and not lifecycle.frontend{}.xClosed:
     # All panes share one Moe engine. Invalidate once, not once per pane.
@@ -1400,6 +1418,9 @@ proc pollWorkspaceGit(lifecycle: KosmoWindowLifecycle) {.slot.} =
       discard panel.pollRepositoryRefresh()
     if not frontend.gitHubPanel.isNil:
       discard frontend.gitHubPanel.pollRepositoryRefresh()
+    for (group, document, panel) in frontend.claudeDocuments():
+      panel.pollTranscripts()
+      group.syncClaudeTitle(document, panel)
     if lifecycle.monitorsGitStatus:
       frontend.fileTree.workspaceFiles.setGitRoots(controller.editor.gitWatchRoots())
     if controller.editor.pollGitStatus():
