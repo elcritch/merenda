@@ -218,6 +218,27 @@ suite "Kosmo CLI open transport":
     check received[0].kind == kcrClaudeEvent
     check received[0].claudeEvent == event
 
+  test "Claude Code hook events give up quickly on an unresponsive process":
+    let registry = createTempDir("kosmo-claude-timeout-", "")
+    defer:
+      removeDir(registry)
+    let server = startKosmoCliOpenServer(
+      proc(request: KosmoCliOpenRequest): KosmoCliOpenResponse =
+        KosmoCliOpenResponse(),
+      registry,
+    )
+    defer:
+      server.close()
+    # Without pumping this thread's event loop, the server never answers.
+    let started = getMonoTime()
+    discard sendClaudeEventToRunningKosmo(
+      """{"hook_event_name":"Stop"}""",
+      preferredEndpoint = server.endpointPath(),
+      registryDirectory = registry,
+      timeoutMilliseconds = 200,
+    )
+    check getMonoTime() - started < initDuration(seconds = 2)
+
   test "authenticated requests reach the newest responsive process":
     let
       registry = createTempDir("merenda-kosmo-cli-registry-", "")

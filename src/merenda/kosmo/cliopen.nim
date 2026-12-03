@@ -1,6 +1,8 @@
 ## Local command-line request routing for a running Kosmo application.
 
-import std/[algorithm, json, nativesockets, net, os, sets, strutils, sysrand, times]
+import
+  std/
+    [algorithm, json, monotimes, nativesockets, net, os, sets, strutils, sysrand, times]
 
 import sigils/[core, threadProxies, threads]
 
@@ -14,6 +16,8 @@ const
   KosmoCliMaxDiffBytes* = 8 * 1024 * 1024
   KosmoCliMaxDiffCommandBytes* = 64 * 1024
   KosmoCliMaxClaudeEventBytes* = 64 * 1024
+  KosmoCliClaudeEventTimeoutMilliseconds* = 1_000
+    ## Hooks run synchronously in Claude Code, so a busy Kosmo must not stall them.
   KosmoCliMaxMessageBytes* = KosmoCliMaxDiffBytes * 6 + 64 * 1024
   KosmoCliConnectTimeoutMilliseconds* = 2_000
   KosmoCliResponseTimeoutMilliseconds* = 10_000
@@ -248,18 +252,19 @@ proc endpointCandidates(registryDirectory, preferredEndpoint: string): seq[strin
       result.addEndpointCandidate(seen, instance[1])
 
 proc sendRequest(
-    endpoint: KosmoCliEndpoint, request: KosmoCliOpenRequest
+    endpoint: KosmoCliEndpoint,
+    request: KosmoCliOpenRequest,
+    connectTimeoutMilliseconds = KosmoCliConnectTimeoutMilliseconds,
+    responseTimeoutMilliseconds = KosmoCliResponseTimeoutMilliseconds,
 ): KosmoCliOpenResponse =
   let socket = newSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, buffered = false)
   defer:
     socket.close()
-  socket.connect(
-    "127.0.0.1", Port(endpoint.port), timeout = KosmoCliConnectTimeoutMilliseconds
-  )
+  socket.connect("127.0.0.1", Port(endpoint.port), timeout = connectTimeoutMilliseconds)
   socket.send($endpoint.requestJson(request) & "\n")
   try:
     let response = socket.recvLine(
-      timeout = KosmoCliResponseTimeoutMilliseconds, maxLength = KosmoCliMaxMessageBytes
+      timeout = responseTimeoutMilliseconds, maxLength = KosmoCliMaxMessageBytes
     )
     if response.len == 0:
       raise newException(IOError, "Kosmo closed the CLI connection without a response")
@@ -272,11 +277,21 @@ proc sendToRunningKosmo(
     request: KosmoCliOpenRequest,
     preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
     registryDirectory = defaultKosmoCliRegistryDirectory(),
+    timeoutMilliseconds = 0,
 ): KosmoCliOpenResponse =
+  ## A positive `timeoutMilliseconds` bounds the whole delivery, across every
+  ## candidate process; otherwise each attempt uses the standard timeouts.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMilliseconds)
   for path in endpointCandidates(registryDirectory, preferredEndpoint):
     try:
       let endpoint = readEndpoint(path)
-      result = endpoint.sendRequest(request)
+      if timeoutMilliseconds > 0:
+        let remaining = int((deadline - getMonoTime()).inMilliseconds)
+        if remaining <= 0:
+          return
+        result = endpoint.sendRequest(request, remaining, remaining)
+      else:
+        result = endpoint.sendRequest(request)
       if result.delivered:
         return
     except CatchableError:
@@ -379,6 +394,7 @@ proc sendClaudeEventToRunningKosmo*(
     preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
     originWindow = getEnv(KosmoCliWindowEnvironment),
     registryDirectory = defaultKosmoCliRegistryDirectory(),
+    timeoutMilliseconds = KosmoCliClaudeEventTimeoutMilliseconds,
 ): KosmoCliOpenResponse =
   ## Forward a compact Claude Code hook event to a responsive Kosmo process.
   if event.len == 0 or event.len > KosmoCliMaxClaudeEventBytes:
@@ -393,6 +409,7 @@ proc sendClaudeEventToRunningKosmo*(
     ),
     preferredEndpoint,
     registryDirectory,
+    timeoutMilliseconds,
   )
 
 proc openStdinInRunningKosmo*(

@@ -192,6 +192,47 @@ suite "Claude Code transcripts":
     check "@@ -1,2 +1,1 @@\n-one\n-two\n+three\n" in second[1].patch
     check second[2].status == cesPending
 
+  test "malformed tool results and edits outside the project still produce diffs":
+    let cwd = "/work/project"
+    var content: string
+    for record in [
+      userRecord("prompt", cwd, %"Edit things"),
+      toolUse("bad-hunk", "Edit", %*{"file_path": cwd / "a.nim", "old_string": "x"}),
+      toolResult("bad-hunk", %*{"structuredPatch": [{"oldStart": 1, "lines": 42}]}),
+      toolUse("bad-multi", "MultiEdit", %*{"file_path": cwd / "b.nim", "edits": "x"}),
+      toolResult("bad-multi", %*{}),
+      toolUse(
+        "outside", "Edit", %*{"file_path": "/work/shared/c.nim", "new_string": "z"}
+      ),
+      toolResult("outside", %*{}),
+    ]:
+      content.add $record & "\n"
+    let edits = parseClaudeSession(content).prompts[0].edits
+    require edits.len == 3
+    for edit in edits:
+      check edit.status == cesApplied
+    let snapshot = parseGitDiff(edits[2].patch, cwd)
+    require snapshot.files.len == 1
+    check snapshot.files[0].path == "../shared/c.nim"
+
+  test "following the latest session notices an older session being resumed":
+    let
+      config = createTempDir("kosmo-claude-stamps-", "")
+      project = "/work/project"
+      latest = writeSession(config, project)
+      older = latest.parentDir() / "older.jsonl"
+    defer:
+      removeDir(config)
+    writeFile(older, $userRecord("p", project, %"Old prompt") & "\n")
+    let
+      following = claudeTranscriptStamps(project, "", config)
+      pinned = claudeTranscriptStamps(project, latest, config)
+    let file = open(older, fmAppend)
+    file.write $userRecord("q", project, %"Resumed") & "\n"
+    file.close()
+    check claudeTranscriptStamps(project, "", config) != following
+    check claudeTranscriptStamps(project, latest, config) == pinned
+
   test "combined prompt patches keep one Git Diff section per file":
     let session = parseClaudeSession(transcript("/work/project"))
     let snapshot =
@@ -233,8 +274,20 @@ suite "Claude Code transcripts":
     check edit.changesFiles()
     check parseClaudeHookEvent(edit.toJson()) == edit
     status.applyHookEvent(
-      hookEvent("Notification", "/p", %*{"message": "Approve Bash"})
+      hookEvent(
+        "Notification",
+        "/p",
+        %*{"message": "Signed in", "notification_type": "auth_success"},
+      )
     )
+    check status.activity == caWorking
+    let permission = hookEvent(
+      "Notification",
+      "/p",
+      %*{"message": "Approve Bash", "notification_type": "permission_prompt"},
+    )
+    check parseClaudeHookEvent(permission.toJson()) == permission
+    status.applyHookEvent(permission)
     check status.activity == caWaiting
     check status.detail == "Approve Bash"
     status.applyHookEvent(hookEvent("Stop", "/p"))
@@ -242,7 +295,30 @@ suite "Claude Code transcripts":
     expect ValueError:
       discard parseClaudeHookEvent("{}")
 
+proc collapsedHeadings(view: MarkdownView): seq[string] =
+  for child in view.textView().subviews():
+    if child.accessibilityRole() == arDisclosureButton and
+        child.accessibilityValue() == "collapsed":
+      result.add child.accessibilityLabel()
+
 suite "Kosmo Claude sessions tab":
+  test "only prompts beyond the newest eight start collapsed":
+    var session = ClaudeSession(id: "s", path: "/x/s.jsonl", title: "Many prompts")
+    for index in 1 .. 10:
+      session.prompts.add ClaudePrompt(id: "p" & $index, text: "Prompt " & $index)
+    let panel = newKosmoClaudePanel("/work/project", reads = false)
+    defer:
+      panel.close()
+    panel.frame = rect(0, 0, 800, 2000)
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    panel.layoutSubtreeIfNeeded()
+    require panel.markdownView.waitForMarkdownLayout()
+    let collapsed = panel.markdownView.collapsedHeadings()
+    check collapsed.len == 2
+    for label in collapsed:
+      check label.endsWith("Prompt 1") or label.endsWith("Prompt 2")
+
   test "the tab lists prompts, opens edit diffs, and follows hook events":
     let
       config = createTempDir("kosmo-claude-tab-", "")
@@ -306,3 +382,22 @@ suite "Kosmo Claude sessions tab":
         panel.session.prompts.len == 3
     )
     check panel.tabTitle() == "Claude · " & project.lastPathPart()
+
+    # Resuming an older session only appends to its file.
+    let older = path.parentDir() / "older.jsonl"
+    writeFile(older, $userRecord("old", project, %"Older session") & "\n")
+    setLastModificationTime(older, getTime() - initDuration(hours = 1))
+    check waitFor(
+      proc(): bool =
+        panel.pollTranscripts()
+        panel.sessions.len == 2
+    )
+    let resumed = open(older, fmAppend)
+    resumed.write $userRecord("new", project, %"Resumed prompt") & "\n"
+    resumed.close()
+    check waitFor(
+      proc(): bool =
+        panel.pollTranscripts()
+        panel.session.path == older
+    )
+    check panel.session.prompts.len == 2

@@ -51,6 +51,11 @@ type
     modified*: Time
     size*: int64
 
+  ClaudeFileStamp* = object
+    path*: string
+    modified*: Time
+    size*: int64
+
   ClaudeActivity* = enum
     caUnknown
     caIdle
@@ -67,6 +72,7 @@ type
     toolName*: string
     filePath*: string ## The target of an editing tool, when present.
     message*: string ## A notification message or a submitted prompt.
+    notificationType*: string ## Such as `permission_prompt` or `auth_success`.
 
   ClaudeSessionStatus* = object
     activity*: ClaudeActivity
@@ -157,17 +163,22 @@ func userPrompt(record: JsonNode): string =
       discard
   parts.join("\n\n")
 
+iterator arrayItems(node: JsonNode): JsonNode =
+  ## Yield array elements, ignoring missing or mistyped values.
+  if not node.isNil and node.kind == JArray:
+    for item in node:
+      yield item
+
 proc relativeDiffPath(filePath, root: string): string =
+  ## A diff path relative to `root`, using `..` for files outside it, so the
+  ## Git Diff view resolves each file against the session's working directory.
   result = filePath
   if root.len > 0 and filePath.isAbsolute():
     try:
-      let relative = relativePath(filePath, root).replace('\\', '/')
-      if not relative.startsWith(".."):
-        result = relative
+      result = relativePath(filePath, root)
     except ValueError:
       discard
-  if result.isAbsolute():
-    result = result.strip(trailing = false, chars = {'/'})
+  result = result.replace('\\', '/')
 
 proc addPatchLine(edit: var ClaudeEdit, line: string) =
   edit.patch.add line
@@ -218,7 +229,7 @@ proc applyToolResult(edit: var ClaudeEdit, input, output: JsonNode, root: string
       edit.patch.add "@@ -" & $hunk{"oldStart"}.getInt() & "," &
         $hunk{"oldLines"}.getInt() & " +" & $hunk{"newStart"}.getInt() & "," &
         $hunk{"newLines"}.getInt() & " @@\n"
-      for line in hunk{"lines"}:
+      for line in hunk{"lines"}.arrayItems():
         edit.addPatchLine(line.getStr())
   elif edit.tool == "Write":
     let lines = input{"content"}.getStr().contentLines()
@@ -229,7 +240,7 @@ proc applyToolResult(edit: var ClaudeEdit, input, output: JsonNode, root: string
     else:
       edit.addReplacementHunk("", input{"content"}.getStr())
   elif edit.tool == "MultiEdit":
-    for change in input{"edits"}:
+    for change in input{"edits"}.arrayItems():
       edit.addReplacementHunk(
         change{"old_string"}.getStr(), change{"new_string"}.getStr()
       )
@@ -395,6 +406,37 @@ proc listClaudeSessions*(
   for summary in result.mitems:
     summary.title = summary.path.sessionTitle()
 
+proc fileStamp(path: string): ClaudeFileStamp =
+  result.path = path
+  try:
+    let info = getFileInfo(path)
+    result.modified = info.lastWriteTime
+    result.size = info.size
+  except OSError:
+    discard
+
+proc claudeTranscriptStamps*(
+    projectPath, selectedPath: string, configDirectory = claudeConfigDirectory()
+): seq[ClaudeFileStamp] =
+  ## File metadata that changes when the displayed sessions change. With no
+  ## `selectedPath`, every transcript is covered so that resuming an older
+  ## session, which only appends to its file, is noticed.
+  let directory = claudeProjectDirectory(projectPath, configDirectory)
+  result.add fileStamp(directory)
+  if selectedPath.len > 0:
+    result.add fileStamp(selectedPath)
+    return
+  var paths: seq[string]
+  try:
+    for kind, path in walkDir(directory):
+      if kind in {pcFile, pcLinkToFile} and path.endsWith(".jsonl"):
+        paths.add path
+  except OSError:
+    discard
+  paths.sort()
+  for path in paths:
+    result.add fileStamp(path)
+
 proc displayTime*(timestamp: string): string =
   ## Format an ISO 8601 transcript timestamp in local time.
   if timestamp.len < 19:
@@ -429,6 +471,7 @@ proc parseClaudeHookEvent*(content: string): ClaudeHookEvent =
   result.cwd = node{"cwd"}.getStr()
   result.toolName = node{"tool_name"}.getStr()
   result.filePath = node{"tool_input", "file_path"}.getStr()
+  result.notificationType = node{"notification_type"}.getStr()
   result.message = (
     if node.hasKey("prompt"): node{"prompt"}.getStr()
     else: node{"message"}.getStr()
@@ -445,6 +488,7 @@ func toJson*(event: ClaudeHookEvent): string =
       "tool_name": event.toolName,
       "tool_input": {"file_path": event.filePath},
       "message": event.message,
+      "notification_type": event.notificationType,
     }
   )
 
@@ -474,9 +518,16 @@ func applyHookEvent*(status: var ClaudeSessionStatus, event: ClaudeHookEvent) =
         event.toolName
   of "PostToolUse", "SubagentStop":
     status.activity = caWorking
-  of "Notification", "PermissionRequest":
+  of "PermissionRequest":
     status.activity = caWaiting
     status.detail = event.message.firstLine().truncated(120)
+  of "Notification":
+    # Older Claude Code versions omit the type; their notifications all ask
+    # for input. Informational types such as `auth_success` leave activity as is.
+    if event.notificationType in
+        ["", "permission_prompt", "idle_prompt", "elicitation_dialog"]:
+      status.activity = caWaiting
+      status.detail = event.message.firstLine().truncated(120)
   of "Stop":
     status.activity = caIdle
     status.detail = ""

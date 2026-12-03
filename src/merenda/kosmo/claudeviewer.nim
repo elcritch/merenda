@@ -48,11 +48,6 @@ type
 
   ClaudeKeyEquivalentHandler* = proc(event: nimkit.KeyEvent): bool {.closure.}
 
-  ClaudeFileStamp = object
-    path: string
-    modified: Time
-    size: int64
-
   KosmoClaudePanel* = ref object of nimkit.View
     markdownView*: nimkit.MarkdownView
     sessionButton*: nimkit.PopupMenuButton
@@ -73,7 +68,7 @@ type
     hasSnapshot: bool
     refreshPending: bool
     refreshDeadline, nextPoll: MonoTime
-    directoryStamp, sessionStamp: ClaudeFileStamp
+    transcriptStamps: seq[ClaudeFileStamp]
     diffHandler: ClaudeDiffHandler
     openFileHandler: ClaudeOpenFileHandler
     keyEquivalentHandler: ClaudeKeyEquivalentHandler
@@ -92,6 +87,7 @@ proc sessionsFinished(
   worker: ClaudeWorker,
   sessions: seq[ClaudeSessionSummary],
   session: ClaudeSession,
+  stamps: seq[ClaudeFileStamp],
   generation: uint64,
 ) {.signal.}
 
@@ -101,34 +97,28 @@ proc readSessions(
     generation: uint64,
     control: SharedPtr[ClaudeRequestControl],
 ) {.slot.} =
-  let sessions = listClaudeSessions(projectPath, configDirectory)
-  if control[].cancelled.load(moAcquire):
-    return
-  var path = selectedPath
-  if path.len == 0 and sessions.len > 0:
-    path = sessions[0].path
-  let session =
-    if path.len > 0:
-      readClaudeSession(path)
-    else:
-      ClaudeSession()
-  if not control[].cancelled.load(moAcquire):
-    emit worker.sessionsFinished(sessions, session, generation)
-
-proc fileStamp(path: string): ClaudeFileStamp =
-  result.path = path
+  # Stamp before reading: a write during the read then triggers another read.
+  let stamps = claudeTranscriptStamps(projectPath, selectedPath, configDirectory)
+  var
+    sessions: seq[ClaudeSessionSummary]
+    session: ClaudeSession
   try:
-    let info = getFileInfo(path)
-    result.modified = info.lastWriteTime
-    result.size = info.size
-  except OSError:
-    discard
+    sessions = listClaudeSessions(projectPath, configDirectory)
+    if control[].cancelled.load(moAcquire):
+      return
+    var path = selectedPath
+    if path.len == 0 and sessions.len > 0:
+      path = sessions[0].path
+    if path.len > 0:
+      session = readClaudeSession(path)
+  except CatchableError as error:
+    session.path = selectedPath
+    session.errorMessage = error.msg
+  if not control[].cancelled.load(moAcquire):
+    emit worker.sessionsFinished(sessions, session, stamps, generation)
 
 func projectDirectory(panel: KosmoClaudePanel): string =
   claudeProjectDirectory(panel.projectPath, panel.configDirectory)
-
-func activeSessionPath(panel: KosmoClaudePanel): string =
-  if panel.selectedPath.len > 0: panel.selectedPath else: panel.session.path
 
 func sessionStatus(panel: KosmoClaudePanel): ClaudeSessionStatus =
   panel.statuses.getOrDefault(panel.session.id)
@@ -175,7 +165,10 @@ proc displayPath(panel: KosmoClaudePanel, path: string): string =
 func headingIdentifier(prompt: ClaudePrompt, index: int): string =
   "claude-prompt-" & (if prompt.id.len > 0: prompt.id else: $index)
 
-func headingIdentifiers(session: ClaudeSession): seq[string] =
+const ClaudeSessionHeadingIdentifier = "claude-session"
+
+func promptHeadingIdentifiers(session: ClaudeSession): seq[string] =
+  ## Prompt section identities, newest first, in document order.
   for index in countdown(session.prompts.high, 0):
     result.add session.prompts[index].headingIdentifier(index)
 
@@ -250,9 +243,13 @@ proc syncControls(panel: KosmoClaudePanel) =
   panel.needsLayout = true
 
 proc render(panel: KosmoClaudePanel, preserveHeadingState: bool) =
-  let identifiers = panel.session.headingIdentifiers()
-  var collapsed: seq[string]
-  for index, identifier in identifiers:
+  # Identifiers must cover every heading in order, starting with the title.
+  let prompts = panel.session.promptHeadingIdentifiers()
+  var
+    identifiers = @[ClaudeSessionHeadingIdentifier]
+    collapsed: seq[string]
+  identifiers.add prompts
+  for index, identifier in prompts:
     if index >= ClaudeExpandedPromptCount:
       collapsed.add identifier
   panel.markdownView.updateMarkdown(
@@ -291,17 +288,20 @@ proc rebuildSessionMenu(panel: KosmoClaudePanel) =
     discard menu.add(newSessionItem(weakPanel, title, summary.path))
 
 proc applySessions*(
-    panel: KosmoClaudePanel, sessions: seq[ClaudeSessionSummary], session: ClaudeSession
+    panel: KosmoClaudePanel,
+    sessions: seq[ClaudeSessionSummary],
+    session: ClaudeSession,
+    stamps: seq[ClaudeFileStamp] = @[],
 ) =
   ## Show a session listing and one parsed session, including test fixtures.
+  ## `stamps` describe the files as they were before they were read.
   if panel.isNil or panel.closed:
     return
   let sameSession = panel.hasSnapshot and panel.session.path == session.path
   panel.sessions = sessions
   panel.session = session
   panel.hasSnapshot = true
-  panel.directoryStamp = fileStamp(panel.projectDirectory())
-  panel.sessionStamp = fileStamp(session.path)
+  panel.transcriptStamps = stamps
   panel.rebuildSessionMenu()
   panel.render(preserveHeadingState = sameSession)
 
@@ -309,11 +309,12 @@ proc sessionsFinished(
     panel: KosmoClaudePanel,
     sessions: seq[ClaudeSessionSummary],
     session: ClaudeSession,
+    stamps: seq[ClaudeFileStamp],
     generation: uint64,
 ) {.slot.} =
   if not panel.closed and generation == panel.generation:
     panel.loading = false
-    panel.applySessions(sessions, session)
+    panel.applySessions(sessions, session, stamps)
     if panel.refreshPending and getMonoTime() >= panel.refreshDeadline:
       panel.refresh()
 
@@ -349,9 +350,9 @@ proc pollTranscripts*(panel: KosmoClaudePanel): bool {.discardable.} =
   let now = getMonoTime()
   if not panel.refreshPending and now >= panel.nextPoll:
     panel.nextPoll = now + ClaudePollInterval
-    let sessionPath = panel.activeSessionPath()
-    if fileStamp(panel.projectDirectory()) != panel.directoryStamp or
-        (sessionPath.len > 0 and fileStamp(sessionPath) != panel.sessionStamp):
+    if claudeTranscriptStamps(
+      panel.projectPath, panel.selectedPath, panel.configDirectory
+    ) != panel.transcriptStamps:
       panel.refreshPending = true
       panel.refreshDeadline = now
   if panel.refreshPending and now >= panel.refreshDeadline:
