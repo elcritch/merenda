@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Kosmo scrolls smoothly while agents or other tools edit files and run Git.
+  Git status refreshes no longer rebuild the branch menu unless branches or
+  worktrees change. NimKit only reinstalls the native macOS menu bar when a
+  menu it presents changes, not when a popup or context menu does.
+- Hidden NimKit views no longer trigger window redraws, so busy terminals in
+  hidden containers stop costing frames.
+- On macOS, Metal rendering no longer flushes the hidden OpenGL surface on the
+  main thread every frame. Requires the FigDraw and siwin `metal-no-gl-swap`
+  branches.
 - NimKit reuses the font and image ID sets sent to the renderer on placement-only
   scene updates, reducing the cost of moving image-heavy views.
 - Attach an existing tmux session with `kosmo --tmux work`, or add

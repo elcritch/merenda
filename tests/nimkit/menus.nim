@@ -691,6 +691,37 @@ suite "nimkit menus":
     check windowsMenu.items()[^1].representedObject() == DynamicAgent(first)
 
   when defined(macosx):
+    test "only menus in the native main menu reinstall it":
+      let app = newApplication()
+      app.installStandardMainMenu()
+      defer:
+        app.mainMenu = nil
+      let application = NSApplication.sharedApplication()
+      let installed = application.mainMenu()
+      # Retain the root so a replacement cannot reuse its address.
+      discard installed.retain()
+      defer:
+        installed.release()
+
+      let
+        popup = newMenu("Branches")
+        branch = popup.add("main")
+        actions = newMenu("Branch Actions")
+      branch.optionSubmenu = actions
+      discard actions.add("Switch to Branch")
+      branch.state = bsOn
+      popup.clear()
+      check application.mainMenu() == installed
+
+      var submenu: Menu
+      for item in app.mainMenu().items():
+        if not item.submenu().isNil:
+          submenu = item.submenu()
+          break
+      require not submenu.isNil
+      discard submenu.add("Added")
+      check application.mainMenu() != installed
+
     test "replaced native menu items are released between event polls":
       # Keep an outer pool alive: event-poll pools cannot drain objects created
       # before them, including AppKit's temporary references to retired menus.

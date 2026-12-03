@@ -12,9 +12,9 @@ requires "parsetoml >= 0.7.2"
 requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
-# This revision loads Vulkan lazily so a missing driver can use OpenGL.
-#requires "gh:elcritch/siwin#fix/cocoa-stale-ime-state"
-requires "gh:elcritch/figdraw#feat/svg-text [siwin]"
+# Skips the hidden Cocoa GL flush while Metal presents (siwin PR #66).
+requires "gh:elcritch/siwin#metal-no-gl-swap"
+requires "gh:elcritch/figdraw#metal-no-gl-swap [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
 requires "sigils >= 0.39.4 [sigNameAsString, closures, siwin]"
 requires "gh:elcritch/thetos >= 0.10.1"
