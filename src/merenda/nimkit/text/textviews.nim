@@ -2,7 +2,8 @@ import std/[hashes, math, options, strutils, unicode]
 
 from figdraw import
   GlyphArrangement, arrangedGlyphs, glyphArrangementView, len, lineGlyphRanges,
-  positions, runes, selectionRects, shareGlyphArrangement, sourceRuneRange, `[]`
+  positions, runes, selectionRects, shareGlyphArrangement, sourceRuneRange, spans,
+  fonts, spanColors, `[]`
 from pkg/vmath import x, y
 import threading/smartptrs
 

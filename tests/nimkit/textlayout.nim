@@ -3,7 +3,7 @@ import std/[hashes, monotimes, options, os, sets, strutils, times, unicode, unit
 import sigils/core
 import sigils/threads
 from figdraw import
-  GlyphArrangement, len, sameUtf8Runes, sourceRunes, utf8RunesFromText, `[]`
+  GlyphArrangement, len, sameUtf8Runes, sourceRunes, spanColors, utf8RunesFromText, `[]`
 from threading/smartptrs import `[]`
 import merenda/foundation/backrefs
 import merenda/foundation/mainthreadwork

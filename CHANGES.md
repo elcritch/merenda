@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Render updates no longer deep-copy text layouts and drawable paths before
+  handing them to the renderer thread. FigDraw now shares these payloads
+  through atomically refcounted, copy-on-write boxes, so Merenda's isolation
+  pass is gone. Requires the FigDraw fragment-performance branch and
+  thetos 0.14.0.
 - Kosmo scrolls smoothly while agents or other tools edit files and run Git.
   Git status refreshes no longer rebuild the branch menu unless branches or
   worktrees change. NimKit only reinstalls the native macOS menu bar when a
