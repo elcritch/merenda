@@ -49,6 +49,28 @@ proc rendersTextWithColor(
           return true
 
 suite "Kosmo file tree interactions":
+  test "file-only Git status changes keep the branch menu":
+    let root = createTempDir("kosmo-branch-menu-reuse-", "")
+    let tree = newFileTree(root)
+    let panel = newFileBrowserPanel(tree)
+    defer:
+      removeDir(root)
+    var snapshot = GitStatusSnapshot(
+      rootPath: root, isRepository: true, branch: "main", branches: @["main", "feature"]
+    )
+    tree.applyGitStatus(snapshot)
+    require panel.branchButton.menu().items().len == 3
+    let feature = panel.branchButton.menu()[1]
+
+    snapshot.entries = @[GitStatusEntry(path: "edited.nim", workTreeCode: 'M')]
+    tree.applyGitStatus(snapshot)
+    check panel.branchButton.menu()[1] == feature
+
+    snapshot.branches.add "topic"
+    tree.applyGitStatus(snapshot)
+    require panel.branchButton.menu().items().len == 4
+    check panel.branchButton.menu()[2].title == "topic"
+
   test "branch selector switches directly and shows update and alternate actions":
     let root = createTempDir("kosmo-branch-selector-", "")
     let tree = newFileTree(root)

@@ -118,6 +118,8 @@ proc closePopupImpl(button: PopupMenuButton)
 proc reloadImpl(menuBar: MenuBar)
 proc rebuildMenuItemsFromModels(menu: Menu)
 proc syncNativeMainMenu()
+proc syncNativeMainMenu(menu: Menu)
+proc syncNativeMainMenu(item: MenuItem)
 proc reloadData*(menu: Menu)
 proc itemModels*(menu: Menu): seq[MenuItemModel]
 proc `itemModels=`*(menu: Menu, models: openArray[MenuItemModel])
@@ -447,7 +449,7 @@ proc title*(item: MenuItem): string =
 proc `title=`*(item: MenuItem, title: string) =
   item.xTitle = title
   item.xObjectValue = toObj(title)
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc subtitle*(item: MenuItem): string =
   item.xSubtitle
@@ -461,14 +463,14 @@ proc objectValue*(item: MenuItem): ObjectValue =
 proc `objectValue=`*(item: MenuItem, value: ObjectValue) =
   item.xObjectValue = value
   item.xTitle = value.formatObjectValue(initObjectFormatContext(role = ovrMenu))
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc action*(item: MenuItem): ActionSelector =
   item.xAction
 
 proc `action=`*(item: MenuItem, action: ActionSelector) =
   item.xAction = action
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc target*(item: MenuItem): DynamicAgent =
   asDynamicAgent(item.xTarget{})
@@ -494,21 +496,21 @@ proc state*(item: MenuItem): ButtonState =
 
 proc `state=`*(item: MenuItem, state: ButtonState) =
   item.xState = state
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc enabled*(item: MenuItem): bool =
   item.xEnabled
 
 proc `enabled=`*(item: MenuItem, enabled: bool) =
   item.xEnabled = enabled
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc hidden*(item: MenuItem): bool =
   item.xHidden
 
 proc `hidden=`*(item: MenuItem, hidden: bool) =
   item.xHidden = hidden
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc validates*(item: MenuItem): bool =
   item.xValidates
@@ -529,12 +531,12 @@ proc setKeyEquivalent*(item: MenuItem, text: string, modifiers: set[KeyModifier]
   else:
     item.xKeyEquivalent = initKeyStroke(text, modifiers)
     item.xHasKeyEquivalent = true
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc setKeyEquivalent*(item: MenuItem, key: Key, modifiers: set[KeyModifier] = {}) =
   item.xKeyEquivalent = initKeyStroke(key, modifiers)
   item.xHasKeyEquivalent = true
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc modifierMask*(item: MenuItem): set[KeyModifier] =
   item.xKeyEquivalent.modifiers
@@ -542,7 +544,7 @@ proc modifierMask*(item: MenuItem): set[KeyModifier] =
 proc `modifierMask=`*(item: MenuItem, modifiers: set[KeyModifier]) =
   item.xKeyEquivalent.modifiers = modifiers
   item.xHasKeyEquivalent = true
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc submenu*(item: MenuItem): Menu =
   item.xSubmenu
@@ -551,6 +553,7 @@ proc `submenu=`*(item: MenuItem, submenu: Menu) =
   item.xSubmenu = submenu
   if not submenu.isNil:
     submenu.setNextResponder(item)
+  item.syncNativeMainMenu()
 
 proc optionSubmenu*(item: MenuItem): Menu =
   ## The alternate submenu shown in a popup while Option or Alt is held.
@@ -560,7 +563,7 @@ proc `optionSubmenu=`*(item: MenuItem, submenu: Menu) =
   item.xOptionSubmenu = submenu
   if not submenu.isNil:
     submenu.setNextResponder(item)
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc isSeparatorItem*(item: MenuItem): bool =
   item.xSeparator
@@ -583,7 +586,7 @@ proc tag*(item: MenuItem): int =
 
 proc `tag=`*(item: MenuItem, tag: int) =
   item.xTag = tag
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc representedObject*(item: MenuItem): DynamicAgent =
   item.xRepresentedObject
@@ -656,7 +659,7 @@ proc title*(menu: Menu): string =
 
 proc `title=`*(menu: Menu, title: string) =
   menu.xTitle = title
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
 
 proc presentedNatively*(menu: Menu): bool =
   not menu.isNil and menu.xPresentedNatively
@@ -715,13 +718,13 @@ proc `itemModels=`*(menu: Menu, models: openArray[MenuItemModel]) =
   menu.xItemModels = @models
   menu.xUsesItemModels = true
   menu.rebuildMenuItemsFromModels()
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
 
 proc reloadData*(menu: Menu) =
   if menu.xDataSource.isNil:
     if menu.xUsesItemModels:
       menu.rebuildMenuItemsFromModels()
-      syncNativeMainMenu()
+      menu.syncNativeMainMenu()
     return
 
   let count = menu.xDataSource.trySendLocal(menuItemCount(), menu)
@@ -793,19 +796,19 @@ proc add*(menu: Menu, item: MenuItem): MenuItem {.discardable.} =
     menu.xItemModels.add item.menuItemModel()
   menu.xItems.add item
   item.setNextResponder(menu)
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
   item
 
 proc add*(menu: Menu, model: MenuItemModel): MenuItem {.discardable.} =
   menu.xUsesItemModels = true
   menu.xItemModels.add model
   if model.hidden:
-    syncNativeMainMenu()
+    menu.syncNativeMainMenu()
     return nil
   let item = newMenuItem(model)
   menu.xItems.add item
   item.setNextResponder(menu)
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
   item
 
 proc insert*(menu: Menu, model: MenuItemModel, index: int): MenuItem {.discardable.} =
@@ -819,7 +822,7 @@ proc insert*(menu: Menu, model: MenuItemModel, index: int): MenuItem {.discardab
       max(0, min(index, menu.xItemModels.len))
   menu.xItemModels.insert(model, modelIndex)
   menu.rebuildMenuItemsFromModels()
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
   if model.identifier.len > 0:
     return menu{model.identifier}
   if model.hidden:
@@ -860,7 +863,7 @@ proc delete*(menu: Menu, item: MenuItem): bool {.discardable.} =
   if item.nextResponder() == Responder(menu):
     item.clearNextResponder()
   menu.xItems.delete(idx)
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
   true
 
 proc delete*(menu: Menu, identifier: string): bool {.discardable.} =
@@ -874,7 +877,7 @@ proc delete*(menu: Menu, identifier: string): bool {.discardable.} =
     if modelIndex >= 0:
       menu.xItemModels.delete(modelIndex)
       menu.rebuildMenuItemsFromModels()
-      syncNativeMainMenu()
+      menu.syncNativeMainMenu()
       return true
   false
 
@@ -882,7 +885,7 @@ proc clear*(menu: Menu) =
   menu.xItemModels.setLen(0)
   menu.xUsesItemModels = false
   menu.clearMenuItems()
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
 
 proc menuNeedsUpdate*(menu: Menu) =
   if not menu.xDelegate.isNil:
@@ -958,7 +961,7 @@ proc updateImpl(menu: Menu, start: Responder) =
       else:
         item.xSubmenu.update(start)
       menu.syncMenuItemModelFromItem(item, index)
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
 
 proc notifyMenuItemDidActivate(menu: Menu, item: MenuItem, sender: DynamicAgent) =
   if item.isNil:
@@ -1108,6 +1111,36 @@ when defined(macosx):
     finally:
       nativeSyncSuspended = false
 
+  proc presentsNatively(root, menu: Menu, item: MenuItem, depth = 0): bool =
+    ## Walk the same submenu links as the native description. Responder links are
+    ## not ownership: in-window menu bars and popups re-parent the menus they show.
+    if root.isNil or depth > 64:
+      return false
+    if root == menu:
+      return true
+    for child in root.xItems:
+      if child.isNil:
+        continue
+      if child == item:
+        return true
+      if child.xSubmenu.presentsNatively(menu, item, depth + 1):
+        return true
+    false
+
+  proc syncNativeMainMenu(menu: Menu) =
+    ## Reinstalling the main menu rebuilds every native item, so skip popup,
+    ## context, and option menus that it does not present.
+    if nativeSyncSuspended or not nativeMainMenuInstalled or
+        not nativeMainMenu.presentsNatively(menu, nil):
+      return
+    syncNativeMainMenu()
+
+  proc syncNativeMainMenu(item: MenuItem) =
+    if nativeSyncSuspended or not nativeMainMenuInstalled or
+        not nativeMainMenu.presentsNatively(nil, item):
+      return
+    syncNativeMainMenu()
+
   proc installNativeMainMenu*(menu: Menu, actionStart: MenuActionStart = nil) =
     nativeMainMenuInstalled = true
     nativeMainMenu = menu
@@ -1127,6 +1160,12 @@ when defined(macosx):
 else:
   proc syncNativeMainMenu() =
     discard
+
+  proc syncNativeMainMenu(menu: Menu) =
+    discard menu
+
+  proc syncNativeMainMenu(item: MenuItem) =
+    discard item
 
   proc installNativeMainMenu*(menu: Menu, actionStart: MenuActionStart = nil) =
     discard menu

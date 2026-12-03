@@ -142,6 +142,11 @@ suite "Kosmo view lifetimes":
     check tabs.isNil
     check savedButton.target().isNil
     check not savedButton.sendAction()
+    # Markdown retirement can retain the preview until worker cancellation completes.
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    while not preview.isNil and getMonoTime() < deadline:
+      discard app.runForFrames(1)
+      sleep(1)
     require preview.isNil
     check not savedSearch.showSearch()
     savedSearch.dismissSearch()
