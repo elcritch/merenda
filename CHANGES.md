@@ -9,8 +9,7 @@
 - Hidden NimKit views no longer trigger window redraws, so busy terminals in
   hidden containers stop costing frames.
 - On macOS, Metal rendering no longer flushes the hidden OpenGL surface on the
-  main thread every frame. Requires the FigDraw and siwin `metal-no-gl-swap`
-  branches.
+  main thread every frame. FigDraw 0.50.2 includes the upstream Siwin change.
 - NimKit reuses the font and image ID sets sent to the renderer on placement-only
   scene updates, reducing the cost of moving image-heavy views.
 - Attach an existing tmux session with `kosmo --tmux work`, or add
