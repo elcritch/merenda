@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Clipped single-line text (text fields, labels, buttons, menus and table
+  cells) shapes far less text per draw. `clippedText` measures only the
+  prefix that could be visible and starts from the cut point the shaped
+  glyphs predict, so it confirms the result with one or two measurements
+  instead of bisecting with a full typeset per step. Text fields no longer
+  lay out their whole string on every draw when not editing; the new
+  `TextLayoutManager.containerBounds` gives the text rect without layout.
+
 - Kosmo's **Show Claude Sessions** tab (`primary-Shift-K`) lists the prompts in
   a project's Claude Code sessions, newest first, with the files each prompt
   edited. Select an edit to see its diff in a separate Claude Diff tab, or
