@@ -372,7 +372,10 @@ proc normalizeLineAdvances(layout: var GlyphArrangement) =
     hasLineTop = false
     minimumY = float32.high
     maximumY = -float32.high
-  for line in layout.lines:
+  # Index the lines: `edit()` below may move `layout` to new storage, and the
+  # old storage can be freed by another owner while a `for` still borrows it.
+  for lineIndex in 0 ..< layout.lines.len:
+    let line = layout.lines[lineIndex]
     var
       lineMinimumY = float32.high
       lineMaximumY = -float32.high
@@ -396,23 +399,31 @@ proc normalizeLineAdvances(layout: var GlyphArrangement) =
       hasLineTop = true
     let offset = nextLineTop - lineMinimumY
     if abs(offset) > 0.001'f32:
+      # Unshare only when a line moves, so aligned layouts stay shared.
+      let data = addr layout.edit()
       for glyphIndex in line:
-        if glyphIndex >= 0 and glyphIndex < layout.arrangedGlyphs.len:
-          layout.arrangedGlyphs[glyphIndex].rect.y += offset
-          layout.arrangedGlyphs[glyphIndex].pos.y += offset
-        if glyphIndex >= 0 and glyphIndex < layout.selectionRects.len:
-          layout.selectionRects[glyphIndex].y += offset
-        if glyphIndex >= 0 and glyphIndex < layout.positions.len:
-          layout.positions[glyphIndex].y += offset
+        if glyphIndex >= 0 and glyphIndex < data[].arrangedGlyphs.len:
+          data[].arrangedGlyphs[glyphIndex].rect.y += offset
+          data[].arrangedGlyphs[glyphIndex].pos.y += offset
+        if glyphIndex >= 0 and glyphIndex < data[].selectionRects.len:
+          data[].selectionRects[glyphIndex].y += offset
+        if glyphIndex >= 0 and glyphIndex < data[].positions.len:
+          data[].positions[glyphIndex].y += offset
     let lineHeight = max(lineMaximumY - lineMinimumY, 0.0'f32)
     minimumY = min(minimumY, nextLineTop)
     maximumY = max(maximumY, nextLineTop + lineHeight)
     nextLineTop += lineHeight
 
   if hasLineTop:
-    layout.bounding.y = minimumY
-    layout.bounding.h = max(maximumY - minimumY, 0.0'f32)
-    layout.maxSize.y = max(layout.maxSize.y, layout.bounding.h)
+    let
+      height = max(maximumY - minimumY, 0.0'f32)
+      maxHeight = max(layout.maxSize.y, height)
+    if layout.bounding.y != minimumY or layout.bounding.h != height or
+        layout.maxSize.y != maxHeight:
+      let data = addr layout.edit()
+      data[].bounding.y = minimumY
+      data[].bounding.h = height
+      data[].maxSize.y = maxHeight
 
 proc paragraphIndices[T](runes: T): seq[int] =
   result = newSeq[int](runes.len + 1)
@@ -484,12 +495,13 @@ proc appendParagraphLayout(
     lines: openArray[Slice[int]],
     source: GlyphArrangement,
 ) =
+  let data = addr target.edit()
   for line in lines:
-    target.lines.add line
+    data[].lines.add line
     for glyphIndex in line:
-      target.arrangedGlyphs[glyphIndex] = source.arrangedGlyphs[glyphIndex]
-      target.positions[glyphIndex] = source.positions[glyphIndex]
-      target.selectionRects[glyphIndex] = source.selectionRects[glyphIndex]
+      data[].arrangedGlyphs[glyphIndex] = source.arrangedGlyphs[glyphIndex]
+      data[].positions[glyphIndex] = source.positions[glyphIndex]
+      data[].selectionRects[glyphIndex] = source.selectionRects[glyphIndex]
       visited[glyphIndex] = true
 
 proc mixedLineBreakLayout(
@@ -1377,13 +1389,15 @@ proc addRenderDrawable*(
     layer: ZLevel,
     parent: FigIdx,
     rect: nimkitTypes.Rect,
-    drawOps: openArray[DrawableOp],
+    drawOps: DrawOps,
     fillValue: Fill,
     stroke = RenderStroke(),
     drawSteps = 0'u16,
     drawAa = 0.0'f32,
 ): FigIdx {.discardable.} =
-  ## Adds one FigDraw drawable node containing caller-provided primitive operations.
+  ## Adds one FigDraw drawable node that shares `drawOps` with the caller.
+  ## The node and the caller reference the same storage until either side
+  ## edits it, so retained operations are not copied on each redraw.
   context.addFig(
     layer,
     parent,
@@ -1394,8 +1408,24 @@ proc addRenderDrawable*(
       drawStroke: stroke,
       drawSteps: drawSteps,
       drawAa: drawAa,
-      drawOps: @drawOps,
+      drawOps: drawOps,
     ),
+  )
+
+proc addRenderDrawable*(
+    context: DrawContext,
+    layer: ZLevel,
+    parent: FigIdx,
+    rect: nimkitTypes.Rect,
+    drawOps: openArray[DrawableOp],
+    fillValue: Fill,
+    stroke = RenderStroke(),
+    drawSteps = 0'u16,
+    drawAa = 0.0'f32,
+): FigIdx {.discardable.} =
+  ## Adds one FigDraw drawable node containing caller-provided primitive operations.
+  context.addRenderDrawable(
+    layer, parent, rect, toDrawOps(@drawOps), fillValue, stroke, drawSteps, drawAa
   )
 
 proc addRenderDrawable*(

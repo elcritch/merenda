@@ -5,8 +5,10 @@
 - Render updates no longer deep-copy text layouts and drawable paths before
   handing them to the renderer thread. FigDraw now shares these payloads
   through atomically refcounted, copy-on-write boxes, so Merenda's isolation
-  pass is gone. Requires the FigDraw fragment-performance branch and
-  thetos 0.14.0.
+  pass is gone. Canvas drawables share their operations with the render tree
+  instead of copying them on every redraw, and text line alignment only
+  copies a shared layout when a line actually moves. Requires the FigDraw
+  fragment-performance branch and thetos 0.14.0.
 - Kosmo's **Show Claude Sessions** tab (`primary-Shift-K`) lists the prompts in
   a project's Claude Code sessions, newest first, with the files each prompt
   edited. Select an edit to see its diff in a separate Claude Diff tab, or
