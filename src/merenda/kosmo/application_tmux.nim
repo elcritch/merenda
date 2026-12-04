@@ -31,6 +31,10 @@ func tmuxTabTooltip(attachment: KosmoTmuxAttachment, id: string): string =
   if attachment.host.len > 0:
     result.add " on " & attachment.host
 
+proc attachTmux(
+  frontend: KosmoApplication, group: KosmoEditorGroup, session, host, socketPath: string
+)
+
 proc addTmuxTabActions(
   owner: backrefs.BackRef[KosmoApplication],
   connection: backrefs.BackRef[KosmoTmuxAttachment],
@@ -160,6 +164,30 @@ proc performTmuxTabAction(
         )
       return
 
+proc reconnectTmuxTab(
+    lifecycle: KosmoWindowLifecycle,
+    context: TmuxTabActionContext,
+    sender: nimkit.DynamicAgent,
+) =
+  dismissActionPopup(sender)
+  let
+    frontend = lifecycle.frontend{}
+    attachment = context.connection{}
+  if frontend.isNil or frontend.xClosed or attachment.isNil or
+      attachment.client.connected():
+    return
+  for group in frontend.dockController.groups:
+    if not group.documentForIdentifier(context.tabId).isNil:
+      try:
+        frontend.attachTmux(
+          group, attachment.client.sessionName, attachment.host, attachment.socketPath
+        )
+      except CatchableError as error:
+        let message = "tmux " & attachment.client.sessionName & ": " & error.msg
+        frontend.dockController.editor.setHostMessage(message)
+        frontend.statusLabel.text = message
+      return
+
 proc addTmuxTabActions(
     owner: backrefs.BackRef[KosmoApplication],
     connection: backrefs.BackRef[KosmoTmuxAttachment],
@@ -167,7 +195,24 @@ proc addTmuxTabActions(
     menu: nimkit.Menu,
 ) =
   let attachment = connection{}
-  if owner.isNil or attachment.isNil or not attachment.client.connected():
+  if owner.isNil or attachment.isNil:
+    return
+  if not attachment.client.connected():
+    # A session created without a name cannot be found again until tmux names it.
+    if attachment.client.isNil or attachment.client.sessionName.len == 0:
+      return
+    let
+      selector = nimkit.actionSelector(sig"kosmo.editorTabs.reconnectTmux")
+      action = nimkit.newMenuItem("Reconnect tmux session", selector)
+    action.validates = false
+    action.target = nimkit.newActionTarget(
+      selector,
+      owner{}.xWindowLifecycle,
+      (connection, document.identifier, ""),
+      reconnectTmuxTab,
+    )
+    menu.addSeparator()
+    discard menu.add(action)
     return
   let
     submenu = nimkit.newMenu("Open tmux tab")
@@ -309,13 +354,11 @@ proc scheduleTmuxPoll(
       frontend.dockController.editor.setHostMessage(message)
       frontend.statusLabel.text = message
 
-proc attachTmux*(
-    frontend: KosmoApplication, session: string, host = "", socketPath = ""
+proc attachTmux(
+    frontend: KosmoApplication,
+    group: KosmoEditorGroup,
+    session, host, socketPath: string,
 ) =
-  ## Open a named session's panes as tabs. An empty name creates a new session.
-  if frontend.isNil or frontend.xClosed:
-    raise newException(ValueError, "Cannot attach tmux to a closed Kosmo window")
-  let group = frontend.dockController.activePaneGroup()
   var attachment: KosmoTmuxAttachment
   for candidate in frontend.tmuxAttachments:
     if session.len > 0 and candidate.client.sessionName == session and
@@ -326,7 +369,8 @@ proc attachTmux*(
         return
       attachment = candidate
       break
-  let client = startTmux(session, host, socketPath)
+  # Reconnecting must not replace a session that was killed with an empty one.
+  let client = startTmux(session, host, socketPath, create = attachment.isNil)
   var reconnecting = not attachment.isNil
   if attachment.isNil:
     attachment = KosmoTmuxAttachment(
@@ -360,3 +404,14 @@ proc attachTmux*(
     else:
       "Connecting to tmux session " & session
   scheduleTmuxPoll(owner, connection)
+
+proc attachTmux*(
+    frontend: KosmoApplication, session: string, host = "", socketPath = ""
+) =
+  ## Open a session's panes as tabs, creating the session when it does not exist.
+  ## An empty name creates a new session that tmux names.
+  if frontend.isNil or frontend.xClosed:
+    raise newException(ValueError, "Cannot attach tmux to a closed Kosmo window")
+  frontend.attachTmux(
+    frontend.dockController.activePaneGroup(), session, host, socketPath
+  )
