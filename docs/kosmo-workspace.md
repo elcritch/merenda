@@ -41,8 +41,9 @@ such as `Shift-H` keep their existing behavior.
 
 ## Open a tmux session
 
-On a POSIX client, supply a session name to attach to an existing session.
-Omit the name to create a fresh session. Both forms work locally and over SSH.
+On a POSIX client, supply a session name to attach to that session, or to create
+it if it does not exist yet. Omit the name to create a fresh session that tmux
+names. Both forms work locally and over SSH.
 Run the command from a Kosmo terminal to open tabs in that window. From another
 terminal, Kosmo uses its active window. If Kosmo is closed, it opens a window.
 
@@ -72,8 +73,11 @@ sizing policy. Split panes retain their server layout and appear in separate tab
 Closing a tab hides that pane in Kosmo. Closing the last tab for a session
 detaches it from that Kosmo window. The programs keep running on the server.
 Use the session name shown on the tab to reattach later or reveal hidden panes.
-If the connection drops, reattaching refreshes the existing tabs with the
-server's current screen and scrollback.
+If the connection drops, right-click one of its tabs and choose
+**Reconnect tmux session**, or attach again from the command line. Either way
+the existing tabs refresh with the server's current screen and scrollback.
+Reconnecting does not recreate a session that has ended; close its tabs first
+to start a new session with the same name.
 
 ## File and Git notifications
 

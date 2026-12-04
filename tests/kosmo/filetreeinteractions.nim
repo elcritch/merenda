@@ -49,27 +49,42 @@ proc rendersTextWithColor(
           return true
 
 suite "Kosmo file tree interactions":
-  test "file-only Git status changes keep the branch menu":
-    let root = createTempDir("kosmo-branch-menu-reuse-", "")
-    let tree = newFileTree(root)
-    let panel = newFileBrowserPanel(tree)
+  test "Git status updates keep the open branch menu stable until selection":
+    let
+      root = createTempDir("kosmo-branch-menu-reuse-", "")
+      tree = newFileTree(root)
+      panel = newFileBrowserPanel(tree)
+      window = newWindow("Git branch refresh", rect(0, 0, 640, 320))
+      menu = panel.branchButton.menu()
     defer:
+      window.close()
       removeDir(root)
+    window.setContentView(panel)
     var snapshot = GitStatusSnapshot(
       rootPath: root, isRepository: true, branch: "main", branches: @["main", "feature"]
     )
     tree.applyGitStatus(snapshot)
-    require panel.branchButton.menu().items().len == 3
-    let feature = panel.branchButton.menu()[1]
+    require menu.len == 3
+    let feature = menu[1]
 
     snapshot.entries = @[GitStatusEntry(path: "edited.nim", workTreeCode: 'M')]
     tree.applyGitStatus(snapshot)
-    check panel.branchButton.menu()[1] == feature
+    check menu[1] == feature
 
-    snapshot.branches.add "topic"
+    var selectedBranch: string
+    panel.onSelectBranch = proc(root, branch: string) =
+      selectedBranch = branch
+    panel.branchButton.openPopup()
+    require panel.branchButton.popupOpen()
+    require panel.branchButton.dispatchPopupKeyDown(KeyEvent(key: keyArrowDown))
+    snapshot.branches.insert("another", 1)
     tree.applyGitStatus(snapshot)
-    require panel.branchButton.menu().items().len == 4
-    check panel.branchButton.menu()[2].title == "topic"
+    check menu[1] == feature
+    require panel.branchButton.dispatchPopupKeyDown(KeyEvent(key: keyEnter))
+    check selectedBranch == "feature"
+    check not panel.branchButton.popupOpen()
+    require menu.len == 4
+    check menu[1].title == "another"
 
   test "branch selector switches directly and shows update and alternate actions":
     let root = createTempDir("kosmo-branch-selector-", "")

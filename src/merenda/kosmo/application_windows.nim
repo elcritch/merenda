@@ -899,22 +899,36 @@ proc showGitDiffSnapshot(
     snapshot: GitDiffSnapshot,
     refreshesRepository: bool,
     command = "",
+    identifier = "",
+    title = "",
+    tooltip = "",
 ): bool =
   ## Show a repository diff, a static snapshot, or the output of `command`.
+  ## A nonempty `identifier` keeps a static snapshot out of the project's
+  ## repository diff tab.
   if frontend.isNil or frontend.dockController.isNil:
     return
   let
     controller = frontend.dockController
-    identifier = gitDiffTabIdentifier(snapshot.rootPath)
+    identifier =
+      if identifier.len > 0:
+        identifier
+      else:
+        gitDiffTabIdentifier(snapshot.rootPath)
     title =
-      "Git Diff · " & (
-        if snapshot.scopePath.len > 0: snapshot.scopePath.lastPathPart()
-        elif refreshesRepository: snapshot.rootPath.lastPathPart()
-        elif command.len > 0: command
-        else: "stdin"
-      )
+      if title.len > 0:
+        title
+      else:
+        "Git Diff · " & (
+          if snapshot.scopePath.len > 0: snapshot.scopePath.lastPathPart()
+          elif refreshesRepository: snapshot.rootPath.lastPathPart()
+          elif command.len > 0: command
+          else: "stdin"
+        )
     tooltip =
-      if refreshesRepository:
+      if tooltip.len > 0:
+        tooltip
+      elif refreshesRepository:
         "Current Git diff"
       elif command.len > 0:
         "Output of `" & command & "` in " & snapshot.rootPath
@@ -1389,6 +1403,108 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   panel.close()
   frontend.gitHubPanel = nil
 
+proc claudeProjectRoot(frontend: KosmoApplication, path: string): string =
+  ## Prefer a candidate folder that already has Claude Code transcripts.
+  var candidates: seq[string]
+  if path.len > 0:
+    candidates.add(
+      if dirExists(path):
+        path
+      else:
+        absolutePath(path).parentDir()
+    )
+  let tree = frontend.fileTree
+  if not tree.isNil:
+    let window = frontend.application.keyWindow()
+    if not window.isNil and window.firstResponder == tree:
+      let selected = tree.selectedItemIdentifier()
+      if selected in tree.rootPaths:
+        candidates.add selected
+    if tree.rootPath.len > 0:
+      candidates.add tree.rootPath
+  candidates.add frontend.gitViewRoot("")
+  candidates.add getCurrentDir()
+  for candidate in candidates:
+    let root = normalizedPath(absolutePath(candidate))
+    if dirExists(claudeProjectDirectory(root)):
+      return root
+  normalizedPath(absolutePath(candidates[0]))
+
+proc claudeTabIdentifier(rootPath: string): string =
+  KosmoClaudeTabIdentifier & ":" & rootPath
+
+proc showClaudeEditDiff(
+    frontend: KosmoApplication, title, rootPath, patch: string
+): bool =
+  let snapshot = parseGitDiff(patch, rootPath)
+  frontend.showGitDiffSnapshot(
+    snapshot,
+    refreshesRepository = false,
+    identifier = KosmoClaudeDiffTabIdentifier,
+    title = "Claude Diff · " & title,
+    tooltip = "Edits recorded by Claude Code in " & rootPath,
+  )
+
+proc showClaudeSessions*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
+  ## Show the prompts and edits of a project's Claude Code sessions.
+  if frontend.isNil or frontend.dockController.isNil:
+    return
+  let
+    controller = frontend.dockController
+    root = frontend.claudeProjectRoot(path)
+    identifier = claudeTabIdentifier(root)
+  for group in controller.groups:
+    let document = group.documentForIdentifier(identifier)
+    if not document.isNil and not group.window.isNil and not group.window.isClosed():
+      KosmoClaudePanel(document.contentView).refresh()
+      controller.activatePanelWindow(group.window)
+      controller.activatePaneTab(group, document.identifier)
+      return true
+  let group = controller.activePaneGroup()
+  if group.isNil:
+    return
+  let panel = newKosmoClaudePanel(
+    root,
+    group.pane.markdownControls.markdownPresentationStyle(KosmoThemeTarget.Markdown),
+  )
+  let weakFrontend = frontend.unsafeWeakRef()
+  let weakPanel = panel.unsafeWeakRef()
+  let document = newKosmoPaneDocument(
+    identifier,
+    panel.tabTitle(),
+    panel,
+    preferredFirstResponder = panel.markdownView.textView(),
+    tooltip = "Claude Code sessions in " & root,
+    onClose = proc(document: KosmoPaneDocument): bool =
+      KosmoClaudePanel(document.contentView).close()
+      true,
+  )
+  panel.keyEquivalentHandler = proc(event: nimkit.KeyEvent): bool =
+    if weakFrontend.isNil or weakPanel.isNil or weakFrontend[].dockController.isNil:
+      return
+    for candidate in weakFrontend[].dockController.groups:
+      let document = candidate.documentForIdentifier(identifier)
+      if not document.isNil and document.contentView == nimkit.View(weakPanel[]):
+        return candidate.editorView.handlePaneKey(event)
+  panel.diffHandler = proc(title, rootPath, patch: string): bool =
+    if not weakFrontend.isNil:
+      return weakFrontend[].showClaudeEditDiff(title, rootPath, patch)
+  panel.openFileHandler = proc(path: string): bool =
+    if not weakFrontend.isNil:
+      return weakFrontend[].openPath(path)
+  if controller.openPaneDocument(group, document):
+    return true
+  panel.close()
+
+proc deliverClaudeHookEvent*(
+    frontend: KosmoApplication, event: ClaudeHookEvent
+): bool {.discardable.} =
+  ## Update open Claude session tabs for the event's project.
+  for (group, document, panel) in frontend.claudeDocuments():
+    if panel.handleHookEvent(event):
+      group.syncClaudeTitle(document, panel)
+      result = true
+
 proc showGitDiff*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   ## Show the selected editor file's repository, or a scoped diff for an explicit path.
   if frontend.isNil:
@@ -1582,6 +1698,8 @@ proc performKosmoMenuAction(
     discard active.showGitDiff()
   of KosmoShowGitHubAction:
     discard active.showGitHub()
+  of KosmoShowClaudeAction:
+    discard active.showClaudeSessions()
   of KosmoSaveAction:
     controller.saveCurrentPaneTab(group)
   of KosmoCloseTabAction:
@@ -1615,11 +1733,11 @@ proc installKosmoMenuActions(manager: KosmoWindowManager) =
     "orderFrontStandardAboutPanel", KosmoQuitAction, KosmoOpenFileAction,
     KosmoOpenProjectAction, KosmoShowSettingsAction, KosmoNewFileAction,
     KosmoQuickOpenAction, KosmoNewTerminalAction, KosmoShowTerminalAction,
-    KosmoShowGitDiffAction, KosmoShowGitHubAction, KosmoSaveAction, KosmoCloseTabAction,
-    KosmoCloseWindowAction, KosmoPreviousTabAction, KosmoNextTabAction,
-    KosmoSplitHorizontalAction, KosmoSplitVerticalAction, KosmoShowFileExplorerAction,
-    KosmoRevealActiveFileAction, KosmoFindInFilesAction, KosmoReplaceInFilesAction,
-    KosmoFocusToolbarAction,
+    KosmoShowGitDiffAction, KosmoShowGitHubAction, KosmoShowClaudeAction,
+    KosmoSaveAction, KosmoCloseTabAction, KosmoCloseWindowAction,
+    KosmoPreviousTabAction, KosmoNextTabAction, KosmoSplitHorizontalAction,
+    KosmoSplitVerticalAction, KosmoShowFileExplorerAction, KosmoRevealActiveFileAction,
+    KosmoFindInFilesAction, KosmoReplaceInFilesAction, KosmoFocusToolbarAction,
   ]:
     discard manager.replaceMethod(
       nimkit.actionSelector(identifier), nimkit.DynamicMethod(performKosmoMenuAction)
@@ -1989,13 +2107,15 @@ proc newKosmoApplication*(
     gitHubItem = nimkit.newMenuItem(
       "Show GitHub Issues and PRs", nimkit.actionSelector(KosmoShowGitHubAction)
     )
+    claudeItem = nimkit.newMenuItem(
+      "Show Claude Sessions", nimkit.actionSelector(KosmoShowClaudeAction)
+    )
     saveItem = nimkit.newMenuItem("Save", nimkit.actionSelector(KosmoSaveAction))
     closeTabItem =
       nimkit.newMenuItem("Close Tab", nimkit.actionSelector(KosmoCloseTabAction))
     closeWindowItem =
       nimkit.newMenuItem("Close Window", nimkit.actionSelector(KosmoCloseWindowAction))
   sidebarTabs.tabBarHeight = 0.0'f32
-  editorView.applyKosmoEditorStyle(app.effectiveAppearance())
   newItem.identifier = KosmoNewFileAction
   openItem.identifier = KosmoOpenFileAction
   openProjectItem.identifier = KosmoOpenProjectAction
@@ -2006,6 +2126,8 @@ proc newKosmoApplication*(
   gitDiffItem.validates = false
   gitHubItem.identifier = KosmoShowGitHubAction
   gitHubItem.validates = false
+  claudeItem.identifier = KosmoShowClaudeAction
+  claudeItem.validates = false
   saveItem.identifier = KosmoSaveAction
   closeTabItem.identifier = KosmoCloseTabAction
   closeWindowItem.identifier = KosmoCloseWindowAction
@@ -2019,6 +2141,7 @@ proc newKosmoApplication*(
   discard fileMenu.add(showTerminalItem)
   discard fileMenu.add(gitDiffItem)
   discard fileMenu.add(gitHubItem)
+  discard fileMenu.add(claudeItem)
   fileMenu.addSeparator()
   discard fileMenu.add(saveItem)
   fileMenu.addSeparator()
@@ -2066,6 +2189,8 @@ proc newKosmoApplication*(
     xCliWindowId: randomIdentifier(),
   )
   result.xWindowManager.target = manager
+  result.window.setInheritedAppearance(app.effectiveAppearance())
+  result.window.applyInterfaceAppearance(manager.interfaceAppearance())
   let
     controller = KosmoDockController(
       editor: editorView.editor,
@@ -2144,7 +2269,6 @@ proc newKosmoApplication*(
     if not frontendRef.isNil:
       result = frontendRef{}.dockController.focusToolToolbar()
   controller.hosts.add mainHost
-  result.refreshInterfaceAppearance(manager.interfaceAppearance())
   controller.installShortcutBindings(result.window)
   discard controller.newEditorGroup(
     dockView,
@@ -2161,7 +2285,7 @@ proc newKosmoApplication*(
   result.synchronizeKosmoMenuBindings()
   for item in [
     newItem, openItem, openProjectItem, quickOpenItem, terminalItem, showTerminalItem,
-    gitDiffItem, gitHubItem, saveItem, closeTabItem, closeWindowItem,
+    gitDiffItem, gitHubItem, claudeItem, saveItem, closeTabItem, closeWindowItem,
   ]:
     item.target = manager
   fileTree.onOpenFile = proc(path: string, disposition: FileTreeOpenDisposition) =
@@ -2545,6 +2669,19 @@ proc openCliRequest(
     except CatchableError as error:
       destination.statusLabel.text = error.msg
       result.errors.add error.msg
+    result.delivered = true
+    return
+  if request.kind == kcrClaudeEvent:
+    let event =
+      try:
+        parseClaudeHookEvent(request.claudeEvent)
+      except ValueError as error:
+        result.errors.add error.msg
+        result.delivered = true
+        return
+    for frontend in manager.frontends:
+      if not frontend.xClosed:
+        frontend.deliverClaudeHookEvent(event)
     result.delivered = true
     return
   if request.kind == kcrOpenStdin:

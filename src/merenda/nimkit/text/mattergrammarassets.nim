@@ -13,13 +13,14 @@ import zippy/crc
 const ZipLocalHeader = "PK\x03\x04"
 
 proc findMatterPackageRoot(): string {.compileTime.} =
-  for searchPath in querySettingSeq(MultipleValueSetting.searchPaths):
-    let
-      sourceDir = searchPath
-      packageRoot = sourceDir.parentDir
-    if fileExists(sourceDir / "matter.nim") and
-        dirExists(packageRoot / "data" / "grammars"):
-      return packageRoot
+  for sourceDir in querySettingSeq(MultipleValueSetting.searchPaths):
+    if fileExists(sourceDir / "matter.nim"):
+      if dirExists(sourceDir / "data" / "grammars"):
+        return sourceDir
+      # Matter 0.6.2 shipped the archives beside src/.
+      let packageRoot = sourceDir.parentDir
+      if dirExists(packageRoot / "data" / "grammars"):
+        return packageRoot
   raise newException(ValueError, "could not locate Matter's grammar archives")
 
 const MatterPackageRoot = findMatterPackageRoot()

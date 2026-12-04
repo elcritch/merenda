@@ -52,7 +52,9 @@ proc close*(client: TmuxClient) =
 func connected*(client: TmuxClient): bool =
   not client.isNil and not client.child.isNil
 
-proc startTmux*(session, host: string, socketPath = ""): TmuxClient =
+proc startTmux*(session, host: string, socketPath = "", create = true): TmuxClient =
+  ## Attach to `session`. With `create`, start the session if it does not exist.
+  ## An empty name always starts a new session that tmux names.
   when defined(posix):
     if '\0' in session or '\0' in host:
       raise newException(ValueError, "Invalid tmux connection target")
@@ -62,6 +64,9 @@ proc startTmux*(session, host: string, socketPath = ""): TmuxClient =
     args.add "-C"
     if session.len == 0:
       args.add "new-session"
+    elif create:
+      # -A attaches when a session has exactly this name.
+      args.add ["new-session", "-A", "-s", session]
     else:
       args.add ["attach-session", "-t", "=" & session]
     var program = "tmux"

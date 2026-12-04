@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Kosmo's **Show Claude Sessions** tab (`primary-Shift-K`) lists the prompts in
+  a project's Claude Code sessions, newest first, with the files each prompt
+  edited. Select an edit to see its diff in a separate Claude Diff tab, or
+  combine a prompt's or the whole session's edits. Add `kosmo --claude-hook`
+  as a Claude Code hook to refresh the tab immediately and show whether Claude
+  is working or waiting for input. See [Claude Code sessions](docs/claude-code.md).
+- New Kosmo windows and editor panes use the tab colors selected in Kosmo Settings.
+- Kosmo keeps the branch checkout menu stable during Git updates and measures it
+  once when opening.
+- GitHub auto-refresh pauses between requests during ongoing workspace changes.
 - Kosmo scrolls smoothly while agents or other tools edit files and run Git.
   Git status refreshes no longer rebuild the branch menu unless branches or
   worktrees change. NimKit only reinstalls the native macOS menu bar when a
@@ -12,13 +22,13 @@
   main thread every frame. FigDraw 0.50.2 includes the upstream Siwin change.
 - NimKit reuses the font and image ID sets sent to the renderer on placement-only
   scene updates, reducing the cost of moving image-heavy views.
-- Attach an existing tmux session with `kosmo --tmux work`, or add
+- Attach a tmux session with `kosmo --tmux work`, creating it if needed, or add
   `--ssh user@host` for a remote session. Each pane opens in a labeled terminal
   tab with scrollback in the originating or active Kosmo window. Closing the
   session's last tab detaches it from that window. Omit the session name to
   create a new tmux session locally or over SSH.
 - Right-click a Kosmo tmux tab to open a tmux window or reopen a hidden pane
-  in that session.
+  in that session. Right-click a disconnected tmux tab to reconnect it.
 - Use Terminex 0.4.3 to keep shell title updates out of command output.
 - Release closed terminal tabs, Markdown previews, and editor panes in Kosmo.
   Closing a window also releases its file browser and table views.

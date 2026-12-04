@@ -52,6 +52,7 @@ func hasFileBrowser*(frontend: KosmoApplication): bool
 proc showQuickOpen*(frontend: KosmoApplication): bool {.discardable.}
 proc showGitDiff*(frontend: KosmoApplication, path = ""): bool {.discardable.}
 proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.}
+proc showClaudeSessions*(frontend: KosmoApplication, path = ""): bool {.discardable.}
 proc newEditorTab*(frontend: KosmoApplication): bool {.discardable.}
 proc newTerminal*(frontend: KosmoApplication): bool {.discardable.}
 proc showTerminal*(frontend: KosmoApplication): bool {.discardable.}
@@ -2565,6 +2566,9 @@ protocol KosmoEditorCommandDispatch of nimkit.ResponderCommandDispatchProtocol:
     of KosmoShowGitHubAction:
       if not controller.frontend.isNil:
         discard controller.frontend[].showGitHub()
+    of KosmoShowClaudeAction:
+      if not controller.frontend.isNil:
+        discard controller.frontend[].showClaudeSessions()
     of KosmoShowGitDiffAction:
       if not controller.frontend.isNil:
         discard controller.frontend[].showGitDiff()
@@ -4212,6 +4216,9 @@ protocol KosmoEditorPaneCommandDispatch of nimkit.ResponderCommandDispatchProtoc
     of KosmoShowGitHubAction:
       if not controller.frontend.isNil:
         discard controller.frontend[].showGitHub()
+    of KosmoShowClaudeAction:
+      if not controller.frontend.isNil:
+        discard controller.frontend[].showClaudeSessions()
     of KosmoShowGitDiffAction:
       if not controller.frontend.isNil:
         discard controller.frontend[].showGitDiff()

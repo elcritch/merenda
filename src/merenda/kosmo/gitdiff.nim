@@ -409,6 +409,14 @@ proc executeGit(
   )
   (command.output, command.exitCode, command.outputLimitExceeded)
 
+func workingFilePath*(snapshot: GitDiffSnapshot, path: string): string =
+  ## Resolve a diff path against the snapshot root. Piped diffs may name files
+  ## by absolute path, such as an edit on another Windows drive.
+  if path.isAbsolute():
+    path
+  else:
+    snapshot.rootPath / path
+
 proc initGitDiffPatchLimits*(
     perFileBytes = GitDiffDefaultPerFileByteLimit,
     totalBytes = GitDiffDefaultTotalByteLimit,
@@ -1860,7 +1868,7 @@ proc newDisclosureButton(
       let
         button = weakButton[]
         panel = button.panel[]
-        path = panel.snapshot.rootPath / button.filePath
+        path = panel.snapshot.workingFilePath(button.filePath)
       if not panel.closed and not panel.onOpenFile.isNil and fileExists(path):
         panel.onOpenFile(path)
   let openKeyMethod: nimkit.DynamicMethod = proc(
@@ -2051,7 +2059,7 @@ proc syncDisclosureButton(panel: KosmoGitDiffPanel, index: int, frame: nimkit.Re
   )
   button.openButton.enabled =
     not panel.onOpenFile.isNil and panel.snapshot.rootPath.len > 0 and
-    fileExists(panel.snapshot.rootPath / file.path)
+    fileExists(panel.snapshot.workingFilePath(file.path))
   button.openButton.identifier = "kosmo.gitDiff.openFile." & $index
   button.openButton.accessibilityIdentifier = "kosmo.gitDiff.openFile." & $index
   button.openButton.accessibilityLabel = "Open " & file.path & " in editor"

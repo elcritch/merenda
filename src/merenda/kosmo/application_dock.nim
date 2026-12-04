@@ -256,8 +256,7 @@ proc configureGroupView(
   let host = controller.hostForWorkspace(group.workspace)
   if not host.isNil:
     view.statusLabel = host.statusLabel
-  if not controller.frontend.isNil:
-    view.applyKosmoEditorStyle(controller.frontend[].application.effectiveAppearance())
+  view.applyKosmoEditorStyle(group.window.effectiveAppearance())
   view.tabsDelegate.observeAppearance(group.window)
   view.refresh()
 
@@ -1184,6 +1183,8 @@ proc detachPaneTab(
     lifecycle = KosmoDetachedWindowLifecycle(controller: controller.unsafeWeakRef())
   lifecycle.initResponder()
   discard lifecycle.withProtocol(KosmoDetachedWindowLifecycleDelegate)
+  window.setInheritedAppearance(frontend.application.effectiveAppearance())
+  frontend.applyInterfaceAppearance(window)
   contentView.statusBar.observeWindow(window)
   window.delegate = lifecycle
   controller.hosts.add host
@@ -1200,7 +1201,6 @@ proc detachPaneTab(
   controller.finishPaneTabMove(source, group, identifier)
   window.setContentView(contentView)
   frontend.application.addWindow(window)
-  frontend.applyInterfaceAppearance(window)
   if frontend.application.isRunning():
     frontend.application.activateWindow(window)
 
@@ -1382,6 +1382,24 @@ iterator gitDiffPanels(frontend: KosmoApplication): KosmoGitDiffPanel =
           if document.contentView of KosmoGitDiffPanel:
             yield KosmoGitDiffPanel(document.contentView)
 
+iterator claudeDocuments(
+    frontend: KosmoApplication
+): (KosmoEditorGroup, KosmoPaneDocument, KosmoClaudePanel) =
+  if not frontend.isNil and not frontend.xClosed and not frontend.dockController.isNil:
+    for group in frontend.dockController.groups:
+      if not group.window.isNil and not group.window.isClosed():
+        for document in group.documents:
+          if document.contentView of KosmoClaudePanel:
+            yield (group, document, KosmoClaudePanel(document.contentView))
+
+proc syncClaudeTitle(
+    group: KosmoEditorGroup, document: KosmoPaneDocument, panel: KosmoClaudePanel
+) =
+  let title = panel.tabTitle()
+  if document.title != title:
+    document.title = title
+    group.editorView.syncTabs(group.editorView.editor.tabs())
+
 proc workspaceGitChanged(lifecycle: KosmoWindowLifecycle) {.slot.} =
   if not lifecycle.frontend.isNil and not lifecycle.frontend{}.xClosed:
     # All panes share one Moe engine. Invalidate once, not once per pane.
@@ -1400,6 +1418,9 @@ proc pollWorkspaceGit(lifecycle: KosmoWindowLifecycle) {.slot.} =
       discard panel.pollRepositoryRefresh()
     if not frontend.gitHubPanel.isNil:
       discard frontend.gitHubPanel.pollRepositoryRefresh()
+    for (group, document, panel) in frontend.claudeDocuments():
+      panel.pollTranscripts()
+      group.syncClaudeTitle(document, panel)
     if lifecycle.monitorsGitStatus:
       frontend.fileTree.workspaceFiles.setGitRoots(controller.editor.gitWatchRoots())
     if controller.editor.pollGitStatus():
