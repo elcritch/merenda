@@ -256,8 +256,7 @@ proc configureGroupView(
   let host = controller.hostForWorkspace(group.workspace)
   if not host.isNil:
     view.statusLabel = host.statusLabel
-  if not controller.frontend.isNil:
-    view.applyKosmoEditorStyle(controller.frontend[].application.effectiveAppearance())
+  view.applyKosmoEditorStyle(group.window.effectiveAppearance())
   view.tabsDelegate.observeAppearance(group.window)
   view.refresh()
 
@@ -1184,6 +1183,8 @@ proc detachPaneTab(
     lifecycle = KosmoDetachedWindowLifecycle(controller: controller.unsafeWeakRef())
   lifecycle.initResponder()
   discard lifecycle.withProtocol(KosmoDetachedWindowLifecycleDelegate)
+  window.setInheritedAppearance(frontend.application.effectiveAppearance())
+  frontend.applyInterfaceAppearance(window)
   contentView.statusBar.observeWindow(window)
   window.delegate = lifecycle
   controller.hosts.add host
@@ -1200,7 +1201,6 @@ proc detachPaneTab(
   controller.finishPaneTabMove(source, group, identifier)
   window.setContentView(contentView)
   frontend.application.addWindow(window)
-  frontend.applyInterfaceAppearance(window)
   if frontend.application.isRunning():
     frontend.application.activateWindow(window)
 

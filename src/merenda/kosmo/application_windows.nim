@@ -2116,7 +2116,6 @@ proc newKosmoApplication*(
     closeWindowItem =
       nimkit.newMenuItem("Close Window", nimkit.actionSelector(KosmoCloseWindowAction))
   sidebarTabs.tabBarHeight = 0.0'f32
-  editorView.applyKosmoEditorStyle(app.effectiveAppearance())
   newItem.identifier = KosmoNewFileAction
   openItem.identifier = KosmoOpenFileAction
   openProjectItem.identifier = KosmoOpenProjectAction
@@ -2190,6 +2189,8 @@ proc newKosmoApplication*(
     xCliWindowId: randomIdentifier(),
   )
   result.xWindowManager.target = manager
+  result.window.setInheritedAppearance(app.effectiveAppearance())
+  result.window.applyInterfaceAppearance(manager.interfaceAppearance())
   let
     controller = KosmoDockController(
       editor: editorView.editor,
@@ -2268,7 +2269,6 @@ proc newKosmoApplication*(
     if not frontendRef.isNil:
       result = frontendRef{}.dockController.focusToolToolbar()
   controller.hosts.add mainHost
-  result.refreshInterfaceAppearance(manager.interfaceAppearance())
   controller.installShortcutBindings(result.window)
   discard controller.newEditorGroup(
     dockView,

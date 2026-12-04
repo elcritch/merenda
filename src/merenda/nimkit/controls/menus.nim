@@ -1636,16 +1636,15 @@ proc resolvedPopupPresentation(button: PopupMenuButton): PopupPresentation =
 proc shouldUseWindowPopup(button: PopupMenuButton): bool =
   button.resolvedPopupPresentation() == ppWindow
 
-proc popupPlaceAbove(button: PopupMenuButton): bool =
+proc popupPlaceAbove(button: PopupMenuButton, height: float32): bool =
   let owner = button.ownerWindow()
   if owner.isNil or owner.contentView().isNil:
     return false
   let
     anchorFrame = button.rectToWindow(button.bounds())
-    size = button.popupSize()
     contentBounds = owner.contentView().bounds()
-  anchorFrame.maxY + size.height > contentBounds.maxY and
-    anchorFrame.minY - size.height >= contentBounds.minY
+  anchorFrame.maxY + height > contentBounds.maxY and
+    anchorFrame.minY - height >= contentBounds.minY
 
 proc closePopupWindow(button: PopupMenuButton) =
   let host = button.xPopupHost
@@ -1674,11 +1673,12 @@ proc openPopupHost(button: PopupMenuButton): bool =
   let owner = button.ownerWindow()
   if owner.isNil:
     return false
+  let size = button.popupSize()
   let host = newPopupHost(
     owner,
     button,
     button.popupList(),
-    button.popupSize(),
+    size,
     title = button.title & " Menu",
     presentation = button.xPopupPresentation,
     restoreResponder =
@@ -1688,7 +1688,7 @@ proc openPopupHost(button: PopupMenuButton): bool =
         Responder(button),
     inlineParent = button.cascadeSuperview(),
     inlineFrame = if button.xUsesCascadeFrame: button.xCascadeFrame else: AutoRect,
-    placeAbove = button.popupPlaceAbove(),
+    placeAbove = button.popupPlaceAbove(size.height),
     onDismiss = proc(host: PopupHost, reason: DismissReason) =
       button.dismissPopupFromHost(host, reason),
     restoreCurrentResponderIfNil = not button.xUsesCustomRestoreResponder,

@@ -751,7 +751,7 @@ suite "Kosmo configuration":
 
     var
       appearance = app.effectiveAppearance()
-      builder = initThemeBuilder(appearance.theme)
+      builder = initThemeBuilder(initMacOSDarkTheme())
     let inheritedSize = appearance.resolveLength(textStyle, StyleFontSize, 14.0'f32) + 4
     builder[srTextView, StyleFontSize] = inheritedSize
     appearance.theme = builder.finish()
@@ -776,7 +776,19 @@ suite "Kosmo configuration":
     ) == inheritedSize
 
     let second = newKosmoApplication(manager, monitorsGitStatus = false)
+    second.show()
     check second.window.background() == aquaBackground
+    let fallback = fill(color(0, 0, 0, 0))
+    for context in [
+      controlStyle(srDocumentTabBar), controlStyle(srDocumentTab, {ssSelected})
+    ]:
+      let themedFill =
+        second.window.effectiveAppearance().resolveFill(context, fallback)
+      check app.effectiveAppearance().resolveFill(context, fallback) != themedFill
+      check frontend.documentTabs.effectiveAppearance().resolveFill(context, fallback) ==
+        themedFill
+      check second.documentTabs.effectiveAppearance().resolveFill(context, fallback) ==
+        themedFill
 
     themePicker.selectedIndex = 0
     check themePicker.sendAction()

@@ -11,7 +11,7 @@ import ../services/filesystem/[listings, workspacefiles]
 import ../services/git/status as gitstatus
 import ./searchbuttons
 import ../services/textsearch
-from ../nimkit/core/selectors import performKeyEquivalent
+from ../nimkit/core/selectors import MenuDelegateProtocol, performKeyEquivalent
 from ../nimkit/view/viewgeometry import setFrameFromLayout
 
 type
@@ -110,6 +110,9 @@ type
     errorLabel: nimkit.Label
     promptLabel: nimkit.Label
     branchMenuInputs: Option[BranchMenuInputs]
+
+  BranchMenuDelegate = ref object of nimkit.DynamicAgent
+    panel: WeakRef[FileBrowserPanel]
 
   FileFilterFieldEditor = ref object of nimkit.FieldEditor
     panel: WeakRef[FileBrowserPanel]
@@ -1097,24 +1100,31 @@ proc branchMenuInputs(tree: FileTree): BranchMenuInputs =
   result.rootPaths = tree.rootPaths
   for root in tree.rootPaths:
     if root in tree.xGitSnapshots:
-      var snapshot = tree.xGitSnapshots[root]
-      snapshot.entries.setLen(0)
-      snapshot.errorMessage.setLen(0)
-      snapshot.workerThreadId = 0
-      # The menu never lists the current branch's details, so commits on it
-      # do not change the menu.
-      for index in countdown(snapshot.branchInfo.high, 0):
-        if snapshot.branchInfo[index].name == snapshot.branch:
-          snapshot.branchInfo.delete(index)
-      result.snapshots.add snapshot
+      let snapshot = tree.xGitSnapshots[root]
+      var inputs = gitstatus.GitStatusSnapshot(
+        rootPath: root,
+        isRepository: snapshot.isRepository,
+        branch: snapshot.branch,
+        branches: snapshot.branches,
+        cleanupBase: snapshot.cleanupBase,
+        remoteBranches: snapshot.remoteBranches,
+        worktrees: snapshot.worktrees,
+      )
+      for branch in snapshot.branchInfo:
+        if not branch.protected and branch.name != snapshot.branch:
+          inputs.branchInfo.add branch
+      result.snapshots.add move(inputs)
 
 proc updateBranches(panel: FileBrowserPanel) =
+  let menu = panel.branchButton.menu()
+  # Keep the rows and their submenus stable while the user is choosing a branch.
+  if menu.isOpen():
+    return
   # File edits refresh Git status often, but rarely change branches or worktrees.
   let inputs = panel.fileTree.branchMenuInputs()
   if panel.branchMenuInputs == some(inputs):
     return
   panel.branchMenuInputs = some(inputs)
-  let menu = panel.branchButton.menu()
   let weakPanel = panel.unsafeWeakRef()
   menu.clear()
   var repositories = 0
@@ -1316,6 +1326,11 @@ proc updateBranches(panel: FileBrowserPanel) =
       current
   panel.branchButton.hidden = repositories == 0
   panel.setNeedsLayout()
+
+protocol FileBrowserBranchMenuDelegate of MenuDelegateProtocol:
+  method menuDidClose(delegate: BranchMenuDelegate, menu: nimkit.DynamicAgent) =
+    if not delegate.panel.isNil:
+      delegate.panel[].updateBranches()
 
 proc selectScope(panel: FileBrowserPanel, mode: FileTreeDisplayMode) =
   panel.fileTree.displayMode = mode
@@ -1665,6 +1680,9 @@ proc newFileBrowserPanel*(tree: FileTree): FileBrowserPanel =
   result.addSubview(branchButton)
   # Cascading menus need room beyond the clipped sidebar and a native popup's bounds.
   branchButton.popupPresentation = nimkit.ppInline
+  let branchMenuDelegate = BranchMenuDelegate(panel: panel)
+  discard branchMenuDelegate.withProtocol(FileBrowserBranchMenuDelegate)
+  branchButton.menu().delegate = branchMenuDelegate
   branchButton.toolTip =
     when defined(macosx):
       "Hold Option for branch actions"

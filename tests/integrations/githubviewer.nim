@@ -615,6 +615,12 @@ suite "GitHub CLI document integration":
     require panel.snapshot.items.len == 2
     check panel.snapshot.items[1].jobs[0].state == ghjsFailed
     panel.scheduleRepositoryRefresh()
+    let debounceDeadline = getMonoTime() + initDuration(milliseconds = 450)
+    while getMonoTime() < debounceDeadline:
+      check not panel.pollRepositoryRefresh()
+      discard getCurrentSigilThread().pollAll(NonBlocking)
+      discard drainMainThreadWork()
+      sleep(1)
     require panel.autoRefreshSwitch.tryToPerform(
       performClick(), DynamicAgent(panel.autoRefreshSwitch)
     )

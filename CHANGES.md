@@ -8,6 +8,10 @@
   combine a prompt's or the whole session's edits. Add `kosmo --claude-hook`
   as a Claude Code hook to refresh the tab immediately and show whether Claude
   is working or waiting for input. See [Claude Code sessions](docs/claude-code.md).
+- New Kosmo windows and editor panes use the tab colors selected in Kosmo Settings.
+- Kosmo keeps the branch checkout menu stable during Git updates and measures it
+  once when opening.
+- GitHub auto-refresh pauses between requests during ongoing workspace changes.
 - Kosmo scrolls smoothly while agents or other tools edit files and run Git.
   Git status refreshes no longer rebuild the branch menu unless branches or
   worktrees change. NimKit only reinstalls the native macOS menu bar when a
