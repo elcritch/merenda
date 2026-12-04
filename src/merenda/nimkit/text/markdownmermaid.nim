@@ -12,7 +12,7 @@ when MarkdownMermaidEnabled:
     svg*: string
 
   const
-    DiagramFontData = staticRead("../../../../data/Ubuntu.ttf")
+    DiagramFontData = staticRead("assets/Ubuntu.ttf")
     MaximumDiagramSourceBytes = 16 * 1024
     MaximumDiagramEdge = 2048
 

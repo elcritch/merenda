@@ -157,7 +157,8 @@ suite "NimKit CSS themes":
     check constraint.target == sltParent
 
   test "CSS aliases preserve native typed resources and recompile after native edits":
-    let face = initSystemTypeface(getCurrentDir() / "data/Ubuntu.ttf")
+    let face =
+      initSystemTypeface(getCurrentDir() / "src/merenda/nimkit/text/assets/Ubuntu.ttf")
     let shade = color(0.12345, 0.25, 0.6789, 0.5)
     var builder = initThemeBuilder(initTheme())
     builder.setFontFace(frUI, face)
@@ -421,7 +422,8 @@ suite "NimKit CSS themes":
       parseHtmlColor("blue")
 
   test "whole variable fallbacks retain exact native resources and colors":
-    let face = initSystemTypeface(getCurrentDir() / "data/Ubuntu.ttf")
+    let face =
+      initSystemTypeface(getCurrentDir() / "src/merenda/nimkit/text/assets/Ubuntu.ttf")
     let shade = color(0.12345, 0.25, 0.6789, 0.5)
     var builder = initThemeBuilder(initTheme())
     builder["native.face"] = styleFontFace(face)
@@ -811,7 +813,10 @@ suite "NimKit CSS themes":
 
   test "font families clear configured exact faces atomically with variable validation":
     var builder = initThemeBuilder(initTheme())
-    builder.setFontFace(frUI, initSystemTypeface(getCurrentDir() / "data/Ubuntu.ttf"))
+    builder.setFontFace(
+      frUI,
+      initSystemTypeface(getCurrentDir() / "src/merenda/nimkit/text/assets/Ubuntu.ttf"),
+    )
     let base = builder.finish()
     let theme =
       cleanTheme("button { font-family: \"D'Angelo\"; font-style: italic; }", base)

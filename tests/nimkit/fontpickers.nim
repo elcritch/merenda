@@ -25,7 +25,7 @@ suite "NimKit font pickers":
     )
     check initFontCatalogFace("Regular", DefaultFontLanguage, path)
     .canRenderFontCatalogPreview()
-    let validPath = getCurrentDir() / "data/Ubuntu.ttf"
+    let validPath = getCurrentDir() / "src/merenda/nimkit/text/assets/Ubuntu.ttf"
     check initFontCatalogFace("Regular", DefaultFontLanguage, validPath)
     .canRenderFontCatalogPreview()
     check not initFontCatalogFace(
@@ -179,7 +179,7 @@ suite "NimKit font pickers":
 
   test "font catalog prefers parsed typeface metadata":
     let
-      fontPath = getCurrentDir() / "data/Ubuntu.ttf"
+      fontPath = getCurrentDir() / "src/merenda/nimkit/text/assets/Ubuntu.ttf"
       catalog = buildFontCatalog([fontPath])
 
     check catalog.len == 1
@@ -199,7 +199,7 @@ suite "NimKit font pickers":
 
   test "font catalog can defer typeface metadata":
     let
-      fontPath = getCurrentDir() / "data/Ubuntu.ttf"
+      fontPath = getCurrentDir() / "src/merenda/nimkit/text/assets/Ubuntu.ttf"
       catalog = buildFontCatalog([fontPath], fcmmDeferred)
     var face = catalog[0].faces[0]
 
@@ -213,7 +213,7 @@ suite "NimKit font pickers":
     check not face.displayabilityChecked
 
   test "font catalog defers displayability checks until requested":
-    let fontPath = getCurrentDir() / "data/Ubuntu.ttf"
+    let fontPath = getCurrentDir() / "src/merenda/nimkit/text/assets/Ubuntu.ttf"
     var face = initFontCatalogFace("Regular", DefaultFontLanguage, fontPath)
     face.loadFontCatalogFaceMetadata()
 

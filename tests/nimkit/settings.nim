@@ -811,12 +811,16 @@ suite "nimkit settings":
     let
       interfaceFace = TestSystemTypeface(
         file: typeof(default(TestSystemTypeface).file)(
-          path: currentSourcePath().parentDir / "../../data/Ubuntu.ttf"
+          path:
+            currentSourcePath().parentDir /
+            "../../src/merenda/nimkit/text/assets/Ubuntu.ttf"
         )
       )
       monospaceFace = TestSystemTypeface(
         file: typeof(default(TestSystemTypeface).file)(
-          path: currentSourcePath().parentDir / "../../data/Ubuntu.ttf"
+          path:
+            currentSourcePath().parentDir /
+            "../../src/merenda/nimkit/text/assets/Ubuntu.ttf"
         )
       )
     var

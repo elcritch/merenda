@@ -8,7 +8,7 @@ import ./fixtures/rendergeometry
 suite "NimKit control font faces":
   test "derived control text styles retain the exact interface face":
     let
-      fontPath = getCurrentDir() / "data/Ubuntu.ttf"
+      fontPath = getCurrentDir() / "src/merenda/nimkit/text/assets/Ubuntu.ttf"
       exactFace = initSystemTypeface(fontPath)
       expectedTypefaceId = exactFace.fontWithSize(14.0'f32).typefaceId
       root = newView(frame = rect(0, 0, 300, 120))

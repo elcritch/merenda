@@ -7,17 +7,14 @@ from ../../../services/assetcache import assetCacheDirectory
 template embedTheme(name: string): untyped =
   (
     fileName: name,
-    contents: staticRead(
-      currentSourcePath().parentDir / "../../../../../data/contentthemes" / name
-    ),
+    contents: staticRead(currentSourcePath().parentDir / "contentthemes" / name),
   )
 
 template embedLicense(name: string): untyped =
   (
     fileName: name,
-    contents: staticRead(
-      currentSourcePath().parentDir / "../../../../../data/contentthemes/licenses" / name
-    ),
+    contents:
+      staticRead(currentSourcePath().parentDir / "contentthemes" / "licenses" / name),
   )
 
 const EmbeddedContentThemes = [
