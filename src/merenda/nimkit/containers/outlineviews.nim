@@ -84,6 +84,7 @@ type
     xSelectedIdentifiers: seq[string]
     xOutlineColumn: TableColumn
     xOutlineDataSource: DynamicAgent
+    xUsesSelfAsOutlineDataSource: bool
     xOutlineDelegate: DynamicAgent
     xIndentationPerLevel: float32
     xTrackingDisclosureRow: int
@@ -211,10 +212,16 @@ proc `indentationPerLevel=`*(outlineView: OutlineView, indentation: float32) =
 proc hasChildren(outlineView: OutlineView, identifier: string): bool =
   outlineView.childrenForParent(identifier).len > 0
 
+proc outlineDataSource*(outlineView: OutlineView): DynamicAgent =
+  if outlineView.xUsesSelfAsOutlineDataSource:
+    return DynamicAgent(outlineView)
+  outlineView.xOutlineDataSource
+
 proc sourcedOutlineItem(outlineView: OutlineView, identifier: string): OutlineItem =
-  if outlineView.xOutlineDataSource.isNil:
+  let source = outlineView.outlineDataSource()
+  if source.isNil:
     return OutlineItem()
-  let item = outlineView.xOutlineDataSource.trySendLocal(
+  let item = source.trySendLocal(
     outlineItem(), (outlineView: outlineView, identifier: identifier)
   )
   if item.isSome:
@@ -225,7 +232,7 @@ proc sourcedOutlineItem(outlineView: OutlineView, identifier: string): OutlineIt
 proc childrenForParent(
     outlineView: OutlineView, parentIdentifier: string
 ): seq[OutlineItem] =
-  let source = outlineView.xOutlineDataSource
+  let source = outlineView.outlineDataSource()
   if not source.isNil:
     let count = source.trySendLocal(
       numberOfChildren(), (outlineView: outlineView, parentIdentifier: parentIdentifier)
@@ -310,15 +317,14 @@ proc `outlineColumn=`*(outlineView: OutlineView, column: TableColumn) =
     TableView(outlineView).addColumn(column)
   outlineView.reloadOutlineData()
 
-proc outlineDataSource*(outlineView: OutlineView): DynamicAgent =
-  outlineView.xOutlineDataSource
-
 proc `outlineDataSource=`*(outlineView: OutlineView, dataSource: DynamicAgent) =
-  if outlineView.xOutlineDataSource == dataSource:
+  if outlineView.outlineDataSource() == dataSource:
     return
   if not dataSource.isNil:
     discard dataSource.adopt(OutlineViewDataSource)
-  outlineView.xOutlineDataSource = dataSource
+  outlineView.xUsesSelfAsOutlineDataSource = dataSource == DynamicAgent(outlineView)
+  outlineView.xOutlineDataSource =
+    if outlineView.xUsesSelfAsOutlineDataSource: nil else: dataSource
   outlineView.reloadOutlineData()
 
 proc `outlineDataSource=`*(outlineView: OutlineView, dataSource: Responder) =

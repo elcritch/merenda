@@ -395,6 +395,22 @@ suite "nimkit views":
     check child.needsDisplay
     check root.needsDisplay
 
+  test "hidden descendants do not request display until shown":
+    let root = newView(frame = rect(0, 0, 200, 160))
+    let container = newView(frame = rect(0, 0, 200, 160))
+    let child = newView(frame = rect(20, 20, 80, 50))
+    root.addSubview(container)
+    container.addSubview(child)
+    container.hidden = true
+    root.finishDisplaySubtree()
+
+    child.background = color(1, 0, 0)
+
+    check child.needsDisplay
+    check not root.needsDisplayInSubtree()
+    container.hidden = false
+    check root.needsDisplayInSubtree()
+
   test "appearance inherits from application window and view":
     let
       app = newApplication()

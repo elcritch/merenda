@@ -1578,6 +1578,8 @@ proc appendSvg(
     for index in first ..< list.nodes.len:
       list.nodes[index].zlevel = layer
       case list.nodes[index].kind
+      of nkText:
+        resources.addFonts(list.nodes[index].textLayout)
       of nkImage:
         resources.addImage(list.nodes[index].image.id)
       of nkMsdfImage:

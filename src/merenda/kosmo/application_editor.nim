@@ -133,11 +133,33 @@ func isMarkdownFilePath*(path: string): bool =
   splitFile(path).ext.toLowerAscii() in
     [".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdwn", ".mdtxt", ".mdtext"]
 
-func isMarkdownTab(tab: KosmoTab): bool =
-  tab.filePath.isSome and tab.filePath.get.isMarkdownFilePath()
+func diagramPreviewLanguage(path: string): string =
+  case path.splitFile.ext.toLowerAscii()
+  of ".svg": "svg"
+  of ".mmd", ".mermaid": "mermaid"
+  else: ""
+
+func isPreviewableTab(tab: KosmoTab): bool =
+  tab.filePath.isSome and (
+    tab.filePath.get.isMarkdownFilePath() or
+    tab.filePath.get.diagramPreviewLanguage().len > 0
+  )
+
+func markdownPreviewSource(source: sink string, language: string): string =
+  if language.len == 0:
+    return source
+  var longest, run = 0
+  for character in source:
+    if character == '`':
+      inc run
+      longest = max(longest, run)
+    else:
+      run = 0
+  let fence = '`'.repeat(max(3, longest + 1))
+  fence & language & "\n" & source & "\n" & fence & "\n"
 
 func markdownMode*(view: KosmoEditorView, id: KosmoBufferId): KosmoMarkdownMode =
-  ## Return the pane-local presentation mode for a Markdown buffer.
+  ## Return the pane-local source or preview mode for a buffer.
   if not view.isNil and id in view.markdownSyntaxBufferIds: kmmSyntax else: kmmPreview
 
 proc readerColorMode(
@@ -181,7 +203,7 @@ proc configuredReaderTheme(
     controls: KosmoMarkdownControls, target: KosmoThemeTarget
 ): ContentTheme =
   if not controls.isNil and not controls.editorView.isNil:
-    let view = controls.editorView[]
+    let view = controls.editorView.target
     if not view.tabsDelegate.isNil and not view.tabsDelegate.dockController.isNil:
       let controller = view.tabsDelegate.dockController[]
       if not controller.frontend.isNil:
@@ -189,7 +211,7 @@ proc configuredReaderTheme(
 
 proc configuredJustifyMarkdown(controls: KosmoMarkdownControls): bool =
   if not controls.isNil and not controls.editorView.isNil:
-    let view = controls.editorView[]
+    let view = controls.editorView.target
     if not view.tabsDelegate.isNil and not view.tabsDelegate.dockController.isNil:
       let controller = view.tabsDelegate.dockController[]
       if not controller.frontend.isNil:
@@ -293,16 +315,27 @@ proc markdownPresentationStyle*(
   for size in result.headingFontSizes.mitems:
     size *= scale
 
-proc syncMarkdownControls(pane: KosmoEditorPane, visible: bool, mode = kmmPreview) =
+proc syncMarkdownControls(
+    pane: KosmoEditorPane, visible: bool, mode = kmmPreview, sourceName = "Markdown"
+) =
   if pane.isNil or pane.markdownControls.isNil:
     return
   let controls = pane.markdownControls
   controls.hidden = not visible
   if not visible:
     return
-  controls.modeButton.title = if mode == kmmPreview: "</>" else: "MD"
+  controls.modeButton.title =
+    if mode == kmmPreview:
+      "</>"
+    elif sourceName == "Markdown":
+      "MD"
+    else:
+      "View"
   controls.modeButton.accessibilityLabel =
-    if mode == kmmPreview: "Edit Markdown source" else: "Preview Markdown"
+    if mode == kmmPreview:
+      "Edit " & sourceName & " source"
+    else:
+      "Preview " & sourceName
   controls.modeButton.toolTip = controls.modeButton.accessibilityLabel()
   controls.syncMarkdownColorButton()
   controls.decreaseFontButton.enabled =
@@ -362,13 +395,14 @@ proc scheduleMarkdownPreviewReconcile(controller: KosmoDockController) =
       controller.markdownReconcileScheduled:
     return
   controller.markdownReconcileScheduled = true
-  # This one-shot work item keeps the controller alive, while BackRef watchers
-  # never dereference it after destruction.
-  let owner = controller
+  var owner: BackRef[KosmoDockController]
+  owner.set(controller, controller.backRefs)
   scheduleMainThreadWork do() -> bool:
-    owner.markdownReconcileScheduled = false
-    if not owner.markdownCacheClosed:
-      owner.reconcileMarkdownPreviews()
+    let controller = owner.target
+    if not controller.isNil:
+      controller.markdownReconcileScheduled = false
+      if not controller.markdownCacheClosed:
+        controller.reconcileMarkdownPreviews()
     false
 
 proc markdownPreviewByteBudget*(frontend: KosmoApplication): Natural =
@@ -691,6 +725,7 @@ proc sharedMarkdownOwner(
     view: KosmoMarkdownView,
     id: KosmoBufferId,
     version: int,
+    language: string,
 ): nimkit.MarkdownDocumentOwner =
   if controller.isNil or controller.markdownCacheClosed or
       view.syntaxHighlighter() !=
@@ -710,7 +745,9 @@ proc sharedMarkdownOwner(
   var grammars = controller.editor.viewerGrammarSources()
   try:
     result = nimkit.newMarkdownDocumentOwner(
-      move(source.get()), view.markdownConfig(), move(grammars)
+      markdownPreviewSource(move(source.get()), language),
+      view.markdownConfig(),
+      move(grammars),
     )
     if not view.canAdoptMarkdownDocument(result):
       result = nil
@@ -820,8 +857,8 @@ proc saveViewState(view: KosmoEditorView) =
   if not view.usesBufferSubset or view.selectedBufferId.isNone:
     return
   if not view.tabsDelegate.dockController.isNil:
-    let owner = view.tabsDelegate.dockController[].projectedEditorView
-    if owner.isNil or owner[] != view:
+    let owner = view.tabsDelegate.dockController[].projectedEditorView.target
+    if owner != view:
       return
   let state = view.editor.captureViewState()
   if state.bufferId != view.selectedBufferId:
@@ -867,10 +904,10 @@ proc selectVisibleBuffer(view: KosmoEditorView, tabs: openArray[KosmoTab]) =
   let controller = view.tabsDelegate.dockController
   var switchingProjection = false
   if not controller.isNil:
-    let owner = controller[].projectedEditorView
-    switchingProjection = owner.isNil or owner[] != view
-    if not owner.isNil and owner[] != view:
-      owner[].saveViewState()
+    let owner = controller[].projectedEditorView.target
+    switchingProjection = owner != view
+    if not owner.isNil and switchingProjection:
+      owner.saveViewState()
   view.saveViewState()
   var selectedIsVisible = false
   if view.selectedBufferId.isSome:
@@ -895,7 +932,7 @@ proc selectVisibleBuffer(view: KosmoEditorView, tabs: openArray[KosmoTab]) =
       if not controller.isNil:
         if switchingProjection:
           view.editor.restoreSearchState(view.searchState)
-        controller[].projectedEditorView = view.unsafeWeakRef()
+        controller[].projectedEditorView.target = view
       if view.searchBufferId != view.selectedBufferId:
         view.searchBufferId = view.selectedBufferId
         if not view.searchBar.isNil and not view.searchBar.hidden():
@@ -1046,10 +1083,7 @@ proc pointerHoverTarget(
       default(WeakRef[KosmoDockController])
     else:
       view.tabsDelegate.dockController
-  if controller.isNil or (
-    not controller[].projectedEditorView.isNil and
-    controller[].projectedEditorView[] == view
-  ):
+  if controller.isNil or controller[].projectedEditorView.target == view:
     state = view.editor.captureViewState()
   else:
     let index = view.viewStateIndex(view.selectedBufferId.get)
@@ -1302,27 +1336,25 @@ func kosmoPaneOutlineColor(base: nimkit.Appearance): nimkit.Color =
   )
 
 proc installKosmoPaneIndicatorStyle(
-    appearance: var nimkit.Appearance, base: nimkit.Appearance
+    builder: var nimkit.ThemeBuilder, base: nimkit.Appearance
 ) =
   let selector = nimkit.initStyleSelector(nimkit.srBox, id = KosmoPaneIndicatorStyleId)
-  appearance.setStyle(selector, nimkit.StyleBorderColor, base.kosmoPaneOutlineColor())
-  appearance.setStyle(selector, nimkit.StyleBorderWidth, KosmoPaneOutlineWidth)
-  appearance.setStyle(selector, nimkit.StyleCornerRadius, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleBorderColor, base.kosmoPaneOutlineColor())
+  builder.setStyle(selector, nimkit.StyleBorderWidth, KosmoPaneOutlineWidth)
+  builder.setStyle(selector, nimkit.StyleCornerRadius, 0.0'f32)
 
-proc installKosmoMarkdownControlsStyle(appearance: var nimkit.Appearance) =
+proc installKosmoMarkdownControlsStyle(builder: var nimkit.ThemeBuilder) =
   let
     controlsSelector =
       nimkit.initStyleSelector(nimkit.srBox, id = KosmoMarkdownControlsStyleId)
     buttonSelector = nimkit.initStyleSelector(
       nimkit.srButton, classes = @[KosmoMarkdownControlButtonStyleClass]
     )
-  appearance.setStyle(controlsSelector, nimkit.StylePadding, nimkit.insets(4.0'f32))
-  appearance.setStyle(controlsSelector, nimkit.StyleBorderWidth, 0.0'f32)
-  appearance.setStyle(controlsSelector, nimkit.StyleCornerRadius, 0.0'f32)
-  appearance.setStyle(
-    controlsSelector, nimkit.StyleBoxShadows, newSeq[nimkit.BoxShadow]()
-  )
-  appearance.setStyle(
+  builder.setStyle(controlsSelector, nimkit.StylePadding, nimkit.insets(4.0'f32))
+  builder.setStyle(controlsSelector, nimkit.StyleBorderWidth, 0.0'f32)
+  builder.setStyle(controlsSelector, nimkit.StyleCornerRadius, 0.0'f32)
+  builder.setStyle(controlsSelector, nimkit.StyleBoxShadows, newSeq[nimkit.BoxShadow]())
+  builder.setStyle(
     buttonSelector, nimkit.StyleTextInsets, nimkit.insets(0.0'f32, 2.0'f32)
   )
 
@@ -1348,7 +1380,7 @@ proc refreshMatterHighlighting(view: KosmoEditorView) {.slot.} =
       owner.refresh()
 
 proc applyKosmoEditorStyle(view: KosmoEditorView, base: nimkit.Appearance) =
-  var appearance = base
+  var builder = nimkit.initThemeBuilder(base.theme)
   let
     selector = nimkit.initStyleSelector(nimkit.srMonoTextView, id = KosmoEditorStyleId)
     previewTabSelector = nimkit.initStyleSelector(
@@ -1383,30 +1415,31 @@ proc applyKosmoEditorStyle(view: KosmoEditorView, base: nimkit.Appearance) =
       normalTabTextColor.b,
       normalTabTextColor.a * KosmoInactiveTabTextOpacity,
     )
-  appearance.setStyle(
+  builder.setStyle(
     selector,
     nimkit.StyleCursorColor,
     nimkit.color(cursorColor.r, cursorColor.g, cursorColor.b, KosmoCursorOpacity),
   )
-  appearance.setStyle(selector, nimkit.StyleFocusRingWidth, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleFocusRingInset, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleCornerRadius, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleCornerRadiusTopLeft, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleCornerRadiusTopRight, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleCornerRadiusBottomLeft, 0.0'f32)
-  appearance.setStyle(selector, nimkit.StyleCornerRadiusBottomRight, 0.0'f32)
-  appearance.setStyle(
+  builder.setStyle(selector, nimkit.StyleFocusRingWidth, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleFocusRingInset, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleCornerRadius, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleCornerRadiusTopLeft, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleCornerRadiusTopRight, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleCornerRadiusBottomLeft, 0.0'f32)
+  builder.setStyle(selector, nimkit.StyleCornerRadiusBottomRight, 0.0'f32)
+  builder.setStyle(
     previewTabSelector, nimkit.StyleFontSlant, nimkit.styleKeyword(nimkit.fsItalic)
   )
-  appearance.setStyle(inactiveTabSelector, nimkit.StyleFill, normalTabFill)
-  appearance.setStyle(inactiveTabSelector, nimkit.StyleTextColor, inactiveTabTextColor)
-  appearance.setStyle(
+  builder.setStyle(inactiveTabSelector, nimkit.StyleFill, normalTabFill)
+  builder.setStyle(inactiveTabSelector, nimkit.StyleTextColor, inactiveTabTextColor)
+  builder.setStyle(
     inactiveTabSelector,
     nimkit.StyleSelectionIndicatorFill,
     nimkit.fill(inactiveAccentColor),
   )
-  appearance.installKosmoPaneIndicatorStyle(base)
-  appearance.installKosmoMarkdownControlsStyle()
+  builder.installKosmoPaneIndicatorStyle(base)
+  builder.installKosmoMarkdownControlsStyle()
+  let appearance = nimkit.Appearance(theme: builder.finish())
   view.styleId = KosmoEditorStyleId
   view.appearance = appearance
   view.fontSize = monoFontSize
@@ -1427,9 +1460,10 @@ protocol KosmoEditorAppearanceObserver of nimkit.WindowAppearanceEvents:
   proc didChangeEffectiveAppearance(
       handler: KosmoEditorTabsHandler, appearance: nimkit.Appearance
   ) {.slot.} =
-    if not handler.editorView.isNil:
-      handler.editorView[].applyKosmoEditorStyle(appearance)
-      handler.editorView[].refresh()
+    let view = handler.editorView.target
+    if not view.isNil:
+      view.applyKosmoEditorStyle(appearance)
+      view.refresh()
 
 proc hasPaneFocus(group: KosmoEditorGroup): bool =
   if group.isNil or group.window.isNil or group.pane.isNil:
@@ -1440,18 +1474,18 @@ proc hasPaneFocus(group: KosmoEditorGroup): bool =
 
 protocol KosmoEditorFocusObserver of nimkit.WindowFocusEvents:
   proc didResignKeyWindow(handler: KosmoEditorTabsHandler) {.slot.} =
-    if not handler.editorView.isNil:
-      handler.editorView[].pendingPanePrefix = false
+    let view = handler.editorView.target
+    if not view.isNil:
+      view.pendingPanePrefix = false
 
   proc didChangeFirstResponder(
       handler: KosmoEditorTabsHandler, previous: nimkit.Responder
   ) {.slot.} =
     discard previous
-    if handler.editorView.isNil or handler.dockController.isNil:
+    let view = handler.editorView.target
+    if view.isNil or handler.dockController.isNil:
       return
-    let
-      view = handler.editorView[]
-      controller = handler.dockController[]
+    let controller = handler.dockController[]
     view.pendingPanePrefix = false
     if view.dockGroup.isNil:
       return
@@ -1512,12 +1546,18 @@ proc syncSelectedEditorContent(
   for tab in tabs:
     if tab.id != selectedId:
       continue
-    if not tab.isMarkdownTab:
+    if not tab.isPreviewableTab:
       group.pane.syncMarkdownControls(false)
       group.pane.setContentView(view)
       return keckSyntax
     let mode = view.markdownMode(selectedId)
-    group.pane.syncMarkdownControls(true, mode)
+    let language = tab.filePath.get.diagramPreviewLanguage()
+    let sourceName =
+      case language
+      of "svg": "SVG"
+      of "mermaid": "Mermaid"
+      else: "Markdown"
+    group.pane.syncMarkdownControls(true, mode, sourceName)
     if not stillSelected():
       return keckStale
     if mode == kmmPreview:
@@ -1571,7 +1611,9 @@ proc syncSelectedEditorContent(
           if controller.isNil:
             nil
           else:
-            controller[].sharedMarkdownOwner(markdownView, selectedId, version.get)
+            controller[].sharedMarkdownOwner(
+              markdownView, selectedId, version.get, language
+            )
         var adopted = false
         if not owner.isNil:
           # A new revision resets folding unless an exact-version state was saved.
@@ -1583,10 +1625,11 @@ proc syncSelectedEditorContent(
           if source.isNone:
             group.pane.setContentView(view)
             return keckSyntax
+          var previewSource = markdownPreviewSource(move(source.get()), language)
           if hasState:
-            discard markdownView.resumeMarkdown(move(source.get()), state)
+            discard markdownView.resumeMarkdown(move previewSource, state)
           else:
-            markdownView.markdown = move(source.get())
+            markdownView.markdown = move previewSource
           if not currentPreview():
             return keckStale
         let currentIndex = previewIndex()
@@ -1704,7 +1747,7 @@ proc refresh*(view: KosmoEditorView) =
 
 proc toggleMarkdownMode(view: KosmoEditorView, id: KosmoBufferId): bool =
   for tab in view.editor.tabs():
-    if tab.id != id or not tab.isMarkdownTab:
+    if tab.id != id or not tab.isPreviewableTab:
       continue
     if view.markdownMode(id) == kmmPreview:
       view.markdownSyntaxBufferIds.add id
@@ -1715,14 +1758,14 @@ proc toggleMarkdownMode(view: KosmoEditorView, id: KosmoBufferId): bool =
     return true
 
 proc selectedMarkdownTabId(view: KosmoEditorView): Option[KosmoBufferId] =
-  ## Return the selected tab's buffer id when it is a Markdown document.
+  ## Return the selected buffer's id when it has a rendered preview.
   if view.dockGroup.isNil or view.editor.isNil:
     return
   var id: KosmoBufferId
   if not view.dockGroup[].selectedTabIdentifier.parseTabIdentifier(id):
     return
   for tab in view.editor.tabs():
-    if tab.id == id and tab.isMarkdownTab:
+    if tab.id == id and tab.isPreviewableTab:
       return some(id)
 
 proc previewScope(view: KosmoEditorView): string =
@@ -1870,6 +1913,7 @@ proc openPaneDocument(
   document: KosmoPaneDocument,
   insertAfterSelected = false,
   preserveVisibleTabs = false,
+  select = true,
 ): bool
 
 proc openTerminal(
@@ -2077,14 +2121,14 @@ proc handleMarkdownPaneKey(view: KosmoMarkdownView, event: nimkit.KeyEvent): boo
   ## Route scoped pane commands from a focused Markdown preview.
   if view.isNil or view.editorView.isNil:
     return
-  view.editorView[].handlePaneKey(event)
+  view.editorView.target.handlePaneKey(event)
 
 proc handleHostHelpKey(view: KosmoMarkdownView, event: nimkit.KeyEvent): bool =
   if view.isNil or view.editorView.isNil:
     return
   if event.modifiers != {} or event.key notin {nimkit.keyEscape, nimkit.keyQ}:
     return
-  let editorView = view.editorView[]
+  let editorView = view.editorView.target
   if editorView.dockGroup.isNil or editorView.tabsDelegate.dockController.isNil:
     return
   let group = editorView.dockGroup[]
@@ -2093,7 +2137,10 @@ proc handleHostHelpKey(view: KosmoMarkdownView, event: nimkit.KeyEvent): bool =
   editorView.tabsDelegate.dockController[].closeCurrentPaneTab(group)
   true
 
-proc handleRawEvent(view: KosmoEditorView, event: nimkit.MonoTextRawEvent): bool =
+proc kosmoEditorRawAction(
+    receiver: nimkit.MonoTextView, event: nimkit.MonoTextRawEvent
+): bool {.nimcall.} =
+  let view = KosmoEditorView(receiver)
   view.clearPointerHover()
   if event.kind == nimkit.mtreMouseDown and not view.tabsDelegate.dockController.isNil:
     view.tabsDelegate.dockController[].activateGroup(view)
@@ -2476,7 +2523,16 @@ proc handleDocumentTabsKeyEquivalent(
   else:
     discard
 
+let performKeyEquivalent = nimkitSelectors.performKeyEquivalent()
+
+protocol KosmoDocumentTabsKeyEquivalents of nimkit.ResponderCommandDispatchProtocol:
+  method performKeyEquivalent(tabs: KosmoDocumentTabs, event: nimkit.KeyEvent): bool =
+    handleDocumentTabsKeyEquivalent(tabs.editorView.target, tabs, event)
+
 protocol KosmoEditorCommandDispatch of nimkit.ResponderCommandDispatchProtocol:
+  method performKeyEquivalent(view: KosmoEditorView, event: nimkit.KeyEvent): bool =
+    view.handleKosmoKeyEquivalent(event)
+
   method dispatchCommand(view: KosmoEditorView, args: nimkit.TryToPerformArgs): bool =
     if view.tabsDelegate.isNil or view.tabsDelegate.dockController.isNil:
       return false
@@ -2591,8 +2647,7 @@ protocol KosmoEditorCommandDispatch of nimkit.ResponderCommandDispatchProtocol:
     true
 
 proc targetView(handler: KosmoEditorTabsHandler): KosmoEditorView =
-  if not handler.editorView.isNil:
-    return handler.editorView[]
+  handler.editorView.target
 
 proc closeTabBatch(handler: KosmoEditorTabsHandler, pending: seq[string]) =
   ## Close tabs from this pane in order. After confirmed discards, resume with
@@ -2667,7 +2722,7 @@ proc tabRichTextThemeTarget(
   var id: KosmoBufferId
   if identifier.parseTabIdentifier(id):
     for tab in view.editor.tabs():
-      if tab.id == id and tab.isMarkdownTab:
+      if tab.id == id and tab.isPreviewableTab:
         return some(KosmoThemeTarget.Markdown)
   else:
     let document = view.dockGroup[].documentForIdentifier(identifier)
@@ -2750,6 +2805,10 @@ proc tabContextMenu(
         if not view.isNil:
           duplicateTabTo(weakHandler[], view, identifier, nimkit.dpBottom)
     discard result.add(belowItem)
+  if not view.dockGroup.isNil:
+    let document = view.dockGroup[].documentForIdentifier(identifier)
+    if not document.isNil and not document.onTabContextMenu.isNil:
+      document.onTabContextMenu(document, result)
   let target = view.tabRichTextThemeTarget(identifier)
   if target.isSome and not view.dockGroup.isNil:
     let
@@ -2878,11 +2937,15 @@ protocol KosmoEditorTabsDelegate of nimkit.DocumentTabsDelegate:
       item: nimkit.DocumentTabItem,
       index: int,
   ) =
-    discard tabs
-    discard item
     discard index
     let view = handler.targetView()
     if not view.isNil:
+      if not view.dockGroup.isNil and tabs.selectedIdentifier.len > 0 and
+          tabs.selectedIdentifier == view.dockGroup[].selectedTabIdentifier and
+          tabs.selectedIdentifier != item.identifier:
+        # Closing a background tab preserves the current content and its responder.
+        view.syncTabs(view.editor.tabs())
+        return
       if handler.dockController.isNil:
         view.refresh()
       else:
@@ -2973,9 +3036,12 @@ protocol KosmoEditorHintSurface of KosmoHintSurfaceProtocol:
       discard runKosmoHintAction(hint, args.action, args.activation)
 
 proc newKosmoEditorView*(editor = newKosmoEditor()): KosmoEditorView =
+  let tabs = KosmoDocumentTabs()
+  tabs.initDocumentTabsFields()
+  discard tabs.withProtocol(KosmoDocumentTabsKeyEquivalents)
   result = KosmoEditorView(
     editor: editor,
-    documentTabs: nimkit.newDocumentTabs(),
+    documentTabs: tabs,
     renderBuffer: newRenderBuffer(80, 24),
     matterRefreshActive: true,
     hoverRequestId: -1,
@@ -2990,9 +3056,9 @@ proc newKosmoEditorView*(editor = newKosmoEditor()): KosmoEditorView =
   result.rawEventPolicy = nimkit.initMonoTextRawEventPolicy(
     capturedEvents = nimkit.AllMonoTextRawEvents - {nimkit.mtreKeyDown}
   )
-  let editorView = result
-  result.rawEventHandler = proc(event: nimkit.MonoTextRawEvent): bool =
-    editorView.handleRawEvent(event)
+  var owner: BackRef[KosmoEditorView]
+  owner.target = result
+  result.rawEventAction = kosmoEditorRawAction
   discard result.withProtocol(KosmoEditorInput)
   discard result.withProtocol(KosmoEditorEditingCommands)
   discard result.withProtocol(KosmoEditorCommandDispatch)
@@ -3001,25 +3067,10 @@ proc newKosmoEditorView*(editor = newKosmoEditor()): KosmoEditorView =
   discard result.withProtocol(KosmoEditorHoverEvents)
   discard result.withProtocol(KosmoEditorHoverToolTip)
   discard result.withProtocol(KosmoEditorHoverLifecycle)
-  let keyEquivalentMethod: nimkit.DynamicMethod = proc(
-      self: nimkit.DynamicAgent, invocation: var nimkit.Invocation
-  ) =
-    let event = invocation.argsAs(nimkit.KeyEvent)
-    invocation.setResult(KosmoEditorView(self).handleKosmoKeyEquivalent(event))
-  discard
-    result.replaceMethod(nimkitSelectors.performKeyEquivalent(), keyEquivalentMethod)
-  result.tabsDelegate = KosmoEditorTabsHandler(editorView: result.unsafeWeakRef())
+  tabs.editorView = owner
+  result.tabsDelegate = KosmoEditorTabsHandler(editorView: owner)
   discard result.tabsDelegate.withProtocol(KosmoEditorTabsDelegate)
-  result.documentTabs.delegate = result.tabsDelegate
-  let tabsView = result.documentTabs
-  let tabsOwner = result.unsafeWeakRef()
-  let tabsKeyMethod: nimkit.DynamicMethod = proc(
-      self: nimkit.DynamicAgent, invocation: var nimkit.Invocation
-  ) =
-    let event = invocation.argsAs(nimkit.KeyEvent)
-    let owner: KosmoEditorView = if tabsOwner.isNil: nil else: tabsOwner[]
-    invocation.setResult(handleDocumentTabsKeyEquivalent(owner, tabsView, event))
-  discard tabsView.replaceMethod(nimkitSelectors.performKeyEquivalent(), tabsKeyMethod)
+  tabs.delegate = result.tabsDelegate
   connect(
     result.editor.matterHighlightingController(),
     matterHighlightCompleted,
@@ -3027,31 +3078,36 @@ proc newKosmoEditorView*(editor = newKosmoEditor()): KosmoEditorView =
     KosmoEditorView.refreshMatterHighlighting(),
   )
   let
-    searchOwner = result.unsafeWeakRef()
     onQueryChanged: KosmoSearchQueryAction = proc(query: string) =
-      if not searchOwner.isNil:
-        searchOwner[].editorSearchQueryDidChange(query)
+      let view = owner.target
+      if not view.isNil:
+        view.editorSearchQueryDidChange(query)
     onPrevious: KosmoSearchAction = proc() =
-      if not searchOwner.isNil:
-        searchOwner[].findPrevious()
+      let view = owner.target
+      if not view.isNil:
+        view.findPrevious()
     onNext: KosmoSearchAction = proc() =
-      if not searchOwner.isNil:
-        searchOwner[].findNext()
+      let view = owner.target
+      if not view.isNil:
+        view.findNext()
     onClose: KosmoSearchAction = proc() =
-      if not searchOwner.isNil:
-        searchOwner[].dismissSearch()
+      let view = owner.target
+      if not view.isNil:
+        view.dismissSearch()
   result.searchBar =
     newKosmoSearchBar("editor text", onQueryChanged, onPrevious, onNext, onClose)
   result.searchBar.enableExpressions()
   result.searchBar.enableCaseSensitivity()
   result.searchBar.enableReplacement(
     proc() =
-      if not searchOwner.isNil:
-        discard searchOwner[].replaceMatch()
+      let view = owner.target
+      if not view.isNil:
+        discard view.replaceMatch()
     ,
     proc() =
-      if not searchOwner.isNil:
-        discard searchOwner[].replaceMatch(all = true)
+      let view = owner.target
+      if not view.isNil:
+        discard view.replaceMatch(all = true)
     ,
   )
   result.addSubview(result.searchBar)
@@ -3150,20 +3206,20 @@ proc newKosmoPaneIndicator(): KosmoPaneIndicator =
 proc selectedMarkdownBufferId(controls: KosmoMarkdownControls): Option[KosmoBufferId] =
   if controls.isNil or controls.editorView.isNil:
     return
-  let view = controls.editorView[]
+  let view = controls.editorView.target
   if view.dockGroup.isNil:
     return
   var id: KosmoBufferId
   if not view.dockGroup[].selectedTabIdentifier.parseTabIdentifier(id):
     return
   for tab in view.editor.tabs():
-    if tab.id == id and tab.isMarkdownTab:
+    if tab.id == id and tab.isPreviewableTab:
       return some(id)
 
 proc focusMarkdownContent(controls: KosmoMarkdownControls) =
   if controls.isNil or controls.editorView.isNil:
     return
-  let view = controls.editorView[]
+  let view = controls.editorView.target
   if view.dockGroup.isNil:
     return
   let group = view.dockGroup[]
@@ -3174,14 +3230,14 @@ proc toggleSelectedMarkdownMode(controls: KosmoMarkdownControls) =
   let id = controls.selectedMarkdownBufferId()
   if id.isNone or controls.editorView.isNil:
     return
-  if controls.editorView[].toggleMarkdownMode(id.get):
+  if controls.editorView.target.toggleMarkdownMode(id.get):
     controls.focusMarkdownContent()
 
 proc toggleToolbarFocus(view: KosmoMarkdownView, focused: nimkit.Responder): bool =
   ## Toggle keyboard focus between the markdown preview and its preview controls.
   if view.editorView.isNil:
     return false
-  let editorView = view.editorView[]
+  let editorView = view.editorView.target
   if editorView.dockGroup.isNil or editorView.dockGroup[].pane.isNil:
     return false
   let controls = editorView.dockGroup[].pane.markdownControls
@@ -3256,7 +3312,7 @@ proc toggleReaderColorMode(controls: KosmoMarkdownControls, target: KosmoThemeTa
     else:
       krcDark
   if not controls.editorView.isNil:
-    controls.editorView[].refresh()
+    controls.editorView.target.refresh()
 
 proc changeMarkdownFontSize(controls: KosmoMarkdownControls, delta: float32) =
   if controls.isNil:
@@ -3270,7 +3326,50 @@ proc changeMarkdownFontSize(controls: KosmoMarkdownControls, delta: float32) =
     return
   controls.xFontSize = nextSize
   if not controls.editorView.isNil:
-    controls.editorView[].refresh()
+    controls.editorView.target.refresh()
+
+let
+  toggleMarkdownModeAction = nimkit.actionSelector(KosmoToggleMarkdownModeAction)
+  toggleMarkdownColorModeAction =
+    nimkit.actionSelector(sig"kosmo.toggleMarkdownColorMode")
+  decreaseMarkdownFontSizeAction =
+    nimkit.actionSelector(sig"kosmo.decreaseMarkdownFontSize")
+  increaseMarkdownFontSizeAction =
+    nimkit.actionSelector(sig"kosmo.increaseMarkdownFontSize")
+  KosmoMarkdownControlActions = nimkit.initProtocol(
+    "KosmoMarkdownControlActions",
+    [
+      nimkit.requirement(toggleMarkdownModeAction),
+      nimkit.requirement(toggleMarkdownColorModeAction),
+      nimkit.requirement(decreaseMarkdownFontSizeAction),
+      nimkit.requirement(increaseMarkdownFontSizeAction),
+    ],
+  )
+
+protocol KosmoMarkdownControlsActionHandler of KosmoMarkdownControlActions:
+  method toggleMarkdownModeAction(
+      controls: KosmoMarkdownControls, args: nimkit.ActionArgs
+  ) =
+    discard args
+    controls.toggleSelectedMarkdownMode()
+
+  method toggleMarkdownColorModeAction(
+      controls: KosmoMarkdownControls, args: nimkit.ActionArgs
+  ) =
+    discard args
+    controls.toggleReaderColorMode(KosmoThemeTarget.Markdown)
+
+  method decreaseMarkdownFontSizeAction(
+      controls: KosmoMarkdownControls, args: nimkit.ActionArgs
+  ) =
+    discard args
+    controls.changeMarkdownFontSize(-KosmoMarkdownFontSizeIncrement)
+
+  method increaseMarkdownFontSizeAction(
+      controls: KosmoMarkdownControls, args: nimkit.ActionArgs
+  ) =
+    discard args
+    controls.changeMarkdownFontSize(KosmoMarkdownFontSizeIncrement)
 
 proc newKosmoMarkdownControls(view: KosmoEditorView): KosmoMarkdownControls =
   let
@@ -3285,10 +3384,11 @@ proc newKosmoMarkdownControls(view: KosmoEditorView): KosmoMarkdownControls =
     colorModeButton: colorModeButton,
     decreaseFontButton: decreaseFontButton,
     increaseFontButton: increaseFontButton,
-    editorView: view.unsafeWeakRef(),
     xFontSize: KosmoMarkdownDefaultFontSize,
   )
+  result.editorView.target = view
   result.initBoxFields()
+  discard result.withProtocol(KosmoMarkdownControlsActionHandler)
   result.styleId = KosmoMarkdownControlsStyleId
   result.accessibilityLabel = "Markdown preview controls"
   result.hidden = true
@@ -3303,8 +3403,13 @@ proc newKosmoMarkdownControls(view: KosmoEditorView): KosmoMarkdownControls =
   increaseFontButton.accessibilityLabel = "Increase Markdown font size"
   increaseFontButton.toolTip = "Increase Markdown font size"
   for button in [modeButton, colorModeButton, decreaseFontButton, increaseFontButton]:
+    button.target = nimkit.Responder(result)
     button.addStyleClass(KosmoMarkdownControlButtonStyleClass)
     button.setHuggingPriority(nimkit.LayoutPriorityHigh, nimkit.laHorizontal)
+  modeButton.action = toggleMarkdownModeAction
+  colorModeButton.action = toggleMarkdownColorModeAction
+  decreaseFontButton.action = decreaseMarkdownFontSizeAction
+  increaseFontButton.action = increaseMarkdownFontSizeAction
 
   row.spacing = 2.0'f32
   row.distribution = nimkit.svdFill
@@ -3313,53 +3418,8 @@ proc newKosmoMarkdownControls(view: KosmoEditorView): KosmoMarkdownControls =
   row.addArrangedSubview(decreaseFontButton, increaseFontButton)
   result.contentView = row
 
-  let weakControls = result.unsafeWeakRef()
-  let modeAction = nimkit.actionSelector(sig"kosmo.toggleMarkdownMode")
-  modeButton.target = nimkit.newActionTarget(
-    modeAction,
-    proc(sender: nimkit.DynamicAgent) =
-      discard sender
-      if not weakControls.isNil:
-        weakControls[].toggleSelectedMarkdownMode()
-    ,
-  )
-  modeButton.action = modeAction
-
-  let colorModeAction = nimkit.actionSelector(sig"kosmo.toggleMarkdownColorMode")
-  colorModeButton.target = nimkit.newActionTarget(
-    colorModeAction,
-    proc(sender: nimkit.DynamicAgent) =
-      discard sender
-      if not weakControls.isNil:
-        weakControls[].toggleReaderColorMode(KosmoThemeTarget.Markdown)
-    ,
-  )
-  colorModeButton.action = colorModeAction
-
-  let decreaseFontAction = nimkit.actionSelector(sig"kosmo.decreaseMarkdownFontSize")
-  decreaseFontButton.target = nimkit.newActionTarget(
-    decreaseFontAction,
-    proc(sender: nimkit.DynamicAgent) =
-      discard sender
-      if not weakControls.isNil:
-        weakControls[].changeMarkdownFontSize(-KosmoMarkdownFontSizeIncrement)
-    ,
-  )
-  decreaseFontButton.action = decreaseFontAction
-
-  let increaseFontAction = nimkit.actionSelector(sig"kosmo.increaseMarkdownFontSize")
-  increaseFontButton.target = nimkit.newActionTarget(
-    increaseFontAction,
-    proc(sender: nimkit.DynamicAgent) =
-      discard sender
-      if not weakControls.isNil:
-        weakControls[].changeMarkdownFontSize(KosmoMarkdownFontSizeIncrement)
-    ,
-  )
-  increaseFontButton.action = increaseFontAction
-
 proc applyKosmoSidebarStyle(pane: KosmoSidebarPane, base: nimkit.Appearance) =
-  var appearance = base
+  var builder = nimkit.initThemeBuilder(base.theme)
   let
     tabContext = nimkit.controlStyle(nimkit.srTab)
     selectedTabContext = nimkit.controlStyle(nimkit.srTab, {nimkit.ssSelected})
@@ -3399,42 +3459,43 @@ proc applyKosmoSidebarStyle(pane: KosmoSidebarPane, base: nimkit.Appearance) =
       selectedTabTextColor.b,
       selectedTabTextColor.a * KosmoInactiveTabAccentOpacity,
     )
-  appearance.setStyle(inactiveTabSelector, nimkit.StyleFill, normalTabFill)
-  appearance.setStyle(inactiveTabSelector, nimkit.StyleTextColor, inactiveTabTextColor)
-  appearance.setStyle(
+  builder.setStyle(inactiveTabSelector, nimkit.StyleFill, normalTabFill)
+  builder.setStyle(inactiveTabSelector, nimkit.StyleTextColor, inactiveTabTextColor)
+  builder.setStyle(
     inactiveTabSelector,
     nimkit.StyleSelectionIndicatorFill,
     nimkit.fill(inactiveTabIndicatorColor),
   )
-  appearance.setStyle(activeTabSelector, nimkit.StyleFill, selectedTabFill)
-  appearance.setStyle(activeTabSelector, nimkit.StyleTextColor, selectedTabTextColor)
-  appearance.setStyle(
+  builder.setStyle(activeTabSelector, nimkit.StyleFill, selectedTabFill)
+  builder.setStyle(activeTabSelector, nimkit.StyleTextColor, selectedTabTextColor)
+  builder.setStyle(
     activeTabSelector, nimkit.StyleSelectionIndicatorFill, selectedTabIndicatorFill
   )
-  appearance.setStyle(
+  builder.setStyle(
     cancelButtonSelector,
     nimkit.StyleFill,
     nimkit.fill(nimkit.color(0.12, 0.13, 0.16, 1.0)),
   )
-  appearance.setStyle(
+  builder.setStyle(
     cancelButtonSelector, nimkit.StyleBorderColor, nimkit.color(0.38, 0.40, 0.46, 1.0)
   )
-  appearance.setStyle(
+  builder.setStyle(
     cancelButtonSelector, nimkit.StyleTextColor, nimkit.color(0.88, 0.89, 0.92, 1.0)
   )
-  appearance.setStyle(cancelButtonSelector, nimkit.StyleBorderWidth, 1.0'f32)
-  appearance.setStyle(cancelButtonSelector, nimkit.StyleCornerRadius, 10.0'f32)
-  appearance.setStyle(
+  builder.setStyle(cancelButtonSelector, nimkit.StyleBorderWidth, 1.0'f32)
+  builder.setStyle(cancelButtonSelector, nimkit.StyleCornerRadius, 10.0'f32)
+  builder.setStyle(
     cancelButtonSelector,
     nimkit.StyleChrome,
     nimkit.styleKeyword(nimkit.DefaultChromeName),
   )
-  appearance.setStyle(
+  builder.setStyle(
     highlightedCancelButtonSelector,
     nimkit.StyleFill,
     nimkit.fill(nimkit.color(0.22, 0.23, 0.27, 1.0)),
   )
-  appearance.installKosmoPaneIndicatorStyle(base)
+  builder.installKosmoPaneIndicatorStyle(base)
+  let appearance = nimkit.Appearance(theme: builder.finish())
   pane.activeIndicator.appearance = appearance
   pane.tabs.appearance = appearance
   pane.searchPanel.cancelButton.appearance = appearance
@@ -3756,7 +3817,7 @@ protocol KosmoStatusBarLayout of nimkit.ViewLayoutProtocol:
       )
 
 proc applyKosmoStatusBarStyle(bar: KosmoStatusBar, base: nimkit.Appearance) =
-  var appearance = base
+  var builder = nimkit.initThemeBuilder(base.theme)
   let
     context = nimkit.controlStyle(
       nimkit.srTextField,
@@ -3775,23 +3836,22 @@ proc applyKosmoStatusBarStyle(bar: KosmoStatusBar, base: nimkit.Appearance) =
         8.0'f32
       else:
         2.0'f32 + KosmoStatusIconWidth * 2 + 10
-  appearance.setStyle(selector, nimkit.StyleFontSize, fontSize + 1.0'f32)
-  appearance.setStyle(
-    selector, nimkit.StyleTextInsets, nimkit.insets(0.0'f32, textInset)
-  )
-  bar.label.appearance = appearance
+  builder.setStyle(selector, nimkit.StyleFontSize, fontSize + 1.0'f32)
+  builder.setStyle(selector, nimkit.StyleTextInsets, nimkit.insets(0.0'f32, textInset))
   let choiceSelector =
     nimkit.initStyleSelector(nimkit.srComboBox, id = KosmoKeyModeSelectorIdentifier)
-  appearance.setStyle(
+  builder.setStyle(
     choiceSelector, nimkit.StyleFontSize, max(fontSize - 2.0'f32, 10.0'f32)
   )
-  appearance.setStyle(choiceSelector, nimkit.StyleTextInsets, nimkit.insets(0.0, 4.0))
-  appearance.setStyle(choiceSelector, nimkit.StyleIndicatorSize, 16.0'f32)
-  appearance.setStyle(choiceSelector, nimkit.StyleMinimumSize, nimkit.initSize(0, 20))
-  bar.keyModeChoice.appearance = appearance
+  builder.setStyle(choiceSelector, nimkit.StyleTextInsets, nimkit.insets(0.0, 4.0))
+  builder.setStyle(choiceSelector, nimkit.StyleIndicatorSize, 16.0'f32)
+  builder.setStyle(choiceSelector, nimkit.StyleMinimumSize, nimkit.initSize(0, 20))
   let nimdexSelector =
     nimkit.initStyleSelector(nimkit.srBox, id = KosmoNimdexSectionStyleId)
-  appearance.setStyle(nimdexSelector, nimkit.StyleBorderWidth, 0.0'f32)
+  builder.setStyle(nimdexSelector, nimkit.StyleBorderWidth, 0.0'f32)
+  let appearance = nimkit.Appearance(theme: builder.finish())
+  bar.label.appearance = appearance
+  bar.keyModeChoice.appearance = appearance
   bar.nimdexSection.appearance = appearance
 
 protocol KosmoStatusBarAppearanceObserver of nimkit.WindowAppearanceEvents:
@@ -4237,11 +4297,14 @@ proc localMarkdownLinkPath(pane: KosmoEditorPane, url: urls.Url): string =
 
 protocol KosmoMarkdownLinkDelegate of nimkit.TextViewDelegateProtocol:
   method tvClickedLink(
-      pane: KosmoEditorPane,
+      handler: KosmoMarkdownLinkHandler,
       textView: nimkit.TextView,
       link: string,
       range: nimkit.TextRange,
   ): bool =
+    let pane = handler.pane.target
+    if pane.isNil:
+      return
     if textView.attachmentAtIndex(int(range.location)).attachment.identifier.len > 0:
       return true
     let
@@ -4263,6 +4326,12 @@ protocol KosmoMarkdownLinkDelegate of nimkit.TextViewDelegateProtocol:
     if isWebLink:
       return controller.frontend[].application.workspace().openUrl(url).succeeded
     controller.frontend[].openPath(path)
+
+proc attachMarkdownLinkHandler(view: KosmoMarkdownView, pane: KosmoEditorPane) =
+  let handler = KosmoMarkdownLinkHandler()
+  handler.pane.target = pane
+  discard handler.withProtocol(KosmoMarkdownLinkDelegate)
+  view.textView().delegate = handler
 
 proc searchField*(view: KosmoMarkdownView): nimkit.TextField =
   view.search.bar.queryField()
@@ -4351,6 +4420,20 @@ proc markdownSearchDidLayout(
   discard snapshot
   view.revealPendingMarkdownSearch()
 
+protocol MarkdownSearchHost of TextSearchHostProtocol:
+  method textSearchSources(view: KosmoMarkdownView): seq[string] =
+    @[view.textView().stringValue()]
+
+  method revealTextSearchMatch(view: KosmoMarkdownView, match: KosmoViewerMatch) =
+    view.pendingFileSearchMatch = none(filesearch.FileSearchMatch)
+    view.pendingSearchRange = some(match.range)
+    view.revealPendingMarkdownSearch()
+
+  method clearTextSearchMatch(view: KosmoMarkdownView) =
+    view.pendingSearchRange = none(nimkit.TextRange)
+    view.pendingFileSearchMatch = none(filesearch.FileSearchMatch)
+    view.selectMarkdownRange(nimkit.initTextRange(0, 0))
+
 protocol MarkdownReaderPresentation of KosmoReaderPresentationProtocol:
   method readerThemeTarget(view: KosmoMarkdownView): Option[KosmoThemeTarget] =
     some(KosmoThemeTarget.Markdown)
@@ -4360,7 +4443,7 @@ protocol MarkdownReaderPresentation of KosmoReaderPresentationProtocol:
 
 proc markdownHintWorkingDirectory(view: KosmoMarkdownView): string =
   if not view.editorView.isNil:
-    view.editorView[].editor.workingDirectory()
+    view.editorView.target.editor.workingDirectory()
   else:
     getCurrentDir()
 
@@ -4386,31 +4469,11 @@ proc newKosmoMarkdownView(editorView: KosmoEditorView): KosmoMarkdownView =
   discard result.withProtocol(MarkdownReaderPresentation)
   discard result.withProtocol(KosmoMarkdownHintSurface)
   discard result.withProtocol(MarkdownToolbarFocus)
+  discard result.withProtocol(MarkdownSearchHost)
   result.matterGrammarSources = editorView.editor.viewerGrammarSources()
   result.previewGrammarRevision = editorView.editor.viewerGrammarRevision()
-  result.editorView = editorView.unsafeWeakRef()
-  let weakView = result.unsafeWeakRef()
-  result.search = newKosmoViewerSearch(
-    result,
-    "Markdown",
-    proc(): seq[string] =
-      if not weakView.isNil:
-        result = @[weakView[].textView().stringValue()]
-    ,
-    proc(match: KosmoViewerMatch) =
-      if not weakView.isNil:
-        let view = weakView[]
-        view.pendingFileSearchMatch = none(filesearch.FileSearchMatch)
-        view.pendingSearchRange = some(match.range)
-        view.revealPendingMarkdownSearch()
-    ,
-    proc() =
-      if not weakView.isNil:
-        weakView[].pendingSearchRange = none(nimkit.TextRange)
-        weakView[].pendingFileSearchMatch = none(filesearch.FileSearchMatch)
-        weakView[].selectMarkdownRange(nimkit.initTextRange(0, 0))
-    ,
-  )
+  result.editorView.target = editorView
+  result.search = newKosmoViewerSearch(result, "Markdown")
   result.connect(nimkit.markdownDidFinishParsing, result, markdownSearchDidParse)
   result.textView().layoutManager().connect(
     nimkit.layoutDidComplete, result, markdownSearchDidLayout
@@ -4451,10 +4514,10 @@ proc openHelpDocument(view: KosmoEditorView): bool =
     preferredFirstResponder = helpView.textView(),
     tooltip = "Moe Help",
     onActivate = proc(document: KosmoPaneDocument, hostPane: nimkit.View) =
-      discard document
       let pane = KosmoEditorPane(hostPane)
-      helpView.editorView = pane.editorView.unsafeWeakRef()
-      helpView.textView().delegate = nimkit.DynamicAgent(pane)
+      let helpView = KosmoMarkdownView(document.contentView)
+      helpView.editorView.target = pane.editorView
+      helpView.attachMarkdownLinkHandler(pane)
       helpView.markdownStyle = pane.markdownControls.markdownPresentationStyle(),
   )
   controller.openPaneDocument(group, document, insertAfterSelected = true)
@@ -4603,7 +4666,7 @@ proc markdownViewForBuffer(
     result = pane.markdownView
   else:
     result = newKosmoMarkdownView(pane.editorView)
-    result.textView().delegate = nimkit.DynamicAgent(pane)
+    result.attachMarkdownLinkHandler(pane)
   pane.markdownPreviews.add KosmoMarkdownPreview(bufferId: id, view: result)
   controller.touchMarkdownPreview(pane, pane.markdownPreviews.high)
 
@@ -4770,9 +4833,8 @@ proc newKosmoEditorPane(editorView: KosmoEditorView): KosmoEditorPane =
   discard result.withProtocol(KosmoEditorPaneLayout)
   discard result.withProtocol(KosmoEditorPaneEvents)
   discard result.withProtocol(KosmoEditorPaneCommandDispatch)
-  discard result.withProtocol(KosmoMarkdownLinkDelegate)
   discard result.withProtocol(EditorPaneToolbarFocus)
-  result.markdownView.textView().delegate = nimkit.DynamicAgent(result)
+  result.markdownView.attachMarkdownLinkHandler(result)
 
 proc groupForView(
     controller: KosmoDockController, view: KosmoEditorView

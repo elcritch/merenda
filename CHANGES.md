@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- Kosmo scrolls smoothly while agents or other tools edit files and run Git.
+  Git status refreshes no longer rebuild the branch menu unless branches or
+  worktrees change. NimKit only reinstalls the native macOS menu bar when a
+  menu it presents changes, not when a popup or context menu does.
+- Hidden NimKit views no longer trigger window redraws, so busy terminals in
+  hidden containers stop costing frames.
+- On macOS, Metal rendering no longer flushes the hidden OpenGL surface on the
+  main thread every frame. FigDraw 0.50.2 includes the upstream Siwin change.
+- NimKit reuses the font and image ID sets sent to the renderer on placement-only
+  scene updates, reducing the cost of moving image-heavy views.
+- Attach an existing tmux session with `kosmo --tmux work`, or add
+  `--ssh user@host` for a remote session. Each pane opens in a labeled terminal
+  tab with scrollback in the originating or active Kosmo window. Closing the
+  session's last tab detaches it from that window. Omit the session name to
+  create a new tmux session locally or over SSH.
+- Right-click a Kosmo tmux tab to open a tmux window or reopen a hidden pane
+  in that session.
+- Use Terminex 0.4.3 to keep shell title updates out of command output.
+- Release closed terminal tabs, Markdown previews, and editor panes in Kosmo.
+  Closing a window also releases its file browser and table views.
+- NimKit's `MonoTextView.rawEventAction` accepts a `nimcall` proc that receives
+  the view and the input event. Existing `rawEventHandler` closures still work.
+- Kosmo's Markdown, Git diff, and GitHub viewers implement NimKit's
+  `TextSearchHostProtocol` to supply search text, reveal matches, and clear selections.
+- Markdown previews draw fenced `mermaid` diagrams as SVG with native FigDraw
+  text and support zooming and panning inside the preview. The Atlas `mermaid`
+  feature is enabled automatically for Kosmo. Fences that cannot be rendered
+  remain visible as code.
+- Markdown previews use the zoomable SVG viewer for linked and embedded SVGs.
+  Kosmo opens SVG and Mermaid files with its source and preview toolbar.
+- Require Sigils 0.39.4 and Thetos 0.10.1 or later.
 - Import NimKit by area, for example `merenda/nimkit/[controls, text, view]`.
   The full toolkit remains available from `merenda/nimkit`.
 - The experimental NimKit shared library supports the button, checkbox, radio,

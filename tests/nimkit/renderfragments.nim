@@ -1325,6 +1325,35 @@ suite "NimKit render fragments":
     check not hasImage(first.imageId())
     check not hasImage(second.imageId())
 
+  test "published resource IDs outlive the manifest and stay isolated from additions":
+    clearImageCache()
+    let
+      first = newImageResource(testImage(3, 3))
+      second = newImageResource(testImage(4, 4))
+      handle = TextStyle(fontName: defaultFontName(), fontSize: 13).textFont()
+    var manifest = initRenderResourceManifest()
+    manifest.addImage(first)
+    let before = manifest.snapshot()
+    manifest.addFont(handle.font)
+    let withFont = manifest.snapshot()
+    block:
+      var other = initRenderResourceManifest()
+      other.addImage(first.imageId())
+      other.addImage(second)
+      manifest.addResources(other)
+    let merged = manifest.snapshot()
+    manifest = nil
+
+    check not hasImage(first.imageId())
+    check not hasImage(second.imageId())
+    check before.containsImage(first.imageId())
+    check not before.containsFont(handle.fontId())
+    check withFont.containsFont(handle.fontId())
+    check not withFont.containsImage(second.imageId())
+    check merged.imageCount() == 2
+    check merged.containsImage(second.imageId())
+    check merged.containsFont(handle.fontId())
+
   test "removed view resources leave the live manifest at the frame boundary":
     clearImageCache()
     let

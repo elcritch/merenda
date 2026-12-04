@@ -10,6 +10,25 @@ Scans run on NimKit's shared worker pool. Root changes and filesystem notificati
 invalidate older generations, and overlapping requests coalesce into one follow-up
 scan. A completed snapshot updates both views without resetting browser expansion
 or quick-open selection when the selected file still exists.
+
+```mermaid
+flowchart TD
+  Change[Workspace change] --> Scan[Scan on a background worker]
+  Scan --> Current{Generation still current?}
+  Current -->|Yes| Snapshot[Publish the shared snapshot]
+  Current -->|No| Discard[Discard stale result]
+  Snapshot --> Browser[File browser]
+  Snapshot --> QuickOpen[Quick open]
+```
+
+Use **+** and **−** to zoom the diagram. Scroll or drag to pan, and select
+**Fit** to reset the preview. Control-scroll or Command-scroll zooms around
+the pointer.
+
+Markdown previews use the same controls for SVG images and `svg` code fences.
+Open an `.svg`, `.mmd`, or `.mermaid` file to view it in Kosmo. The preview
+toolbar switches between the diagram and its editable source.
+
 Browser refreshes preserve the first visible file and its fractional row offset,
 including when files are inserted or removed above it, and keep selections tied
 to file paths. If the anchor file disappears, the browser retains the previous
@@ -19,6 +38,42 @@ When the file tree has keyboard focus, `j` and `k` move down and up, and `h` and
 `l` behave like the left and right arrows to collapse and expand folders. These
 unmodified keys remain ordinary text in the file filter. Shifted browser shortcuts
 such as `Shift-H` keep their existing behavior.
+
+## Open a tmux session
+
+On a POSIX client, supply a session name to attach to an existing session.
+Omit the name to create a fresh session. Both forms work locally and over SSH.
+Run the command from a Kosmo terminal to open tabs in that window. From another
+terminal, Kosmo uses its active window. If Kosmo is closed, it opens a window.
+
+```sh
+kosmo --tmux work
+kosmo --tmux work --ssh me@devbox
+kosmo --tmux --ssh me@devbox
+```
+
+The SSH form uses your OpenSSH configuration, including host aliases, keys and
+the agent. The host must accept a noninteractive SSH connection and have
+`tmux` on its path.
+
+Each pane gets a tab labeled with its session and pane title, such as
+`tmux work · 0.0 shell`. Remote tabs show the SSH destination in their tooltip.
+Use Kosmo's native scrolling and search to browse up to 10,000 lines of history.
+You can select and copy text
+from the live screen or scrollback, then paste from the system clipboard using
+the usual Kosmo terminal shortcuts. While a tmux tab is selected,
+**New Terminal** creates a window in that session.
+Right-click a tmux tab and choose **Open tmux tab** to create a window in its
+session or reopen one of its hidden panes. Windows created by another tmux
+client appear in the tab strip while you continue editing.
+Single-pane windows follow the Kosmo viewport size subject to tmux's window
+sizing policy. Split panes retain their server layout and appear in separate tabs.
+
+Closing a tab hides that pane in Kosmo. Closing the last tab for a session
+detaches it from that Kosmo window. The programs keep running on the server.
+Use the session name shown on the tab to reattach later or reveal hidden panes.
+If the connection drops, reattaching refreshes the existing tabs with the
+server's current screen and scrollback.
 
 ## File and Git notifications
 

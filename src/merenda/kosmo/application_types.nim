@@ -28,9 +28,12 @@ type
     search: KosmoViewerSearch
     pendingSearchRange: Option[nimkit.TextRange]
     pendingFileSearchMatch: Option[filesearch.FileSearchMatch]
-    editorView: WeakRef[KosmoEditorView]
+    editorView: BackRef[KosmoEditorView]
     previewWatch: KosmoMarkdownCacheWatch
     previewGrammarRevision: uint64
+
+  KosmoMarkdownLinkHandler = ref object of nimkit.Responder
+    pane: BackRef[KosmoEditorPane]
 
   KosmoMarkdownCacheWatch = ref object of nimkit.DynamicAgent
     controller: backrefs.BackRef[KosmoDockController]
@@ -65,7 +68,7 @@ type
     colorModeButton*: nimkit.Button
     decreaseFontButton*: nimkit.Button
     increaseFontButton*: nimkit.Button
-    editorView: WeakRef[KosmoEditorView]
+    editorView: BackRef[KosmoEditorView]
     xColorPreferences: array[KosmoThemeTarget, KosmoReaderColorPreference]
     xFontSize: float32
 
@@ -99,8 +102,11 @@ type
     hoverRequestId: int
     hoverText: string
 
+  KosmoDocumentTabs = ref object of nimkit.DocumentTabs
+    editorView: BackRef[KosmoEditorView]
+
   KosmoEditorTabsHandler = ref object of nimkit.Responder
-    editorView: WeakRef[KosmoEditorView]
+    editorView: BackRef[KosmoEditorView]
     dockController: WeakRef[KosmoDockController]
     appearanceWindow: WeakRef[nimkit.Window]
     keyboardTabbing: bool
@@ -163,7 +169,7 @@ type
     groups: seq[KosmoEditorGroup]
     hosts: seq[KosmoDockHost]
     xActiveGroup: KosmoEditorGroup
-    projectedEditorView: WeakRef[KosmoEditorView]
+    projectedEditorView: BackRef[KosmoEditorView]
     nextGroupIdentifier: int
     nextDocumentIdentifier: int
     markdownPreviewByteBudget: Natural
@@ -239,7 +245,7 @@ type
 
   KosmoWindowLifecycle = ref object of nimkit.Responder
     monitorsGitStatus: bool
-    frontend: WeakRef[KosmoApplication]
+    frontend: backrefs.BackRef[KosmoApplication]
 
   KosmoDetachedWindowLifecycle = ref object of nimkit.Responder
     controller: WeakRef[KosmoDockController]
@@ -248,7 +254,24 @@ type
     controller: backrefs.BackRef[KosmoDockController]
     manager: backrefs.BackRef[KosmoWindowManager]
 
+  KosmoTmuxPane = object
+    pane: TmuxPane
+    document: KosmoPaneDocument
+    ready: bool
+    requestedColumns, requestedRows: int
+
+  KosmoTmuxAttachment = ref object
+    backRefs: backrefs.BackRefSet[KosmoTmuxAttachment]
+    client: TmuxClient
+    host, socketPath, identifier: string
+    panes: Table[string, KosmoTmuxPane]
+    attachGroup: KosmoEditorGroup
+    newWindowGroups: Table[string, KosmoEditorGroup]
+    cancelPoll: proc() {.closure.}
+
   KosmoApplication* = ref object
+    backRefs: backrefs.BackRefSet[KosmoApplication]
+    tmuxAttachments: seq[KosmoTmuxAttachment]
     application*: nimkit.Application
     window*: nimkit.Window
     editorView*: KosmoEditorView

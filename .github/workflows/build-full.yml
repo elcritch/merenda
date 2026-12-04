@@ -113,9 +113,9 @@ jobs:
     - name: Check shared test runner coverage
       run: nim e --skipParentCfg:on --skipProjCfg:on .github/scripts/check_test_imports.nims
 
-    - name: Install macOS text rendering libraries
+    - name: Install macOS text rendering libraries and tmux
       if: runner.os == 'macOS'
-      run: brew install harfbuzz fribidi
+      run: brew install harfbuzz fribidi tmux
 
     - name: Setup software OpenGL (Mesa)
       if: runner.os == 'Windows'
@@ -138,6 +138,7 @@ jobs:
           clang \
           xvfb \
           xauth \
+          tmux \
           libx11-xcb-dev \
           libxcb1-dev \
           libxcursor-dev \

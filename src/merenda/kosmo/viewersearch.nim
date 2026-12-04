@@ -1,4 +1,4 @@
-## Kosmo document adapters for NimKit's reusable search controller.
+## Kosmo document search using NimKit's reusable search controller.
 
 import ../nimkit as nimkit
 import ../nimkit/text/searchcontrollers
@@ -8,13 +8,5 @@ type
   KosmoViewerMatch* = TextSearchLocation
   KosmoViewerSearch* = TextSearchController
 
-proc newKosmoViewerSearch*(
-    host: nimkit.View,
-    subject: string,
-    sources: proc(): seq[string] {.closure.},
-    reveal: proc(match: TextSearchLocation) {.closure.},
-    clear: proc() {.closure.},
-): TextSearchController =
-  newTextSearchController(
-    host, subject, TextSearchAdapter(sources: sources, reveal: reveal, clear: clear)
-  )
+proc newKosmoViewerSearch*(host: nimkit.View, subject: string): KosmoViewerSearch =
+  newTextSearchController(host, subject)

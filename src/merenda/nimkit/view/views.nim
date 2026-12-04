@@ -449,12 +449,13 @@ proc dirtyRects*(view: View): seq[Rect] =
   view.invalidRects()
 
 proc needsDisplayInSubtree*(view: View): bool =
+  ## Hidden descendants cannot draw. Showing one again marks it for display, and
+  ## its advanced display revision makes rendering recapture any hidden updates.
   if view.needsDisplay:
     return true
   for child in view.xSubviews:
-    if child.needsDisplayInSubtree():
+    if ssHidden notin child.xWidgetStates and child.needsDisplayInSubtree():
       return true
-  false
 
 proc needsDisplayUpdateInSubtree*(view: View): bool =
   view.needsDisplayInSubtree() or

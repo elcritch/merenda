@@ -208,14 +208,13 @@ suite "Workspace resource lifetimes":
       let app = newApplication("Git settlement test")
       let deadline = getMonoTime() + initDuration(seconds = 60)
       let timer = backgroundTimerThread()
-      while getMonoTime() < deadline:
-        if getThreadId(timer.toSigilThread()[]) >= 0 and
-            processResourceUsage().childProcesses == 0:
-          break
+      var baseline = processResourceUsage()
+      while (getThreadId(timer.toSigilThread()[]) < 0 or baseline.childProcesses != 0) and
+          getMonoTime() < deadline:
         discard app.runForFrames(1)
         sleep(1)
+        baseline = processResourceUsage()
       require getThreadId(timer.toSigilThread()[]) >= 0
-      let baseline = processResourceUsage()
       require baseline.childProcesses == 0
       require baseline.fileDescriptors >= 0
       let control = newSharedPtr(GitSettlementControl())

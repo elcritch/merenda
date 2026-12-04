@@ -82,6 +82,11 @@ type
     xSearchEntries: seq[FileTreeSearchEntry]
     xSearchIndexValid: bool
 
+  BranchMenuInputs = object
+    ## Snapshot fields that shape the branch menu; file entries are excluded.
+    rootPaths: seq[string]
+    snapshots: seq[gitstatus.GitStatusSnapshot]
+
   FileBrowserPanel* = ref object of nimkit.View
     fileTree*: FileTree
     filterField*: nimkit.TextField
@@ -104,6 +109,7 @@ type
     expressionButton: nimkit.Button
     errorLabel: nimkit.Label
     promptLabel: nimkit.Label
+    branchMenuInputs: Option[BranchMenuInputs]
 
   FileFilterFieldEditor = ref object of nimkit.FieldEditor
     panel: WeakRef[FileBrowserPanel]
@@ -954,7 +960,6 @@ proc startGitStatusMonitoring*(
   result.connect(gitstatus.gitRepositoryDidUpdate, tree, repositoryUpdated)
   tree.xGitStatusService = result
   result.rootPaths = tree.xRootPaths
-  tree.xWorkspaceFiles.connect(workspaceRepositoryDidChange, tree, workspaceGitChanged)
   tree.xWorkspaceFiles.startMonitoring()
 
 proc refreshGitStatus*(tree: FileTree): bool {.discardable.} =
@@ -975,9 +980,6 @@ proc stopGitStatusMonitoring*(tree: FileTree) =
   tree.xWorkspaceFiles.stopMonitoring()
   if tree.xGitStatusService.isNil:
     return
-  tree.xWorkspaceFiles.disconnect(
-    workspaceRepositoryDidChange, tree, workspaceGitChanged
-  )
   tree.xGitStatusService.disconnect(
     gitstatus.gitStatusDidRefresh, tree, applyRefreshedGitStatus
   )
@@ -1091,7 +1093,27 @@ proc worktreeTerminalItem(
     if not panel.isNil and not panel[].onOpenTerminal.isNil:
       panel[].onOpenTerminal(worktree.path)
 
+proc branchMenuInputs(tree: FileTree): BranchMenuInputs =
+  result.rootPaths = tree.rootPaths
+  for root in tree.rootPaths:
+    if root in tree.xGitSnapshots:
+      var snapshot = tree.xGitSnapshots[root]
+      snapshot.entries.setLen(0)
+      snapshot.errorMessage.setLen(0)
+      snapshot.workerThreadId = 0
+      # The menu never lists the current branch's details, so commits on it
+      # do not change the menu.
+      for index in countdown(snapshot.branchInfo.high, 0):
+        if snapshot.branchInfo[index].name == snapshot.branch:
+          snapshot.branchInfo.delete(index)
+      result.snapshots.add snapshot
+
 proc updateBranches(panel: FileBrowserPanel) =
+  # File edits refresh Git status often, but rarely change branches or worktrees.
+  let inputs = panel.fileTree.branchMenuInputs()
+  if panel.branchMenuInputs == some(inputs):
+    return
+  panel.branchMenuInputs = some(inputs)
   let menu = panel.branchButton.menu()
   let weakPanel = panel.unsafeWeakRef()
   menu.clear()
@@ -1573,6 +1595,9 @@ proc newFileTree*(
   result.indentationPerLevel = indentationPerLevel
   result.xWorkspaceFiles = newWorkspaceFiles(entryLimit = directoryEntryLimit)
   result.xWorkspaceFiles.connect(workspaceFilesDidChange, result, applyWorkspaceFiles)
+  result.xWorkspaceFiles.connect(
+    workspaceRepositoryDidChange, result, workspaceGitChanged
+  )
   result.xGitFileStates = initTable[string, gitstatus.GitFileState]()
   result.xGitDescendantStates = initTable[string, gitstatus.GitFileState]()
   result.xGitChildren = initTable[string, seq[string]]()

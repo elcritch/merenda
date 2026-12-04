@@ -12,22 +12,19 @@ import zippy/crc
 
 const ZipLocalHeader = "PK\x03\x04"
 
-proc findMatterPackageRoot(): string {.compileTime.} =
-  for searchPath in querySettingSeq(MultipleValueSetting.searchPaths):
-    let
-      sourceDir = searchPath
-      packageRoot = sourceDir.parentDir
-    if fileExists(sourceDir / "matter.nim") and
-        dirExists(packageRoot / "data" / "grammars"):
-      return packageRoot
+proc findMatterSourceDirectory(): string {.compileTime.} =
+  for sourceDirectory in querySettingSeq(MultipleValueSetting.searchPaths):
+    if fileExists(sourceDirectory / "matter.nim") and
+        dirExists(sourceDirectory / "data" / "grammars"):
+      return sourceDirectory
   raise newException(ValueError, "could not locate Matter's grammar archives")
 
-const MatterPackageRoot = findMatterPackageRoot()
+const MatterSourceDirectory = findMatterSourceDirectory()
 
 template embedGrammarArchive(package: untyped): untyped =
   (
     path: package.dataArchivePath,
-    contents: staticRead(MatterPackageRoot / package.dataArchivePath),
+    contents: staticRead(MatterSourceDirectory / package.dataArchivePath),
   )
 
 const EmbeddedGrammarArchives = block:

@@ -15,6 +15,7 @@ type CliClientState = object
   endpoint: array[ClientValueCapacity, char]
   registry: array[ClientValueCapacity, char]
   origin: array[ClientValueCapacity, char]
+  sshHost: array[ClientValueCapacity, char]
   showsDiff: bool
   opensStdin: bool
   addsPaths: bool
@@ -33,7 +34,15 @@ proc load(buffer: ptr array[ClientValueCapacity, char]): string =
 proc sendOpenRequest(state: ptr CliClientState) {.thread.} =
   try:
     let response =
-      if state.opensStdin:
+      if state.sshHost[0] != '\0':
+        attachTmuxInRunningKosmo(
+          state.path.addr.load(),
+          state.sshHost.addr.load(),
+          preferredEndpoint = state.endpoint.addr.load(),
+          originWindow = state.origin.addr.load(),
+          registryDirectory = state.registry.addr.load(),
+        )
+      elif state.opensStdin:
         openStdinInRunningKosmo(
           state.path.addr.load(),
           state.diffText.addr.load(),
@@ -67,6 +76,7 @@ proc sendOpenRequest(state: ptr CliClientState) {.thread.} =
 proc requestWhilePumping(
     path, endpoint, registry: string,
     origin = "",
+    sshHost = "",
     diffText = "",
     workingDirectory = "",
     showsDiff = false,
@@ -82,6 +92,7 @@ proc requestWhilePumping(
   endpoint.store(state.endpoint)
   registry.store(state.registry)
   origin.store(state.origin)
+  sshHost.store(state.sshHost)
   state.showsDiff = showsDiff
   state.opensStdin = opensStdin
   state.addsPaths = addsPaths
@@ -99,6 +110,30 @@ proc requestWhilePumping(
   )
 
 suite "Kosmo CLI open transport":
+  test "an SSH tmux request preserves its origin and optional session name":
+    let registry = createTempDir("kosmo-tmux-transport-", "")
+    defer:
+      removeDir(registry)
+    var received: seq[KosmoCliOpenRequest]
+    let server = startKosmoCliOpenServer(
+      proc(request: KosmoCliOpenRequest): KosmoCliOpenResponse =
+        received.add request
+        KosmoCliOpenResponse(),
+      registry,
+    )
+    defer:
+      server.close()
+    for session in ["figdraw", ""]:
+      let response = requestWhilePumping(
+        session, server.endpointPath(), registry, origin = "source", sshHost = "me@dev"
+      )
+      require response.delivered and response.errorCount == 0
+      require received.len > 0
+      check received[^1].kind == kcrAttachTmux
+      check received[^1].originWindow == "source"
+      check received[^1].tmuxSession == session
+      check received[^1].sshHost == "me@dev"
+
   test "source position syntax including Nim diagnostic spaces survives transport":
     let registry = createTempDir("kosmo-location-transport-", "")
     defer:
