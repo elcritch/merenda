@@ -20,6 +20,7 @@ const
   KosmoGitHubTabIdentifier* = "kosmo.github"
   GitHubDefaultRefreshIntervalMilliseconds* = 180_000
   GitHubRefreshDebounceInterval = initDuration(milliseconds = 300)
+  GitHubWorkspaceRefreshCooldown = initDuration(seconds = 30)
 
 type
   GitHubRequestControl = object
@@ -62,7 +63,8 @@ type
     closed*: bool
     repositoryBacked: bool
     refreshPending: bool
-    refreshDeadline, nextRefresh: MonoTime
+    refreshIsAutomatic: bool
+    refreshDeadline, nextRefresh, nextWorkspaceRefresh: MonoTime
     refreshInterval: Duration
     keyEquivalentHandler: GitHubKeyEquivalentHandler
     linkHandler: GitHubLinkHandler
@@ -192,8 +194,12 @@ proc repositoryFinished(
     panel: KosmoGitHubPanel, snapshot: GitHubSnapshot, generation: uint64
 ) {.slot.} =
   if not panel.closed and generation == panel.generation:
+    let now = getMonoTime()
     panel.loading = false
-    panel.nextRefresh = getMonoTime() + panel.refreshInterval
+    panel.nextRefresh = now + panel.refreshInterval
+    if panel.refreshIsAutomatic:
+      panel.nextWorkspaceRefresh =
+        now + min(panel.refreshInterval, GitHubWorkspaceRefreshCooldown)
     panel.applySnapshot(snapshot)
 
 proc replaceRequestControl(panel: KosmoGitHubPanel) =
@@ -203,12 +209,13 @@ proc replaceRequestControl(panel: KosmoGitHubPanel) =
   panel.control[].cancelled.store(false, moRelaxed)
   inc panel.generation
 
-proc startRefresh(panel: KosmoGitHubPanel, details: seq[int] = @[]) =
+proc startRefresh(panel: KosmoGitHubPanel, details: seq[int] = @[], automatic = false) =
   ## Cancel obsolete requests and load the current repository off the UI thread.
   if panel.isNil or panel.closed or not panel.repositoryBacked or panel.merging:
     return
   panel.replaceRequestControl()
   panel.refreshPending = false
+  panel.refreshIsAutomatic = automatic
   panel.nextRefresh = getMonoTime() + panel.refreshInterval
   panel.loading = true
   panel.syncControls()
@@ -290,8 +297,11 @@ proc pollRepositoryRefresh*(panel: KosmoGitHubPanel): bool {.discardable.} =
     return
   if panel.loading or panel.merging:
     return
-  if (panel.refreshPending and now >= panel.refreshDeadline) or now >= panel.nextRefresh:
-    panel.refresh()
+  if now >= panel.nextRefresh or (
+    panel.refreshPending and
+    now >= max(panel.refreshDeadline, panel.nextWorkspaceRefresh)
+  ):
+    panel.startRefresh(automatic = true)
     result = true
 
 proc scheduleRepositoryRefresh*(panel: KosmoGitHubPanel) =
@@ -326,6 +336,7 @@ proc displayRepository*(panel: KosmoGitHubPanel, rootPath: string) =
   if panel.rootPath != rootPath:
     panel.openPullRequests.setLen(0)
     panel.pullRequestSectionCollapsed = false
+    panel.nextWorkspaceRefresh = MonoTime()
     panel.rootPath = rootPath
     panel.setMergeStatus("")
     panel.applySnapshot(
@@ -812,6 +823,7 @@ proc newKosmoGitHubPanel(
   ):
     if not weakPanel.isNil:
       if weakPanel[].autoRefreshSwitch.on:
+        weakPanel[].nextWorkspaceRefresh = MonoTime()
         weakPanel[].scheduleRepositoryRefresh()
       else:
         weakPanel[].refreshPending = false

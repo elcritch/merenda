@@ -1,0 +1,428 @@
+## Claude Code transcript parsing, the Claude sessions tab, and hook relay.
+
+import std/[json, monotimes, os, strutils, tempfiles, times, unittest]
+
+import sigils/[core, threads]
+import merenda/nimkit
+import merenda/kosmo/kosmo
+import merenda/foundation/mainthreadwork
+when defined(posix):
+  from std/posix import mkfifo
+
+const SessionId = "5f0c2a8e-0000-4000-8000-000000000001"
+
+proc userRecord(uuid, cwd: string, content: JsonNode, extra = newJObject()): JsonNode =
+  result = %*{
+    "type": "user",
+    "uuid": uuid,
+    "sessionId": SessionId,
+    "cwd": cwd,
+    "gitBranch": "feature/claude",
+    "timestamp": "2026-12-03T11:02:39.465Z",
+    "message": {"role": "user", "content": content},
+  }
+  for key, value in extra:
+    result[key] = value
+
+proc toolUse(id, name: string, input: JsonNode, sidechain = false): JsonNode =
+  %*{
+    "type": "assistant",
+    "isSidechain": sidechain,
+    "timestamp": "2026-12-03T11:03:00.000Z",
+    "message": {
+      "role": "assistant",
+      "content": [
+        {"type": "text", "text": "Editing."},
+        {"type": "tool_use", "id": id, "name": name, "input": input},
+      ],
+    },
+  }
+
+proc toolResult(id: string, output: JsonNode, isError = false): JsonNode =
+  result = %*{
+    "type": "user",
+    "message": {
+      "role": "user",
+      "content": [{"type": "tool_result", "tool_use_id": id, "is_error": isError}],
+    },
+  }
+  if not output.isNil:
+    result["toolUseResult"] = output
+
+proc transcript(cwd: string): string =
+  let file = cwd / "src" / "app.nim"
+  var records = @[
+    userRecord("prompt-1", cwd, %"Rename `value` to *total*\n\nThen update callers."),
+    toolUse(
+      "edit-1",
+      "Edit",
+      %*{
+        "file_path": file, "old_string": "let value = 1", "new_string": "let total = 1"
+      },
+    ),
+    toolResult(
+      "edit-1",
+      %*{
+        "filePath": file,
+        "structuredPatch": [
+          {
+            "oldStart": 3,
+            "oldLines": 3,
+            "newStart": 3,
+            "newLines": 3,
+            "lines": [" import std/os", "-let value = 1", "+let total = 1", " echo 1"],
+          }
+        ],
+      },
+    ),
+    toolUse(
+      "edit-2", "Edit", %*{"file_path": file, "old_string": "a", "new_string": "b"}
+    ),
+    toolResult(
+      "edit-2",
+      %*{
+        "structuredPatch": [
+          {
+            "oldStart": 9,
+            "oldLines": 1,
+            "newStart": 9,
+            "newLines": 1,
+            "lines": ["-echo value", "+echo total"],
+          }
+        ]
+      },
+    ),
+    toolUse(
+      "rejected", "Edit", %*{"file_path": file, "old_string": "x", "new_string": "y"}
+    ),
+    toolResult("rejected", nil, isError = true),
+    toolUse(
+      "sidechain",
+      "Write",
+      %*{"file_path": file, "content": "ignored"},
+      sidechain = true,
+    ),
+    userRecord(
+      "meta",
+      cwd,
+      %*[{"type": "text", "text": "Skill instructions"}],
+      %*{"isMeta": true},
+    ),
+    userRecord("interrupt", cwd, %*[{"type": "text", "text": "[Request interrupted"}]),
+    userRecord(
+      "prompt-2",
+      cwd,
+      %"<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>src/app.nim</command-args>",
+    ),
+    toolUse(
+      "write-1",
+      "Write",
+      %*{"file_path": cwd / "notes.md", "content": "# Notes\nfirst\n"},
+    ),
+    toolResult("write-1", %*{"type": "create", "structuredPatch": []}),
+    toolUse(
+      "multi-1",
+      "MultiEdit",
+      %*{
+        "file_path": file, "edits": [{"old_string": "one\ntwo", "new_string": "three"}]
+      },
+    ),
+    toolResult("multi-1", %*{}),
+    toolUse(
+      "pending", "Edit", %*{"file_path": file, "old_string": "p", "new_string": "q"}
+    ),
+    %*{"type": "ai-title", "aiTitle": "Rename value", "sessionId": SessionId},
+  ]
+  for record in records:
+    result.add $record & "\n"
+  result.add "not json\n"
+
+proc writeSession(configDirectory, projectPath: string): string =
+  let directory = claudeProjectDirectory(projectPath, configDirectory)
+  createDir(directory)
+  result = directory / SessionId & ".jsonl"
+  writeFile(result, transcript(projectPath))
+
+proc hookEvent(name, cwd: string, extra = newJObject()): ClaudeHookEvent =
+  var node = %*{"hook_event_name": name, "session_id": SessionId, "cwd": cwd}
+  for key, value in extra:
+    node[key] = value
+  parseClaudeHookEvent($node)
+
+proc tabTitle(tabs: DocumentTabs, prefix: string): string =
+  for item in tabs.items:
+    if item.identifier.startsWith(prefix):
+      return item.title
+
+proc waitFor(condition: proc(): bool): bool =
+  let deadline = getMonoTime() + initDuration(seconds = 60)
+  while getMonoTime() < deadline:
+    if condition():
+      return true
+    discard getCurrentSigilThread().pollAll(NonBlocking)
+    discard drainMainThreadWork()
+    sleep(5)
+  condition()
+
+suite "Claude Code transcripts":
+  test "prompts own their edits, with Git patches built from recorded hunks":
+    let session = parseClaudeSession(transcript("/work/project"), "/x/session.jsonl")
+    check session.id == "session"
+    check session.title == "Rename value"
+    check session.cwd == "/work/project"
+    check session.gitBranch == "feature/claude"
+    require session.prompts.len == 2
+    check session.prompts[0].text.startsWith("Rename `value`")
+    check session.prompts[1].text == "/review src/app.nim"
+
+    let first = session.prompts[0].edits
+    require first.len == 3
+    check first[0].status == cesApplied
+    check first[0].patch ==
+      "diff --git a/src/app.nim b/src/app.nim\n--- a/src/app.nim\n+++ b/src/app.nim\n" &
+      "@@ -3,3 +3,3 @@\n import std/os\n-let value = 1\n+let total = 1\n echo 1\n"
+    check first[0].additions == 1 and first[0].deletions == 1
+    check first[2].status == cesFailed
+    check first[2].patch.len == 0
+
+    let second = session.prompts[1].edits
+    require second.len == 3
+    check second[0].created
+    check "new file mode" in second[0].patch
+    check "@@ -0,0 +1,2 @@\n+# Notes\n+first\n" in second[0].patch
+    check second[1].tool == "MultiEdit"
+    check "@@ -1,2 +1,1 @@\n-one\n-two\n+three\n" in second[1].patch
+    check second[2].status == cesPending
+
+  test "malformed tool results and edits outside the project still produce diffs":
+    let cwd = "/work/project"
+    var content: string
+    for record in [
+      userRecord("prompt", cwd, %"Edit things"),
+      toolUse("bad-hunk", "Edit", %*{"file_path": cwd / "a.nim", "old_string": "x"}),
+      toolResult("bad-hunk", %*{"structuredPatch": [{"oldStart": 1, "lines": 42}]}),
+      toolUse("bad-multi", "MultiEdit", %*{"file_path": cwd / "b.nim", "edits": "x"}),
+      toolResult("bad-multi", %*{}),
+      toolUse(
+        "outside", "Edit", %*{"file_path": "/work/shared/c.nim", "new_string": "z"}
+      ),
+      toolResult("outside", %*{}),
+    ]:
+      content.add $record & "\n"
+    let edits = parseClaudeSession(content).prompts[0].edits
+    require edits.len == 3
+    for edit in edits:
+      check edit.status == cesApplied
+    # An unusable hunk falls back to the tool input.
+    check edits[0].patch.endsWith("@@ -1,1 +1,0 @@\n-x\n")
+    # Neither the result nor the input describes a change.
+    check edits[1].patch.len == 0
+    let snapshot = parseGitDiff(edits[2].patch, cwd)
+    require snapshot.files.len == 1
+    check snapshot.files[0].path == "../shared/c.nim"
+
+  test "following the latest session notices an older session being resumed":
+    let
+      config = createTempDir("kosmo-claude-stamps-", "")
+      project = "/work/project"
+      latest = writeSession(config, project)
+      older = latest.parentDir() / "older.jsonl"
+    defer:
+      removeDir(config)
+    writeFile(older, $userRecord("p", project, %"Old prompt") & "\n")
+    let
+      following = claudeTranscriptStamps(project, "", config)
+      pinned = claudeTranscriptStamps(project, latest, config)
+    let file = open(older, fmAppend)
+    file.write $userRecord("q", project, %"Resumed") & "\n"
+    file.close()
+    check claudeTranscriptStamps(project, "", config) != following
+    check claudeTranscriptStamps(project, latest, config) == pinned
+
+  when defined(posix):
+    test "named pipes are not read as sessions":
+      let
+        config = createTempDir("kosmo-claude-fifo-", "")
+        project = "/work/project"
+        latest = writeSession(config, project)
+        fifo = latest.parentDir() / "pipe.jsonl"
+      defer:
+        removeDir(config)
+      require mkfifo(fifo.cstring, 0o600) == 0
+      let sessions = listClaudeSessions(project, config)
+      require sessions.len == 1
+      check sessions[0].path == latest
+      check readClaudeSession(fifo).errorMessage.len > 0
+
+  test "combined prompt patches keep one Git Diff section per file":
+    let session = parseClaudeSession(transcript("/work/project"))
+    let snapshot =
+      parseGitDiff(session.prompts[0].edits.combinedPatch(), "/work/project")
+    require snapshot.files.len == 1
+    check snapshot.files[0].path == "src/app.nim"
+    check snapshot.files[0].additions == 2
+    check snapshot.files[0].deletions == 2
+
+  test "sessions list newest first under Claude Code's project slug":
+    let
+      config = createTempDir("kosmo-claude-config-", "")
+      project = "/work/my.project"
+    defer:
+      removeDir(config)
+    check claudeProjectSlug(project) == "-work-my-project"
+    let latest = writeSession(config, project)
+    let older = latest.parentDir() / "older.jsonl"
+    writeFile(older, $userRecord("p", project, %"First prompt\nmore") & "\n")
+    setLastModificationTime(older, getTime() - initDuration(hours = 1))
+    let sessions = listClaudeSessions(project, config)
+    require sessions.len == 2
+    check sessions[0].path == latest
+    check sessions[0].title == "Rename value"
+    check sessions[1].title == "First prompt"
+
+  test "hook events update a session's activity":
+    var status: ClaudeSessionStatus
+    status.applyHookEvent(
+      hookEvent("UserPromptSubmit", "/p", %*{"prompt": "Do it\nnow"})
+    )
+    check status.activity == caWorking
+    check status.detail == "Do it"
+    let edit = hookEvent(
+      "PostToolUse",
+      "/p",
+      %*{"tool_name": "Edit", "tool_input": {"file_path": "/p/a.nim"}},
+    )
+    check edit.changesFiles()
+    check parseClaudeHookEvent(edit.toJson()) == edit
+    status.applyHookEvent(
+      hookEvent(
+        "Notification",
+        "/p",
+        %*{"message": "Signed in", "notification_type": "auth_success"},
+      )
+    )
+    check status.activity == caWorking
+    let permission = hookEvent(
+      "Notification",
+      "/p",
+      %*{"message": "Approve Bash", "notification_type": "permission_prompt"},
+    )
+    check parseClaudeHookEvent(permission.toJson()) == permission
+    status.applyHookEvent(permission)
+    check status.activity == caWaiting
+    check status.detail == "Approve Bash"
+    status.applyHookEvent(hookEvent("Stop", "/p"))
+    check status.activity == caIdle
+    status.applyHookEvent(
+      hookEvent("Notification", "/p", %*{"notification_type": "idle_prompt"})
+    )
+    check status.activity == caIdle
+    expect ValueError:
+      discard parseClaudeHookEvent("{}")
+
+proc collapsedHeadings(view: MarkdownView): seq[string] =
+  for child in view.textView().subviews():
+    if child.accessibilityRole() == arDisclosureButton and
+        child.accessibilityValue() == "collapsed":
+      result.add child.accessibilityLabel()
+
+suite "Kosmo Claude sessions tab":
+  test "only prompts beyond the newest eight start collapsed":
+    var session = ClaudeSession(id: "s", path: "/x/s.jsonl", title: "Many prompts")
+    for index in 1 .. 10:
+      session.prompts.add ClaudePrompt(id: "p" & $index, text: "Prompt " & $index)
+    let panel = newKosmoClaudePanel("/work/project", reads = false)
+    defer:
+      panel.close()
+    panel.frame = rect(0, 0, 800, 2000)
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    panel.layoutSubtreeIfNeeded()
+    require panel.markdownView.waitForMarkdownLayout()
+    let collapsed = panel.markdownView.collapsedHeadings()
+    check collapsed.len == 2
+    for label in collapsed:
+      check label.endsWith("Prompt 1") or label.endsWith("Prompt 2")
+
+  test "the tab lists prompts, opens edit diffs, and follows hook events":
+    let
+      config = createTempDir("kosmo-claude-tab-", "")
+      project = createTempDir("kosmo-claude-project-", "")
+      previousConfig = getEnv(ClaudeConfigDirectoryEnvironment)
+      manager = newKosmoWindowManager(newApplication("Kosmo Claude sessions"))
+      frontend = newKosmoApplication(manager, project, monitorsGitStatus = false)
+    defer:
+      manager.close()
+      putEnv(ClaudeConfigDirectoryEnvironment, previousConfig)
+      removeDir(config)
+      removeDir(project)
+    putEnv(ClaudeConfigDirectoryEnvironment, config)
+    discard writeSession(config, project)
+    frontend.show()
+    require frontend.showClaudeSessions(project)
+    let tabs = frontend.editorPane.documentTabs
+    check tabs.selectedIdentifier.startsWith(KosmoClaudeTabIdentifier)
+    require frontend.editorPane.contentView of KosmoClaudePanel
+    let panel = KosmoClaudePanel(frontend.editorPane.contentView)
+    require panel.waitForClaudeSessions()
+    check panel.session.prompts.len == 2
+    let text = panel.markdownView.textStorage().stringValue()
+    check "Rename value" in text
+    check "/review src/app.nim" in text
+    check "src/app.nim" in text
+
+    check panel.openLink(ClaudeEditLinkPrefix & "edit-1")
+    require not frontend.gitDiffPanel.isNil
+    check frontend.gitDiffPanel.snapshot.files.len == 1
+    check frontend.gitDiffPanel.snapshot.files[0].path == "src/app.nim"
+    check tabs.selectedIdentifier == KosmoClaudeDiffTabIdentifier
+
+    let response = manager.openCliRequestForTesting(
+      KosmoCliOpenRequest(
+        requestId: "claude-hook",
+        kind: kcrClaudeEvent,
+        claudeEvent:
+          hookEvent("UserPromptSubmit", project, %*{"prompt": "Next"}).toJson(),
+      )
+    )
+    check response.delivered
+    check response.errors.len == 0
+    check tabs.tabTitle(KosmoClaudeTabIdentifier & ":") ==
+      "Claude · " & project.lastPathPart() & " · Working"
+
+    let path = claudeProjectDirectory(project, config) / SessionId & ".jsonl"
+    let file = open(path, fmAppend)
+    file.write $userRecord("prompt-3", project, %"A third prompt") & "\n"
+    file.close()
+    discard manager.openCliRequestForTesting(
+      KosmoCliOpenRequest(
+        requestId: "claude-stop",
+        kind: kcrClaudeEvent,
+        claudeEvent: hookEvent("Stop", project).toJson(),
+      )
+    )
+    check waitFor(
+      proc(): bool =
+        panel.pollTranscripts()
+        panel.session.prompts.len == 3
+    )
+    check panel.tabTitle() == "Claude · " & project.lastPathPart()
+
+    # Resuming an older session only appends to its file.
+    let older = path.parentDir() / "older.jsonl"
+    writeFile(older, $userRecord("old", project, %"Older session") & "\n")
+    setLastModificationTime(older, getTime() - initDuration(hours = 1))
+    check waitFor(
+      proc(): bool =
+        panel.pollTranscripts()
+        panel.sessions.len == 2
+    )
+    let resumed = open(older, fmAppend)
+    resumed.write $userRecord("new", project, %"Resumed prompt") & "\n"
+    resumed.close()
+    check waitFor(
+      proc(): bool =
+        panel.pollTranscripts()
+        panel.session.path == older
+    )
+    check panel.session.prompts.len == 2

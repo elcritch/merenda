@@ -606,7 +606,7 @@ proc readGitHubSnapshot*(
       except CatchableError:
         break
 
-proc markdownText(value: string): string =
+proc markdownText*(value: string): string =
   for ch in value:
     case ch
     of '\r', '\n', '\t':
@@ -630,7 +630,7 @@ proc markdownUrl(value: string): string =
       .replace("|", "%7C")
       .replace("\\", "%5C")
 
-proc markdownCode(value: string): string =
+proc markdownCode*(value: string): string =
   ## A code span whose fence is longer than any backtick run in `value`.
   var longest, run: int
   for ch in value:

@@ -25,16 +25,17 @@ from ../nimkit/view/viewgeometry import setFrameFromLayout
 import ../nimkit/core/selectors as nimkitSelectors
 import
   ./[
-    about, applicationassets, cliopen, config, contextpanel, filesearchpanel, filetree,
-    gitdiff, githubviewer, hintsmode, inputtranslation, matterworkers, moe,
-    moehighlighting, panedocuments, panekeys, quickopen, recovery, scrolling, searchbar,
-    settings, shortcutpresentation, shortcuts, terminalsearch, textbackendlogging,
-    viewersearch, updater, tmuxcontrol,
+    about, applicationassets, claudeviewer, cliopen, config, contextpanel,
+    filesearchpanel, filetree, gitdiff, githubviewer, hintsmode, inputtranslation,
+    matterworkers, moe, moehighlighting, panedocuments, panekeys, quickopen, recovery,
+    scrolling, searchbar, settings, shortcutpresentation, shortcuts, terminalsearch,
+    textbackendlogging, viewersearch, updater, tmuxcontrol,
   ]
 
 export
-  cliopen, config, contextpanel, filesearchpanel, filetree, gitdiff, githubviewer,
-  hintsmode, moe, moehighlighting, panedocuments, quickopen, settings, terminalsearch
+  claudeviewer, cliopen, config, contextpanel, filesearchpanel, filetree, gitdiff,
+  githubviewer, hintsmode, moe, moehighlighting, panedocuments, quickopen, settings,
+  terminalsearch
 export shortcuts except nativeEditingCommand, installKosmoFieldEditorCommands
 export applicationassets except configureKosmoApplicationAssets
 export shortcutpresentation except focusPanelNumber

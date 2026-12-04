@@ -17,9 +17,9 @@ when defined(posix):
       if not (condition):
         raise newException(IOError, "Timed out waiting for " & astToStr(condition))
 
-  proc openTmuxTabMenu(
-      frontend: KosmoApplication, identifier: string
-  ): tuple[menu: Menu, popup: PopupMenuButton] =
+  proc openTabMenuItem(
+      frontend: KosmoApplication, identifier, title: string
+  ): tuple[item: MenuItem, popup: PopupMenuButton] =
     let
       tabs = frontend.documentTabs
       index = tabs.identifiers().find(identifier)
@@ -38,9 +38,17 @@ when defined(posix):
       if child of PopupMenuButton:
         let popup = PopupMenuButton(child)
         for action in popup.menu().items():
-          if action.title == "Open tmux tab" and not action.submenu.isNil:
-            return (action.submenu, popup)
-    raise newException(ValueError, "Missing Open tmux tab submenu for " & identifier)
+          if action.title == title:
+            return (action, popup)
+    raise newException(ValueError, "Missing " & title & " for " & identifier)
+
+  proc openTmuxTabMenu(
+      frontend: KosmoApplication, identifier: string
+  ): tuple[menu: Menu, popup: PopupMenuButton] =
+    let (item, popup) = frontend.openTabMenuItem(identifier, "Open tmux tab")
+    if item.submenu.isNil:
+      raise newException(ValueError, "Open tmux tab has no submenu for " & identifier)
+    (item.submenu, popup)
 
   suite "Kosmo tmux":
     test "attach restores native history and clipboard, tracks panes and detaches":
@@ -216,7 +224,11 @@ when defined(posix):
         awaitCondition(
           "while-detached" in tmux(["capture-pane", "-p", "-t", "work:"]).output
         )
-        frontend.attachTmux("work", socketPath = socket)
+        frontend.window.setContentView(frontend.contentView)
+        frontend.contentView.frame = rect(0, 0, 640, 480)
+        block:
+          let reconnect = frontend.openTabMenuItem(tab, "Reconnect tmux session")
+          check reconnect.item.perform(frontend.window, reconnect.popup)
         awaitCondition("while-detached" in lines())
         check lines().count("before-detach") == 1
         check frontend.documentTabs.len == count
@@ -224,6 +236,22 @@ when defined(posix):
         check frontend.editorPane.contentView == View(view)
         require view.sendInput("after-reconnect\r")
         awaitCondition("after-reconnect" in lines())
+
+        # Attaching by name creates a missing session; reconnecting never does.
+        frontend.attachTmux("fresh", socketPath = socket)
+        awaitCondition(
+          frontend.documentTabs.selectedItem().title.startsWith("tmux fresh · ")
+        )
+        check tmux(["has-session", "-t", "=fresh"]).exitCode == 0
+        frontend.documentTabs.selectedIdentifier = tab
+        require tmux(["kill-session", "-t", "=work"]).exitCode == 0
+        awaitCondition(frontend.statusLabel.text.startsWith("tmux work:"))
+        block:
+          let reconnect = frontend.openTabMenuItem(tab, "Reconnect tmux session")
+          check reconnect.item.perform(frontend.window, reconnect.popup)
+        awaitCondition(frontend.statusLabel.text.startsWith("tmux work:"))
+        check tmux(["has-session", "-t", "=work"]).exitCode != 0
+        check not frontend.documentTabs[tab].isNil
 
     test "SSH attach routes tabs and context actions to the correct session":
       let tmuxExe = findExe("tmux")

@@ -12,6 +12,7 @@ const
   KosmoShowTerminalAction* = "kosmo.showTerminal"
   KosmoShowGitDiffAction* = "kosmo.showGitDiff"
   KosmoShowGitHubAction* = "kosmo.showGitHub"
+  KosmoShowClaudeAction* = "kosmo.showClaude"
   KosmoSaveAction* = "kosmo.save"
   KosmoCloseTabAction* = "kosmo.closeTab"
   KosmoCloseWindowAction* = "kosmo.closeWindow"
@@ -214,6 +215,11 @@ func kosmoActions*(): seq[KosmoAction] =
       identifier: KosmoShowGitHubAction,
       title: "Show GitHub Issues and PRs",
       description: "Read the project's GitHub issues and pull requests in a tab.",
+    ),
+    KosmoAction(
+      identifier: KosmoShowClaudeAction,
+      title: "Show Claude Sessions",
+      description: "List the project's Claude Code prompts and the edits each one made.",
     ),
     KosmoAction(
       identifier: KosmoSaveAction,
@@ -451,6 +457,7 @@ proc initKosmoKeyBindings*(
   result.addBinding("primary-j", KosmoShowTerminalAction, profile, platform)
   result.addBinding("primary-shift-d", KosmoShowGitDiffAction, profile, platform)
   result.addBinding("primary-shift-h", KosmoShowGitHubAction, profile, platform)
+  result.addBinding("primary-shift-k", KosmoShowClaudeAction, profile, platform)
   result.addBinding("primary-s", KosmoSaveAction, profile, platform)
   if nimkit.kmControl notin profile.primaryModifiers(platform):
     result.addBinding("primary-w", KosmoCloseTabAction, profile, platform)

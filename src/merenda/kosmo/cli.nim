@@ -22,6 +22,7 @@ const
   KosmoDiffCommandFlag* = "-c"
   KosmoDiffCommandLongFlag* = "--command"
   KosmoLspExecFlag* = "--kosmo-lsp-exec"
+  KosmoClaudeHookFlag* = "--claude-hook"
   KosmoCliDiffInputLimit* = 8 * 1024 * 1024
   KosmoUsage* = """
 Usage: kosmo [--bg | --new] [--] [file-or-folder ...]
@@ -31,6 +32,7 @@ Usage: kosmo [--bg | --new] [--] [file-or-folder ...]
        command-producing-diff | kosmo --diff
        kosmo --diff -c 'command-producing-diff'
        command-producing-text | kosmo --file:txt
+       kosmo --claude-hook
 
 File positions: file:line[:column] or 'file(line[, column])'.
 Line and column numbers start at 1. Quote parentheses in your shell.
@@ -40,14 +42,17 @@ Options:
   --new       Start a new Kosmo instance in the current process.
   --add       Add paths to the existing Kosmo window.
   --tmux [name]
-              Open tmux in tabs. Supply a session name to attach, or omit it
-              to create a new session.
+              Open tmux in tabs. Supply a session name to attach to it or
+              create it, or omit the name to create a new session.
   --ssh host  Connect to tmux over SSH using configured credentials.
   --diff      Render a unified Git diff read from standard input.
   -c, --command cmd
               With --diff, run cmd in the shell and show its output. Refresh
               re-runs it; Auto-refresh re-runs it every 2 seconds.
   --file:type Open stdin as stdin.type (e.g. --file:txt; maximum 8 MiB).
+  --claude-hook
+              Forward a Claude Code hook event from standard input to a
+              running Kosmo. Always exits successfully.
   -v, --version  Show the Kosmo version.
   --          Stop parsing options.
   -h, --help  Show this help text.
