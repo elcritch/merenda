@@ -10,6 +10,11 @@
   lay out their whole string on every draw when not editing; the new
   `TextLayoutManager.containerBounds` gives the text rect without layout.
 
+- Line fragments find each line's fonts from the ordered style spans with a
+  binary search instead of looking up the font of every glyph, and hoist the
+  text containers out of the per-line loop. Markdown load and resize are
+  roughly 2x faster together with the clipping change above.
+
 - Kosmo's **Show Claude Sessions** tab (`primary-Shift-K`) lists the prompts in
   a project's Claude Code sessions, newest first, with the files each prompt
   edited. Select an edit to see its diff in a separate Claude Diff tab, or
