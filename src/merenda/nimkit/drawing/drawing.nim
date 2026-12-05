@@ -802,7 +802,10 @@ proc textLayout*(
     wrap,
   )
 
-proc textNaturalSize*(text: string, style: TextStyle): nimkitTypes.Size =
+proc naturalTextLayout(
+    text: string, style: TextStyle
+): tuple[layout: GlyphArrangement, size: nimkitTypes.Size] =
+  ## Unwrapped layout of `text` and the natural size measured from it.
   let
     fontSize = style.fontSize
     font = style.fontFor()
@@ -814,18 +817,21 @@ proc textNaturalSize*(text: string, style: TextStyle): nimkitTypes.Size =
         if ch == '\n':
           inc count
       count
-    layout = typesetForMeasurement(
-      bumpy.rect(0.0, 0.0, 10000.0, max(lineHeight * lineCount.float32, 100.0'f32)),
-      [(style, text)],
-      hAlign = Left,
-      vAlign = Top,
-      minContent = false,
-      wrap = false,
-    )
-  initSize(
-    max(layout.bounding.w, layout.maxSize.x),
-    max(lineHeight * lineCount.float32, layout.bounding.h),
+  result.layout = typesetForMeasurement(
+    bumpy.rect(0.0, 0.0, 10000.0, max(lineHeight * lineCount.float32, 100.0'f32)),
+    [(style, text)],
+    hAlign = Left,
+    vAlign = Top,
+    minContent = false,
+    wrap = false,
   )
+  result.size = initSize(
+    max(result.layout.bounding.w, result.layout.maxSize.x),
+    max(lineHeight * lineCount.float32, result.layout.bounding.h),
+  )
+
+proc textNaturalSize*(text: string, style: TextStyle): nimkitTypes.Size =
+  naturalTextLayout(text, style).size
 
 proc textNaturalSize*(text: string): nimkitTypes.Size =
   text.textNaturalSize(
@@ -842,21 +848,66 @@ proc runePrefix(text: string, count: int): string =
     result.add rune.toUTF8()
     inc index
 
+proc estimatedClipRunes(
+    layout: GlyphArrangement, budget: float32, runeCount: int
+): int =
+  ## Runes before the first glyph that ends past `budget`, from one layout.
+  result = runeCount
+  for glyph in layout.arrangedGlyphs:
+    if glyph.rect.x + glyph.rect.w > budget:
+      result = min(result, glyph.source.runeStart)
+  result = max(result, 0)
+
 proc clippedText*(text: string, width: float32, style: TextStyle): string =
   if text.len == 0 or width <= 0.0'f32:
     return ""
-  if text.textNaturalSize(style).width <= width:
-    return text
+  let runeCount = text.runeLen()
+  # Glyphs are rarely narrower than a fifth of the font size, so a prefix of
+  # this many runes overflows whenever the visible text does. Shaping only the
+  # prefix keeps long strings in narrow cells cheap; if it fits after all, the
+  # whole text is measured.
+  let visibleRunes = int(width / max(style.fontSize * 0.2'f32, 1.0'f32)) + 2
+  var natural: tuple[layout: GlyphArrangement, size: nimkitTypes.Size]
+  if visibleRunes < runeCount:
+    natural = naturalTextLayout(text.runePrefix(visibleRunes), style)
+  if visibleRunes >= runeCount or natural.size.width <= width:
+    natural = naturalTextLayout(text, style)
+    if natural.size.width <= width:
+      return text
   let ellipsisWidth = TextEllipsis.textNaturalSize(style).width
   if ellipsisWidth > width:
     return ""
 
+  proc fits(count: int): bool =
+    (text.runePrefix(count) & TextEllipsis).textNaturalSize(style).width <= width
+
+  # Each probe typesets the prefix, so start from the cut the full layout's
+  # glyph geometry predicts and confirm it, instead of bisecting from scratch.
+  # Kerning against the ellipsis or reshaping at the cut can move the answer
+  # by a rune or two; bisect the remaining bracket in that case.
   var
     low = 0
-    high = text.runeLen()
+    high = runeCount
+  let estimate = clamp(
+    natural.layout.estimatedClipRunes(width - ellipsisWidth, runeCount), low, high
+  )
+  if fits(estimate):
+    low = estimate
+    if estimate < high:
+      if fits(estimate + 1):
+        low = estimate + 1
+      else:
+        high = estimate
+  else:
+    high = estimate - 1
+    if high > low:
+      if fits(high):
+        low = high
+      else:
+        dec high
   while low < high:
     let middle = (low + high + 1) div 2
-    if (text.runePrefix(middle) & TextEllipsis).textNaturalSize(style).width <= width:
+    if fits(middle):
       low = middle
     else:
       high = middle - 1

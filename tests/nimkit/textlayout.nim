@@ -1397,6 +1397,18 @@ suite "nimkit text layout":
         check snapshot.lineFragments[index].fragmentRect.minY >=
           snapshot.lineFragments[index - 1].fragmentRect.maxY - TextLayoutEpsilon
 
+  test "container bounds match layout bounds without laying out text":
+    let manager = newTextLayoutManager(
+      newTextStorage("Alpha\nBeta"),
+      initTextContainer(initSize(160.0, 80.0), insets(4.0), wraps = false),
+    )
+
+    let bounds = manager.containerBounds()
+    check not manager.hasValidLayout()
+    check bounds == manager.layoutBounds()
+    checkClose(bounds.origin.x, 4.0)
+    checkClose(bounds.origin.y, 4.0)
+
   test "layout lifecycle and scalar queries expose current cached layout":
     let manager = newTextLayoutManager(
       newTextStorage("Alpha\nBeta"),

@@ -1410,6 +1410,11 @@ proc layoutBounds*(manager: TextLayoutManager): Rect =
   manager.updateLayout()
   manager.xSnapshot.containerRect
 
+proc containerBounds*(manager: TextLayoutManager): Rect =
+  ## Union of the text containers' layout rects: what `layoutBounds` returns,
+  ## without laying out text first.
+  manager.effectiveContainers().layoutRects().unionRects()
+
 proc glyphCount*(manager: TextLayoutManager): Natural =
   manager.updateLayout()
   manager.currentGlyphCount().Natural

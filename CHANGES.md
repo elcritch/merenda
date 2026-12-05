@@ -7,8 +7,16 @@
   through atomically refcounted, copy-on-write boxes, so Merenda's isolation
   pass is gone. Canvas drawables share their operations with the render tree
   instead of copying them on every redraw, and text line alignment only
-  copies a shared layout when a line actually moves. Requires the FigDraw
-  fragment-performance branch and thetos 0.14.0.
+  copies a shared layout when a line actually moves. Requires FigDraw's
+  text-shaping branch (elcritch/figdraw#125, on top of #124) and thetos
+  0.15.0 (elcritch/thetos#29).
+- Clipped single-line text (text fields, labels, buttons, menus and table
+  cells) shapes far less text per draw. `clippedText` measures only the
+  prefix that could be visible and starts from the cut point the shaped
+  glyphs predict, so it confirms the result with one or two measurements
+  instead of bisecting with a full typeset per step. Text fields no longer
+  lay out their whole string on every draw when not editing; the new
+  `TextLayoutManager.containerBounds` gives the text rect without layout.
 - Kosmo's **Show Claude Sessions** tab (`primary-Shift-K`) lists the prompts in
   a project's Claude Code sessions, newest first, with the files each prompt
   edited. Select an edit to see its diff in a separate Claude Diff tab, or
