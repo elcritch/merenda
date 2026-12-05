@@ -1523,6 +1523,8 @@ proc showGitDiff*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   )
 
 proc updateProjectWindowTitle(frontend: KosmoApplication)
+proc syncStickyFolder(frontend: KosmoApplication)
+proc newStickyNote*(frontend: KosmoApplication): KosmoStickyView {.discardable.}
 
 proc performFileTreeAction(
     frontend: KosmoApplication, path: string, action: FileTreeItemAction
@@ -1542,6 +1544,7 @@ proc performFileTreeAction(
   if action == ftiaRemoveRoot:
     if frontend.fileTree.removeRootPath(path):
       frontend.updateProjectWindowTitle()
+      frontend.syncStickyFolder()
       if not frontend.searchPanel.isNil:
         frontend.searchPanel.rootPaths = frontend.fileTree.rootPaths
     return
@@ -1700,6 +1703,8 @@ proc performKosmoMenuAction(
     discard active.showGitHub()
   of KosmoShowClaudeAction:
     discard active.showClaudeSessions()
+  of KosmoNewStickyAction:
+    discard active.newStickyNote()
   of KosmoSaveAction:
     controller.saveCurrentPaneTab(group)
   of KosmoCloseTabAction:
@@ -1734,7 +1739,7 @@ proc installKosmoMenuActions(manager: KosmoWindowManager) =
     KosmoOpenProjectAction, KosmoShowSettingsAction, KosmoNewFileAction,
     KosmoQuickOpenAction, KosmoNewTerminalAction, KosmoShowTerminalAction,
     KosmoShowGitDiffAction, KosmoShowGitHubAction, KosmoShowClaudeAction,
-    KosmoSaveAction, KosmoCloseTabAction, KosmoCloseWindowAction,
+    KosmoNewStickyAction, KosmoSaveAction, KosmoCloseTabAction, KosmoCloseWindowAction,
     KosmoPreviousTabAction, KosmoNextTabAction, KosmoSplitHorizontalAction,
     KosmoSplitVerticalAction, KosmoShowFileExplorerAction, KosmoRevealActiveFileAction,
     KosmoFindInFilesAction, KosmoReplaceInFilesAction, KosmoFocusToolbarAction,
@@ -1888,6 +1893,29 @@ func projectWindowTitle(rootPaths: openArray[string]): string =
 proc updateProjectWindowTitle(frontend: KosmoApplication) =
   if not frontend.isNil and not frontend.window.isNil and not frontend.fileTree.isNil:
     frontend.window.title = projectWindowTitle(frontend.fileTree.rootPaths)
+
+func stickyFolder(frontend: KosmoApplication): string =
+  ## Sticky notes belong to the primary project folder, or the editor's directory.
+  if frontend.fileTree.rootPath.len > 0:
+    frontend.fileTree.rootPath
+  else:
+    frontend.editorView.editor.workingDirectory()
+
+proc syncStickyFolder(frontend: KosmoApplication) =
+  if not frontend.isNil and not frontend.documentView.isNil:
+    frontend.documentView.stickyBoard.showStickyFolder(frontend.stickyFolder())
+
+proc stickyBoard*(frontend: KosmoApplication): KosmoStickyBoard =
+  ## Return the floating sticky notes for this window.
+  if not frontend.isNil and not frontend.documentView.isNil:
+    result = frontend.documentView.stickyBoard
+
+proc newStickyNote*(frontend: KosmoApplication): KosmoStickyView {.discardable.} =
+  ## Add a sticky note to this window's project folder and focus it.
+  if frontend.isNil or frontend.xClosed:
+    return
+  frontend.syncStickyFolder()
+  result = frontend.stickyBoard().addSticky()
 
 proc managedWindows*(manager: KosmoWindowManager): seq[KosmoApplication] =
   ## Return the live Kosmo windows owned by this session.
@@ -2110,6 +2138,8 @@ proc newKosmoApplication*(
     claudeItem = nimkit.newMenuItem(
       "Show Claude Sessions", nimkit.actionSelector(KosmoShowClaudeAction)
     )
+    stickyItem =
+      nimkit.newMenuItem("New Sticky Note", nimkit.actionSelector(KosmoNewStickyAction))
     saveItem = nimkit.newMenuItem("Save", nimkit.actionSelector(KosmoSaveAction))
     closeTabItem =
       nimkit.newMenuItem("Close Tab", nimkit.actionSelector(KosmoCloseTabAction))
@@ -2128,6 +2158,8 @@ proc newKosmoApplication*(
   gitHubItem.validates = false
   claudeItem.identifier = KosmoShowClaudeAction
   claudeItem.validates = false
+  stickyItem.identifier = KosmoNewStickyAction
+  stickyItem.validates = false
   saveItem.identifier = KosmoSaveAction
   closeTabItem.identifier = KosmoCloseTabAction
   closeWindowItem.identifier = KosmoCloseWindowAction
@@ -2142,6 +2174,7 @@ proc newKosmoApplication*(
   discard fileMenu.add(gitDiffItem)
   discard fileMenu.add(gitHubItem)
   discard fileMenu.add(claudeItem)
+  discard fileMenu.add(stickyItem)
   fileMenu.addSeparator()
   discard fileMenu.add(saveItem)
   fileMenu.addSeparator()
@@ -2161,6 +2194,8 @@ proc newKosmoApplication*(
     contentView = nimkit.newMenuRootView(mainMenu, documentView)
   editorView.statusLabel = statusLabel
   editorView.syncChrome()
+  documentView.stickyBoard =
+    newKosmoStickyBoard(documentView, defaultKosmoStickiesDirectory(manager.configPath))
   result = KosmoApplication(
     application: app,
     window: nimkit.newWindow(
@@ -2244,6 +2279,7 @@ proc newKosmoApplication*(
       nimkit.actionSelector(sig"kosmo.toggleFindSidebar")
   result.syncSidebarButtons()
   quickOpenPanel.observeWindow(result.window)
+  result.syncStickyFolder()
   documentView.onShowFileExplorer = proc() =
     if not frontendRef.isNil:
       discard frontendRef{}.showFileExplorer()
@@ -2285,7 +2321,8 @@ proc newKosmoApplication*(
   result.synchronizeKosmoMenuBindings()
   for item in [
     newItem, openItem, openProjectItem, quickOpenItem, terminalItem, showTerminalItem,
-    gitDiffItem, gitHubItem, claudeItem, saveItem, closeTabItem, closeWindowItem,
+    gitDiffItem, gitHubItem, claudeItem, stickyItem, saveItem, closeTabItem,
+    closeWindowItem,
   ]:
     item.target = manager
   fileTree.onOpenFile = proc(path: string, disposition: FileTreeOpenDisposition) =
@@ -2637,6 +2674,7 @@ proc openPath*(frontend: KosmoApplication, path: string): bool {.discardable.} =
       result = frontend.openFileLocation(location.get())
   if result and dirExists(path):
     frontend.updateProjectWindowTitle()
+    frontend.syncStickyFolder()
     if not frontend.searchPanel.isNil:
       frontend.searchPanel.rootPaths = frontend.fileTree.rootPaths
 
@@ -2830,6 +2868,7 @@ proc close*(frontend: KosmoApplication) =
   if frontend.isNil or frontend.xClosed:
     return
   frontend.xClosed = true
+  frontend.stickyBoard().saveStickies()
   for attachment in frontend.tmuxAttachments:
     attachment.disconnectTmux()
   frontend.tmuxAttachments.setLen(0)

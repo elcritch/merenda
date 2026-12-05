@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Kosmo has floating sticky notes. **File > New Sticky Note** adds one over the
+  workspace: translucent yellow paper over a blurred backdrop, with its top-left
+  corner folded over. Drag the header to move a note, the bottom-right grip to
+  resize it, and the × to delete it. Notes draw on their own FigDraw layer,
+  above editors and below popups, and clicks in the folded-away corner reach
+  whatever is underneath. Each project folder keeps its own notes, saved in
+  `stickies/` beside Kosmo's `config.json` rather than in the project.
 - Render updates no longer deep-copy text layouts and drawable paths before
   handing them to the renderer thread. FigDraw now shares these payloads
   through atomically refcounted, copy-on-write boxes, so Merenda's isolation

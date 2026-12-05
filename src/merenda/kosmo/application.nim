@@ -28,14 +28,14 @@ import
     about, applicationassets, claudeviewer, cliopen, config, contextpanel,
     filesearchpanel, filetree, gitdiff, githubviewer, hintsmode, inputtranslation,
     matterworkers, moe, moehighlighting, panedocuments, panekeys, quickopen, recovery,
-    scrolling, searchbar, settings, shortcutpresentation, shortcuts, terminalsearch,
-    textbackendlogging, viewersearch, updater, tmuxcontrol,
+    scrolling, searchbar, settings, shortcutpresentation, shortcuts, stickies,
+    terminalsearch, textbackendlogging, viewersearch, updater, tmuxcontrol,
   ]
 
 export
   claudeviewer, cliopen, config, contextpanel, filesearchpanel, filetree, gitdiff,
   githubviewer, hintsmode, moe, moehighlighting, panedocuments, quickopen, settings,
-  terminalsearch
+  stickies, terminalsearch
 export shortcuts except nativeEditingCommand, installKosmoFieldEditorCommands
 export applicationassets except configureKosmoApplicationAssets
 export shortcutpresentation except focusPanelNumber

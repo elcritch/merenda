@@ -1703,6 +1703,7 @@ protocol KosmoContentLayout of nimkit.ViewLayoutProtocol:
           popupHeight,
         )
       )
+    content.stickyBoard.layoutStickies()
     if not content.setInitialDivider and bounds.size.width > 0.0'f32:
       content.splitView.setPositionOfDivider(0, min(bounds.size.width * 0.2125, 221.0))
       content.setInitialDivider = true
