@@ -71,7 +71,8 @@ proc addFont*(manifest: var RenderResourceManifest, font: FigFont) =
 
 proc addFonts*(manifest: var RenderResourceManifest, layout: GlyphArrangement) =
   manifest.ensureManifest()
-  for glyphFont in layout.fonts:
+  for fontIndex in 0 ..< layout.fonts.len:
+    let glyphFont = layout.fonts[fontIndex]
     if glyphFont.fontId notin manifest.fonts:
       let owned = fontRef(getFigFont(glyphFont.fontId))
       manifest.fonts[glyphFont.fontId] = owned

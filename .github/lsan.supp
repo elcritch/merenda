@@ -7,6 +7,8 @@ leak:imgutils::retainFontRefId
 leak:typefaces::registerTypeface
 # The HarfBuzz backend also retains parsed faces in an ARC/ORC threadvar table.
 leak:harfbuzzy::initHarfbuzzTypeface
+# Glyph extents are cached per parsed face in another threadvar table.
+leak:harfbuzzy::cachedGlyphExtents
 leak:libfontconfig.so
 leak:outputs::memoryOutput
 leak:times::newTimezone

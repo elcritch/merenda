@@ -11,8 +11,7 @@ import threading/smartptrs
 
 when defined(macosx):
   {.
-    emit:
-      """
+    emit: """
 #include <malloc/malloc.h>
 #include <mach/mach.h>
 
@@ -84,7 +83,7 @@ proc makeLayout(): GlyphArrangement =
   )
   for lineIndex in 0 ..< LineCount:
     let first = lineIndex * GlyphsPerLine
-    result.lines.add first .. first + GlyphsPerLine - 1
+    result.edit().lines.add first .. first + GlyphsPerLine - 1
 
 proc ownedLine(layout: GlyphArrangement, glyphRange: Slice[int]): GlyphArrangement =
   result.lines = @[0 .. GlyphsPerLine - 1]
