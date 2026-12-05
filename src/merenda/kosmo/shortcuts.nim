@@ -13,6 +13,7 @@ const
   KosmoShowGitDiffAction* = "kosmo.showGitDiff"
   KosmoShowGitHubAction* = "kosmo.showGitHub"
   KosmoShowClaudeAction* = "kosmo.showClaude"
+  KosmoNewStickyAction* = "kosmo.newSticky"
   KosmoSaveAction* = "kosmo.save"
   KosmoCloseTabAction* = "kosmo.closeTab"
   KosmoCloseWindowAction* = "kosmo.closeWindow"
