@@ -974,7 +974,9 @@ protocol DefaultTextFieldDrawing of ViewDrawingProtocol:
     textField.syncLayout(style)
     let
       manager = textField.xLayoutManager
-      textRect = manager.layoutBounds()
+      # Drawing clips and lays out its own line; only editing needs the
+      # manager's glyph layout, for selection and caret rects.
+      textRect = manager.containerBounds()
       textValue = clippedText(textField.stringValue, textRect.size.width, style.text)
       layout = textLayout(textRect, textValue, style.text, textField.alignment)
       selectedRange = textField.selectedRange

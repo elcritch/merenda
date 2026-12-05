@@ -449,6 +449,41 @@ suite "nimkit font layout":
         check em(2.0'f32).resolveLayoutLength() == 36.0'f32
     )
 
+  test "clippedText keeps the longest prefix that fits with an ellipsis":
+    proc prefix(text: string, count: int): string =
+      var index = 0
+      for rune in text.runes:
+        if index == count:
+          break
+        result.add rune.toUTF8()
+        inc index
+
+    let style = initAppearance().resolveTextStyle(
+        controlStyle(srTextField), color(0.0, 0.0, 0.0), insets(0.0)
+      )
+    for text in [
+      "Shared payloads let the renderer reuse glyph storage across frames.",
+      "AVAWAY Tolerance, kerning: \"To\" and \"Wa\" pairs",
+      "Café crème brûlée — naïve façade",
+    ]:
+      let natural = textNaturalSize(text, style).width
+      var width = 1.0'f32
+      while width < natural + 8.0'f32:
+        let clipped = clippedText(text, width, style)
+        if textNaturalSize(text, style).width <= width:
+          check clipped == text
+        elif textNaturalSize("…", style).width > width:
+          check clipped == ""
+        else:
+          var expected = 0
+          for count in 1 .. text.runeLen:
+            let candidate = text.prefix(count) & "…"
+            if textNaturalSize(candidate, style).width <= width:
+              expected = count
+          let expectedText = text.prefix(expected) & "…"
+          check clipped == expectedText
+        width += 7.0'f32
+
   test "theme text style exposes font size to layout":
     withCleanFontSizeEnv(
       proc() =

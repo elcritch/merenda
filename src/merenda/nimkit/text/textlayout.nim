@@ -1188,7 +1188,8 @@ proc shouldHyphenate*(manager: TextLayoutManager, range: TextRange, word = ""): 
 
 proc retainedFonts(arrangement: GlyphArrangement): seq[FontRef] =
   var retainedFontIds = initHashSet[FontId]()
-  for glyphFont in arrangement.fonts:
+  for fontIndex in 0 ..< arrangement.fonts.len:
+    let glyphFont = arrangement.fonts[fontIndex]
     if glyphFont.fontId notin retainedFontIds:
       retainedFontIds.incl glyphFont.fontId
       result.add fontRef(getFigFont(glyphFont.fontId))
@@ -1410,9 +1411,48 @@ proc layoutBounds*(manager: TextLayoutManager): Rect =
   manager.updateLayout()
   manager.xSnapshot.containerRect
 
+proc containerBounds*(manager: TextLayoutManager): Rect =
+  ## Union of the text containers' layout rects: what `layoutBounds` returns,
+  ## without laying out text first.
+  manager.effectiveContainers().layoutRects().unionRects()
+
 proc glyphCount*(manager: TextLayoutManager): Natural =
   manager.updateLayout()
   manager.currentGlyphCount().Natural
+
+func spansAreOrdered(spans: openArray[Slice[int]]): bool =
+  ## True when spans are sorted and disjoint, so a glyph's span can be found by
+  ## binary search instead of scanning every span.
+  for index in 1 ..< spans.len:
+    if spans[index].a <= spans[index - 1].b:
+      return false
+  true
+
+func lineFontMetrics(
+    spans: openArray[Slice[int]], fonts: openArray[GlyphFont], line: Slice[int]
+): tuple[lineHeight, descentAdj: float32] =
+  ## The largest line height and descent of the fonts of glyphs in `line`,
+  ## matching per-glyph `glyphFont` lookups. `spans` must be ordered.
+  var
+    first = spans.lowerBound(
+      line.a,
+      proc(span: Slice[int], glyph: int): int =
+        cmp(span.b, glyph),
+    )
+    covered = 0
+  while first < spans.len and spans[first].a <= line.b:
+    let
+      start = max(spans[first].a, line.a)
+      stop = min(spans[first].b, line.b)
+    if start <= stop and first < fonts.len:
+      result.lineHeight = max(result.lineHeight, fonts[first].lineHeight)
+      result.descentAdj = max(result.descentAdj, fonts[first].descentAdj)
+      covered += stop - start + 1
+    inc first
+  if covered < line.len and fonts.len > 0:
+    # `glyphFont` falls back to the first font for glyphs outside any span.
+    result.lineHeight = max(result.lineHeight, fonts[0].lineHeight)
+    result.descentAdj = max(result.descentAdj, fonts[0].descentAdj)
 
 proc lineFragment[T](
     manager: TextLayoutManager,
@@ -1420,8 +1460,9 @@ proc lineFragment[T](
     line: Slice[int],
     lineCount: int,
     sourceRunes: T,
+    containers: openArray[TextContainer],
+    orderedSpans: bool,
 ): TextLineFragment =
-  let containers = manager.effectiveContainers()
   var glyphRange = initGlyphRange(line.a, line.b - line.a + 1)
   # Read the retained arrangement directly; a local value copies every glyph.
   var textRange = manager.xLayout.textRangeForGlyphLine(line)
@@ -1438,19 +1479,25 @@ proc lineFragment[T](
     lineHeight = 0.0'f32
     baselineOffset = 0.0'f32
 
+  if orderedSpans:
+    let metrics = lineFontMetrics(manager.xLayout.spans, manager.xLayout.fonts, line)
+    lineHeight = metrics.lineHeight
+    baselineOffset = metrics.descentAdj
   for glyphIndex in line:
-    let
-      glyphBounds =
-        manager.xLayout.glyphRect(glyphIndex).toContainerRect(manager.xLayoutRect)
-      font = manager.xLayout.glyphFont(glyphIndex)
+    let glyphBounds =
+      manager.xLayout.glyphRect(glyphIndex).toContainerRect(manager.xLayoutRect)
     if not glyphBounds.isEmpty:
       if hasUsedRect:
         virtualUsedRect = virtualUsedRect.union(glyphBounds)
       else:
         virtualUsedRect = glyphBounds
         hasUsedRect = true
-    lineHeight = max(lineHeight, max(font.lineHeight, virtualUsedRect.size.height))
-    baselineOffset = max(baselineOffset, font.descentAdj)
+    if not orderedSpans:
+      let font = manager.xLayout.glyphFont(glyphIndex)
+      lineHeight = max(lineHeight, font.lineHeight)
+      baselineOffset = max(baselineOffset, font.descentAdj)
+  # The used rect only grows, so its final height bounds every glyph's.
+  lineHeight = max(lineHeight, virtualUsedRect.size.height)
 
   if lineHeight <= 0.0'f32:
     lineHeight = defaultFontSize()
@@ -1554,13 +1601,17 @@ iterator currentLineFragments(manager: TextLayoutManager): TextLineFragment =
       0, 0, sourceRunes.len > 0 and sourceRunes[0] in [Rune('\n'), Rune('\r')]
     )
   else:
-    let lines = manager.xLayout.lineGlyphRanges()
+    let
+      lines = manager.xLayout.lineGlyphRanges()
+      containers = manager.effectiveContainers()
+      orderedSpans = spansAreOrdered(manager.xLayout.spans)
     var lineStarts = initHashSet[int]()
     var fragmentCount = 0
     for visualIndex, rawLine in lines:
       if rawLine.a <= rawLine.b:
-        let fragment =
-          manager.lineFragment(visualIndex, rawLine, lines.len, sourceRunes)
+        let fragment = manager.lineFragment(
+          visualIndex, rawLine, lines.len, sourceRunes, containers, orderedSpans
+        )
         lineStarts.incl int(fragment.textRange.location)
         inc fragmentCount
         yield fragment

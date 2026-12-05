@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Clipped single-line text (text fields, labels, buttons, menus and table
+  cells) shapes far less text per draw. `clippedText` measures only the
+  prefix that could be visible and starts from the cut point the shaped
+  glyphs predict, so it confirms the result with one or two measurements
+  instead of bisecting with a full typeset per step. Text fields no longer
+  lay out their whole string on every draw when not editing; the new
+  `TextLayoutManager.containerBounds` gives the text rect without layout.
+
+- Line fragments find each line's fonts from the ordered style spans with a
+  binary search instead of looking up the font of every glyph, and hoist the
+  text containers out of the per-line loop. Markdown load and resize are
+  roughly 2x faster together with the clipping change above.
+
 - Kosmo's **Show Claude Sessions** tab (`primary-Shift-K`) lists the prompts in
   a project's Claude Code sessions, newest first, with the files each prompt
   edited. Select an edit to see its diff in a separate Claude Diff tab, or
