@@ -21,6 +21,9 @@
   combine a prompt's or the whole session's edits. Add `kosmo --claude-hook`
   as a Claude Code hook to refresh the tab immediately and show whether Claude
   is working or waiting for input. See [Claude Code sessions](docs/claude-code.md).
+- Nested NimKit submenus, such as Kosmo's **Check Out Remote Branch**, redraw
+  when scrolled or hovered. Views drawn outside a parent that does not clip now
+  trigger a window redraw at any depth.
 - New Kosmo windows and editor panes use the tab colors selected in Kosmo Settings.
 - Kosmo keeps the branch checkout menu stable during Git updates and measures it
   once when opening.

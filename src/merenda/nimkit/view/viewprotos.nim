@@ -501,20 +501,30 @@ proc `{}=`*(view: View, property: ViewProperty, enabled: bool) =
       properties - {property}
 
 proc propagateNeedsDisplayInRect(view: View, rect: Rect) =
-  let clipped = rect.intersection(view.visibleRect())
-  if clipped.isEmpty:
+  if view.isHiddenOrHasHiddenAncestor():
     return
+  var
+    current = view
+    dirty = rect
+  while not current.isNil:
+    # Subviews can draw outside a parent that does not clip, as cascading
+    # submenus do, so only clipping views bound the area that needs display.
+    if current.xClipsToBounds:
+      dirty = dirty.intersection(current.xBounds)
+    if dirty.isEmpty:
+      return
 
-  if vipNeedsDisplay notin view.xPrivProps:
-    view.xPrivProps.incl vipNeedsDisplay
-    view.xInvalidRects = @[clipped]
-  elif view.xInvalidRects.len > 0:
-    view.xInvalidRects[0] = view.xInvalidRects[0].union(clipped)
-    view.xInvalidRects.setLen(1)
+    if vipNeedsDisplay notin current.xPrivProps:
+      current.xPrivProps.incl vipNeedsDisplay
+      current.xInvalidRects = @[dirty]
+    elif current.xInvalidRects.len > 0:
+      current.xInvalidRects[0] = current.xInvalidRects[0].union(dirty)
+      current.xInvalidRects.setLen(1)
 
-  let parent = view.superviewBacklink()
-  if not parent.isNil:
-    parent.propagateNeedsDisplayInRect(view.rectToView(clipped, parent))
+    let parent = current.superviewBacklink()
+    if not parent.isNil:
+      dirty = current.rectToView(dirty, parent)
+    current = parent
 
 proc setNeedsDisplayInRenderSlot*(view: View, slot: RenderSlotId) =
   ## Invalidates one stable drawing slot without rebuilding sibling slots.

@@ -1202,8 +1202,9 @@ suite "nimkit views":
 
     child.setNeedsDisplayInRect(rect(0, 0, 50, 40))
 
+    # The child overflows a root that does not clip, so all of it is visible.
     check child.invalidRects == @[rect(0, 0, 50, 40)]
-    check root.invalidRects == @[rect(80, 60, 20, 20)]
+    check root.invalidRects == @[rect(80, 60, 50, 40)]
 
     root.clipsToBounds = true
     root.needsDisplay = false
@@ -1213,6 +1214,26 @@ suite "nimkit views":
 
     check child.invalidRects == @[rect(0, 0, 20, 20)]
     check root.invalidRects == @[rect(80, 60, 20, 20)]
+
+  test "overflowing descendants invalidate every non-clipping ancestor":
+    # Cascading submenus nest each list outside its parent list's bounds.
+    let
+      root = newView(frame = rect(0, 0, 400, 300))
+      list = newView(frame = rect(10, 10, 100, 50))
+      submenu = newView(frame = rect(99, 20, 100, 80))
+      nested = newView(frame = rect(99, 30, 120, 100))
+
+    root.addSubview(list)
+    list.addSubview(submenu)
+    submenu.addSubview(nested)
+    for view in [root, list, submenu, nested]:
+      view.needsDisplay = false
+
+    nested.needsDisplay = true
+
+    check submenu.invalidRects == @[rect(99, 30, 120, 100)]
+    check list.invalidRects == @[rect(198, 50, 120, 100)]
+    check root.invalidRects == @[rect(208, 60, 120, 100)]
 
   test "child invalid rect propagates to parent coordinates":
     let

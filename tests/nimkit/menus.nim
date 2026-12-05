@@ -1294,6 +1294,59 @@ suite "nimkit menus":
     check popupList.frame().minY >= root.bounds().minY
     button.closePopup()
 
+  test "wheel scrolling a nested submenu redraws the window":
+    let
+      window = newWindow("Nested submenu scroll", frame = rect(0, 0, 800, 600))
+      root = newView(frame = rect(0, 0, 800, 600))
+      menu = newMenu("Branches")
+      repositoryMenu = newMenu("Repository")
+      remoteMenu = newMenu("Remote")
+      button = newPopupMenuButton("Branches", menu, rect(8, 8, 160, 24))
+      repository = newMenuItem("Repository")
+      remote = newMenuItem("Check Out Remote Branch")
+    defer:
+      window.close()
+    for i in 0 ..< 60:
+      discard remoteMenu.add(newMenuItem("origin/branch-" & $i))
+    remote.submenu = remoteMenu
+    discard repositoryMenu.add(newMenuItem("Fetch"))
+    discard repositoryMenu.add(remote)
+    repository.submenu = repositoryMenu
+    discard menu.add(newMenuItem("main"))
+    discard menu.add(repository)
+    button.popupPresentation = ppInline
+    root.addSubview(button)
+    window.setContentView(root)
+
+    proc childList(parent: View): PopupListView =
+      for view in parent.subviews():
+        if view of PopupListView:
+          return PopupListView(view)
+
+    proc rowPoint(list: PopupListView, index: int): Point =
+      list.pointToWindow(list.popupListItemRect(list.bounds(), index).center())
+
+    button.openPopup()
+    require button.popupOpen()
+    let rootList = root.childList()
+    require not rootList.isNil
+    discard window.mouseMovedAt(rootList.rowPoint(1))
+    let repositoryList = rootList.childList()
+    require not repositoryList.isNil
+    discard window.mouseMovedAt(repositoryList.rowPoint(1))
+    let remoteList = repositoryList.childList()
+    require not remoteList.isNil
+    require remoteList.visibleItemCount() < 60
+    let point = remoteList.rowPoint(remoteList.firstIndex() + 2)
+    discard window.mouseMovedAt(point)
+    for view in [root, rootList, repositoryList, remoteList]:
+      view.needsDisplay = false
+    check window.scrollWheelAt(point, deltaY = -3.0'f32)
+    check remoteList.firstIndex() == 1
+    # The window redraws only when the change reaches its content view.
+    check root.needsDisplay
+    button.closePopup()
+
   test "window popup preference falls back to an inline menu without a native host":
     let
       window = newWindow("Menu popup fallback", frame = rect(0, 0, 240, 140))
