@@ -7,15 +7,16 @@
   through atomically refcounted, copy-on-write boxes, so Merenda's isolation
   pass is gone. Canvas drawables share their operations with the render tree
   instead of copying them on every redraw, and text line alignment only
-  copies a shared layout when a line actually moves. Requires FigDraw's
-  text-shaping branch (elcritch/figdraw#125, on top of #124) and thetos
-  0.15.0 (elcritch/thetos#29).
+  copies a shared layout when a line actually moves. Requires FigDraw 0.51.0
+  and thetos 0.15.0 or later. Against FigDraw 0.50.2 with the text fixes
+  below, a full redraw frame drops from 5.2 ms to 4.1 ms, Markdown load from
+  91 ms to 84 ms, and typing into a large TextView from 26 ms to 23 ms.
 - Text line metrics find each line's fonts once per span, by binary search,
   instead of scanning every span for every glyph, and resolve the text
   containers once per layout instead of once per line. Loops over shared
-  glyph fields index them instead of copying the whole seq. Loading a 73 KB
-  Markdown document drops from 277 ms to 88 ms, and resizing it from 122 ms
-  to 30 ms.
+  glyph fields index them instead of copying the whole seq, which a `for`
+  loop over a boxed FigDraw field would do. Markdown load and resize are
+  roughly 2x faster together with the clipping change below.
 - Clipped single-line text (text fields, labels, buttons, menus and table
   cells) shapes far less text per draw. `clippedText` measures only the
   prefix that could be visible and starts from the cut point the shaped
