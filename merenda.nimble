@@ -3,7 +3,7 @@ author        = "Jaremy Creechley"
 description   = "Nim-native UI toolkit"
 license       = "BSD-3-Clause"
 srcDir        = "src"
-bin           = @["merenda/kosmo/kosmo"]
+bin           = @["merenda/kosmo/kosmo", "merenda/yoggy/yoggy"]
 
 # Dependencies
 requires "nim >= 2.2.12"
@@ -53,6 +53,10 @@ feature "kosmo":
   requires "gh:status-im/nim-chronos >= 4.2.0"
   requires "gh:fox0430/moe#195dcd8946705eb6a7445bebfc3a18b075576aab"
   requires "gh:elcritch/nimaid#feat/split-scene-renderers"
+
+feature "yoggy":
+  # Yoggy's documentation browser uses only Merenda's core dependencies.
+  requires "nim >= 2.2.12"
 
 feature "references":
   requires "https://github.com/ravynsoft/ravynos"

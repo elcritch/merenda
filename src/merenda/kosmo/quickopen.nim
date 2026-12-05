@@ -10,7 +10,7 @@ import ./scrolling
 import ../services/filesystem/workspacefiles
 import ./searchbuttons
 import ./shortcuts
-import ../services/textsearch
+import ../services/[fuzzymatch, textsearch]
 from ../nimkit/view/viewgeometry import setFrameFromLayout
 
 const
@@ -93,41 +93,6 @@ proc activateHighlighted(panel: QuickOpenPanel)
 proc filterFiles(panel: QuickOpenPanel)
 proc scrollHighlightedToVisible(panel: QuickOpenPanel)
 
-func fuzzyFileScore*(candidate, query: string): int =
-  ## Score a case-insensitive fuzzy subsequence match.
-  let
-    normalizedCandidate = candidate.toLowerAscii()
-    normalizedQuery = query.strip().toLowerAscii()
-  if normalizedQuery.len == 0:
-    return 0
-
-  var
-    candidateIndex = 0
-    firstMatch = -1
-    previousMatch = -2
-  for queryCharacter in normalizedQuery:
-    var matchIndex = -1
-    while candidateIndex < normalizedCandidate.len:
-      if normalizedCandidate[candidateIndex] == queryCharacter:
-        matchIndex = candidateIndex
-        inc candidateIndex
-        break
-      inc candidateIndex
-    if matchIndex < 0:
-      return low(int)
-    if firstMatch < 0:
-      firstMatch = matchIndex
-    result += 10
-    if matchIndex == 0 or
-        normalizedCandidate[matchIndex - 1] in {'/', '\\', '_', '-', '.'}:
-      result += 18
-    if matchIndex == previousMatch + 1:
-      result += 12
-    previousMatch = matchIndex
-
-  result -= firstMatch * 2
-  result -= normalizedCandidate.len div 4
-
 proc fuzzyFilterFiles*(files: openArray[string], query: string): seq[string] =
   ## Return fuzzy matches ranked by score and then by their relative path.
   let normalizedQuery = query.strip()
@@ -138,7 +103,7 @@ proc fuzzyFilterFiles*(files: openArray[string], query: string): seq[string] =
 
   var ranked: seq[RankedFile]
   for path in files:
-    let score = path.fuzzyFileScore(normalizedQuery)
+    let score = path.fuzzyMatchScore(normalizedQuery)
     if score != low(int):
       ranked.add RankedFile(path: path, score: score)
   ranked.sort do(first, second: RankedFile) -> int:
