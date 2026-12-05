@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- New app: **Yoggy**, a native API documentation browser (`--features:yoggy`).
+  It installs DevDocs sets (`yoggy --install nim`; Nim's stdlib downloads on
+  first launch), fuzzy-searches their entries as you type, and renders pages
+  with NimKit's Markdown view. Results tell overloads apart by their parameter
+  types, `module.symbol` narrows a search, and opening an entry scrolls to it.
+  Pages are converted from the small HTML subset documentation uses (about
+  thirty tags), so no HTML engine is involved.
+- Kosmo's quick-open fuzzy scorer moved to `services/fuzzymatch` as
+  `fuzzyMatchScore`, with configurable word boundaries, so other pickers share it.
 - Render updates no longer deep-copy text layouts and drawable paths before
   handing them to the renderer thread. FigDraw now shares these payloads
   through atomically refcounted, copy-on-write boxes, so Merenda's isolation

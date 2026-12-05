@@ -547,6 +547,19 @@ See the [keyboard shortcut guide](src/merenda/kosmo/docs/shortcuts.md),
 run `kosmo --help` for command-line options, or read the
 [installation and release details](docs/releasing-kosmo.md).
 
+## Yoggy documentation browser
+
+Yoggy searches API documentation and renders each page natively. On first launch
+it downloads Nim's standard library docs from [DevDocs](https://devdocs.io).
+
+```sh
+atlas install -tuk --features:yoggy
+nim c -o:yoggy src/merenda/yoggy/yoggy.nim
+./yoggy tables.hash
+```
+
+See [Yoggy's guide](docs/yoggy.md) for searching and installing other sets.
+
 ## Tekton interface builder
 
 Build an interface with Tekton's widget palette, property inspector, and live
