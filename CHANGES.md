@@ -10,6 +10,12 @@
   copies a shared layout when a line actually moves. Requires FigDraw's
   text-shaping branch (elcritch/figdraw#125, on top of #124) and thetos
   0.15.0 (elcritch/thetos#29).
+- Text line metrics find each line's fonts once per span, by binary search,
+  instead of scanning every span for every glyph, and resolve the text
+  containers once per layout instead of once per line. Loops over shared
+  glyph fields index them instead of copying the whole seq. Loading a 73 KB
+  Markdown document drops from 277 ms to 88 ms, and resizing it from 122 ms
+  to 30 ms.
 - Clipped single-line text (text fields, labels, buttons, menus and table
   cells) shapes far less text per draw. `clippedText` measures only the
   prefix that could be visible and starts from the cut point the shaped

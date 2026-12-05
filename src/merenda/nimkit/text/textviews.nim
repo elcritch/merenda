@@ -2867,8 +2867,10 @@ proc glyphLineRevision(
       value = value !& hash(layout.selectionRects[glyphIndex].y)
       value = value !& hash(layout.selectionRects[glyphIndex].w)
       value = value !& hash(layout.selectionRects[glyphIndex].h)
-  for spanIndex, span in layout.spans:
+  # Index the spans: `for` over a boxed field copies the whole seq per line.
+  for spanIndex in 0 ..< layout.spans.len:
     let
+      span = layout.spans[spanIndex]
       first = max(span.a, glyphRange.a)
       last = min(span.b, glyphRange.b)
     if first <= last:

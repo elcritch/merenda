@@ -632,7 +632,9 @@ proc applyTextColors*(
     colors: seq[Fill]
     run: TextAttributeRun
     previousColor: nimkitTypes.Color
-  for spanIndex, span in layout.spans:
+  # Index the spans: `for` over a boxed field copies the whole seq.
+  for spanIndex in 0 ..< layout.spans.len:
+    let span = layout.spans[spanIndex]
     for glyphIndex in span:
       let sourceIndex =
         if not layout.isGlyphView() and layout.arrangedGlyphs.len == 0:
@@ -853,7 +855,8 @@ proc estimatedClipRunes(
 ): int =
   ## Runes before the first glyph that ends past `budget`, from one layout.
   result = runeCount
-  for glyph in layout.arrangedGlyphs:
+  for glyphIndex in 0 ..< layout.arrangedGlyphs.len:
+    let glyph = layout.arrangedGlyphs[glyphIndex]
     if glyph.rect.x + glyph.rect.w > budget:
       result = min(result, glyph.source.runeStart)
   result = max(result, 0)

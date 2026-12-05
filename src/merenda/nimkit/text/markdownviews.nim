@@ -1359,8 +1359,8 @@ proc listPrefixWidth(prefix: string, attributes: TextAttributes): float32 =
     rect(0.0'f32, 0.0'f32, 10_000.0'f32, max(measured.fontSize * 4.0'f32, 100.0'f32)),
     newTextStorage(prefix, measured),
   )
-  for glyph in layout.arrangedGlyphs:
-    result += glyph.advance[0]
+  for glyphIndex in 0 ..< layout.arrangedGlyphs.len:
+    result += layout.arrangedGlyphs[glyphIndex].advance[0]
   listPrefixWidths[key] = result
 
 proc renderListItem(
