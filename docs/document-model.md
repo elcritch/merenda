@@ -126,33 +126,51 @@ from node to source offset; documents built for reading leave it empty.
 
 ### Chunks and documents
 
+The model type is `DocTree`; `Document` already names NimKit's document
+window class.
+
 ```nim
 type
-  DocChunk* = object
+  DocChunkData* = object
     id*: uint32 ## Stable while the chunk lives; positions name chunks by id.
-    nodes*: ImmVec[DocNode]
-    attrs*: ImmVec[DocAttr]
-    atoms*: ImmVec[ImmStr]
-    text*: Box[string]
+    nodes*: seq[DocNode]
+    attrs*: seq[DocAttr] ## Sorted by node.
+    atoms*: seq[ImmStr] ## Atom 0 is empty.
+    text*: string
     sourceLen*: uint32 ## Bytes of source this chunk was built from.
     digest*: uint64 ## Content hash, for render caches.
+    restartable*: bool ## Parsing can restart at this chunk's start.
+    linkLabels*: seq[ImmStr] ## Reference labels used here, normalized and sorted.
+
+  DocChunk* = object ## Immutable; copies share it.
+    storage: Box[DocChunkData]
+
+  DocChunkSize* = object ## A chunk's measure, totaled by the chunk list.
+    source*, text*, nodes*: int
 
   DocPos* = object
     chunk*: uint32 ## A chunk id, not an index.
     node*: uint32
 
-  Document* = object
-    chunks*: FlexVec[DocChunk]
+  DocTree* = object
+    chunks*: MeasuredVec[DocChunk, DocChunkSize]
     anchors*: TrieMap[ImmStr, DocPos] ## Element ids; the first occurrence wins.
     generation*: uint64
 ```
 
+- A chunk is one `Box` holding plain sequences and a string. Copying a chunk
+  is one atomic increment, and a chunk costs five allocations: the box and its
+  four buffers.
 - Positions name chunks by id, so inserting a chunk does not move the anchors
-  of the chunks after it. A chunk's source offset is the sum of the
-  `sourceLen` of the chunks before it, not a stored absolute range that every
-  edit would shift.
+  of the chunks after it. The chunk list keeps running totals of each chunk's
+  source bytes, text bytes and nodes, so the source offset where a chunk
+  starts (`sourceOffset`) and the chunk holding an offset (`chunkAtSource`)
+  take O(log n). No chunk stores an absolute offset that edits would shift.
 - Duplicate ids resolve the way `getElementById` does: the first occurrence in
   document order wins.
+- `restartable` and `linkLabels` exist for incremental parsing later (see
+  below). The front ends fill them from the start; they cost a byte and, for
+  most chunks, an empty sequence.
 
 #### Chunk boundaries
 
@@ -177,24 +195,52 @@ and keeps a render cache entry small.
 
 | Type | Used for | Why |
 |---|---|---|
-| `ImmVec[DocNode]`, `ImmVec[DocAttr]` | A chunk's nodes and attributes | Contiguous with O(1) indexing. `toImmVec(sink seq)` keeps the builder's buffer, at the cost of one box allocation. Copies are O(1), so the worker, UI thread and highlighter share a chunk. |
-| `Box[string]` | A chunk's text | `box(move text)` keeps the buffer without copying, and `[]` returns `lent string`, so the renderer reads slices with `toOpenArray`. `ImmStr` copies on construction and offers no `openArray` view. |
-| `ImmStr` | Atoms, anchor keys | One allocation and O(1) copies. Its hash is computed lazily and cached. |
-| `FlexVec[DocChunk]` | The chunk list | For incremental work later: `splice` shares unchanged chunks with the previous version, which stays valid for a render in progress. Indexing is O(log n), fine for thousands of chunks. |
-| `TrieMap[ImmStr, DocPos]` | Anchor index | Persistent, so later versions can update it without copying. |
+| `Box[DocChunkData]` | A chunk | One reference count for the whole chunk. The builder moves its buffers in without copying, and `[]` returns `lent`, so the renderer reads text slices with `toOpenArray`. `sameBox` confirms a render cache hit by identity. |
+| `MeasuredVec[DocChunk, DocChunkSize]` | The chunk list | Running totals map offsets to chunks in O(log n), and `splice` shares unchanged chunks with the previous version, which stays valid for a render in progress. |
+| `ImmStr` | Atoms, anchor keys, link labels | One allocation and O(1) copies. Its hash is computed lazily and cached. |
+| `TrieMap[ImmStr, DocPos]` | Anchor index | Persistent, so later versions can update it without copying. `ImmStrSlice` probes it without copying a fragment out of a link. |
 
-`toImmVec` and `box` keep any spare capacity, so the builder shrinks a buffer
-before freezing it when its slack exceeds a quarter of its length.
+Freezing keeps a buffer's spare capacity, so the builder shrinks a buffer
+first when its slack exceeds a quarter of its length.
+
+`MeasuredVec`, `ImmStrSlice`, `ImmStrBuilder`, `sameBox` and the
+single-allocation `ImmVec` were added to thetos for this model
+([elcritch/thetos#32](https://github.com/elcritch/thetos/pull/32)).
 
 Not used:
 
 - `Box`, `TrieRecord` or `TrieVec` per node: a reference count per node is the
   overhead this design removes.
+- `ImmVec` per chunk buffer: one `Box` for the chunk needs one reference count
+  instead of four.
+- `ImmStr` for chunk text: it has no `openArray` view, which the renderer and
+  scanners need. Slices of it suit the API edge instead, where text must
+  outlive a chunk.
 - `FlexStr` for node text: its byte indexing is O(log n). It suits an editor's
   source buffer, not text that is only read.
 - `thetos/local`: documents cross from the parse worker to the UI thread, so
   they need atomic counts. Chunks are immutable once built, so the atomic cost
   falls only on copies and destruction.
+
+### Memory
+
+`tools/doctree_memory.nim` measures what each structure holds after parsing:
+the memory and allocations it returns to the allocator when destroyed
+(Nim 2.2.12, `--mm:arc`, macOS arm64, system allocator):
+
+| Input | Structure | Held | × source | Allocations |
+|---|---|---|---|---|
+| Nim manual, 279 KB Markdown | nim-markdown tokens | ≥ 2.1 MB | ≥ 7.7 | ≥ 29,642 |
+| Nim manual as HTML, 322 KB | `std/htmlparser` tree | 4.3 MB | 13.2 | 37,304 |
+| | `DocTree` | 0.47 MB | 1.5 | 484 |
+| DevDocs `compiler/theindex`, 1.3 MB HTML | `std/htmlparser` tree | 52 MB | 38.9 | 218,211 |
+| | `DocTree` | 1.95 MB | 1.5 | 6,293 |
+
+The token figures are lower bounds: nim-markdown's children are doubly
+linked lists, whose cycles ARC does not free. Building a `DocTree` takes
+about as long as building an `std/htmlparser` tree (2.4 ms and 13.6 ms for
+these inputs), and both are far faster than parsing Markdown with
+nim-markdown (514 ms for the manual).
 
 ### Threads
 
@@ -308,14 +354,34 @@ Markdown in general:
   line join a different block;
 - an unclosed fence extends through every later chunk.
 
-Incremental parsing needs restart points with saved parser state, re-parsing
-until the output matches the old chunks again, and invalidation from
-definitions to their uses. It is the last step, after the model has settled.
+The model records what incremental parsing will need:
+
+- **Restart points.** A chunk is `restartable` when the parser's state at its
+  start is fully described by the chunk itself. For HTML that is always true:
+  the state is the stack of open elements, which the chunk's continued
+  ancestors already record (plus the tokenizer being outside raw text, which a
+  cut never splits). For Markdown it is true when the chunk starts a top-level
+  block with no list, quote, fence or HTML block open.
+- **Link label uses.** Each Markdown chunk lists the reference labels it uses,
+  resolved or not. When a definition is added, changed or removed, only the
+  chunks that use its label need their inlines resolved again.
+
+An edit then re-parses from the nearest restartable chunk at or before it,
+continues until a new chunk boundary lands on an old one (at the shifted source
+offset, with the same state), and splices the new chunks into the
+`FlexVec`. The editor's own source buffer would be a thetos `FlexStr`, separate
+from the read-only document, and chunks built for editing would carry their
+source map.
+
+nim-markdown parses only whole strings. Re-parsing the slice between two
+restart points works with it, provided the document's link definitions are
+passed in too; a native Markdown parser would do this more cleanly. This is the
+last step, after the model has settled.
 
 ## Order of work
 
 1. Done: move `htmlmarkdown` into `nimkit/text`.
-2. Model and builder in `nimkit/text/documents/`, covering continuation
+2. Done: model and builder in `nimkit/text/doctrees/`, covering continuation
    chunks, attributes, atoms, span validation and static size checks. Then the
    HTML tokenizer and its supported subset, tested with malformed and
    cross-block HTML. Add memory benchmarks of the whole pipeline: retained
