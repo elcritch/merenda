@@ -4,17 +4,17 @@ import sigils/core
 
 import ./listbasics
 import ./scrollviews
-import ../tables/tableviews
+import ../tables as tableviews
 import ../accessibility/accessibilityprotocols
 import ../app/dragging
 import ../app/pasteboards
 import ../controls/controls
 import ../drawing
 import ../themes
-import ../foundation/events
-import ../foundation/objectvalues
-import ../foundation/selectors
-import ../foundation/types
+import ../core/events
+import ../core/objectvalues
+import ../core/selectors
+import ../core/types
 import ../responder/responders
 import ../view/viewprotos
 
@@ -84,6 +84,7 @@ type
     xSelectedIdentifiers: seq[string]
     xOutlineColumn: TableColumn
     xOutlineDataSource: DynamicAgent
+    xUsesSelfAsOutlineDataSource: bool
     xOutlineDelegate: DynamicAgent
     xIndentationPerLevel: float32
     xTrackingDisclosureRow: int
@@ -211,10 +212,16 @@ proc `indentationPerLevel=`*(outlineView: OutlineView, indentation: float32) =
 proc hasChildren(outlineView: OutlineView, identifier: string): bool =
   outlineView.childrenForParent(identifier).len > 0
 
+proc outlineDataSource*(outlineView: OutlineView): DynamicAgent =
+  if outlineView.xUsesSelfAsOutlineDataSource:
+    return DynamicAgent(outlineView)
+  outlineView.xOutlineDataSource
+
 proc sourcedOutlineItem(outlineView: OutlineView, identifier: string): OutlineItem =
-  if outlineView.xOutlineDataSource.isNil:
+  let source = outlineView.outlineDataSource()
+  if source.isNil:
     return OutlineItem()
-  let item = outlineView.xOutlineDataSource.trySendLocal(
+  let item = source.trySendLocal(
     outlineItem(), (outlineView: outlineView, identifier: identifier)
   )
   if item.isSome:
@@ -225,7 +232,7 @@ proc sourcedOutlineItem(outlineView: OutlineView, identifier: string): OutlineIt
 proc childrenForParent(
     outlineView: OutlineView, parentIdentifier: string
 ): seq[OutlineItem] =
-  let source = outlineView.xOutlineDataSource
+  let source = outlineView.outlineDataSource()
   if not source.isNil:
     let count = source.trySendLocal(
       numberOfChildren(), (outlineView: outlineView, parentIdentifier: parentIdentifier)
@@ -310,15 +317,14 @@ proc `outlineColumn=`*(outlineView: OutlineView, column: TableColumn) =
     TableView(outlineView).addColumn(column)
   outlineView.reloadOutlineData()
 
-proc outlineDataSource*(outlineView: OutlineView): DynamicAgent =
-  outlineView.xOutlineDataSource
-
 proc `outlineDataSource=`*(outlineView: OutlineView, dataSource: DynamicAgent) =
-  if outlineView.xOutlineDataSource == dataSource:
+  if outlineView.outlineDataSource() == dataSource:
     return
   if not dataSource.isNil:
     discard dataSource.adopt(OutlineViewDataSource)
-  outlineView.xOutlineDataSource = dataSource
+  outlineView.xUsesSelfAsOutlineDataSource = dataSource == DynamicAgent(outlineView)
+  outlineView.xOutlineDataSource =
+    if outlineView.xUsesSelfAsOutlineDataSource: nil else: dataSource
   outlineView.reloadOutlineData()
 
 proc `outlineDataSource=`*(outlineView: OutlineView, dataSource: Responder) =
@@ -463,15 +469,13 @@ proc localDescendantIdentifiers(
       result.add item.identifier
       result.add outlineView.localDescendantIdentifiers(item.identifier)
 
-proc addOutlineItem*(
-    outlineView: OutlineView, item: OutlineItem
-): bool {.discardable.} =
+proc add*(outlineView: OutlineView, item: OutlineItem): bool {.discardable.} =
   let selectedIdentifiers = outlineView.selectedItemIdentifiers()
   outlineView.xOutlineItems.add item
   outlineView.reloadOutlineDataPreservingSelection(selectedIdentifiers)
   true
 
-proc insertOutlineItem*(
+proc insert*(
     outlineView: OutlineView, item: OutlineItem, index: Natural
 ): bool {.discardable.} =
   let selectedIdentifiers = outlineView.selectedItemIdentifiers()
@@ -480,7 +484,7 @@ proc insertOutlineItem*(
   outlineView.reloadOutlineDataPreservingSelection(selectedIdentifiers)
   true
 
-proc insertOutlineChild*(
+proc insertChild*(
     outlineView: OutlineView,
     item: OutlineItem,
     parentIdentifier: string,
@@ -495,9 +499,10 @@ proc insertOutlineChild*(
   outlineView.reloadOutlineDataPreservingSelection(selectedIdentifiers)
   true
 
-proc removeOutlineItemWithIdentifier*(
+proc deleteSubtree*(
     outlineView: OutlineView, identifier: string
 ): bool {.discardable.} =
+  ## Delete the local item and all of its descendants. Return false if absent.
   let index = outlineView.itemIndex(identifier)
   if index < 0:
     return false
@@ -517,13 +522,15 @@ proc removeOutlineItemWithIdentifier*(
   outlineView.reloadOutlineDataPreservingSelection(selectedIdentifiers)
   true
 
-proc removeAllOutlineItems*(outlineView: OutlineView) =
+proc clear*(outlineView: OutlineView) =
   outlineView.xOutlineItems.setLen(0)
   outlineView.xExpanded.setLen(0)
   outlineView.reloadOutlineDataPreservingSelection([])
 
-proc moveOutlineItem*(
-    outlineView: OutlineView, identifier, parentIdentifier: string, index: Natural
+proc move*(
+    outlineView: OutlineView,
+    identifier, parentIdentifier: string,
+    siblingIndex: Natural,
 ): bool {.discardable.} =
   let sourceIndex = outlineView.itemIndex(identifier)
   if sourceIndex < 0:
@@ -533,7 +540,7 @@ proc moveOutlineItem*(
   item.parentIdentifier = parentIdentifier
   outlineView.xOutlineItems.delete(sourceIndex)
   let storageIndex =
-    outlineView.localStorageIndexForChildIndex(parentIdentifier, index.int)
+    outlineView.localStorageIndexForChildIndex(parentIdentifier, siblingIndex.int)
   outlineView.xOutlineItems.insert(item, storageIndex)
   outlineView.reloadOutlineDataPreservingSelection(selectedIdentifiers)
   true

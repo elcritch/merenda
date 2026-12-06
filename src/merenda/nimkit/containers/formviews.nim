@@ -1,10 +1,10 @@
 import sigils/core
 
-import ../foundation/selectors
-import ../foundation/objectvalues
+import ../core/selectors
+import ../core/objectvalues
 import ../themes
-import ../foundation/types
-import ../view/viewgeometry
+import ../core/types
+from ../view/viewgeometry import applyLayoutFrame
 import ../view/views
 
 export views

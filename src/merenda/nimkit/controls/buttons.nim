@@ -2,13 +2,13 @@ import ./controls
 from ./cells import nil
 import ../app/animations
 import ../app/windows
-import ../foundation/selectors
+import ../core/selectors
 import ../drawing
 import ../themes
 import ../text/fieldeditors
 import ../text/textviews
-import ../foundation/events
-import ../foundation/types
+import ../core/events
+import ../core/types
 import ../accessibility/accessibility
 from figdraw import ColorRGBA
 from pkg/vmath import x, y
@@ -951,7 +951,7 @@ protocol DefaultButtonStyleLayout of ViewLayoutProtocol:
 proc initButtonFields*(button: Button, title = "Button", frame: Rect = AutoRect) =
   initControlFields(button, frame, newButtonCell(title))
   button.buttonCell().updateButtonLayoutPriorities()
-  button.acceptsFirstResponder = true
+  button.focusable = true
   discard button.withProtocol(DefaultButtonStyleLayout)
   discard button.withProtocol(DefaultButtonHover)
   discard button.withProtocol(DefaultButtonDrawing)

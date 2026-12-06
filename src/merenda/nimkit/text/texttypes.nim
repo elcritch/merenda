@@ -1,7 +1,7 @@
-import ../foundation/types
-import ../foundation/urls
+import ../core/types
+import ../../foundation/urls
 
-from figdraw import SystemTypeface
+from figdraw/extras/systemfonttypes import SystemTypeface
 
 type
   TextIndex* = distinct Natural

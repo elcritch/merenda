@@ -1,5 +1,7 @@
 ## Markdown view behavior shared by the NimKit test runner.
-import std/[algorithm, monotimes, os, strformat, strutils, times, unicode, unittest]
+import
+  std/
+    [algorithm, monotimes, os, strformat, strutils, tempfiles, times, unicode, unittest]
 
 import figdraw
 import sigils/threads
@@ -8,7 +10,7 @@ from threading/smartptrs import `[]`
 import pkg/pixie
 
 import merenda/nimkit
-import merenda/nimkit/foundation/mainthreadwork
+import merenda/foundation/mainthreadwork
 import ../fixtures/nimbindings
 
 type
@@ -565,6 +567,158 @@ sibling body
         check node.screenBox.w == 40.0'f32
         check node.screenBox.h == 40.0'f32
     check imageCount == 2
+
+  test "Markdown opens linked and embedded SVGs in the same vector viewer":
+    let root = createTempDir("merenda-markdown-svg-", "")
+    defer:
+      removeDir(root)
+    let markup = """
+<svg viewBox="0 0 120 40"><text x="6" y="23">Vector text</text></svg>
+""".strip()
+    writeFile(root / "diagram.svg", markup)
+    let view = newMarkdownView(
+      "![Vector](diagram.svg)\n\n<img src='diagram.svg' alt='HTML vector'>\n\n" & markup &
+        "\n\n```svg\n" & markup & "\n```\n",
+      frame = rect(0, 0, 420, 400),
+      imageBasePath = root,
+    )
+    require view.waitForMarkdownParsing()
+    let renders = buildRenders(view)
+    var fileAttachments, embeddedAttachments, viewers, nativeLabels: int
+    for run in view.textStorage().runs:
+      if run.attributes.hasAttachment:
+        let attachment = run.attributes.attachment
+        check attachment.contentType == "image/svg+xml"
+        if attachment.fileUrl == "diagram.svg":
+          inc fileAttachments
+        elif attachment.identifier.startsWith("markdown-svg:"):
+          inc embeddedAttachments
+    for subview in view.textView().subviews():
+      if subview of SvgView:
+        inc viewers
+    for node in renders[DefaultDrawLevel].nodes:
+      if node.kind == nkText:
+        var label = ""
+        for glyphIndex in 0 ..< node.textLayout.glyphCount():
+          label.add node.textLayout.displayRune(glyphIndex)
+        if label == "Vector text":
+          inc nativeLabels
+    check fileAttachments == 2
+    check embeddedAttachments == 2
+    check viewers == 4
+    check nativeLabels == 4
+
+  when defined(features.merenda.mermaid) or defined(features.merenda.kosmo):
+    test "Mermaid fences draw native SVG text and unsupported fences keep their source":
+      let view = newMarkdownView(
+        "Before\n\n```mermaid\nflowchart LR\n" &
+          "  A[Build & test] --> B[Deploy]\n```\n\n" &
+          "> ```mermaid\n> sequenceDiagram\n> Alice->>Bob: Hello\n> ```\n\n" &
+          "```mermaid\nunsupportedDiagram\n```\n\nAfter",
+        frame = rect(0, 0, 640, 700),
+      )
+      require view.waitForMarkdownParsing()
+      check view.markdownParseError() == ""
+      let
+        storage = view.textStorage()
+        rendered = storage.stringValue()
+        renders = buildRenders(view)
+      check rendered.startsWith("Before\n")
+      check rendered.endsWith("After")
+      check rendered.contains("[mermaid]\nunsupportedDiagram")
+      check not rendered.contains("A[Build & test]")
+      check not rendered.contains("Alice->>Bob")
+
+      var attachments: seq[TextAttachment]
+      for run in storage.runs:
+        if run.attributes.hasAttachment:
+          attachments.add run.attributes.attachment
+      require attachments.len == 2
+      for attachment in attachments:
+        check attachment.identifier.startsWith("markdown-mermaid:")
+        check attachment.contentType == "image/svg+xml"
+        check attachment.fileUrl == ""
+        check attachment.size.width > 0
+        check attachment.size.height > 0
+
+      require DefaultDrawLevel in renders
+      var labels: seq[string]
+      for node in renders[DefaultDrawLevel].nodes:
+        if node.kind == nkText:
+          var label = ""
+          for glyphIndex in 0 ..< node.textLayout.glyphCount():
+            label.add node.textLayout.displayRune(glyphIndex)
+          labels.add label
+      check "Build & test" in labels
+      check "Deploy" in labels
+      check "Hello" in labels
+
+    test "Mermaid diagrams zoom, pan and fit through their clipped preview":
+      let
+        view = newMarkdownView(
+          "```mermaid\nflowchart LR\n  A[Build] --> B[Deploy]\n```\n",
+          frame = rect(0, 0, 640, 480),
+        )
+        window = newWindow("Mermaid zoom", frame = rect(0, 0, 640, 480))
+      window.setContentView(view)
+      require view.waitForMarkdownParsing()
+      discard buildRenders(view)
+
+      var
+        canvas: View
+        fitButton, zoomButton: Button
+      for preview in view.textView().subviews():
+        for child in preview.subviews():
+          case child.accessibilityLabel()
+          of "Mermaid diagram":
+            canvas = child
+          of "Fit diagram to preview":
+            fitButton = Button(child)
+          of "Zoom in on diagram":
+            zoomButton = Button(child)
+          else:
+            discard
+      require not canvas.isNil and not fitButton.isNil and not zoomButton.isNil
+      check canvas.clipsToBounds()
+
+      proc labelTransform(): TransformStyle =
+        let nodes = buildRenders(view)[DefaultDrawLevel].nodes
+        for node in nodes:
+          if node.kind == nkText and node.parent != (-1).FigIdx:
+            var label = ""
+            for index in 0 ..< node.textLayout.glyphCount():
+              label.add node.textLayout.displayRune(index)
+            if label == "Deploy" and nodes[node.parent.int].kind == nkTransform:
+              return nodes[node.parent.int].transform
+        raise newException(ValueError, "Diagram label was not drawn")
+
+      let
+        fitted = labelTransform()
+        origin = canvas.pointToWindow(initPoint(0, 0))
+        point =
+          origin.offset(canvas.bounds.size.width / 2, canvas.bounds.size.height / 2)
+      check window.scrollWheelAt(point, deltaY = 2, modifiers = {kmControl})
+      let zoomed = labelTransform()
+      check zoomed.matrix[0, 0] > fitted.matrix[0, 0]
+      check window.scrollWheelAt(point, deltaX = 1, deltaY = -1)
+      let scrolled = labelTransform()
+      check scrolled.translation.x < zoomed.translation.x
+      check scrolled.translation.y < zoomed.translation.y
+
+      let draggedPoint = point.offset(8, 8)
+      check window.mouseDownAt(point)
+      check window.mouseDraggedAt(draggedPoint)
+      check window.mouseUpAt(draggedPoint)
+      let dragged = labelTransform()
+      check dragged.translation.x > scrolled.translation.x
+      check dragged.translation.y > scrolled.translation.y
+
+      discard fitButton.send(performClick(), ActionArgs(sender: fitButton))
+      let reset = labelTransform()
+      check reset.matrix[0, 0] == fitted.matrix[0, 0]
+      check reset.translation == fitted.translation
+      discard zoomButton.send(performClick(), ActionArgs(sender: zoomButton))
+      check labelTransform().matrix[0, 0] > fitted.matrix[0, 0]
 
   test "Markdown downsamples decoded images to their maximum display size":
     clearImageCache()

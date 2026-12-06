@@ -1,8 +1,10 @@
 import std/[os, strutils, unittest]
 import figdraw except CornerRadii
 
+import merenda/foundation/backrefs
 import merenda/nimkit
 import merenda/nimkit/view/viewbase
+from merenda/nimkit/view/viewgeometry import setFrameFromLayout
 
 type CssIntrinsicView = ref object of View
   naturalSize: Size
@@ -154,6 +156,22 @@ suite "NimKit CSS layout":
     root.layoutSubtreeIfNeeded()
     check sibling.frame.origin.x == 130
     check subject.frame.origin.x == 175
+
+  test "a CSS target retains its intrinsic sizing after container placement":
+    let
+      root = newView(frame = rect(0, 0, 300, 150))
+      target = fixedView(80, 20)
+      subject = newView()
+    target.styleId = "target"
+    subject.styleId = "subject"
+    root.addSubview(target)
+    root.addSubview(subject)
+    target.setFrameFromLayout(rect(0, 0, 200, 20))
+    root.installCss("#subject { -nimkit-constraints: width == #target.width; }")
+    root.layoutSubtreeIfNeeded()
+    check root.cssLayoutDiagnostics.len == 0
+    check target.frame.size.width == 80
+    check subject.frame.size.width == 80
 
   test "authored required constraints win and all rejected CSS restores autoresizing":
     let root = newView(frame = rect(0, 0, 300, 150))
@@ -506,7 +524,7 @@ suite "NimKit CSS layout":
     let menu = newMenu("Main")
     let item = newMenuItem("File")
     item.submenu = newMenu("File")
-    discard menu.addItem(item)
+    discard menu.add(item)
     let bar = newMenuBar(menu, rect(0, 0, 200, 28))
     root.addSubview(bar)
     root.installCss("menu-bar { width: 240px; } menu-bar-item { width: 999px; }")
@@ -518,7 +536,7 @@ suite "NimKit CSS layout":
 
   test "selection indicator radius reaches the DocumentTabs render consumer":
     let tabs = newDocumentTabs(frame = rect(0, 0, 360, 34))
-    discard tabs.addDocumentTabItem(newDocumentTabItem("Selected", "selected"))
+    discard tabs.add(newDocumentTabItem("Selected", "selected"))
     let theme = cssTheme(
       "document-tab:selected { -nimkit-selection-indicator-fill: #f102a3; -nimkit-selection-indicator-size: 6px; -nimkit-selection-indicator-radius: 3px; }"
     )
@@ -624,7 +642,7 @@ suite "NimKit CSS layout":
       constant = 3,
       priority = LayoutPriority(800),
     )
-    .activate()
+      .activate()
     native[atWidth].equalTo(40).activate()
     native[atHeight].equalTo(20).activate()
     root.installCss(

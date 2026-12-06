@@ -4,10 +4,10 @@ import sigils/core
 
 import ../accessibility/accessibility
 import ../drawing
-import ../foundation/selectors
+import ../core/selectors
 import ../themes
-import ../foundation/types
-import ../view/viewgeometry
+import ../core/types
+from ../view/viewgeometry import applyLayoutFrame
 import ../view/views
 
 export views

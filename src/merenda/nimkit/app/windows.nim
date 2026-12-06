@@ -10,6 +10,7 @@ type SiwinWindow = siwinshim.Window
 import sigils/core
 from sigils/hom import findFirst, findFirstReply, get, isSome
 
+import ../../foundation/backrefs
 import ../accessibility/accessibility
 import ./backend as nimkitBackend
 import ./animations
@@ -19,20 +20,21 @@ import ../drawing/drawing
 import ../drawing/images
 import ../drawing/rendering as nimkitRendering
 import ../drawing/renderscenes
-import ../foundation/events
-import ../foundation/terminaltrace
-import ../foundation/notifications
+import ../core/events
+import ../terminal/terminaltrace
+import ./notifications
 import ../text/fieldeditors
 import ../text/texttypes
 from ../text/textstorage import AttributedString, TextStorage, stringValue
 from ../text/textviews import
   TextView, editable, insertionPointBlinkPeriod, insertionPointVisible,
   isInsertableText, `insertionPointVisible=`
-import ../foundation/selectors
+import ../core/selectors
 import ../themes
-import ../foundation/types
-import ../foundation/undomanagers
+import ../core/types
+import ./undonotifications
 import ../view/views
+from ../view/viewgeometry import setFrameFromLayout, solvedFrameDidChange
 import ./windoweffects
 
 export windoweffects
@@ -188,6 +190,7 @@ type
     xSheetParent: Window
     xIsPopup: bool
     xPopupPlacement: siwinshim.PopupPlacement
+    xPopupFocusContent: bool
     xOnPopupDone: proc() {.closure.}
     xTransientSession: TransientSession
     xLastTransientDismissReason: DismissReason
@@ -224,6 +227,7 @@ type
     transientWindow: Window
     restoreWindow: Window
     restoreResponder: Responder
+    restoresFocus: bool
     onDismiss: TransientDismissHandler
     onKeyDown: TransientKeyDownHandler
 
@@ -251,7 +255,10 @@ type
     xOnKeyDown: TransientKeyDownHandler
     xPlaceAbove: bool
     xRestoreCurrentResponderIfNil: bool
+    xRestoresFocus: bool
     xPopupOpen: bool
+    xAnchorChain: seq[BackRef[View]]
+    xRepositionPending: bool
 
   PopoverPresenter* = PopupHost
 
@@ -397,6 +404,7 @@ proc beginTransientSession*(
   onDismiss: TransientDismissHandler = nil,
   restoreCurrentResponderIfNil = true,
   onKeyDown: TransientKeyDownHandler = nil,
+  restoresFocus = true,
 )
 
 proc dismissTransientSession*(
@@ -410,7 +418,12 @@ proc endTransientSession*(
 proc nativeContentScale*(window: Window): float32
 proc useThreadRenderer*(window: Window, renderer: ThreadRendererClient)
 proc newPopupWindow*(
-  owner: Window, anchorFrame: Rect, popupSize: Size, title = "Popup", placeAbove = false
+  owner: Window,
+  anchorFrame: Rect,
+  popupSize: Size,
+  title = "Popup",
+  placeAbove = false,
+  focusContent = true,
 ): Window
 
 proc newPopupHost*(
@@ -430,6 +443,7 @@ proc newPopupHost*(
   managesTransientSession = true,
   focusContent = true,
   onKeyDown: TransientKeyDownHandler = nil,
+  restoresFocus = true,
 ): PopupHost
 
 proc popupOpen*(host: PopupHost): bool
@@ -442,6 +456,9 @@ proc effectivePopupPresentation*(host: PopupHost): PopupPresentation
 proc presentPopup*(host: PopupHost): bool {.discardable.}
 proc dismissPopup*(host: PopupHost, reason = tdrProgrammatic): bool {.discardable.}
 proc repositionPopup*(host: PopupHost)
+proc resizePopup*(host: PopupHost, size: Size)
+proc followAnchor(host: PopupHost)
+proc stopFollowingAnchor(host: PopupHost)
 
 proc needsDisplayUpdate*(window: Window): bool
 proc isVisible*(window: Window): bool
@@ -1540,7 +1557,7 @@ proc setFirstResponder(window: Window, responder: Responder, focusVisible: bool)
       return true
 
   if not responder.isNil:
-    if not responder.acceptsFirstResponder():
+    if not responder.focusable():
       return false
     if not responder.shouldBecomeFirstResponder():
       return false
@@ -2190,7 +2207,7 @@ proc finishTransientSession(
   if notifyDismiss and not session.onDismiss.isNil:
     session.onDismiss(reason)
   emit window.didDismissTransientSession(reason)
-  if reason != tdrOwnerClosed:
+  if session.restoresFocus and reason != tdrOwnerClosed:
     window.restoreTransientFocus(session)
   if not window.xContentView.isNil:
     window.xContentView.needsDisplay = true
@@ -2204,6 +2221,7 @@ proc beginTransientSession*(
     onDismiss: TransientDismissHandler = nil,
     restoreCurrentResponderIfNil = true,
     onKeyDown: TransientKeyDownHandler = nil,
+    restoresFocus = true,
 ) =
   window.clearToolTip()
   if window.xTransientSession.active:
@@ -2224,6 +2242,7 @@ proc beginTransientSession*(
     transientWindow: transientWindow,
     restoreWindow: window,
     restoreResponder: resolvedRestore,
+    restoresFocus: restoresFocus,
     onDismiss: onDismiss,
     onKeyDown: onKeyDown,
   )
@@ -2309,6 +2328,7 @@ proc newPopupWindow*(
     popupSize: Size,
     title = "Popup",
     placeAbove = false,
+    focusContent = true,
 ): Window =
   let frame = rect(
     anchorFrame.origin.x,
@@ -2321,6 +2341,7 @@ proc newPopupWindow*(
   )
   result = newWindow(title, frame)
   result.xIsPopup = true
+  result.xPopupFocusContent = focusContent
   result.xPopupPlacement =
     popupPlacement(anchorFrame, popupSize, owner.nativeContentScale(), placeAbove)
   owner.attachAuxiliaryWindow(result)
@@ -2382,6 +2403,7 @@ proc finishPopupHost(host: PopupHost, reason: DismissReason, notify = true) =
     content = host.xContent
     inlineParent = host.popupHostInlineParent()
   host.xPopupOpen = false
+  host.stopFollowingAnchor()
   host.xPopupWindow = nil
   host.xTransientOwner = nil
   if not popupWindow.isNil:
@@ -2416,6 +2438,7 @@ proc newPopupHost*(
     managesTransientSession = true,
     focusContent = true,
     onKeyDown: TransientKeyDownHandler = nil,
+    restoresFocus = true,
 ): PopupHost =
   result = PopupHost(
     xOwner: owner,
@@ -2436,6 +2459,7 @@ proc newPopupHost*(
     xOnKeyDown: onKeyDown,
     xPlaceAbove: placeAbove,
     xRestoreCurrentResponderIfNil: restoreCurrentResponderIfNil,
+    xRestoresFocus: restoresFocus,
   )
   initResponder(result)
 
@@ -2497,10 +2521,15 @@ proc presentPopup*(host: PopupHost): bool =
       size,
       host.xTitle,
       host.xPlaceAbove,
+      focusContent = host.xFocusContent,
     )
     popupWindow.setContentView(host.xContent)
-    popupWindow.setInitialFirstResponder(host.xContent)
-    popupWindow.makeKeyAndOrderFront()
+    if host.xFocusContent:
+      popupWindow.setInitialFirstResponder(host.xContent)
+      popupWindow.makeKeyAndOrderFront()
+    else:
+      # Keep typing in the owner, as a text field's completion list does.
+      popupWindow.orderFront()
     popupWindow.ensureNativeWindow()
     if not popupWindow.nativeReady:
       popupWindow.setPopupDoneHandler(nil)
@@ -2517,6 +2546,7 @@ proc presentPopup*(host: PopupHost): bool =
   host.xPopupSize = size
   host.xPopupWindow = popupWindow
   host.xPopupOpen = true
+  host.followAnchor()
   if not popupWindow.isNil:
     popupWindow.setPopupDoneHandler(
       proc() =
@@ -2539,6 +2569,7 @@ proc presentPopup*(host: PopupHost): bool =
         host.popupHostDidDismiss(reason),
       restoreCurrentResponderIfNil = host.xRestoreCurrentResponderIfNil,
       onKeyDown = host.xOnKeyDown,
+      restoresFocus = host.xRestoresFocus,
     )
     if host.xFocusContent:
       if popupWindow.isNil:
@@ -2558,11 +2589,74 @@ proc dismissPopup*(host: PopupHost, reason = tdrProgrammatic): bool =
   true
 
 proc repositionPopup*(host: PopupHost) =
-  if host.isNil or not host.xPopupOpen or not host.xPopupWindow.isNil:
+  if host.isNil or not host.xPopupOpen:
     return
-  let parent = host.popupHostInlineParent()
-  if not parent.isNil and host.xContent.superview() == parent:
-    host.xContent.frame = host.popupHostInlineFrame()
+  let popup = host.xPopupWindow
+  if popup.isNil:
+    let parent = host.popupHostInlineParent()
+    if not parent.isNil and host.xContent.superview() == parent:
+      # The host places its overlay like a container, so moving it does not
+      # make the window lay out again.
+      host.xContent.setFrameFromLayout(host.popupHostInlineFrame())
+      host.xContent.layoutSubtreeIfNeeded()
+  else:
+    let
+      anchor = host.xAnchor.rectToWindow(host.xAnchor.bounds())
+      size = host.xPopupSize
+      placement =
+        popupPlacement(anchor, size, host.xOwner.nativeContentScale(), host.xPlaceAbove)
+    if popup.xPopupPlacement != placement:
+      popup.xPopupPlacement = placement
+      let y =
+        if host.xPlaceAbove:
+          anchor.minY - size.height
+        else:
+          anchor.maxY
+      popup.setFrame(rect(anchor.minX, y, size.width, size.height))
+      if not popup.xHostWindow.isNil:
+        popup.xHostWindow.repositionNativePopup(placement)
+
+proc resizePopup*(host: PopupHost, size: Size) =
+  ## Resize the popup in place. An open popup keeps its session, window and focus.
+  if not host.isNil:
+    host.xPopupSize = initSize(max(size.width, 1.0'f32), max(size.height, 1.0'f32))
+    host.repositionPopup()
+
+proc popupAnchorMoved(host: PopupHost) {.slot.} =
+  # Layout can move the anchor several times in one pass. Follow it once the
+  # pass is done, from where it settled.
+  if not host.xPopupOpen or host.xRepositionPending:
+    return
+  host.xRepositionPending = true
+  var weakHost: BackRef[PopupHost]
+  weakHost.target = host
+  performAfterLayout(
+    proc() =
+      let host = weakHost.target
+      if not host.isNil:
+        host.xRepositionPending = false
+        host.repositionPopup()
+  )
+
+proc followAnchor(host: PopupHost) =
+  ## Keep the popup beside its anchor while the anchor or an ancestor moves.
+  host.stopFollowingAnchor()
+  var view = host.xAnchor
+  while not view.isNil:
+    view.connect(geometryDidChange, host, popupAnchorMoved)
+    view.connect(solvedFrameDidChange, host, popupAnchorMoved)
+    var link: BackRef[View]
+    link.target = view
+    host.xAnchorChain.add link
+    view = view.superview()
+
+proc stopFollowingAnchor(host: PopupHost) =
+  for link in host.xAnchorChain:
+    let view = link.target
+    if not view.isNil:
+      view.disconnect(geometryDidChange, host, popupAnchorMoved)
+      view.disconnect(solvedFrameDidChange, host, popupAnchorMoved)
+  host.xAnchorChain.setLen(0)
 
 proc mouseDownAt*(
   window: Window,
@@ -3146,7 +3240,7 @@ proc dispatchMouseButton(window: Window, event: MouseEvent, pressed: bool): bool
       )
       window.xMousePolicyStopResponder = hitPolicy.responder
     window.xMouseCaptureView = target
-    if target.acceptsFirstResponder():
+    if target.focusable():
       discard window.setFirstResponder(target, focusVisible = false)
   else:
     target = window.xMouseCaptureView
@@ -3718,7 +3812,10 @@ proc ensureNativeWindow*(window: Window) =
     if not window.xOwnerWindow.nativeReady:
       return
     window.xHostWindow = createPopupHostWindow(
-      window.xOwnerWindow.xHostWindow, window.xPopupPlacement, callbacks
+      window.xOwnerWindow.xHostWindow,
+      window.xPopupPlacement,
+      callbacks,
+      focusContent = window.xPopupFocusContent,
     )
   else:
     when defined(linux) or defined(bsd):

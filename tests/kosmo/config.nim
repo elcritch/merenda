@@ -1,5 +1,6 @@
 import std/[json, os, strutils, tempfiles, unittest]
 
+import merenda/foundation/backrefs
 import merenda/nimkit
 import merenda/kosmo/kosmo
 import merenda/kosmo/cli
@@ -111,7 +112,7 @@ suite "Kosmo configuration":
       newAction = app.mainMenu().menuItemForAction(KosmoNewFileAction)
       quitAction = app.mainMenu().menuItemForAction(KosmoQuitAction)
       settingsAction = app.mainMenu().menuItemForAction(KosmoShowSettingsAction)
-      workspaceAction = app.windowsMenu().menuItemWithIdentifier(KosmoNextTabAction)
+      workspaceAction = app.windowsMenu()[KosmoNextTabAction]
     require not newAction.isNil and not quitAction.isNil and not settingsAction.isNil
     require not workspaceAction.isNil
     for item in [newAction, quitAction, settingsAction, workspaceAction]:
@@ -197,7 +198,7 @@ suite "Kosmo configuration":
     let firstTarget = firstAction.target()
     let second = newKosmoApplication(app, monitorsGitStatus = false)
     let secondAction = app.mainMenu().menuItemForAction(KosmoNewFileAction)
-    let workspaceAction = app.windowsMenu().menuItemWithIdentifier(KosmoNextTabAction)
+    let workspaceAction = app.windowsMenu()[KosmoNextTabAction]
     let quitAction = app.mainMenu().menuItemForAction(KosmoQuitAction)
     require not secondAction.isNil and not workspaceAction.isNil and not quitAction.isNil
     check secondAction.target() != firstTarget
@@ -239,6 +240,16 @@ suite "Kosmo configuration":
     check frontend.openProject(getTempDir()).isNil
     let item = app.mainMenu().menuItemForAction(KosmoNewFileAction)
     check item.target().isNil
+
+  test "workspace callbacks do not retain the closed window's content":
+    let app = newApplication("Closed workspace views")
+    let manager = newKosmoWindowManager(app)
+    var content: BackRef[View]
+    block:
+      let frontend = newKosmoApplication(manager, monitorsGitStatus = false)
+      content.target = frontend.contentView
+      manager.close()
+    check content.isNil
 
   test "installs bundled fonts as Kosmo defaults":
     let
@@ -740,7 +751,7 @@ suite "Kosmo configuration":
 
     var
       appearance = app.effectiveAppearance()
-      builder = initThemeBuilder(appearance.theme)
+      builder = initThemeBuilder(initMacOSDarkTheme())
     let inheritedSize = appearance.resolveLength(textStyle, StyleFontSize, 14.0'f32) + 4
     builder[srTextView, StyleFontSize] = inheritedSize
     appearance.theme = builder.finish()
@@ -765,7 +776,19 @@ suite "Kosmo configuration":
     ) == inheritedSize
 
     let second = newKosmoApplication(manager, monitorsGitStatus = false)
+    second.show()
     check second.window.background() == aquaBackground
+    let fallback = fill(color(0, 0, 0, 0))
+    for context in [
+      controlStyle(srDocumentTabBar), controlStyle(srDocumentTab, {ssSelected})
+    ]:
+      let themedFill =
+        second.window.effectiveAppearance().resolveFill(context, fallback)
+      check app.effectiveAppearance().resolveFill(context, fallback) != themedFill
+      check frontend.documentTabs.effectiveAppearance().resolveFill(context, fallback) ==
+        themedFill
+      check second.documentTabs.effectiveAppearance().resolveFill(context, fallback) ==
+        themedFill
 
     themePicker.selectedIndex = 0
     check themePicker.sendAction()

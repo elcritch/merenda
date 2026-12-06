@@ -8,11 +8,12 @@ when defined(macosx):
   import darwin/foundation/[nsarray, nsautoreleasepool, nsdate, nsrunloop, nsstring]
   import darwin/objc/runtime
   import merenda/nimkit/controls/nativemenus as nativeMenus
-  import merenda/nimkit/foundation/mainthreadwork
+  import merenda/foundation/mainthreadwork
 
 import figdraw
 import sigils/selectors
 
+import merenda/foundation/backrefs
 import merenda/nimkit
 
 when defined(macosx):
@@ -144,7 +145,7 @@ suite "nimkit menus":
   test "mutable menu items change menu bar intrinsic size without a reload":
     let menu = newMenu("Bar")
     let item = newMenuItem("Short")
-    discard menu.addItem(item)
+    discard menu.add(item)
     let bar = newMenuBar(menu)
     let before = bar.resolvedIntrinsicContentSize()
     item.title = "A considerably longer menu title for intrinsic measurement"
@@ -192,7 +193,7 @@ suite "nimkit menus":
       item.target = newActionTarget(action) do(sender: DynamicAgent):
         discard sender
         inc calls
-      discard menu.addItem(item)
+      discard menu.add(item)
     menu.itemModels = menu.itemModels()
     require menu.items().len == 1
     check menu.items()[0].perform(nil)
@@ -264,7 +265,7 @@ suite "nimkit menus":
     defer:
       window.close()
     var underlyingKeys, activations: int
-    underlying.acceptsFirstResponder = true
+    underlying.focusable = true
     discard underlying.addMethod(
       keyDown(),
       proc(_: View, event: KeyEvent): bool =
@@ -281,12 +282,12 @@ suite "nimkit menus":
     first.validates = false
     disabled.enabled = false
     more.submenu = childMenu
-    discard childMenu.addItem(newMenuItem("Child one"))
-    discard childMenu.addItem(newMenuItem("Child two"))
-    discard menu.addItem(first)
+    discard childMenu.add(newMenuItem("Child one"))
+    discard childMenu.add(newMenuItem("Child two"))
+    discard menu.add(first)
     discard menu.addSeparator()
-    discard menu.addItem(disabled)
-    discard menu.addItem(more)
+    discard menu.add(disabled)
+    discard menu.add(more)
     button.popupPresentation = ppInline
     root.addSubview(button)
     root.addSubview(underlying)
@@ -321,8 +322,8 @@ suite "nimkit menus":
     for title in ["Kosmo", "File", "Edit", "Window", "Help"]:
       let item = newMenuItem(title)
       item.submenu = newMenu(title)
-      discard item.submenu().addItem(newMenuItem(title & " command"))
-      discard mainMenu.addItem(item)
+      discard item.submenu().add(newMenuItem(title & " command"))
+      discard mainMenu.add(item)
     let root = newMenuRootView(mainMenu, newView(), rect(0, 0, 500, 300))
     window.setContentView(root)
     root.layoutSubtreeIfNeeded()
@@ -354,8 +355,8 @@ suite "nimkit menus":
     for title in ["Kosmo", "File", "Edit"]:
       let item = newMenuItem(title)
       item.submenu = newMenu(title)
-      discard item.submenu().addItem(newMenuItem(title & " command"))
-      discard mainMenu.addItem(item)
+      discard item.submenu().add(newMenuItem(title & " command"))
+      discard mainMenu.add(item)
     let root = newMenuRootView(mainMenu, newView(), rect(0, 0, 500, 300))
     window.setContentView(root)
     root.layoutSubtreeIfNeeded()
@@ -401,9 +402,9 @@ suite "nimkit menus":
     items[0].submenu = first
     items[1].submenu = second
     for sub in [first, second]:
-      discard sub.addItem(newMenuItem("One"))
-    discard menu.addItem(items[0])
-    discard menu.addItem(items[1])
+      discard sub.add(newMenuItem("One"))
+    discard menu.add(items[0])
+    discard menu.add(items[1])
     let menuBar = newMenuBar(menu, rect(0, 0, 320, 28))
     root.addSubview(menuBar)
     window.setContentView(root)
@@ -435,7 +436,7 @@ suite "nimkit menus":
     defer:
       window.close()
     var underlyingKeys = 0
-    underlying.acceptsFirstResponder = true
+    underlying.focusable = true
     discard underlying.addMethod(
       keyDown(),
       proc(_: View, event: KeyEvent): bool =
@@ -443,8 +444,8 @@ suite "nimkit menus":
         inc underlyingKeys
         true,
     )
-    discard menu.addItem(newMenuItem("One"))
-    discard menu.addItem(newMenuItem("Two"))
+    discard menu.add(newMenuItem("One"))
+    discard menu.add(newMenuItem("Two"))
     button.popupPresentation = ppInline
     root.addSubview(button)
     root.addSubview(underlying)
@@ -473,14 +474,14 @@ suite "nimkit menus":
     items[1].submenu = second
     items[2].submenu = third
     for sub in [first, second, third]:
-      discard sub.addItem(newMenuItem("One"))
-    discard menu.addItem(items[0])
-    discard menu.addItem(items[1])
-    discard menu.addItem(items[2])
+      discard sub.add(newMenuItem("One"))
+    discard menu.add(items[0])
+    discard menu.add(items[1])
+    discard menu.add(items[2])
     let menuBar = newMenuBar(menu, rect(0, 0, 400, 28))
     root.addSubview(menuBar)
     let after = newView(frame = rect(8, 40, 200, 24))
-    after.acceptsFirstResponder = true
+    after.focusable = true
     root.addSubview(after)
     window.setContentView(root)
     root.layoutSubtreeIfNeeded()
@@ -522,10 +523,10 @@ suite "nimkit menus":
     items[1].submenu = second
     items[2].submenu = third
     for sub in [first, second, third]:
-      discard sub.addItem(newMenuItem("One"))
-    discard menu.addItem(items[0])
-    discard menu.addItem(items[1])
-    discard menu.addItem(items[2])
+      discard sub.add(newMenuItem("One"))
+    discard menu.add(items[0])
+    discard menu.add(items[1])
+    discard menu.add(items[2])
     let menuBar = newMenuBar(menu, rect(0, 0, 400, 28))
     root.addSubview(menuBar)
     window.setContentView(root)
@@ -567,13 +568,13 @@ suite "nimkit menus":
     items[0].submenu = first
     items[1].submenu = second
     for sub in [first, second]:
-      discard sub.addItem(newMenuItem("One"))
-    discard menu.addItem(items[0])
-    discard menu.addItem(items[1])
+      discard sub.add(newMenuItem("One"))
+    discard menu.add(items[0])
+    discard menu.add(items[1])
     let menuBar = newMenuBar(menu, rect(0, 0, 400, 28))
     root.addSubview(menuBar)
     let before = newView(frame = rect(8, 40, 200, 24))
-    before.acceptsFirstResponder = true
+    before.focusable = true
     root.addSubview(before)
     window.setContentView(root)
     root.layoutSubtreeIfNeeded()
@@ -607,10 +608,10 @@ suite "nimkit menus":
     items[1].submenu = second
     items[2].submenu = third
     for sub in [first, second, third]:
-      discard sub.addItem(newMenuItem("One"))
-    discard menu.addItem(items[0])
-    discard menu.addItem(items[1])
-    discard menu.addItem(items[2])
+      discard sub.add(newMenuItem("One"))
+    discard menu.add(items[0])
+    discard menu.add(items[1])
+    discard menu.add(items[2])
     let menuBar = newMenuBar(menu, rect(0, 0, 400, 28))
     root.addSubview(menuBar)
     window.setContentView(root)
@@ -682,7 +683,7 @@ suite "nimkit menus":
     app.setMainWindow(second)
     check windowsMenu.items()[^2].state() == bsOff
     check windowsMenu.items()[^1].state() == bsOn
-    discard windowsMenu.removeItem(windowsMenu.items()[^1])
+    discard windowsMenu.delete(windowsMenu.items()[^1])
     app.updateWindowsMenu()
     check windowsMenu.items()[^1].representedObject() == DynamicAgent(second)
     second.close()
@@ -690,6 +691,37 @@ suite "nimkit menus":
     check windowsMenu.items()[^1].representedObject() == DynamicAgent(first)
 
   when defined(macosx):
+    test "only menus in the native main menu reinstall it":
+      let app = newApplication()
+      app.installStandardMainMenu()
+      defer:
+        app.mainMenu = nil
+      let application = NSApplication.sharedApplication()
+      let installed = application.mainMenu()
+      # Retain the root so a replacement cannot reuse its address.
+      discard installed.retain()
+      defer:
+        installed.release()
+
+      let
+        popup = newMenu("Branches")
+        branch = popup.add("main")
+        actions = newMenu("Branch Actions")
+      branch.optionSubmenu = actions
+      discard actions.add("Switch to Branch")
+      branch.state = bsOn
+      popup.clear()
+      check application.mainMenu() == installed
+
+      var submenu: Menu
+      for item in app.mainMenu().items():
+        if not item.submenu().isNil:
+          submenu = item.submenu()
+          break
+      require not submenu.isNil
+      discard submenu.add("Added")
+      check application.mainMenu() != installed
+
     test "replaced native menu items are released between event polls":
       # Keep an outer pool alive: event-poll pools cannot drain objects created
       # before them, including AppKit's temporary references to retired menus.
@@ -800,10 +832,10 @@ suite "nimkit menus":
         discard sender
         inc resetCount
       fileItem.submenu = fileMenu
-      discard fileMenu.addItem(runItem)
-      discard fileMenu.addItem(resetItem)
+      discard fileMenu.add(runItem)
+      discard fileMenu.add(resetItem)
       discard fileMenu.addSeparator()
-      discard mainMenu.addItem(fileItem)
+      discard mainMenu.add(fileItem)
       app.mainMenu = mainMenu
 
       let application = NSApplication.sharedApplication()
@@ -916,7 +948,7 @@ suite "nimkit menus":
         appearance = initAppearance(theme)
 
       actionsItem.submenu = actionsMenu
-      discard mainMenu.addItem(actionsItem)
+      discard mainMenu.add(actionsItem)
       menuBar.appearance = appearance
       menuBar.reload()
       root.addSubview(menuBar)
@@ -960,8 +992,8 @@ suite "nimkit menus":
     let delegate = PopupTestHost()
     discard delegate.withProtocol(TestPopupDelegate)
     let popup = newPopupListView(delegate = delegate, frame = rect(8, 40, 100, 24))
-    previous.acceptsFirstResponder = true
-    following.acceptsFirstResponder = true
+    previous.focusable = true
+    following.focusable = true
     for view in [previous, View(popup), following]:
       root.addSubview(view)
     window.setContentView(root)
@@ -1078,7 +1110,7 @@ suite "nimkit menus":
         let item = newMenuItem(title)
         if index == 0:
           item.state = bsOn
-        menu.addItem(item)
+        menu.add(item)
       root.addSubview(button)
       button.popupPresentation = ppInline
       button.openPopup()
@@ -1105,8 +1137,8 @@ suite "nimkit menus":
     item.state = bsOn
     item.subtitle = "Cmd-Shift-X"
     item.submenu = submenu
-    submenu.addItem(newMenuItem("Child"))
-    menu.addItem(item)
+    submenu.add(newMenuItem("Child"))
+    menu.add(item)
     root.addSubview(button)
     window.setContentView(root)
     button.popupPresentation = ppInline
@@ -1179,18 +1211,24 @@ suite "nimkit menus":
     check menu[0.Natural].hasKeyEquivalent()
     check menu[0.Natural].keyEquivalent().text == "r"
     check menu[0.Natural].representedObject() == DynamicAgent(target)
-    check menu.indexOfMenuItemIdentifier("hidden") == -1
-    check menu.menuItemWithIdentifier("off").enabled() == false
+    check menu.find("hidden") == -1
+    check menu{-1}.isNil
+    check menu{menu.len}.isNil
+    check menu{0}.identifier == "run"
+    check menu{"missing"}.isNil
+    check menu{"run"}.identifier == "run"
+    expect KeyError:
+      discard menu["missing"]
+    check menu["off"].enabled() == false
     check menu[2.Natural].isSeparatorItem()
-    let child =
-      menu.menuItemWithIdentifier("more").submenu().menuItemWithIdentifier("child")
+    let child = menu["more"].submenu()["child"]
     check child.title == "Child"
 
     menu.update(target)
     check target.events == @["validate:run"]
-    check not menu.menuItemWithIdentifier("run").enabled()
-    check menu.menuItemWithIdentifier("run").state == bsOn
-    check menu.menuItemWithIdentifier("run").subtitle == "validated"
+    check not menu["run"].enabled()
+    check menu["run"].state == bsOn
+    check menu["run"].subtitle == "validated"
     check not menu.itemModels[0].enabled
     check menu.itemModels[0].state == bsOn
     check menu.itemModels[0].subtitle == "validated"
@@ -1199,8 +1237,10 @@ suite "nimkit menus":
     target.events.setLen(0)
     menu.update(target)
     check target.events == @["validate:run"]
-    check menu.menuItemWithIdentifier("run").enabled()
+    check menu["run"].enabled()
     check menu.itemModels[0].enabled
+    check menu.delete("hidden")
+    check menu.itemModels.len == 4
 
   test "menu item activation signal reports model identifiers":
     let
@@ -1238,9 +1278,9 @@ suite "nimkit menus":
       menu = newMenu("Choices")
       button = newPopupMenuButton("Choices", menu, rect(8, 108, 160, 24))
 
-    discard menu.addItem(newMenuItem("One"))
-    discard menu.addItem(newMenuItem("Two"))
-    discard menu.addItem(newMenuItem("Three"))
+    discard menu.add(newMenuItem("One"))
+    discard menu.add(newMenuItem("Two"))
+    discard menu.add(newMenuItem("Three"))
     button.popupPresentation = ppInline
     root.addSubview(button)
     window.setContentView(root)
@@ -1254,6 +1294,59 @@ suite "nimkit menus":
     check popupList.frame().minY >= root.bounds().minY
     button.closePopup()
 
+  test "wheel scrolling a nested submenu redraws the window":
+    let
+      window = newWindow("Nested submenu scroll", frame = rect(0, 0, 800, 600))
+      root = newView(frame = rect(0, 0, 800, 600))
+      menu = newMenu("Branches")
+      repositoryMenu = newMenu("Repository")
+      remoteMenu = newMenu("Remote")
+      button = newPopupMenuButton("Branches", menu, rect(8, 8, 160, 24))
+      repository = newMenuItem("Repository")
+      remote = newMenuItem("Check Out Remote Branch")
+    defer:
+      window.close()
+    for i in 0 ..< 60:
+      discard remoteMenu.add(newMenuItem("origin/branch-" & $i))
+    remote.submenu = remoteMenu
+    discard repositoryMenu.add(newMenuItem("Fetch"))
+    discard repositoryMenu.add(remote)
+    repository.submenu = repositoryMenu
+    discard menu.add(newMenuItem("main"))
+    discard menu.add(repository)
+    button.popupPresentation = ppInline
+    root.addSubview(button)
+    window.setContentView(root)
+
+    proc childList(parent: View): PopupListView =
+      for view in parent.subviews():
+        if view of PopupListView:
+          return PopupListView(view)
+
+    proc rowPoint(list: PopupListView, index: int): Point =
+      list.pointToWindow(list.popupListItemRect(list.bounds(), index).center())
+
+    button.openPopup()
+    require button.popupOpen()
+    let rootList = root.childList()
+    require not rootList.isNil
+    discard window.mouseMovedAt(rootList.rowPoint(1))
+    let repositoryList = rootList.childList()
+    require not repositoryList.isNil
+    discard window.mouseMovedAt(repositoryList.rowPoint(1))
+    let remoteList = repositoryList.childList()
+    require not remoteList.isNil
+    require remoteList.visibleItemCount() < 60
+    let point = remoteList.rowPoint(remoteList.firstIndex() + 2)
+    discard window.mouseMovedAt(point)
+    for view in [root, rootList, repositoryList, remoteList]:
+      view.needsDisplay = false
+    check window.scrollWheelAt(point, deltaY = -3.0'f32)
+    check remoteList.firstIndex() == 1
+    # The window redraws only when the change reaches its content view.
+    check root.needsDisplay
+    button.closePopup()
+
   test "window popup preference falls back to an inline menu without a native host":
     let
       window = newWindow("Menu popup fallback", frame = rect(0, 0, 240, 140))
@@ -1261,7 +1354,7 @@ suite "nimkit menus":
       menu = newMenu("Choices")
       button = newPopupMenuButton("Choices", menu, rect(8, 8, 96, 24))
 
-    discard menu.addItem(newMenuItem("One"))
+    discard menu.add(newMenuItem("One"))
     button.popupPresentation = ppWindow
     root.addSubview(button)
     window.setContentView(root)
@@ -1306,8 +1399,8 @@ suite "nimkit menus":
       action = actionSelector("contextSpyAction")
       item = newMenuItem("Run", action)
 
-    discard menu.addItem(item)
-    target.acceptsFirstResponder = true
+    discard menu.add(item)
+    target.focusable = true
     target.menu = menu
     root.addSubview(target)
     window.setContentView(root)
@@ -1353,12 +1446,12 @@ suite "nimkit menus":
           window.close()
         window.setPopupPresentation(ppInline)
         for view in [previous, target, following]:
-          view.acceptsFirstResponder = true
+          view.focusable = true
           root.addSubview(view)
         window.setContentView(root)
         more.submenu = submenu
-        discard submenu.addItem(newMenuItem("One"))
-        discard menu.addItem(more)
+        discard submenu.add(newMenuItem("One"))
+        discard menu.add(more)
         require window.makeFirstResponder(target)
         let anchor = menu.popUpContextMenu(target, initPoint(5, 5))
         require not anchor.isNil
@@ -1394,7 +1487,7 @@ suite "nimkit menus":
       target = newContextSpyView(rect(20, 20, 80, 40))
       menu = newMenu("Actions")
 
-    discard menu.addItem(newMenuItem("Run"))
+    discard menu.add(newMenuItem("Run"))
     target.menu = menu
     root.addSubview(target)
     window.setContentView(root)

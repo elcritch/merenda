@@ -13,9 +13,9 @@ import ../controls/buttons
 import ../controls/comboboxes
 import ../controls/fontpickers
 import ../controls/steppers
-import ../foundation/objectvalues
-import ../foundation/selectors
-import ../foundation/types
+import ../core/objectvalues
+import ../core/selectors
+import ../core/types
 import ../responder/responders
 import ../text/textfields
 import ../themes
@@ -1157,17 +1157,17 @@ proc initMerendaSettingsController(
     )
     invertScrollingButton = newCheckBox("Invert scrolling direction")
     autoSaveDefaultsButton = newCheckBox("Remember changes for future launches")
-    themeChanged = actionSelector("themeChanged")
-    interfaceFontSelected = actionSelector("interfaceFontSelected")
-    monospaceFontSelected = actionSelector("monospaceFontSelected")
-    onlyMonospaceFontsChanged = actionSelector("onlyMonospaceFontsChanged")
-    onlyDisplayableFontsChanged = actionSelector("onlyDisplayableFontsChanged")
-    fontSizeChanged = actionSelector("fontSizeChanged")
-    applyFont = actionSelector("applyFont")
-    refreshTheme = actionSelector("refreshTheme")
-    uiScaleChanged = actionSelector("uiScaleChanged")
-    invertScrollingChanged = actionSelector("invertScrollingChanged")
-    autoSaveDefaultsChanged = actionSelector("autoSaveDefaultsChanged")
+    themeChanged = actionSelector(sig"themeChanged")
+    interfaceFontSelected = actionSelector(sig"interfaceFontSelected")
+    monospaceFontSelected = actionSelector(sig"monospaceFontSelected")
+    onlyMonospaceFontsChanged = actionSelector(sig"onlyMonospaceFontsChanged")
+    onlyDisplayableFontsChanged = actionSelector(sig"onlyDisplayableFontsChanged")
+    fontSizeChanged = actionSelector(sig"fontSizeChanged")
+    applyFont = actionSelector(sig"applyFont")
+    refreshTheme = actionSelector(sig"refreshTheme")
+    uiScaleChanged = actionSelector(sig"uiScaleChanged")
+    invertScrollingChanged = actionSelector(sig"invertScrollingChanged")
+    autoSaveDefaultsChanged = actionSelector(sig"autoSaveDefaultsChanged")
 
   result.preview = newLabel(FontCatalogPreviewText)
   result.status = newStatusLabel()
@@ -1501,8 +1501,8 @@ proc newMerendaSettingsWindow*(
     resetButton = newButton("Reset")
     saveDefaultsButton = newButton("Save as Default")
     actionRow = newStackView(laHorizontal)
-    reset = actionSelector("reset")
-    saveDefaults = actionSelector("saveDefaults")
+    reset = actionSelector(sig"reset")
+    saveDefaults = actionSelector(sig"saveDefaults")
 
   resetButton.identifier = SettingsResetIdentifier
   resetButton.target = newActionTarget(
@@ -1522,7 +1522,7 @@ proc newMerendaSettingsWindow*(
 
   tabs.identifier = "settings-tabs"
   for item in result.xTabItems:
-    discard tabs.addTabViewItem(item)
+    discard tabs.add(item)
   tabs.delegate = result.fontPickerController
 
   layout.spacing = 12.0

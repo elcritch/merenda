@@ -1,6 +1,7 @@
 import std/[hashes, sets, tables]
 
 import figdraw
+import thetos/box
 import ./images
 
 const
@@ -14,10 +15,15 @@ type
     source: ImageResource
     owned: ImageRef
 
+  RenderResourceIds = object
+    fonts: HashSet[FontId]
+    images: HashSet[ImageId]
+
   RenderResourceManifest* = ref object
     ## Fonts and images referenced by one live render contribution or scene.
     fonts: Table[FontId, FontRef]
     images: Table[ImageId, RenderImageResource]
+    cachedIds: Box[RenderResourceIds]
 
   RenderResourceSnapshot* = object
     ## Thread-transferable identities for one live render resource working set.
@@ -25,9 +31,7 @@ type
     ## Managed `FontRef`, `ImageRef`, and `ImageResource` handles remain on the
     ## application thread. FigDraw's retained image replay supplies pixels to
     ## the renderer thread, while this snapshot limits replay to live IDs.
-    present: bool
-    fonts: HashSet[FontId]
-    images: HashSet[ImageId]
+    ids: Box[RenderResourceIds]
 
   RenderResourceMetrics* = object
     replayCount*: uint64
@@ -54,10 +58,7 @@ type
     metricsValue: RenderResourceMetrics
 
 proc initRenderResourceManifest*(): RenderResourceManifest =
-  RenderResourceManifest(
-    fonts: initTable[FontId, FontRef](),
-    images: initTable[ImageId, RenderImageResource](),
-  )
+  RenderResourceManifest()
 
 proc ensureManifest(manifest: var RenderResourceManifest) =
   if manifest.isNil:
@@ -70,7 +71,8 @@ proc addFont*(manifest: var RenderResourceManifest, font: FigFont) =
 
 proc addFonts*(manifest: var RenderResourceManifest, layout: GlyphArrangement) =
   manifest.ensureManifest()
-  for glyphFont in layout.fonts:
+  for fontIndex in 0 ..< layout.fonts.len:
+    let glyphFont = layout.fonts[fontIndex]
     if glyphFont.fontId notin manifest.fonts:
       let owned = fontRef(getFigFont(glyphFont.fontId))
       manifest.fonts[glyphFont.fontId] = owned
@@ -107,17 +109,26 @@ proc mergeRenderResources*(
   for manifest in manifests:
     result.addResources(manifest)
 
+proc resourceIds[K, V](resources: Table[K, V]): HashSet[K] =
+  if resources.len > 0:
+    result = initHashSet[K](resources.len)
+    for id in resources.keys:
+      result.incl id
+
 proc snapshot*(manifest: RenderResourceManifest): RenderResourceSnapshot =
-  ## Copies only thread-safe resource identities, never managed resource handles.
+  ## Shares immutable resource identities with the renderer across frame updates.
   if manifest.isNil:
     return
-  result.present = true
-  result.fonts = initHashSet[FontId]()
-  result.images = initHashSet[ImageId]()
-  for id in manifest.fonts.keys:
-    result.fonts.incl id
-  for id in manifest.images.keys:
-    result.images.incl id
+  # A manifest only adds IDs or replaces handles under existing IDs. Either
+  # count growing is sufficient to detect a changed working set.
+  if manifest.cachedIds.isEmpty or manifest.cachedIds[].fonts.len != manifest.fonts.len or
+      manifest.cachedIds[].images.len != manifest.images.len:
+    manifest.cachedIds = box(
+      RenderResourceIds(
+        fonts: resourceIds(manifest.fonts), images: resourceIds(manifest.images)
+      )
+    )
+  result.ids = manifest.cachedIds
 
 proc fontCount*(manifest: RenderResourceManifest): Natural =
   if manifest.isNil: 0 else: manifest.fonts.len.Natural
@@ -126,10 +137,10 @@ proc imageCount*(manifest: RenderResourceManifest): Natural =
   if manifest.isNil: 0 else: manifest.images.len.Natural
 
 proc fontCount*(snapshot: RenderResourceSnapshot): Natural =
-  snapshot.fonts.len.Natural
+  if snapshot.ids.isEmpty: 0 else: snapshot.ids[].fonts.len.Natural
 
 proc imageCount*(snapshot: RenderResourceSnapshot): Natural =
-  snapshot.images.len.Natural
+  if snapshot.ids.isEmpty: 0 else: snapshot.ids[].images.len.Natural
 
 proc containsFont*(manifest: RenderResourceManifest, id: FontId): bool =
   ## Reports whether `manifest` retains `id` for rendering.
@@ -140,16 +151,16 @@ proc containsImage*(manifest: RenderResourceManifest, id: ImageId): bool =
   not manifest.isNil and id in manifest.images
 
 proc containsFont*(snapshot: RenderResourceSnapshot, id: FontId): bool =
-  snapshot.present and id in snapshot.fonts
+  not snapshot.ids.isEmpty and id in snapshot.ids[].fonts
 
 proc containsImage*(snapshot: RenderResourceSnapshot, id: ImageId): bool =
-  snapshot.present and id in snapshot.images
+  not snapshot.ids.isEmpty and id in snapshot.ids[].images
 
 proc hasResourceFilter(resources: RenderResourceManifest): bool =
   not resources.isNil
 
 proc hasResourceFilter(resources: RenderResourceSnapshot): bool =
-  resources.present
+  not resources.ids.isEmpty
 
 proc newRenderResourceManager*(
     pressureThreshold = ImageAtlasPressureThreshold,
@@ -218,9 +229,9 @@ proc missingLiveImage[BackendState](
 proc missingLiveImage[BackendState](
     renderer: FigRenderer[BackendState], resources: RenderResourceSnapshot
 ): bool =
-  if not resources.present:
+  if resources.ids.isEmpty:
     return
-  for id in sets.items(resources.images):
+  for id in sets.items(resources.ids[].images):
     if not renderer.containsImage(id):
       return true
 

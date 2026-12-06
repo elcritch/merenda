@@ -1,10 +1,10 @@
 import std/unittest
-import merenda/nimkit/foundation/viewprofiling
+import merenda/nimkit/debug/viewprofiling
 
 when defined(merendaProfile):
   import merenda/nimkit
   import merenda/nimkit/directviews
-  import merenda/nimkit/intrinsicprofiling
+  import merenda/nimkit/debug/intrinsicprofiling
   import merenda/nimkit/view/viewgeometry
 
   type ProfileCountingView = ref object of View

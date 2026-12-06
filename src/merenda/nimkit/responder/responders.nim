@@ -3,18 +3,16 @@ import std/options
 import sigils/selectors as dynamicSelectors
 from sigils/hom import findFirst, findFirstReply, get, isSome
 
-import ../foundation/events
-import ../foundation/backrefs
-import ../foundation/selectors
-import ../foundation/undomanagers
-
-export backrefs
+import ../core/events
+import ../../foundation/backrefs
+import ../core/selectors
+import ../../foundation/undomanagers
 
 type
   Responder* = ref object of DynamicAgent
     xBackRefs*: BackRefSet[Responder]
     xNextResponderLink: ResponderLink
-    xAcceptsFirstResponder: bool
+    xFocusable: bool
 
   ResponderLink = ref object of DynamicAgent
     targetRef: BackRef[Responder]
@@ -24,49 +22,7 @@ protocol ToolbarFocusProtocol:
     ## Toggle focus between a tool's content and toolbar. Return `some` with
     ## the focus result to claim the request, or `none` to defer.
 
-proc `target=`*[T: Responder](backRef: var BackRef[T], target: T) {.inline.} =
-  if target.isNil:
-    backRef.clear()
-  else:
-    backRef.set(target, target.xBackRefs)
-
-proc `target=`*(backRef: var BackRef[Responder], target: Responder) =
-  # Keep nil responders out of the DynamicAgent upcast on Nim 2.2.
-  if target.isNil:
-    backRef.clear()
-  else:
-    backRef.set(target, target.xBackRefs)
-
-proc `target=`*(backRef: var BackRef[Responder], target: DynamicAgent) =
-  ## Action targets need Responder's zeroing lifetime tracking.
-  if not target.isNil and not (target of Responder):
-    raise newException(ValueError, "Action target must be a Responder")
-  if target.isNil:
-    backRef.clear()
-  else:
-    let responder = Responder(target)
-    backRef.set(responder, responder.xBackRefs)
-
-proc `{}=`*[T: Responder](backRef: var BackRef[T], target: T) {.inline.} =
-  ## Set a responder back reference without retaining the target.
-  backRef.target = target
-
-proc `{}=`*(backRef: var BackRef[Responder], target: Responder) {.inline.} =
-  ## Keep typed nil responders out of the DynamicAgent upcast on Nim 2.2.
-  backRef.target = target
-
-proc `{}=`*(backRef: var BackRef[Responder], target: DynamicAgent) {.inline.} =
-  ## Set a responder back reference, rejecting non-responder targets.
-  backRef.target = target
-
-proc `{}=`*[T: Responder](backRef: var BackRef[T], target: typeof(nil)) {.inline.} =
-  ## Clear a responder back reference.
-  backRef.clear()
-
-proc asDynamicAgent*[T: Responder](target: T): DynamicAgent {.inline.} =
-  ## Upcast only non-nil responders; Nim 2.2 otherwise emits a nil member access.
-  if not target.isNil:
-    result = DynamicAgent(target)
+include ./responderbackrefs
 
 proc nextResponder*(responder: Responder): Responder
 proc clearNextResponder*(responder: Responder)
@@ -82,10 +38,11 @@ proc responderLinkTarget(self: DynamicAgent, selector: SigilName): DynamicAgent 
       result = DynamicAgent(link.targetRef.target)
 
 protocol ResponderProtocol {.setterStyle: nim.} from Responder:
-  property acceptsFirstResponder -> bool {.field: xAcceptsFirstResponder.}
+  ## `focusable` controls whether a responder can become the first responder.
+  property focusable -> bool {.field: xFocusable.}
 
   method shouldBecomeFirstResponder*(self: Responder): bool =
-    self.acceptsFirstResponder()
+    self.focusable()
 
   method becomeFirstResponder*(self: Responder): bool =
     true

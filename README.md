@@ -25,7 +25,7 @@ DarkBSD is the default.
 
 ## Try Merenda
 
-You'll need Nim 2.2.10 or newer, a C compiler, Git, and a recent
+You'll need Nim 2.2.12 or newer, a C compiler, Git, and a recent
 [Atlas](https://github.com/nim-lang/atlas#installation) (0.16.3 or newer).
 On Linux and FreeBSD, you'll also need the system libraries for your windowing
 and graphics backend. On Windows, use MinGW-w64 GCC.
@@ -166,8 +166,8 @@ nim ic -r examples/markdown_viewer_demo.nim README.md
 
 That is the kind of efficiency NimKit aims for: you write the app's behavior,
 while the controls take care of text selection, focus, drawing, and layout.
-For an app with more interaction, try the [to-do list](examples/todo_basic.nim)
-or its [table-based version](examples/todo_table.nim), which adds row selection
+For an app with more interaction, try the [to-do list](examples/todo/todo_basic.nim)
+or its [table-based version](examples/todo/todo_table.nim), which adds row selection
 and drag reordering.
 
 ### A table with model–view–presenter
@@ -221,7 +221,7 @@ app.runWindow(window, root, table)
 Save this as `examples/tasks_mvp.nim` and run `nim ic -r examples/tasks_mvp.nim`.
 The table binding supplies the columns and row values, so you only write the
 action specific to your app. For a larger version, see the
-[table-based to-do app](examples/todo_table.nim) or the
+[table-based to-do app](examples/todo/todo_table.nim) or the
 [model controller examples](examples/modelcontrollers_demo.nim).
 
 ### Change a view's behavior with a protocol
@@ -317,7 +317,7 @@ root.viewBody:
     this.spacing = 12
     Label(stringValue = "Merenda on GitHub")
     Button("Open project"):
-      onAction(app, url) do(this: Button, owner: Application, link: string):
+      this.onAction(app, url) do(this: Button, owner: Application, link: string):
         discard owner.workspace().openUrl(link)
 
 app.runWindow(window, root)
@@ -327,10 +327,10 @@ Save this as `examples/project_link.nim` and run `nim ic -r examples/project_lin
 
 `VStack` places its children from top to bottom. Inside that block, `this` is
 the stack, so `this.spacing` sets the gap between the label and the button.
+Inside `Button`, `this` is the button, so `this.onAction` sets up its click handler.
 
-When the button is clicked the callback setup by `onAction` will be called and passed
-the sender (the button), its responder (the application or controller), and an optional
-context value. The callback proc is created using
+When you click the button, the handler receives the button, the application or
+controller you supplied, and the optional context value. The handler uses
 [Nim's `do` syntax](https://nim-lang.org/docs/manual.html#procedures-do-notation).
 
 **Note**: Responder is NimKit's general term for controller or application objects which contain
@@ -340,7 +340,7 @@ which knows how to open links.
 
 #### Connect a text field to a task
 
-A text field can show a value from your app and send edits back to it.
+A text field can show a value from your app or controller and send edits back to it.
 To try this in the same window, add the following imports to
 `examples/project_link.nim`. The example task controller starts with three tasks
 and provides the procedures for reading and editing their titles.
@@ -356,15 +356,15 @@ these controls inside the existing `VStack`, below the project button.
 ```nim
     Label(stringValue = "Task title")
     TextField:
-      bindingScope.bindTextField(
-        "title", controller.tasks.item(1), controller, 1, titleFor, this, editTitle
+      this.bindTextField(
+        "title", controller.tasks.item(1), controller, 1, titleFor, editTitle
       )
 ```
 
 Run the app again. The field starts with the title of task 1. Here,
 `"title"` names the binding and `controller.tasks.item(1)` tells it which task to
 watch. The binding calls `titleFor(controller, 1)` to read the title and puts it in
-`this`, the text field. When you type, the field sends the new text to
+the field from the `TextField:` block. When you type, the field sends the new text to
 `editTitle(controller, 1, text)`. If another part of the app changes that task's
 title, the field picks up the change too.
 
@@ -503,8 +503,8 @@ You can also describe interfaces in [lightweight markup](docs/resources.md#gui-m
 ```
 
 Use IDs to look up controls and connect behavior in Nim. Try the
-[GUI resource example](examples/html_ui_demo.nim) with
-`nim ic -r examples/html_ui_demo.nim`, or build an interface visually with
+[GUI resource example](examples/html_ui/html_ui_demo.nim) with
+`nim ic -r examples/html_ui/html_ui_demo.nim`, or build an interface visually with
 [Tekton](#tekton-interface-builder).
 
 ## Kosmo
@@ -562,8 +562,8 @@ See [Tekton's authoring guide](docs/resources.md#tekton-resource-editor) to get 
 
 The [examples directory](examples/) has complete apps you can run and change:
 
-- Build a small app: [to-do list](examples/todo_basic.nim) or
-  [table-based to-do list](examples/todo_table.nim).
+- Build a small app: [to-do list](examples/todo/todo_basic.nim) or
+  [table-based to-do list](examples/todo/todo_table.nim).
 - Arrange controls: [layout showcase](examples/layout_showcase.nim) and
   [layout guide](docs/layout.md).
 - Work with text: [Markdown reader](examples/markdown_viewer_demo.nim),

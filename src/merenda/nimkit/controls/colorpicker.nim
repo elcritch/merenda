@@ -9,7 +9,7 @@ import ../accessibility/accessibility
 import ../app/windows
 import ../containers/tabviews
 import ../drawing
-import ../foundation/[events, selectors, types]
+import ../core/[events, selectors, types]
 import ../text/textfields
 import ../themes
 import ../view/views
@@ -641,7 +641,7 @@ proc newColorWheelView(well: ColorWell): ColorWheelView =
   result = ColorWheelView(xSource: well)
   initViewFields(result)
   result.backgroundColor = color(0.0, 0.0, 0.0, 0.0)
-  result.acceptsFirstResponder = true
+  result.focusable = true
   result.accessibilityRole = arGroup
   result.accessibilityLabel = "Color wheel"
   discard result.withProtocol(ColorWheelDrawing)
@@ -741,8 +741,8 @@ proc newColorValuesView(well: ColorWell): ColorValuesView =
   result.xStatusLabel = newStatusLabel(CssColorHelp)
   let
     values = result
-    cssAction = actionSelector("colorPickerCssChanged")
-    sliderAction = actionSelector("colorPickerRgbaChanged")
+    cssAction = actionSelector(sig"colorPickerCssChanged")
+    sliderAction = actionSelector(sig"colorPickerRgbaChanged")
   result.xCssField.target = newActionTarget(
     cssAction,
     proc(sender: DynamicAgent) =
@@ -781,7 +781,7 @@ proc applyCssColor*(picker: ColorPicker, input: string): bool {.discardable.} =
   picker.xValuesView.applyCssColor()
 
 proc newColorPickerOkayButton(picker: ColorPicker): Button =
-  let action = actionSelector("colorPickerOkay")
+  let action = actionSelector(sig"colorPickerOkay")
   result = newButton(
     "OK",
     rect(
@@ -809,9 +809,9 @@ proc initColorPickerFields*(picker: ColorPicker, source: ColorWell, frame = Auto
   picker.xWheelView = wheel
   picker.xValuesView = values
   picker.accessibilityLabel = "Color picker"
-  discard picker.addTabViewItem(newTabViewItem("Palette", palette, "palette"))
-  discard picker.addTabViewItem(newTabViewItem("Wheel", wheel, "wheel"))
-  discard picker.addTabViewItem(newTabViewItem("Values", values, "values"))
+  discard picker.add(newTabViewItem("Palette", palette, "palette"))
+  discard picker.add(newTabViewItem("Wheel", wheel, "wheel"))
+  discard picker.add(newTabViewItem("Values", values, "values"))
   picker.xOkayButton = picker.newColorPickerOkayButton()
   picker.addSubview(picker.xOkayButton)
   discard picker.withProtocol(ColorPickerPopupDrawing)
@@ -960,7 +960,7 @@ proc initColorWellFields*(
   well.xColor = selectedColor
   well.xPopupPresentation = ppAutomatic
   well.backgroundColor = color(0.0, 0.0, 0.0, 0.0)
-  well.acceptsFirstResponder = true
+  well.focusable = true
   well.setHuggingPriority(LayoutPriorityHigh, laHorizontal)
   well.setCompressionPriority(LayoutPriorityHigh, laHorizontal)
   discard well.withProto()
@@ -1063,7 +1063,7 @@ proc newColorChoiceMenuItem(well: PopupColorWell, index: int): MenuItem =
 proc rebuildMenu(well: PopupColorWell) =
   let menu = newMenu("Colors")
   for index in 0 ..< well.xChoices.len:
-    discard menu.addItem(well.newColorChoiceMenuItem(index))
+    discard menu.add(well.newColorChoiceMenuItem(index))
   well.menu = menu
   well.synchronizeChoiceState()
 

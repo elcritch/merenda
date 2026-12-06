@@ -4,8 +4,8 @@ import std/[lists, locks, strutils, tables]
 
 import markdown as markdownParser
 import sigils/[core, threads]
-import ../foundation/backgroundworkers
-import ./[matterhighlighting, syntaxhighlighting, texttypes]
+import ../../foundation/backgroundworkers
+import ./[markdownmermaid, matterhighlighting, syntaxhighlighting, texttypes]
 
 type
   MarkdownParseDialect* = enum
@@ -239,6 +239,8 @@ proc requestMarkdownParse(
       of mpdGitHub:
         markdownParser.initGfmConfig(escape = escape, keepHtml = keepHtml)
     parseResult.root = source.parseMarkdownRoot(config)
+    when MarkdownMermaidEnabled:
+      parseResult.root.prepareMermaidDiagrams()
     if highlightMatter:
       var seen: Table[MarkdownCodeSource, int]
       parseResult.root.collectCodeBlocks(worker.codes, parseResult.codeIndices, seen)
@@ -252,9 +254,9 @@ proc requestMarkdownParse(
 
 proc newMarkdownParseWorker*(): AgentProxy[MarkdownParseWorker] =
   var worker = MarkdownParseWorker()
-  result = worker.moveToThread(nimkitWorkerPool())
+  result = worker.moveToThread(backgroundWorkerPool())
   connectThreaded(result, requestMarkdownParse, result, requestMarkdownParse)
   connectThreaded(result, continueMarkdownHighlight, result, continueMarkdownHighlight)
   connectThreaded(result, cancelMarkdownHighlight, result, cancelMarkdownHighlight)
 
-var markdownWorkerLifetime {.used.}: NimkitBackgroundWorkerLifetime
+var markdownWorkerLifetime {.used.}: BackgroundWorkerLifetime

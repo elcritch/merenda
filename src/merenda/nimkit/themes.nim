@@ -1,17 +1,25 @@
-import ./themes/themecore
-import ./themes/defaulttheme
-import ./themes/darkbsdtheme
-import ./themes/macostheme
-import ./themes/adaptivetheme
-import ./themes/nebulatheme
-import ./themes/peachytheme
-import ./themes/punchtheme
-import ./themes/synthwave83theme
-import ./themes/cssthemes
+when defined(merendaNimkitDynlib):
+  include merenda_nimkit_themes
+  import ./themes/stylevalues
 
-export themecore except
-  LayoutStyleSelection, layoutStyleSelection, constraintCount, validStyleConstraint,
-  layoutAttributeCategory
-export
-  defaulttheme, darkbsdtheme, macostheme, adaptivetheme, nebulatheme, peachytheme,
-  punchtheme, synthwave83theme, cssthemes
+  export stylevalues
+else:
+  import ./themes/contentthemepalettes
+  import ./themes/themecore
+  import ./themes/defaulttheme
+  import ./themes/darkbsdtheme
+  import ./themes/macostheme
+  import ./themes/adaptivetheme
+  import ./themes/nebulatheme
+  import ./themes/peachytheme
+  import ./themes/punchtheme
+  import ./themes/synthwave83theme
+  import ./themes/cssthemes
+
+  export contentthemepalettes
+  export themecore except
+    LayoutStyleSelection, layoutStyleSelection, constraintCount, validStyleConstraint,
+    layoutAttributeCategory
+  export
+    defaulttheme, darkbsdtheme, macostheme, adaptivetheme, nebulatheme, peachytheme,
+    punchtheme, synthwave83theme, cssthemes

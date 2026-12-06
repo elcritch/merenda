@@ -1,4 +1,4 @@
-import std/options
+import std/[options, sets]
 
 import sigils/core
 import sigils/selectors
@@ -13,11 +13,11 @@ import ../controls/controls
 import ../controls/matrices
 import ../controls/menus
 import ../drawing/images
-import ../foundation/notifications
-import ../foundation/objectvalues
-import ../foundation/private/itemcollections
-import ../foundation/sourcedispatch
-import ../foundation/types
+import ./notifications
+import ../core/objectvalues
+import ../core/private/itemcollections
+import ../../foundation/sourcedispatch
+import ../core/types
 import ../responder/responders
 
 export objectvalues
@@ -481,6 +481,11 @@ proc len*(controller: ArrayController): int =
 proc sourceLen*(controller: ArrayController): int =
   controller.xItems.len
 
+iterator sourceItems*(controller: ArrayController): lent ModelItem =
+  ## Iterates items in storage order, including items filtered out of the arrangement.
+  for item in controller.xItems.items:
+    yield item
+
 proc selectionController*(controller: ArrayController): SelectionController =
   controller.xSelection
 
@@ -570,6 +575,27 @@ proc removeItem*(
     mmkItemsChanged, identifiers = [identifier], index = index
   )
   true
+
+proc setItems*(controller: ArrayController, items: openArray[ModelItem]) =
+  ## Replace every item with one change notification. Selected identifiers that
+  ## are still present stay selected. Duplicate identifiers raise before any
+  ## change is made.
+  var
+    identifiers: seq[string]
+    present: HashSet[string]
+  for item in items:
+    if item.identifier.len > 0:
+      if present.containsOrIncl(item.identifier):
+        raiseModelControllerError("duplicate model item identifier: " & item.identifier)
+      identifiers.add item.identifier
+  var kept: seq[string]
+  for identifier in controller.xSelection.selectedIdentifiers:
+    if identifier in present:
+      kept.add identifier
+  controller.xItems.replaceItems(items)
+  if kept != controller.xSelection.selectedIdentifiers:
+    controller.xSelection.setSelectedIdentifiers(kept)
+  controller.notifyArrayControllerDidChange(mmkItemsChanged, identifiers = identifiers)
 
 proc moveItem*(controller: ArrayController, identifier: string, toIndex: int): bool =
   let index = controller.xItems.sourceIndexOfIdentifier(identifier)
@@ -755,7 +781,7 @@ protocol ArrayControllerComboEvents from ArrayController:
       controller: ArrayController, sender: DynamicAgent
   ) {.slot.} =
     if sender of DocumentTabs:
-      let identifier = DocumentTabs(sender).selectedDocumentTabIdentifier()
+      let identifier = DocumentTabs(sender).selectedIdentifier()
       if identifier.len > 0:
         controller.xSelection.setSelectedIdentifiers([identifier])
       else:
@@ -790,11 +816,6 @@ protocol ArrayControllerMenuDataSource of MenuDataSource:
       controller: ArrayController, menu: Menu, index: int
   ): MenuItemModel =
     controller.itemAt(index).menuItemModelForArrayItem()
-
-  method indexOfMenuItemModelIdentifier(
-      controller: ArrayController, menu: Menu, identifier: string
-  ): int =
-    controller.indexOfIdentifier(identifier)
 
 func documentTabStyleFromValue(value: ObjectValue): DocumentTabStyle =
   case value.kind
@@ -874,20 +895,6 @@ proc documentTabModelForArrayItem(item: ModelItem): DocumentTabModel =
     representedObject = item.representedObject,
   )
 
-proc indexOfArrayDocumentTabIdentifier(
-    controller: ArrayController, identifier: string
-): int =
-  if identifier.len == 0:
-    return -1
-  var visibleIndex = 0
-  for item in controller.arrangedItems:
-    let model = item.documentTabModelForArrayItem()
-    if not model.hidden:
-      if model.identifier == identifier:
-        return visibleIndex
-      inc visibleIndex
-  -1
-
 protocol ArrayControllerDocumentTabsDataSource of DocumentTabsDataSource:
   method documentTabCount(controller: ArrayController, tabs: DocumentTabs): int =
     controller.len()
@@ -896,11 +903,6 @@ protocol ArrayControllerDocumentTabsDataSource of DocumentTabsDataSource:
       controller: ArrayController, tabs: DocumentTabs, index: int
   ): DocumentTabModel =
     controller.itemAt(index).documentTabModelForArrayItem()
-
-  method indexOfDocumentTabModelIdentifier(
-      controller: ArrayController, tabs: DocumentTabs, identifier: string
-  ): int =
-    controller.indexOfArrayDocumentTabIdentifier(identifier)
 
 protocol ArrayControllerMatrixDataSource of MatrixDataSource:
   method matrixItemCount(controller: ArrayController, matrix: Matrix): int =
@@ -999,7 +1001,7 @@ proc bindMenu*(menu: Menu, controller: ArrayController) =
 proc bindDocumentTabs*(tabs: DocumentTabs, controller: ArrayController) =
   tabs.dataSource = controller
   if not controller.isNil:
-    tabs.selectedDocumentTabIdentifier = controller.xSelection.selectedIdentifier()
+    tabs.selectedIdentifier = controller.xSelection.selectedIdentifier()
     controller.observeProtocol(tabs, DocumentTabsEvents)
   documenttabs.reloadData(tabs)
 
@@ -1316,13 +1318,13 @@ proc syncMenu*(menu: Menu, controller: ArrayController) =
 
 proc syncDocumentTabs*(tabs: DocumentTabs, controller: ArrayController) =
   tabs.dataSource = DynamicAgent(nil)
-  tabs.removeAllDocumentTabs()
+  tabs.clear()
   if controller.isNil:
     return
   var models: seq[DocumentTabModel]
   for item in controller.arrangedItems:
     models.add item.documentTabModelForArrayItem()
-  tabs.documentTabModels = models
+  tabs.models = models
 
 proc syncMatrix*(matrix: Matrix, controller: ArrayController, columns = 1) =
   let columnCount = max(columns, 1)

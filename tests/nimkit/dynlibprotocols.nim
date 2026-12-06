@@ -1,0 +1,146 @@
+import std/unittest
+import sigils/[core, selectors]
+import merenda/nimkit
+import merenda/nimkit/resources
+
+type
+  ChangeObserver = ref object of Agent
+    sender: DynamicAgent
+    calls: int
+
+  ActionObserver = ref object of Responder
+    sender: DynamicAgent
+
+proc recordChange(observer: ChangeObserver, sender: DynamicAgent) {.slot.} =
+  observer.sender = sender
+  inc observer.calls
+
+proc recordFinish(observer: ChangeObserver) {.slot.} =
+  inc observer.calls
+
+proc recordAction(observer: ActionObserver, sender: DynamicAgent) =
+  observer.sender = sender
+
+suite "NimKit shared-library protocols":
+  test "the resource area shares the toolkit's native bindings":
+    let
+      bundle = initResourceBundle("tests.nimkit-dynlib")
+      encoded = encodeResourceBundle(bundle)
+      decoded = resources.decodeResourceBundle(encoded)
+      registry = resources.initNimKitResourceRegistry()
+      descriptor: ResourcePropertyDescriptor =
+        registry.viewPropertyDescriptor("button", "title")
+
+    require decoded.loaded
+    check nimkit.encodeResourceBundle(decoded.bundle) == encoded
+    check descriptor.name == "title"
+    check descriptor.editable
+
+  test "an object value retains its variant fields across the library boundary":
+    let field = newTextField()
+    field.objectValue = ObjectValue(kind: ovString, text: "Updated")
+
+    let value = field.objectValue
+    require value.kind == ovString
+    check value.text == "Updated"
+
+  test "projected widget properties dispatch to the native implementation":
+    let
+      root = newView()
+      stack = newStackView(laHorizontal)
+      box = newGroupBox("Options")
+      button = newCheckBox("Enable")
+      toggle = newSwitchButton(true)
+      matrix = newRadioMatrix(["Standard", "Pro"])
+
+    root.addSubview(box)
+    box.contentView = stack
+    stack.spacing = 12.0
+    stack.distribution = svdFillEqually
+    stack.addArrangedSubview(button)
+    button.allowsMixedState = true
+    button.state = bsMixed
+    toggle.state = bsOff
+
+    check box.contentView == View(stack)
+    check stack.spacing == 12.0'f32
+    check stack.distribution == svdFillEqually
+    check button.title == "Enable"
+    check button.state == bsMixed
+    check toggle.state == bsOff
+    check matrix.cellAtIndex(1).title() == "Pro"
+
+  test "indexed layout settings reach the producer":
+    let
+      form = newFormView()
+      grid = newGridView()
+      label = newLabel("Name")
+
+    form.spacing[dcol] = 12.0
+    grid.spacing[drow] = 6.0
+    label.huggingPriority[dcol] = LayoutPriorityHigh
+
+    check form.spacing[dcol] == 12.0'f32
+    check grid.spacing[drow] == 6.0'f32
+    check label.huggingPriority[dcol] == LayoutPriorityHigh
+
+  test "a native button dispatches to a typed consumer action target":
+    let
+      button = newButton("Apply")
+      observer = ActionObserver()
+      action = actionSelector("recordAction")
+    initResponder(observer)
+    button.target = newActionTarget(action, observer, recordAction)
+    button.action = action
+
+    check button.sendAction()
+    check observer.sender == DynamicAgent(button)
+
+  test "a native text change reaches a consumer slot":
+    let
+      field = newTextField("Initial")
+      observer = ChangeObserver()
+
+    field.connect(textDidChange, observer, recordChange)
+    field.text = "Updated"
+
+    check field.stringValue == "Updated"
+    check observer.calls == 1
+    check observer.sender == DynamicAgent(field)
+
+  test "a native matrix selection reaches a consumer slot":
+    let
+      matrix = newRadioMatrix(["Standard", "Pro"])
+      observer = ChangeObserver()
+
+    matrix.connect(selectionDidChange, observer, recordChange)
+    require matrix.selectCellAtIndex(1)
+
+    check observer.calls == 1
+    check observer.sender == DynamicAgent(matrix)
+
+  test "an inferred animation group delivers an inherited native signal":
+    let
+      app = newApplication("Animation signal test")
+      view = newView(frame = rect(0, 0, 20, 20))
+      observer = ChangeObserver()
+    let slide = animationGroup(duration = 800.ms, curve = acLinear):
+      view.frame = rect(20, 0, 20, 20)
+
+    slide.connect(finished, observer, recordFinish)
+    require app.startAnimation(slide)
+    require app.stopAnimation(slide, finished = true)
+    check observer.calls == 1
+    check view.frame.origin.x == 20.0'f32
+
+  test "a native tag query reaches a consumer slot":
+    let
+      controller = newTagController()
+      observer = ChangeObserver()
+
+    controller.connect(tagQueryDidChange, observer, recordChange)
+    controller.query = "brand"
+    controller.query = "brand"
+
+    check observer.calls == 1
+    check observer.sender == DynamicAgent(controller)

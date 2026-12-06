@@ -7,10 +7,10 @@ from figdraw import ZLevel
 
 import ../nimkit as nimkit
 import ./scrolling
-import ./workspacefiles
+import ../services/filesystem/workspacefiles
 import ./searchbuttons
-import ../nimkit/foundation/textsearch
-export workspacefiles.projectFiles
+import ./shortcuts
+import ../services/textsearch
 from ../nimkit/view/viewgeometry import setFrameFromLayout
 
 const
@@ -492,7 +492,7 @@ protocol QuickOpenPanelDrawing of nimkit.ViewDrawingProtocol:
         )
 
 proc applyQuickOpenAppearance(panel: QuickOpenPanel, base: nimkit.Appearance) =
-  var appearance = base
+  var builder = nimkit.initThemeBuilder(base.theme)
   let
     panelSelector = nimkit.initStyleSelector(nimkit.srBox, id = QuickOpenPanelStyleId)
     fieldSelector =
@@ -521,40 +521,36 @@ proc applyQuickOpenAppearance(panel: QuickOpenPanel, base: nimkit.Appearance) =
       )
     ).text
 
-  appearance.setStyle(
+  builder.setStyle(
     panelSelector,
     nimkit.StyleFill,
     base.resolveBoxStyle(nimkit.controlStyle(nimkit.srBox)).box.fill.tint(
       QuickOpenOuterTintOpacity
     ),
   )
-  appearance.setStyle(panelSelector, nimkit.StyleTextColor, titleText.color)
-  appearance.setStyle(panelSelector, nimkit.StyleFontSize, titleText.fontSize)
-  appearance.setStyle(
+  builder.setStyle(panelSelector, nimkit.StyleTextColor, titleText.color)
+  builder.setStyle(panelSelector, nimkit.StyleFontSize, titleText.fontSize)
+  builder.setStyle(
     fieldSelector, nimkit.StyleFill, fieldFill.tint(QuickOpenControlFillOpacity)
   )
-  appearance.setStyle(
+  builder.setStyle(
     fieldSelector, nimkit.StyleChrome, nimkit.styleKeyword(nimkit.DefaultChromeName)
   )
-  appearance.setStyle(fieldSelector, nimkit.StyleBoxShadows, newSeq[nimkit.BoxShadow]())
-  appearance.setStyle(
+  builder.setStyle(fieldSelector, nimkit.StyleBoxShadows, newSeq[nimkit.BoxShadow]())
+  builder.setStyle(
     resultsSelector, nimkit.StyleFill, resultsFill.tint(QuickOpenControlFillOpacity)
   )
-  appearance.setStyle(
+  builder.setStyle(
     resultsSelector, nimkit.StyleChrome, nimkit.styleKeyword(nimkit.DefaultChromeName)
   )
-  appearance.setStyle(
-    resultsSelector, nimkit.StyleBoxShadows, newSeq[nimkit.BoxShadow]()
-  )
-  appearance.setStyle(
-    rowSelector, nimkit.StyleFill, rowFill.tint(QuickOpenRowFillOpacity)
-  )
-  appearance.setStyle(
+  builder.setStyle(resultsSelector, nimkit.StyleBoxShadows, newSeq[nimkit.BoxShadow]())
+  builder.setStyle(rowSelector, nimkit.StyleFill, rowFill.tint(QuickOpenRowFillOpacity))
+  builder.setStyle(
     highlightedRowSelector,
     nimkit.StyleFill,
     highlightedRowFill.tint(QuickOpenHighlightedRowFillOpacity),
   )
-  panel.appearance = appearance
+  panel.appearance = nimkit.Appearance(theme: builder.finish())
 
 protocol QuickOpenAppearanceObserver of nimkit.WindowAppearanceEvents:
   proc didChangeEffectiveAppearance(
@@ -656,6 +652,7 @@ proc newQuickOpenPanel*(rootPath = "", files: WorkspaceFiles = nil): QuickOpenPa
   discard editor.withProtocol(QuickOpenEditorMovement)
   discard editor.withProtocol(QuickOpenEditorActivation)
   discard editor.withProtocol(QuickOpenEditorCancellation)
+  editor.installKosmoFieldEditorCommands()
 
   let cell = QuickOpenFieldCell(editor: editor)
   cell.initTextFieldCellFields()
@@ -667,7 +664,8 @@ proc newQuickOpenPanel*(rootPath = "", files: WorkspaceFiles = nil): QuickOpenPa
   result.queryField.styleId = QuickOpenFieldStyleId
   result.queryField.accessibilityLabel = "Open file by name"
   result.expressionButton = newExpressionButton()
-  result.expressionButton.action = nimkit.actionSelector("kosmo.quickOpenExpressions")
+  result.expressionButton.action =
+    nimkit.actionSelector(sig"kosmo.quickOpenExpressions")
   result.expressionButton.target = nimkit.newActionTarget(
     result.expressionButton.action
   ) do(sender: nimkit.DynamicAgent):

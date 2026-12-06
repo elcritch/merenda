@@ -8,19 +8,19 @@ when defined(macosx):
   import darwin/foundation/nsautoreleasepool
   import darwin/objc/runtime
 
-import ../foundation/events
-import ../foundation/mainthreadwork
-import ../foundation/terminaltrace
-import ../foundation/notifications
+import ../core/events
+import ../../foundation/mainthreadwork
+import ../terminal/terminaltrace
+import ./notifications
 import ../controls/menus
 import ../controls/fontpickers
 import ../controls/nativemenus as nativeMenus
 import ../drawing/images
 import ../responder/keybindings
 import ../responder/responders
-import ../foundation/selectors as nimkitSelectors
+import ../core/selectors as nimkitSelectors
 import ../themes
-import ../foundation/types
+import ../core/types
 import ../view/views
 import ./userdefaults
 import ./animations
@@ -169,7 +169,7 @@ proc resolvedApplicationName(name: string): string =
   "Application"
 
 proc orderFrontWindowAction*(): ActionSelector =
-  actionSelector("orderFrontWindow")
+  actionSelector(sig"orderFrontWindow")
 
 proc installApplicationCommandMethods(app: Application) =
   let aboutMethod: DynamicMethod = proc(
@@ -182,12 +182,13 @@ proc installApplicationCommandMethods(app: Application) =
       application.xAboutInfo.creditLinks,
     )
     invocation.setResult(())
-  discard app.replaceMethod(actionSelector("orderFrontStandardAboutPanel"), aboutMethod)
+  discard
+    app.replaceMethod(actionSelector(sig"orderFrontStandardAboutPanel"), aboutMethod)
 
   let hideMethod: DynamicMethod = proc(self: DynamicAgent, invocation: var Invocation) =
     Application(self).hide()
     invocation.setResult(())
-  discard app.replaceMethod(actionSelector("hide"), hideMethod)
+  discard app.replaceMethod(actionSelector(sig"hide"), hideMethod)
 
   let hideOthersMethod: DynamicMethod = proc(
       self: DynamicAgent, invocation: var Invocation
@@ -195,7 +196,8 @@ proc installApplicationCommandMethods(app: Application) =
     discard self
     nativeMenus.hideOtherNativeApplications()
     invocation.setResult(())
-  discard app.replaceMethod(actionSelector("hideOtherApplications"), hideOthersMethod)
+  discard
+    app.replaceMethod(actionSelector(sig"hideOtherApplications"), hideOthersMethod)
 
   let unhideAllMethod: DynamicMethod = proc(
       self: DynamicAgent, invocation: var Invocation
@@ -203,14 +205,14 @@ proc installApplicationCommandMethods(app: Application) =
     discard self
     nativeMenus.unhideAllNativeApplications()
     invocation.setResult(())
-  discard app.replaceMethod(actionSelector("unhideAllApplications"), unhideAllMethod)
+  discard app.replaceMethod(actionSelector(sig"unhideAllApplications"), unhideAllMethod)
 
   let terminateMethod: DynamicMethod = proc(
       self: DynamicAgent, invocation: var Invocation
   ) =
     discard Application(self).terminate()
     invocation.setResult(())
-  discard app.replaceMethod(actionSelector("terminate"), terminateMethod)
+  discard app.replaceMethod(actionSelector(sig"terminate"), terminateMethod)
 
   let orderFrontWindowMethod: DynamicMethod = proc(
       self: DynamicAgent, invocation: var Invocation
@@ -228,8 +230,9 @@ proc installApplicationCommandMethods(app: Application) =
   ) =
     Application(self).showMerendaSettings()
     invocation.setResult(())
-  discard
-    app.replaceMethod(actionSelector("showMerendaSettings"), showMerendaSettingsMethod)
+  discard app.replaceMethod(
+    actionSelector(sig"showMerendaSettings"), showMerendaSettingsMethod
+  )
 
   let keyEquivalentMethod: DynamicMethod = proc(
       self: DynamicAgent, invocation: var Invocation
@@ -693,7 +696,7 @@ proc `windowsMenu=`*(app: Application, menu: Menu) =
     return
   if not app.xWindowsMenu.isNil:
     for item in app.xDynamicWindowsMenuItems:
-      discard app.xWindowsMenu.removeItem(item)
+      discard app.xWindowsMenu.delete(item)
   app.xDynamicWindowsMenuItems.setLen(0)
   app.xWindowsMenu = menu
   if not menu.isNil:
@@ -715,7 +718,7 @@ proc addStandardMenu(
 ): MenuItem {.discardable.} =
   result = newMenuItem(title)
   result.submenu = submenu
-  discard mainMenu.addItem(result)
+  discard mainMenu.add(result)
 
 proc addStandardApplicationItem(
     menu: Menu,
@@ -725,7 +728,7 @@ proc addStandardApplicationItem(
     keyEquivalent = "",
     modifiers: set[KeyModifier] = {},
 ): MenuItem {.discardable.} =
-  result = menu.addItem(title, action, keyEquivalent, modifiers)
+  result = menu.add(title, action, keyEquivalent, modifiers)
   result.target = app
 
 proc installStandardMainMenu*(app: Application) =
@@ -741,55 +744,54 @@ proc installStandardMainMenu*(app: Application) =
     servicesMenu = newMenu("Services")
 
   applicationMenu.addStandardApplicationItem(
-    app, "About " & appName, actionSelector("orderFrontStandardAboutPanel")
+    app, "About " & appName, actionSelector(sig"orderFrontStandardAboutPanel")
   )
   applicationMenu.addSeparator()
   applicationMenu.addStandardApplicationItem(
-    app, "Settings…", actionSelector("showMerendaSettings"), ",", shortcut
+    app, "Settings…", actionSelector(sig"showMerendaSettings"), ",", shortcut
   )
   applicationMenu.addSeparator()
   applicationMenu.addStandardMenu("Services", servicesMenu)
   applicationMenu.addSeparator()
   applicationMenu.addStandardApplicationItem(
-    app, "Hide " & appName, actionSelector("hide"), "h", shortcut
+    app, "Hide " & appName, actionSelector(sig"hide"), "h", shortcut
   )
   applicationMenu.addStandardApplicationItem(
     app,
     "Hide Others",
-    actionSelector("hideOtherApplications"),
+    actionSelector(sig"hideOtherApplications"),
     "h",
     shortcut + {kmOption},
   )
   applicationMenu.addStandardApplicationItem(
-    app, "Show All", actionSelector("unhideAllApplications")
+    app, "Show All", actionSelector(sig"unhideAllApplications")
   )
   applicationMenu.addSeparator()
   applicationMenu.addStandardApplicationItem(
-    app, "Quit " & appName, actionSelector("terminate"), "q", shortcut
+    app, "Quit " & appName, actionSelector(sig"terminate"), "q", shortcut
   )
 
-  discard
-    fileMenu.addItem("Close Window", actionSelector("performClose"), "w", shortcut)
+  discard fileMenu.add("Close Window", actionSelector(sig"performClose"), "w", shortcut)
 
-  discard editMenu.addItem("Undo", actionSelector("undo"), "z", shortcut)
-  discard editMenu.addItem("Redo", actionSelector("redo"), "z", shortcut + {kmShift})
+  discard editMenu.add("Undo", actionSelector(sig"undo"), "z", shortcut)
+  discard editMenu.add("Redo", actionSelector(sig"redo"), "z", shortcut + {kmShift})
   editMenu.addSeparator()
-  discard editMenu.addItem("Cut", actionSelector("cut"), "x", shortcut)
-  discard editMenu.addItem("Copy", actionSelector("copy"), "c", shortcut)
-  discard editMenu.addItem("Paste", actionSelector("paste"), "v", shortcut)
+  discard editMenu.add("Cut", actionSelector(sig"cut"), "x", shortcut)
+  discard editMenu.add("Copy", actionSelector(sig"copy"), "c", shortcut)
+  discard editMenu.add("Paste", actionSelector(sig"paste"), "v", shortcut)
   editMenu.addSeparator()
-  discard editMenu.addItem("Select All", actionSelector("selectAll"), "a", shortcut)
+  discard editMenu.add("Select All", actionSelector(sig"selectAll"), "a", shortcut)
 
   discard
-    windowMenu.addItem("Minimize", actionSelector("performMiniaturize"), "m", shortcut)
-  discard windowMenu.addItem("Zoom", actionSelector("performZoom"))
+    windowMenu.add("Minimize", actionSelector(sig"performMiniaturize"), "m", shortcut)
+  discard windowMenu.add("Zoom", actionSelector(sig"performZoom"))
   windowMenu.addSeparator()
   windowMenu.addStandardApplicationItem(
-    app, "Merenda Settings", actionSelector("showMerendaSettings")
+    app, "Merenda Settings", actionSelector(sig"showMerendaSettings")
   )
   windowMenu.addSeparator()
 
-  discard helpMenu.addItem(appName & " Help", actionSelector("showHelp"))
+  discard helpMenu.add(appName & " Help", actionSelector(sig"showHelp"))
 
   mainMenu.addStandardMenu(appName, applicationMenu)
   mainMenu.addStandardMenu("File", fileMenu)
@@ -962,7 +964,7 @@ proc updateWindowsMenu*(app: Application) =
     return
   let menu = app.xWindowsMenu
   for item in app.xDynamicWindowsMenuItems:
-    discard menu.removeItem(item)
+    discard menu.delete(item)
   app.xDynamicWindowsMenuItems.setLen(0)
   for window in app.xWindows:
     if not window.isNil and not window.isClosed:
@@ -971,7 +973,7 @@ proc updateWindowsMenu*(app: Application) =
       item.representedObject = DynamicAgent(window)
       if window == app.xMainWindow:
         item.state = bsOn
-      discard menu.addItem(item)
+      discard menu.add(item)
       app.xDynamicWindowsMenuItems.add item
 
 proc activateWindow*(app: Application, window: Window) =
@@ -1092,6 +1094,23 @@ proc orderedWindows*(app: Application): lent seq[Window] =
 
 proc isRunning*(app: Application): bool =
   app.xRunning
+
+type
+  ClientSigilThreadHook* = proc(start: bool): pointer {.nimcall, raises: [].}
+  ClientSigilPollHook* = proc() {.nimcall, raises: [].}
+
+var
+  clientSigilThreadHook: ClientSigilThreadHook
+  pollClientSigilThread: ClientSigilPollHook
+  clientSigilThread {.threadvar.}: SigilThreadPtr
+
+proc setClientSigilHooks*(thread: ClientSigilThreadHook, poll: ClientSigilPollHook) =
+  ## Lets an executable that loads NimKit as a shared library run its own
+  ## Sigils scheduler from the application loop. `thread` returns that
+  ## scheduler, starting the default one when `start` is true, and `poll`
+  ## drains it once per frame.
+  clientSigilThreadHook = thread
+  pollClientSigilThread = poll
 
 proc automaticallyStartsLocalSigilThread*(app: Application): bool =
   ## Whether the application installs a default local Sigils scheduler when
@@ -1377,6 +1396,8 @@ proc runApplicationFrame(app: Application): int =
   nimkitBackend.acknowledgeNativeEventLoopWake()
   if hasLocalSigilThread():
     discard getCurrentSigilThread().pollAll(NonBlocking)
+  if not pollClientSigilThread.isNil:
+    pollClientSigilThread()
   discard drainMainThreadWork()
   when defined(merenda.devControl):
     app.xDevController.poll()
@@ -1419,6 +1440,10 @@ proc prepareApplicationEventLoop(app: Application) =
       app.startDevControl(DevControlOptions(socketPath: getEnv("MERENDA_DEV_SOCKET")))
   if app.xAutomaticallyStartsLocalSigilThread and not hasLocalSigilThread():
     startLocalThreadDefault()
+  if not clientSigilThreadHook.isNil:
+    clientSigilThread = cast[SigilThreadPtr](clientSigilThreadHook(
+      app.xAutomaticallyStartsLocalSigilThread
+    ))
 
 proc pollApplicationEvents(app: Application) =
   recordTerminalTrace("native-poll-start")
@@ -1429,6 +1454,7 @@ proc pollApplicationEvents(app: Application) =
     if not window.isNil and window.isVisible and window.nativeReady:
       if hasLocalSigilThread():
         nimkitBackend.installNativeEventLoopWaker(getCurrentSigilThread())
+      nimkitBackend.installClientNativeEventLoopWaker(clientSigilThread)
       discard nimkitBackend.pollNativeEvents()
       break
 
@@ -1460,6 +1486,7 @@ proc waitForApplicationEvents(app: Application) =
     recordTerminalTrace("native-wait-end")
   if hasLocalSigilThread():
     nimkitBackend.installNativeEventLoopWaker(getCurrentSigilThread())
+  nimkitBackend.installClientNativeEventLoopWaker(clientSigilThread)
   withMainThreadTimerWake(nimkitBackend.wakeNativeEventLoop):
     discard nimkitBackend.waitForNativeEvents(app.nextApplicationWait())
 

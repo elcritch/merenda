@@ -10,15 +10,15 @@ import sigils/selectors
 import ../accessibility/accessibilityprotocols
 import ./controls
 import ../drawing
-import ../foundation/events
+import ../core/events
 import ../responder/keybindings
 import ../containers/listbasics
 import ../containers/stackviews
 import ./popuplists
 import ../responder/responders
-import ../foundation/selectors as nimkitSelectors
+import ../core/selectors as nimkitSelectors
 import ../themes
-import ../foundation/types
+import ../core/types
 import ../app/windows
 when defined(macosx):
   import ./nativemenus as nativeMenus
@@ -56,8 +56,10 @@ type
     xKeyEquivalent: KeyStroke
     xHasKeyEquivalent: bool
     xSubmenu: Menu
+    xOptionSubmenu: Menu
     xSeparator: bool
     xImage: ImageResource
+    xTextColor: Option[Color]
     xTag: int
     xObjectValue: ObjectValue
     xRepresentedObject: DynamicAgent
@@ -80,6 +82,7 @@ type
     xPopupList: PopupListView
     xPopupHost: PopupHost
     xPopupOpen: bool
+    xOptionDown: bool
     xRestoreResponder: Responder
     xActionStartResponder: Responder
     xUsesCustomRestoreResponder: bool
@@ -115,6 +118,8 @@ proc closePopupImpl(button: PopupMenuButton)
 proc reloadImpl(menuBar: MenuBar)
 proc rebuildMenuItemsFromModels(menu: Menu)
 proc syncNativeMainMenu()
+proc syncNativeMainMenu(menu: Menu)
+proc syncNativeMainMenu(item: MenuItem)
 proc reloadData*(menu: Menu)
 proc itemModels*(menu: Menu): seq[MenuItemModel]
 proc `itemModels=`*(menu: Menu, models: openArray[MenuItemModel])
@@ -163,9 +168,6 @@ protocol MenuProtocol {.selectorScope: protocol.} from Menu:
 protocol MenuDataSource {.selectorScope: protocol.}:
   method menuItemCount*(menu: Menu): int {.optional.}
   method menuItemModelAtIndex*(menu: Menu, index: int): MenuItemModel {.optional.}
-  method indexOfMenuItemModelIdentifier*(
-    menu: Menu, identifier: string
-  ): int {.optional.}
 
 protocol MenuEvents:
   proc menuItemDidActivate*(
@@ -447,7 +449,7 @@ proc title*(item: MenuItem): string =
 proc `title=`*(item: MenuItem, title: string) =
   item.xTitle = title
   item.xObjectValue = toObj(title)
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc subtitle*(item: MenuItem): string =
   item.xSubtitle
@@ -461,14 +463,14 @@ proc objectValue*(item: MenuItem): ObjectValue =
 proc `objectValue=`*(item: MenuItem, value: ObjectValue) =
   item.xObjectValue = value
   item.xTitle = value.formatObjectValue(initObjectFormatContext(role = ovrMenu))
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc action*(item: MenuItem): ActionSelector =
   item.xAction
 
 proc `action=`*(item: MenuItem, action: ActionSelector) =
   item.xAction = action
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc target*(item: MenuItem): DynamicAgent =
   asDynamicAgent(item.xTarget{})
@@ -494,21 +496,21 @@ proc state*(item: MenuItem): ButtonState =
 
 proc `state=`*(item: MenuItem, state: ButtonState) =
   item.xState = state
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc enabled*(item: MenuItem): bool =
   item.xEnabled
 
 proc `enabled=`*(item: MenuItem, enabled: bool) =
   item.xEnabled = enabled
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc hidden*(item: MenuItem): bool =
   item.xHidden
 
 proc `hidden=`*(item: MenuItem, hidden: bool) =
   item.xHidden = hidden
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc validates*(item: MenuItem): bool =
   item.xValidates
@@ -529,12 +531,12 @@ proc setKeyEquivalent*(item: MenuItem, text: string, modifiers: set[KeyModifier]
   else:
     item.xKeyEquivalent = initKeyStroke(text, modifiers)
     item.xHasKeyEquivalent = true
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc setKeyEquivalent*(item: MenuItem, key: Key, modifiers: set[KeyModifier] = {}) =
   item.xKeyEquivalent = initKeyStroke(key, modifiers)
   item.xHasKeyEquivalent = true
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc modifierMask*(item: MenuItem): set[KeyModifier] =
   item.xKeyEquivalent.modifiers
@@ -542,7 +544,7 @@ proc modifierMask*(item: MenuItem): set[KeyModifier] =
 proc `modifierMask=`*(item: MenuItem, modifiers: set[KeyModifier]) =
   item.xKeyEquivalent.modifiers = modifiers
   item.xHasKeyEquivalent = true
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc submenu*(item: MenuItem): Menu =
   item.xSubmenu
@@ -551,7 +553,17 @@ proc `submenu=`*(item: MenuItem, submenu: Menu) =
   item.xSubmenu = submenu
   if not submenu.isNil:
     submenu.setNextResponder(item)
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
+
+proc optionSubmenu*(item: MenuItem): Menu =
+  ## The alternate submenu shown in a popup while Option or Alt is held.
+  item.xOptionSubmenu
+
+proc `optionSubmenu=`*(item: MenuItem, submenu: Menu) =
+  item.xOptionSubmenu = submenu
+  if not submenu.isNil:
+    submenu.setNextResponder(item)
+  item.syncNativeMainMenu()
 
 proc isSeparatorItem*(item: MenuItem): bool =
   item.xSeparator
@@ -562,12 +574,19 @@ proc image*(item: MenuItem): ImageResource =
 proc `image=`*(item: MenuItem, image: ImageResource) =
   item.xImage = image
 
+proc textColor*(item: MenuItem): Option[Color] =
+  ## Title color for an enabled, unhighlighted row; `none` uses the theme.
+  item.xTextColor
+
+proc `textColor=`*(item: MenuItem, color: Option[Color]) =
+  item.xTextColor = color
+
 proc tag*(item: MenuItem): int =
   item.xTag
 
 proc `tag=`*(item: MenuItem, tag: int) =
   item.xTag = tag
-  syncNativeMainMenu()
+  item.syncNativeMainMenu()
 
 proc representedObject*(item: MenuItem): DynamicAgent =
   item.xRepresentedObject
@@ -640,7 +659,7 @@ proc title*(menu: Menu): string =
 
 proc `title=`*(menu: Menu, title: string) =
   menu.xTitle = title
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
 
 proc presentedNatively*(menu: Menu): bool =
   not menu.isNil and menu.xPresentedNatively
@@ -699,13 +718,13 @@ proc `itemModels=`*(menu: Menu, models: openArray[MenuItemModel]) =
   menu.xItemModels = @models
   menu.xUsesItemModels = true
   menu.rebuildMenuItemsFromModels()
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
 
 proc reloadData*(menu: Menu) =
   if menu.xDataSource.isNil:
     if menu.xUsesItemModels:
       menu.rebuildMenuItemsFromModels()
-      syncNativeMainMenu()
+      menu.syncNativeMainMenu()
     return
 
   let count = menu.xDataSource.trySendLocal(menuItemCount(), menu)
@@ -725,32 +744,31 @@ proc len*(menu: Menu): int =
 proc `[]`*(menu: Menu, index: Natural): MenuItem =
   menu.xItems[index]
 
-proc menuItemAtIndex*(menu: Menu, index: int): MenuItem =
-  if index < 0 or index >= menu.len():
-    nil
-  else:
+proc `{}`*(menu: Menu, index: int): MenuItem =
+  ## Return nil if the displayed index is out of range.
+  if index in 0 ..< menu.len():
     menu.xItems[index]
+  else:
+    nil
 
-proc indexOfMenuItemIdentifier*(menu: Menu, identifier: string): int =
+proc find*(menu: Menu, identifier: string): int =
+  ## Return the displayed index of an item, or -1 if absent.
   if identifier.len == 0:
     return -1
-  if not menu.xDataSource.isNil:
-    let found = menu.xDataSource.trySendLocal(
-      indexOfMenuItemModelIdentifier(), (menu: menu, identifier: identifier)
-    )
-    if found.isSome:
-      return found.get()
   for index, item in menu.xItems:
     if not item.isNil and item.identifier() == identifier:
       return index
   -1
 
-proc menuItemWithIdentifier*(menu: Menu, identifier: string): MenuItem =
-  let index = menu.indexOfMenuItemIdentifier(identifier)
-  if index >= 0:
-    menu.menuItemAtIndex(index)
-  else:
-    nil
+proc `{}`*(menu: Menu, identifier: string): MenuItem =
+  ## Return the displayed item for this identifier, or nil if absent.
+  menu{menu.find(identifier)}
+
+proc `[]`*(menu: Menu, identifier: string): MenuItem =
+  ## Return the displayed item for this identifier, or raise KeyError if absent.
+  result = menu{identifier}
+  if result.isNil:
+    raise newException(KeyError, "Menu item not found: " & identifier)
 
 proc visibleModelIndex(menu: Menu, visibleIndex: int): int =
   if visibleIndex < 0:
@@ -771,31 +789,31 @@ proc indexOfModelIdentifier(menu: Menu, identifier: string): int =
       return index
   -1
 
-proc addItem*(menu: Menu, item: MenuItem): MenuItem {.discardable.} =
+proc add*(menu: Menu, item: MenuItem): MenuItem {.discardable.} =
   if item.isNil:
     return nil
   if menu.xUsesItemModels:
     menu.xItemModels.add item.menuItemModel()
   menu.xItems.add item
   item.setNextResponder(menu)
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
   item
 
-proc addItem*(menu: Menu, model: MenuItemModel): MenuItem {.discardable.} =
+proc add*(menu: Menu, model: MenuItemModel): MenuItem {.discardable.} =
   menu.xUsesItemModels = true
   menu.xItemModels.add model
   if model.hidden:
-    syncNativeMainMenu()
+    menu.syncNativeMainMenu()
     return nil
   let item = newMenuItem(model)
   menu.xItems.add item
   item.setNextResponder(menu)
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
   item
 
-proc insertItem*(
-    menu: Menu, model: MenuItemModel, index: int
-): MenuItem {.discardable.} =
+proc insert*(menu: Menu, model: MenuItemModel, index: int): MenuItem {.discardable.} =
+  ## Inserts at a backing model position, including hidden models. `find` returns
+  ## displayed item indices, which can differ when models are hidden.
   menu.xUsesItemModels = true
   let modelIndex =
     if menu.xItemModels.len == 0:
@@ -804,9 +822,9 @@ proc insertItem*(
       max(0, min(index, menu.xItemModels.len))
   menu.xItemModels.insert(model, modelIndex)
   menu.rebuildMenuItemsFromModels()
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
   if model.identifier.len > 0:
-    return menu.menuItemWithIdentifier(model.identifier)
+    return menu{model.identifier}
   if model.hidden:
     return nil
   var visibleIndex = 0
@@ -814,21 +832,21 @@ proc insertItem*(
     if not menu.xItemModels[index].hidden:
       inc visibleIndex
   if visibleIndex >= 0:
-    return menu.menuItemAtIndex(visibleIndex)
+    return menu{visibleIndex}
 
-proc addItem*(
+proc add*(
     menu: Menu,
     title: string,
     action: ActionSelector = ActionSelector(),
     keyEquivalent = "",
     modifiers: set[KeyModifier] = {},
 ): MenuItem {.discardable.} =
-  menu.addItem(newMenuItem(title, action, keyEquivalent, modifiers))
+  menu.add(newMenuItem(title, action, keyEquivalent, modifiers))
 
 proc addSeparator*(menu: Menu): MenuItem {.discardable.} =
-  menu.addItem(separatorMenuItem())
+  menu.add(separatorMenuItem())
 
-proc removeItem*(menu: Menu, item: MenuItem): bool {.discardable.} =
+proc delete*(menu: Menu, item: MenuItem): bool {.discardable.} =
   if item.isNil:
     return false
   let idx = menu.xItems.find(item)
@@ -845,29 +863,29 @@ proc removeItem*(menu: Menu, item: MenuItem): bool {.discardable.} =
   if item.nextResponder() == Responder(menu):
     item.clearNextResponder()
   menu.xItems.delete(idx)
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
   true
 
-proc removeItemWithIdentifier*(menu: Menu, identifier: string): bool {.discardable.} =
+proc delete*(menu: Menu, identifier: string): bool {.discardable.} =
   if identifier.len == 0:
     return false
-  let item = menu.menuItemWithIdentifier(identifier)
+  let item = menu{identifier}
   if not item.isNil:
-    return menu.removeItem(item)
+    return menu.delete(item)
   if menu.xUsesItemModels:
     let modelIndex = menu.indexOfModelIdentifier(identifier)
     if modelIndex >= 0:
       menu.xItemModels.delete(modelIndex)
       menu.rebuildMenuItemsFromModels()
-      syncNativeMainMenu()
+      menu.syncNativeMainMenu()
       return true
   false
 
-proc removeAllItems*(menu: Menu) =
+proc clear*(menu: Menu) =
   menu.xItemModels.setLen(0)
   menu.xUsesItemModels = false
   menu.clearMenuItems()
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
 
 proc menuNeedsUpdate*(menu: Menu) =
   if not menu.xDelegate.isNil:
@@ -943,7 +961,7 @@ proc updateImpl(menu: Menu, start: Responder) =
       else:
         item.xSubmenu.update(start)
       menu.syncMenuItemModelFromItem(item, index)
-  syncNativeMainMenu()
+  menu.syncNativeMainMenu()
 
 proc notifyMenuItemDidActivate(menu: Menu, item: MenuItem, sender: DynamicAgent) =
   if item.isNil:
@@ -1093,6 +1111,36 @@ when defined(macosx):
     finally:
       nativeSyncSuspended = false
 
+  proc presentsNatively(root, menu: Menu, item: MenuItem, depth = 0): bool =
+    ## Walk the same submenu links as the native description. Responder links are
+    ## not ownership: in-window menu bars and popups re-parent the menus they show.
+    if root.isNil or depth > 64:
+      return false
+    if root == menu:
+      return true
+    for child in root.xItems:
+      if child.isNil:
+        continue
+      if child == item:
+        return true
+      if child.xSubmenu.presentsNatively(menu, item, depth + 1):
+        return true
+    false
+
+  proc syncNativeMainMenu(menu: Menu) =
+    ## Reinstalling the main menu rebuilds every native item, so skip popup,
+    ## context, and option menus that it does not present.
+    if nativeSyncSuspended or not nativeMainMenuInstalled or
+        not nativeMainMenu.presentsNatively(menu, nil):
+      return
+    syncNativeMainMenu()
+
+  proc syncNativeMainMenu(item: MenuItem) =
+    if nativeSyncSuspended or not nativeMainMenuInstalled or
+        not nativeMainMenu.presentsNatively(nil, item):
+      return
+    syncNativeMainMenu()
+
   proc installNativeMainMenu*(menu: Menu, actionStart: MenuActionStart = nil) =
     nativeMainMenuInstalled = true
     nativeMainMenu = menu
@@ -1112,6 +1160,12 @@ when defined(macosx):
 else:
   proc syncNativeMainMenu() =
     discard
+
+  proc syncNativeMainMenu(menu: Menu) =
+    discard menu
+
+  proc syncNativeMainMenu(item: MenuItem) =
+    discard item
 
   proc installNativeMainMenu*(menu: Menu, actionStart: MenuActionStart = nil) =
     discard menu
@@ -1215,11 +1269,6 @@ proc rootPopup(button: PopupMenuButton): PopupMenuButton =
   while not result.isNil and not result.xParentPopup.isNil:
     result = result.xParentPopup
 
-proc cascadeSuperview(button: PopupMenuButton): View =
-  if not button.xParentPopup.isNil:
-    return View(button.xParentPopup.popupList())
-  button.superview()
-
 proc ownerWindow(button: PopupMenuButton): Window =
   if not button.xParentPopup.isNil:
     return button.xParentPopup.ownerWindow()
@@ -1228,6 +1277,17 @@ proc ownerWindow(button: PopupMenuButton): Window =
     Window(owner)
   else:
     nil
+
+proc cascadeSuperview(button: PopupMenuButton): View =
+  if not button.xParentPopup.isNil:
+    return View(button.xParentPopup.popupList())
+  if button.xPopupPresentation == ppInline and not button.xMenu.isNil:
+    let owner = button.ownerWindow()
+    if not owner.isNil:
+      for item in button.xMenu.items():
+        if not item.submenu().isNil or not item.optionSubmenu().isNil:
+          return owner.contentView()
+  button.superview()
 
 proc popupSize(button: PopupMenuButton): Size =
   let
@@ -1251,6 +1311,15 @@ proc menuItem(button: PopupMenuButton, index: int): MenuItem =
   if button.xMenu.isNil or index < 0 or index >= button.xMenu.len:
     return nil
   button.xMenu[index]
+
+proc popupSubmenu(button: PopupMenuButton, item: MenuItem): Menu =
+  let alternate = item.optionSubmenu()
+  if not alternate.isNil and (
+    button.xOptionDown or
+    (not button.xChildPopup.isNil and button.xChildPopup.menu() == alternate)
+  ):
+    return alternate
+  item.submenu()
 
 proc menuItemKeyEquivalentText(item: MenuItem): string =
   if item.subtitle().len > 0:
@@ -1319,6 +1388,13 @@ proc setPopupNeedsDisplay(button: PopupMenuButton) =
   if not button.xPopupList.isNil:
     button.xPopupList.needsDisplay = true
 
+proc updatePopupModifiers(button: PopupMenuButton, modifiers: set[KeyModifier]): bool =
+  let optionDown = kmOption in modifiers
+  if button.popupOpen() and button.xOptionDown != optionDown:
+    button.xOptionDown = optionDown
+    button.setPopupNeedsDisplay()
+    result = true
+
 proc setHighlightedIndex(button: PopupMenuButton, index: int, openSubmenu = false) =
   var boundedIndex = if index < 0 or index >= button.menuItemCount(): -1 else: index
   if boundedIndex >= 0 and not button.menuItemIsSelectable(boundedIndex):
@@ -1360,7 +1436,7 @@ proc activateItem(button: PopupMenuButton, index: int) =
   let item = button.menuItem(index)
   if item.isNil or item.hidden() or item.isSeparatorItem() or not item.enabled():
     return
-  if not item.submenu().isNil:
+  if not button.popupSubmenu(item).isNil:
     button.openSubmenuPopup(index)
     return
   let
@@ -1406,8 +1482,10 @@ protocol MenuPopupListDataSource of PopupListDataSource:
       text: (if separator: "" else: item.title()),
       keyEquivalentText: item.menuItemKeyEquivalentText(),
       separator: separator,
-      hasSubmenu: not hidden and not item.submenu().isNil,
+      hasSubmenu: not hidden and not button.popupSubmenu(item).isNil,
+      reservesSubmenuSpace: not hidden and not item.optionSubmenu().isNil,
       disabled: hidden or not item.enabled(),
+      textColor: item.textColor(),
     )
 
   method stateForItem(
@@ -1488,7 +1566,7 @@ proc handlePopupKeyDown(button: PopupMenuButton, event: KeyEvent): bool =
     button.setHighlightedIndex(button.lastSelectableItemIndex())
   of keyArrowRight:
     let item = button.menuItem(button.xHighlightedIndex)
-    if not item.isNil and not item.submenu().isNil and item.enabled():
+    if not item.isNil and not button.popupSubmenu(item).isNil and item.enabled():
       button.openSubmenuPopup(button.xHighlightedIndex)
     else:
       discard button.selectRelativeMenuBarButton(1)
@@ -1517,6 +1595,12 @@ protocol MenuPopupListDelegate of PopupListDelegate:
   method activateRow(button: PopupMenuButton, popupList: PopupListView, index: int) =
     button.activateItem(index)
 
+  method dismissAfterActivation(
+      button: PopupMenuButton, popupList: PopupListView
+  ): bool =
+    # Leaf actions close the popup themselves. Selecting a submenu opens it.
+    false
+
   method dismissList(button: PopupMenuButton, popupList: PopupListView) =
     button.closePopupRoot()
 
@@ -1527,6 +1611,11 @@ protocol MenuPopupListDelegate of PopupListDelegate:
       button: PopupMenuButton, popupList: PopupListView, event: KeyEvent
   ) =
     discard button.handlePopupKeyDown(event)
+
+  method handleFlagsChanged(
+      button: PopupMenuButton, popupList: PopupListView, event: KeyEvent
+  ) =
+    discard button.updatePopupModifiers(event.modifiers)
 
   method moveFocus(button: PopupMenuButton, popupList: PopupListView, delta: int) =
     button.dismissPopupAndAdvanceKeyView(delta)
@@ -1547,16 +1636,15 @@ proc resolvedPopupPresentation(button: PopupMenuButton): PopupPresentation =
 proc shouldUseWindowPopup(button: PopupMenuButton): bool =
   button.resolvedPopupPresentation() == ppWindow
 
-proc popupPlaceAbove(button: PopupMenuButton): bool =
+proc popupPlaceAbove(button: PopupMenuButton, height: float32): bool =
   let owner = button.ownerWindow()
   if owner.isNil or owner.contentView().isNil:
     return false
   let
     anchorFrame = button.rectToWindow(button.bounds())
-    size = button.popupSize()
     contentBounds = owner.contentView().bounds()
-  anchorFrame.maxY + size.height > contentBounds.maxY and
-    anchorFrame.minY - size.height >= contentBounds.minY
+  anchorFrame.maxY + height > contentBounds.maxY and
+    anchorFrame.minY - height >= contentBounds.minY
 
 proc closePopupWindow(button: PopupMenuButton) =
   let host = button.xPopupHost
@@ -1585,11 +1673,12 @@ proc openPopupHost(button: PopupMenuButton): bool =
   let owner = button.ownerWindow()
   if owner.isNil:
     return false
+  let size = button.popupSize()
   let host = newPopupHost(
     owner,
     button,
     button.popupList(),
-    button.popupSize(),
+    size,
     title = button.title & " Menu",
     presentation = button.xPopupPresentation,
     restoreResponder =
@@ -1599,7 +1688,7 @@ proc openPopupHost(button: PopupMenuButton): bool =
         Responder(button),
     inlineParent = button.cascadeSuperview(),
     inlineFrame = if button.xUsesCascadeFrame: button.xCascadeFrame else: AutoRect,
-    placeAbove = button.popupPlaceAbove(),
+    placeAbove = button.popupPlaceAbove(size.height),
     onDismiss = proc(host: PopupHost, reason: DismissReason) =
       button.dismissPopupFromHost(host, reason),
     restoreCurrentResponderIfNil = not button.xUsesCustomRestoreResponder,
@@ -1663,6 +1752,7 @@ proc closePopupImpl(button: PopupMenuButton) =
     return
   button.closeChildPopup()
   button.xPopupOpen = false
+  button.xOptionDown = false
   button.xHighlightedIndex = -1
   button.closePopupWindow()
   if not button.xMenu.isNil:
@@ -1837,8 +1927,12 @@ protocol PopupMenuButtonEvents of ResponderEventProtocol:
         if button.popupOpen():
           button.closePopup()
         else:
+          button.xOptionDown = kmOption in event.modifiers
           button.openPopup()
       return true
+
+  method flagsChanged(button: PopupMenuButton, event: KeyEvent): bool =
+    button.updatePopupModifiers(event.modifiers)
 
   method keyDown(button: PopupMenuButton, event: KeyEvent): bool =
     if button.popupOpen():
@@ -1852,6 +1946,7 @@ protocol PopupMenuButtonEvents of ResponderEventProtocol:
         root.closePopup()
       true
     of keyEnter, keyArrowDown:
+      button.xOptionDown = kmOption in event.modifiers
       button.openPopup()
       true
     of keyArrowLeft:
@@ -1888,7 +1983,7 @@ proc initPopupMenuButtonFields*(
   button.xPopupPresentation = ppAutomatic
   button.background = color(0.0, 0.0, 0.0, 0.0)
   button.menu = menu
-  button.acceptsFirstResponder = true
+  button.focusable = true
   discard button.withProto()
   discard button.withProtocol(PopupMenuButtonDrawing)
   discard button.withProtocol(PopupMenuButtonStyleLayout)
@@ -1963,15 +2058,19 @@ proc submenuCascadeFrame(button: PopupMenuButton, index: int): Rect =
 
 proc openSubmenuPopup(button: PopupMenuButton, index: int) =
   let item = button.menuItem(index)
-  if item.isNil or item.hidden() or item.submenu().isNil or not item.enabled():
+  if item.isNil or item.hidden() or not item.enabled():
+    button.closeChildPopup()
+    return
+  let submenu = button.popupSubmenu(item)
+  if submenu.isNil:
     button.closeChildPopup()
     return
   if not button.xChildPopup.isNil and button.xChildPopupOwnerIndex == index and
-      button.xChildPopup.popupOpen():
+      button.xChildPopup.menu() == submenu and button.xChildPopup.popupOpen():
     return
 
   button.closeChildPopup()
-  let child = newPopupMenuButton(item.title(), item.submenu())
+  let child = newPopupMenuButton(item.title(), submenu)
   child.xParentPopup = button
   child.xCascadeFrame = button.submenuCascadeFrame(index)
   child.xUsesCascadeFrame = true

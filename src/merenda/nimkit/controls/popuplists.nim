@@ -1,14 +1,15 @@
 from figdraw import ZLevel, FigIdx
 import std/options
 
+import ../../foundation/backrefs
 import ../accessibility/accessibilityprotocols
 import ./controls
 import ../drawing
 import ../containers/listbasics
-import ../foundation/selectors
+import ../core/selectors
 import ../themes
-import ../foundation/events
-import ../foundation/types
+import ../core/events
+import ../core/types
 
 type
   PopupListItem* = object
@@ -17,7 +18,9 @@ type
     keyEquivalentText*: string
     separator*: bool
     hasSubmenu*: bool
+    reservesSubmenuSpace*: bool
     disabled*: bool
+    textColor*: Option[Color] ## Applies while the row is enabled and unhighlighted.
 
   PopupListView* = ref object of View
     xDataSource: BackRef[Responder]
@@ -59,9 +62,13 @@ protocol PopupListDelegate {.selectorScope: protocol.}:
   ## Handles interactions with popup content.
   method highlightRow*(popupList: PopupListView, index: int) {.optional.}
   method activateRow*(popupList: PopupListView, index: int) {.optional.}
+  method dismissAfterActivation*(popupList: PopupListView): bool {.optional.}
+    ## Defaults to true. Return false when the delegate manages dismissal.
+
   method dismissList*(popupList: PopupListView) {.optional.}
   method scrollByRows*(popupList: PopupListView, delta: int) {.optional.}
   method handleKeyDown*(popupList: PopupListView, event: KeyEvent) {.optional.}
+  method handleFlagsChanged*(popupList: PopupListView, event: KeyEvent) {.optional.}
   method moveFocus*(popupList: PopupListView, delta: int) {.optional.}
     ## Handles Tab (1) or Backtab (-1). Without this method, the command
     ## continues along the popup's responder chain.
@@ -206,6 +213,9 @@ protocol DefaultPopupListEvents of ResponderEventProtocol:
   method keyDown(popupList: PopupListView, event: KeyEvent): bool =
     popupList.sendToDelegate(handleKeyDown(), (popupList: popupList, event: event))
     true
+
+  method flagsChanged(popupList: PopupListView, event: KeyEvent): bool =
+    popupList.sendToDelegate(handleFlagsChanged(), (popupList: popupList, event: event))
 
 protocol DefaultPopupListKeyCommands of KeyViewCommandProtocol:
   method insertTab(popupList: PopupListView, args: ActionArgs) =
@@ -367,7 +377,7 @@ proc itemMetrics(
   if shortcut.len > 0:
     result.shortcutWidth = textNaturalSize(shortcut, style.text).width
     result.textInsets.right += result.shortcutWidth + PopupShortcutGap
-  if item.hasSubmenu:
+  if item.hasSubmenu or item.reservesSubmenuSpace:
     result.submenuWidth = max(textNaturalSize(">", style.text).width, 10.0'f32)
     result.textInsets.right += result.submenuWidth + PopupSubmenuGap
 
@@ -492,6 +502,8 @@ proc drawPopupList*(
             textColor =
               if ssDisabled in states:
                 some(color(0.48, 0.49, 0.52))
+              elif states * {ssHovered, ssSelected} == {}:
+                item.textColor
               else:
                 none(Color),
             cornerRadii = some(itemCornerRadii),
@@ -597,7 +609,16 @@ proc finishPopupListTracking*(
       not item.separator and not item.disabled
   if itemCanActivate:
     popupList.sendToDelegate(activateRow(), (popupList: popupList, index: itemIndex))
-  if closeWhenDone and (itemIndex < 0 or itemCanActivate):
+  if closeWhenDone and (
+    itemIndex < 0 or (
+      itemCanActivate and
+      popupList
+      .delegate()
+      .asDynamicAgent()
+      .trySendLocal(dismissAfterActivation(), popupList)
+      .get(true)
+    )
+  ):
     popupList.sendToDelegate(dismissList(), popupList)
 
 proc resetPopupListTracking*(popupList: PopupListView) =
@@ -633,7 +654,7 @@ proc initPopupListViewFields*(
   popupList.usesThemedRootBackground = false
   popupList.dataSource = dataSource
   popupList.delegate = delegate
-  popupList.acceptsFirstResponder = true
+  popupList.focusable = true
   discard popupList.withProtocol(DefaultPopupListDrawing)
   discard popupList.withProtocol(DefaultPopupListEvents)
   discard popupList.withProtocol(DefaultPopupListKeyCommands)

@@ -1,9 +1,9 @@
 import sigils/core
 
-import ../foundation/selectors
+import ../core/selectors
 import ../themes
-import ../foundation/types
-import ../view/viewgeometry
+import ../core/types
+from ../view/viewgeometry import applyLayoutFrame
 import ../view/views
 
 export views

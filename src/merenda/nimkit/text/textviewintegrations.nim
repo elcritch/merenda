@@ -5,9 +5,9 @@ import ../app/dragging
 import ../app/panels
 import ../app/pasteboards
 import ../controls/menus
-import ../foundation/events
-import ../foundation/selectors
-import ../foundation/types
+import ../core/events
+import ../core/selectors
+import ../core/types
 import ../view/views
 import ./texteditors
 import ./textviews
@@ -50,15 +50,15 @@ proc contextualMenuForText*(textView: TextView, point = AutoPoint): Menu =
   if request.link.len > 0:
     let link = textView.linkAtIndex(request.characterIndex)
     textView.selectedRange = link.range
-    let item = result.addItem("Open Link", openLink())
+    let item = result.add("Open Link", openLink())
     item.target = DynamicAgent(textView)
     result.addSeparator()
-  discard result.addItem("Cut", actionSelector("cut"))
-  discard result.addItem("Copy", actionSelector("copy"))
-  discard result.addItem("Paste", actionSelector("paste"))
+  discard result.add("Cut", actionSelector(sig"cut"))
+  discard result.add("Copy", actionSelector(sig"copy"))
+  discard result.add("Paste", actionSelector(sig"paste"))
   result.addSeparator()
-  discard result.addItem("Select All", actionSelector("selectAll"))
-  discard result.addItem("Complete", actionSelector("complete"))
+  discard result.add("Select All", actionSelector(sig"selectAll"))
+  discard result.add("Complete", actionSelector(sig"complete"))
 
 proc popUpTextContextMenu*(
     textView: TextView, event: MouseEvent

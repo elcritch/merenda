@@ -3,7 +3,7 @@ import std/[options, os, strutils, tempfiles, unittest]
 
 import merenda/nimkit
 import merenda/kosmo/kosmo
-import merenda/kosmo/workspacefiles
+import merenda/services/filesystem/workspacefiles
 
 proc commandNumberEvent(number: range[1 .. 8]): KeyEvent =
   let key = Key(key1.ord + number - 1)
@@ -55,8 +55,7 @@ suite "Kosmo synthetic panel shortcuts":
       require frontend.window.dispatchKeyDown(shortcut)
       check frontend.window.firstResponderIs(terminal)
       check groups[1].pane.contentView == View(terminal)
-      check groups[1].pane.documentTabs.selectedDocumentTabItem().identifier ==
-        "show-terminal"
+      check groups[1].pane.documentTabs.selectedItem().identifier == "show-terminal"
       check groups[1].pane.documentTabs.len == tabCount
       check frontend.editorGroups().len == 2
       require frontend.window.dispatchKeyDown(shortcut)
@@ -75,10 +74,10 @@ suite "Kosmo synthetic panel shortcuts":
     # A menu key equivalent performs unconditionally through the window's menu
     # and would consume F5 even for a focused terminal with no toolbar. The
     # action must route only through the window's binding table.
-    let item = app.windowsMenu().menuItemWithIdentifier(KosmoFocusToolbarAction)
+    let item = app.windowsMenu()[KosmoFocusToolbarAction]
     require not item.isNil
     check not item.hasKeyEquivalent()
-    let tabItem = app.windowsMenu().menuItemWithIdentifier(KosmoPreviousTabAction)
+    let tabItem = app.windowsMenu()[KosmoPreviousTabAction]
     require not tabItem.isNil
     check tabItem.hasKeyEquivalent()
 
@@ -157,7 +156,7 @@ suite "Kosmo synthetic panel shortcuts":
         target =
           frontend.contentView.hitTest(frontend.contentView.pointFromWindow(point))
       require not target.isNil
-      require not target.acceptsFirstResponder()
+      require not target.focusable()
       discard frontend.window.mouseDownAt(point)
       discard frontend.window.mouseUpAt(point)
       check frontend.window.firstResponderIs(text)
@@ -303,7 +302,7 @@ suite "Kosmo synthetic panel shortcuts":
     # Detach the markdown tab into its own window.
     frontend.contentView.layoutSubtreeIfNeeded()
     let
-      tabRect = frontend.documentTabs.documentTabRect(0)
+      tabRect = frontend.documentTabs.tabRect(0)
       start = frontend.documentTabs.pointToWindow(
         initPoint(
           tabRect.minX + tabRect.size.width * 0.5'f32,
@@ -660,7 +659,7 @@ suite "Kosmo synthetic panel shortcuts":
     frontend.contentView.layoutSubtreeIfNeeded()
     let
       tabs = frontend.documentTabs
-      tabRect = tabs.documentTabRect(0)
+      tabRect = tabs.tabRect(0)
       start = tabs.pointToWindow(
         initPoint(
           tabRect.minX + tabRect.size.width * 0.5'f32,

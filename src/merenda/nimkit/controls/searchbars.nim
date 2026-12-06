@@ -7,12 +7,12 @@ import sigils/core
 import ../accessibility/accessibility
 import ../app/windows except performKeyEquivalent
 import ../containers/[boxes, stackviews]
-import ../foundation/[events, objectvalues, selectors, types]
-from ../foundation/selectors import performKeyEquivalent
+import ../core/[events, objectvalues, selectors, types]
+from ../core/selectors import performKeyEquivalent
 import ../responder/keybindings
 import ../text/textfields
 import ../themes
-import ../view/[viewgeometry, views]
+import ../view/views
 import ./[buttons, searchbuttons]
 
 const
@@ -32,8 +32,8 @@ type
     xReplacementField: TextField
     xReplacementVisible: bool
     disclosureButton: Button
-    expressionButton: Button
-    xRegularExpression, xHasMatches: bool
+    expressionButton, caseButton: Button
+    xRegularExpression, xCaseSensitive, xHasMatches: bool
     errorLabel: Label
     xErrorMessage: string
     replaceButton, replaceAllButton: Button
@@ -211,13 +211,13 @@ proc newSearchBar*(
 
   result.xQueryField.connect(textDidChange, result, searchQueryDidChange)
   result.bindSearchTarget(
-    result.previousButton, actionSelector("nimkit.searchPrevious")
+    result.previousButton, actionSelector(sig"nimkit.searchPrevious")
   )
-  result.previousButton.action = actionSelector("nimkit.searchPrevious")
-  result.bindSearchTarget(result.nextButton, actionSelector("nimkit.searchNext"))
-  result.nextButton.action = actionSelector("nimkit.searchNext")
-  result.bindSearchTarget(result.closeButton, actionSelector("nimkit.searchClose"))
-  result.closeButton.action = actionSelector("nimkit.searchClose")
+  result.previousButton.action = actionSelector(sig"nimkit.searchPrevious")
+  result.bindSearchTarget(result.nextButton, actionSelector(sig"nimkit.searchNext"))
+  result.nextButton.action = actionSelector(sig"nimkit.searchNext")
+  result.bindSearchTarget(result.closeButton, actionSelector(sig"nimkit.searchClose"))
+  result.closeButton.action = actionSelector(sig"nimkit.searchClose")
 
 func queryField*(bar: SearchBar): TextField =
   if not bar.isNil:
@@ -279,8 +279,30 @@ proc enableExpressions*(bar: SearchBar) =
   bar.queryRow.insertArrangedSubview(
     bar.expressionButton, if bar.disclosureButton.isNil: 1 else: 2
   )
-  bar.expressionButton.action = actionSelector("nimkit.searchExpressions")
+  bar.expressionButton.action = actionSelector(sig"nimkit.searchExpressions")
   bar.bindSearchTarget(bar.expressionButton, bar.expressionButton.action)
+
+func caseSensitive*(bar: SearchBar): bool =
+  bar.xCaseSensitive
+
+proc `caseSensitive=`*(bar: SearchBar, enabled: bool) =
+  bar.xCaseSensitive = enabled
+  if not bar.caseButton.isNil:
+    bar.caseButton.state = if enabled: bsOn else: bsOff
+  if not bar.onQueryChanged.isNil:
+    bar.onQueryChanged(bar.query())
+
+proc enableCaseSensitivity*(bar: SearchBar) =
+  if not bar.caseButton.isNil:
+    return
+  bar.caseButton = newSearchButton("Aa")
+  bar.caseButton.buttonType = btToggle
+  bar.caseButton.state = if bar.xCaseSensitive: bsOn else: bsOff
+  bar.caseButton.accessibilityLabel = "Match case"
+  bar.caseButton.toolTip = "Match case"
+  bar.queryRow.addArrangedSubview(bar.caseButton)
+  bar.caseButton.action = actionSelector(sig"nimkit.searchCaseSensitive")
+  bar.bindSearchTarget(bar.caseButton, bar.caseButton.action)
 
 func replacementVisible*(bar: SearchBar): bool =
   bar.xReplacementVisible
@@ -345,12 +367,12 @@ proc enableReplacement*(bar: SearchBar, onReplace, onReplaceAll: SearchAction) =
   bar.replacementRow.addArrangedSubview(bar.replaceButton, bar.replaceAllButton)
   bar.inputColumn.insertArrangedSubview(bar.replacementRow, 1)
   bar.queryRow.insertArrangedSubview(bar.disclosureButton, 0)
-  bar.disclosureButton.action = actionSelector("nimkit.toggleReplacement")
+  bar.disclosureButton.action = actionSelector(sig"nimkit.toggleReplacement")
   bar.bindSearchTarget(bar.disclosureButton, bar.disclosureButton.action)
   bar.xReplacementField.connect(textDidChange, bar, replacementDidChange)
-  bar.replaceButton.action = actionSelector("nimkit.replaceMatch")
+  bar.replaceButton.action = actionSelector(sig"nimkit.replaceMatch")
   bar.bindSearchTarget(bar.replaceButton, bar.replaceButton.action)
-  bar.replaceAllButton.action = actionSelector("nimkit.replaceAllMatches")
+  bar.replaceAllButton.action = actionSelector(sig"nimkit.replaceAllMatches")
   bar.bindSearchTarget(bar.replaceAllButton, bar.replaceAllButton.action)
   bar.replacementVisible = false
   bar.hasMatches = bar.xHasMatches
@@ -384,6 +406,11 @@ proc searchBarAction(self: DynamicAgent, invocation: var Invocation) =
       bar.regularExpression = bar.expressionButton.state == bsOn
     else:
       bar.replacementVisible = not bar.replacementVisible
+    let owner = bar.window()
+    if owner of Window:
+      discard Window(owner).makeFirstResponder(bar.xQueryField)
+  of "nimkit.searchCaseSensitive":
+    bar.caseSensitive = bar.caseButton.state == bsOn
     let owner = bar.window()
     if owner of Window:
       discard Window(owner).makeFirstResponder(bar.xQueryField)

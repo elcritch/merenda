@@ -1,9 +1,10 @@
 import std/[monotimes, os, times, unittest]
 import sigils/[core, reactive]
+import merenda/foundation/backrefs
 import merenda/nimkit
 import merenda/nimkit/directviews
 import merenda/nimkit/directviews/dsl
-import merenda/nimkit/foundation/mainthreadwork
+import merenda/foundation/mainthreadwork
 
 type LifetimeOwner = ref object of Responder
   calls, draws: int
@@ -16,7 +17,7 @@ proc lifetimeBody(context: DirectNode, owner: LifetimeOwner, value: int) =
   inc owner.draws
   context.viewBody:
     Button($value):
-      onAction(owner, value) do(this: Button, receiver: LifetimeOwner, amount: int):
+      this.onAction(owner, value) do(this: Button, receiver: LifetimeOwner, amount: int):
         receiver.calls += amount
 
 proc observedLifetime(context: DirectNode, owner: LifetimeOwner, input: Sigil[int]) =

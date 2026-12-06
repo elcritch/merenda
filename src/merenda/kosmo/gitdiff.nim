@@ -5,11 +5,12 @@ from std/options import Option, some
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import ../nimkit as nimkit
-import ../nimkit/foundation/backgroundworkers
-import ../nimkit/foundation/gitprocesses
-import ../nimkit/foundation/selectors as nimkitSelectors
+import ../foundation/backgroundworkers
+import ../services/git/processes
+import ../services/backgroundprocesses
+import ../nimkit/core/selectors as nimkitSelectors
 from ../nimkit/view/viewgeometry import setFrameFromLayout
-import ../nimkit/foundation/mainthreadwork
+import ../foundation/mainthreadwork
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
@@ -20,8 +21,13 @@ const
   KosmoGitDiffTabIdentifier* = "kosmo.gitDiff"
     ## Namespace for project-specific identifiers returned by `gitDiffTabIdentifier`.
   GitDiffRefreshDebounceInterval = initDuration(milliseconds = 300)
+  GitDiffCommandPollInterval = initDuration(seconds = 2)
+  GitDiffRepositoryAutoRefreshToolTip =
+    "Automatically refresh Git diff when files change"
+  GitDiffCommandTimeoutMilliseconds = 60_000
+  GitDiffCommandOutputLimit* = 8 * 1024 * 1024
   GitDiffReservedSummaryHeight = 240.0'f32
-  # Highlighting runs on nimkitWorkerPool, so this deadline does not block the UI.
+  # Highlighting runs on backgroundWorkerPool, so this deadline does not block the UI.
   GitDiffHighlightTimeBudgetMs = 6000
   GitDiffMaximumHighlightSourceBytes = 1 * 1024 * 1024
   GitDiffMaximumHighlightQueuedBytes = 8 * 1024 * 1024
@@ -283,6 +289,9 @@ type
     refreshDeadline: MonoTime
     refreshDebounce: Duration
     xRepositoryBacked: bool
+    diffCommand: string ## Shell command whose output this view shows and re-runs.
+    diffCommandDirectory: string
+    commandPollDeadline: MonoTime
     repositoryRootPath: string
     repositoryScopePath: string
     comparison: GitDiffComparison
@@ -399,6 +408,14 @@ proc executeGit(
       control[].cancelled.load(moAcquire),
   )
   (command.output, command.exitCode, command.outputLimitExceeded)
+
+func workingFilePath*(snapshot: GitDiffSnapshot, path: string): string =
+  ## Resolve a diff path against the snapshot root. Piped diffs may name files
+  ## by absolute path, such as an edit on another Windows drive.
+  if path.isAbsolute():
+    path
+  else:
+    snapshot.rootPath / path
 
 proc initGitDiffPatchLimits*(
     perFileBytes = GitDiffDefaultPerFileByteLimit,
@@ -1359,7 +1376,7 @@ proc newGitDiffRevisionMenuItem(
     choice: GitDiffRevisionChoice,
 ): nimkit.MenuItem =
   let isFrom = side == gdrsFrom
-  let action = nimkit.actionSelector("kosmo.selectGitDiffRevision")
+  let action = nimkit.actionSelector(sig"kosmo.selectGitDiffRevision")
   result = nimkit.newMenuItem(choice.title, action)
   result.identifier = gitDiffRevisionIdentifier(isFrom, choice.revision)
   result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
@@ -1378,7 +1395,7 @@ proc newGitDiffHistoryMenuItem(
     title, suffix: string,
     workingTree = false,
 ): nimkit.MenuItem =
-  let action = nimkit.actionSelector("kosmo.selectGitDiffHistory")
+  let action = nimkit.actionSelector(sig"kosmo.selectGitDiffHistory")
   result = nimkit.newMenuItem(title, action)
   result.identifier =
     (
@@ -1412,7 +1429,7 @@ proc syncHistoryControl(
     menu = button.menu()
     selectedSuffix = panel.selectedHistorySuffix(side)
     workingTree = side == gdrsTo and panel.comparison.selectedToRevision().workingTree
-  menu.removeAllItems()
+  menu.clear()
   for choice in GitDiffHistoryChoices:
     let item = newGitDiffHistoryMenuItem(
       panel.unsafeWeakRef(), side, choice.title, choice.suffix
@@ -1421,7 +1438,7 @@ proc syncHistoryControl(
     if not workingTree and choice.suffix == selectedSuffix:
       item.state = nimkit.bsOn
       button.title = choice.title
-    discard menu.addItem(item)
+    discard menu.add(item)
   if side == gdrsTo and panel.snapshot.source == gdsRepository:
     let item = newGitDiffHistoryMenuItem(
       panel.unsafeWeakRef(),
@@ -1433,7 +1450,7 @@ proc syncHistoryControl(
     if workingTree:
       item.state = nimkit.bsOn
       button.title = GitDiffWorkingTreeSymbol
-    discard menu.addItem(item)
+    discard menu.add(item)
     button.enabled = true
     button.toolTip = "Select a commit offset or the working tree (^*)"
   else:
@@ -1461,17 +1478,16 @@ proc syncComparisonControls(panel: KosmoGitDiffPanel) =
     toMenu = panel.toRevisionButton.menu()
   if fromMenu.isNil or toMenu.isNil:
     return
-  fromMenu.removeAllItems()
-  toMenu.removeAllItems()
+  fromMenu.clear()
+  toMenu.clear()
   if panel.snapshot.source == gdsRepository:
     for choice in panel.snapshot.revisions:
       if choice.revision.splitHistoryRevision().suffix.len == 0:
-        discard fromMenu.addItem(
+        discard fromMenu.add(
           newGitDiffRevisionMenuItem(panel.unsafeWeakRef(), gdrsFrom, choice)
         )
-        discard toMenu.addItem(
-          newGitDiffRevisionMenuItem(panel.unsafeWeakRef(), gdrsTo, choice)
-        )
+        discard
+          toMenu.add(newGitDiffRevisionMenuItem(panel.unsafeWeakRef(), gdrsTo, choice))
   let
     fromRevision = panel.comparison.selectedFromRevision()
     toSelection = panel.comparison.selectedToRevision()
@@ -1493,12 +1509,22 @@ proc syncComparisonControls(panel: KosmoGitDiffPanel) =
         toBase
     fromIdentifier = gitDiffRevisionIdentifier(true, fromControlBase)
     toIdentifier = gitDiffRevisionIdentifier(false, toControlBase)
-  panel.fromRevisionButton.title = panel.revisionTitle(fromControlBase)
-  panel.toRevisionButton.title = panel.revisionTitle(toControlBase)
+    fromTitle = panel.revisionTitle(fromControlBase)
+    toTitle = panel.revisionTitle(toControlBase)
+  panel.fromRevisionButton.title = fromTitle
+  panel.toRevisionButton.title = toTitle
   panel.syncHistoryControl(panel.fromHistoryButton, gdrsFrom, panel.snapshot.hasHead)
   panel.syncHistoryControl(panel.toHistoryButton, gdrsTo, panel.snapshot.hasHead)
-  panel.fromRevisionButton.toolTip = "Select the starting Git revision"
-  panel.toRevisionButton.toolTip = "Select the ending Git revision"
+  # Narrow selectors truncate long branch names, so the tooltip repeats them in full.
+  let checkedOut =
+    if panel.snapshot.branch.len > 0:
+      "\nChecked out: " & panel.snapshot.branch
+    else:
+      ""
+  panel.fromRevisionButton.toolTip =
+    "Select the starting Git revision\nSelected: " & fromTitle & checkedOut
+  panel.toRevisionButton.toolTip =
+    "Select the ending Git revision\nSelected: " & toTitle & checkedOut
   for item in fromMenu.items():
     item.state = if item.identifier == fromIdentifier: nimkit.bsOn else: nimkit.bsOff
   for item in toMenu.items():
@@ -1799,7 +1825,7 @@ proc newDisclosureButton(
   discard result.withProtocol(GitDiffDisclosureFocus)
   discard result.withProtocol(GitDiffDisclosureAccessibility)
   let weakButton = result.unsafeWeakRef()
-  let toggleAction = nimkit.actionSelector("kosmo.toggleGitDiffFile")
+  let toggleAction = nimkit.actionSelector(sig"kosmo.toggleGitDiffFile")
   result.action = toggleAction
   result.target = nimkit.newActionTarget(toggleAction) do(sender: nimkit.DynamicAgent):
     discard sender
@@ -1832,7 +1858,7 @@ proc newDisclosureButton(
     result.replaceMethod(nimkitSelectors.performKeyEquivalent(), keyEquivalentMethod)
   result.openButton = nimkit.newButton("Open")
   result.openButton.addStyleClass(nimkit.ToolbarButtonStyleClass)
-  let openAction = nimkit.actionSelector("kosmo.openGitDiffFile")
+  let openAction = nimkit.actionSelector(sig"kosmo.openGitDiffFile")
   result.openButton.action = openAction
   result.openButton.target = nimkit.newActionTarget(openAction) do(
     sender: nimkit.DynamicAgent
@@ -1842,7 +1868,7 @@ proc newDisclosureButton(
       let
         button = weakButton[]
         panel = button.panel[]
-        path = panel.snapshot.rootPath / button.filePath
+        path = panel.snapshot.workingFilePath(button.filePath)
       if not panel.closed and not panel.onOpenFile.isNil and fileExists(path):
         panel.onOpenFile(path)
   let openKeyMethod: nimkit.DynamicMethod = proc(
@@ -2033,7 +2059,7 @@ proc syncDisclosureButton(panel: KosmoGitDiffPanel, index: int, frame: nimkit.Re
   )
   button.openButton.enabled =
     not panel.onOpenFile.isNil and panel.snapshot.rootPath.len > 0 and
-    fileExists(panel.snapshot.rootPath / file.path)
+    fileExists(panel.snapshot.workingFilePath(file.path))
   button.openButton.identifier = "kosmo.gitDiff.openFile." & $index
   button.openButton.accessibilityIdentifier = "kosmo.gitDiff.openFile." & $index
   button.openButton.accessibilityLabel = "Open " & file.path & " in editor"
@@ -2417,6 +2443,14 @@ proc diffFinished(
   worker: GitDiffWorker, snapshot: GitDiffSnapshot, generation: uint64
 ) {.signal.}
 
+proc executeDiffCommand(
+  worker: AgentProxy[GitDiffWorker],
+  command: string,
+  workingDirectory: string,
+  generation: uint64,
+  control: SharedPtr[GitDiffControl],
+) {.signal.}
+
 proc executeFileDiff(
   worker: AgentProxy[GitDiffWorker],
   root: string,
@@ -2446,6 +2480,56 @@ proc executeDiff(
 ) {.slot.} =
   emit worker.diffFinished(
     readGitDiff(root, control, scopePath, comparison = comparison), generation
+  )
+
+proc readCommandDiff*(
+    command, workingDirectory: string, cancelled: proc(): bool {.closure, gcsafe.} = nil
+): GitDiffSnapshot =
+  ## Run `command` through the shell and parse its output as a unified diff.
+  let output =
+    try:
+      when defined(windows):
+        runBackgroundCommand(
+          "cmd",
+          ["/d", "/s", "/c", command],
+          workingDirectory,
+          timeoutMilliseconds = GitDiffCommandTimeoutMilliseconds,
+          cancelled = cancelled,
+          maxOutputBytes = GitDiffCommandOutputLimit,
+          diagnosticName = "Git diff command",
+        )
+      else:
+        runBackgroundCommand(
+          "/bin/sh",
+          ["-c", command],
+          workingDirectory,
+          timeoutMilliseconds = GitDiffCommandTimeoutMilliseconds,
+          cancelled = cancelled,
+          maxOutputBytes = GitDiffCommandOutputLimit,
+          diagnosticName = "Git diff command",
+        )
+    except CatchableError as error:
+      BackgroundCommandResult(exitCode: -1, output: error.msg)
+  result = parseGitDiff(output.output, workingDirectory)
+  # `git diff --exit-code` exits with 1 when it prints changes, so only a
+  # failure without a diff is reported as an error.
+  if output.exitCode != 0 and result.files.len == 0:
+    result.errorMessage =
+      "`" & command & "` exited with status " & $output.exitCode &
+      (if output.output.strip().len > 0: ": " & output.output.strip()
+      else: "")
+
+proc executeDiffCommand(
+    worker: GitDiffWorker,
+    command: string,
+    workingDirectory: string,
+    generation: uint64,
+    control: SharedPtr[GitDiffControl],
+) {.slot.} =
+  let cancelled = proc(): bool {.closure, gcsafe.} =
+    control[].cancelled.load(moAcquire)
+  emit worker.diffFinished(
+    readCommandDiff(command, workingDirectory, cancelled), generation
   )
 
 proc executeFileDiff(
@@ -2599,8 +2683,9 @@ proc updateLoading(panel: KosmoGitDiffPanel) =
   for section in panel.sections.values:
     panel.loading = panel.loading or section.patchPending or section.pending
     preparing = preparing or section.patchPending or section.pending
-  panel.refreshButton.enabled = not preparing and panel.repositoryBacked
-  panel.autoRefreshSwitch.enabled = panel.repositoryBacked
+  let refreshable = panel.repositoryBacked or panel.diffCommand.len > 0
+  panel.refreshButton.enabled = not preparing and refreshable
+  panel.autoRefreshSwitch.enabled = refreshable
 
 proc applyHighlighting(
     panel: KosmoGitDiffPanel, highlighted: SharedPtr[GitDiffHighlightResult]
@@ -3028,6 +3113,8 @@ proc repositoryDiffFinished(
     panel: KosmoGitDiffPanel, snapshot: GitDiffSnapshot, generation: uint64
 ) {.slot.} =
   if not panel.closed and generation == panel.readGeneration:
+    if panel.diffCommand.len > 0:
+      panel.commandPollDeadline = getMonoTime() + GitDiffCommandPollInterval
     panel.applyDiff(snapshot)
 
 proc displayDiff*(panel: KosmoGitDiffPanel, snapshot: GitDiffSnapshot) =
@@ -3037,9 +3124,31 @@ proc displayDiff*(panel: KosmoGitDiffPanel, snapshot: GitDiffSnapshot) =
   panel.repositoryRootPath = ""
   panel.repositoryScopePath = ""
   panel.repositoryBacked = false
+  panel.diffCommand = ""
+  panel.diffCommandDirectory = ""
   inc panel.readGeneration
   panel.readingGit = false
   panel.applyDiff(snapshot)
+
+proc displayCommandDiff*(panel: KosmoGitDiffPanel, command, workingDirectory: string) =
+  ## Show the diff printed by a shell command run in `workingDirectory`. Refresh
+  ## re-runs the command, and Auto-refresh re-runs it periodically.
+  if panel.isNil or panel.closed or command.len == 0:
+    return
+  panel.repositoryRootPath = ""
+  panel.repositoryScopePath = ""
+  panel.repositoryBacked = false
+  panel.diffCommand = command
+  panel.diffCommandDirectory = normalizedPath(absolutePath(workingDirectory))
+  panel.autoRefreshSwitch.toolTip = "Re-run `" & command & "` every 2 seconds"
+  if panel.readingGit:
+    inc panel.readGeneration
+    panel.readingGit = false
+  panel.refresh()
+
+func diffCommand*(panel: KosmoGitDiffPanel): string =
+  ## Return the shell command behind a command-backed diff, or an empty string.
+  panel.diffCommand
 
 proc pollRepositoryRefresh*(panel: KosmoGitDiffPanel): bool {.discardable.} =
   ## Start a trailing repository refresh once its quiet period has elapsed.
@@ -3047,6 +3156,12 @@ proc pollRepositoryRefresh*(panel: KosmoGitDiffPanel): bool {.discardable.} =
     return
   if not panel.autoRefreshSwitch.on:
     panel.refreshPending = false
+    return
+  if panel.diffCommand.len > 0:
+    # Commands have no change notifications, so poll after each run finishes.
+    if not panel.loading and getMonoTime() >= panel.commandPollDeadline:
+      panel.refresh()
+      result = true
     return
   if not panel.repositoryBacked or not panel.refreshPending or panel.loading:
     return
@@ -3077,6 +3192,9 @@ proc displayRepositoryDiff*(
   panel.repositoryRootPath = rootPath
   panel.repositoryScopePath = scopePath
   panel.repositoryBacked = true
+  panel.diffCommand = ""
+  panel.diffCommandDirectory = ""
+  panel.autoRefreshSwitch.toolTip = GitDiffRepositoryAutoRefreshToolTip
   panel.syncComparisonControls()
   if changed and panel.readingGit:
     inc panel.readGeneration
@@ -3085,8 +3203,19 @@ proc displayRepositoryDiff*(
   panel.refresh()
 
 proc refresh*(panel: KosmoGitDiffPanel) =
-  ## Refresh the current repository on a worker thread.
-  if not panel.closed and not panel.readingGit and panel.repositoryBacked:
+  ## Refresh the current repository, or re-run the diff command, on a worker thread.
+  if not panel.closed and not panel.readingGit and panel.diffCommand.len > 0:
+    panel.refreshPending = false
+    inc panel.readGeneration
+    panel.loading = true
+    panel.readingGit = true
+    if not panel.hasSnapshot:
+      panel.refreshButton.enabled = false
+      panel.renderDiff()
+    emit panel.worker.executeDiffCommand(
+      panel.diffCommand, panel.diffCommandDirectory, panel.readGeneration, panel.control
+    )
+  elif not panel.closed and not panel.readingGit and panel.repositoryBacked:
     panel.refreshPending = false
     inc panel.readGeneration
     inc panel.xRepositoryReadCount
@@ -3440,6 +3569,31 @@ protocol GitDiffReaderPresentation of KosmoReaderPresentationProtocol:
   method applyReaderStyle(panel: KosmoGitDiffPanel, style: nimkit.MarkdownStyle) =
     panel.markdownStyle = style
 
+proc clearSearchSelections(panel: KosmoGitDiffPanel) =
+  for section in panel.sections.values:
+    if not section.textView.isNil:
+      section.textView.selectedRange = nimkit.initTextRange(0, 0)
+
+protocol GitDiffSearchHost of TextSearchHostProtocol:
+  method textSearchSources(panel: KosmoGitDiffPanel): seq[string] =
+    for file in panel.snapshot.files:
+      result.add file.patch.replace("\r\n", "\n")
+
+  method revealTextSearchMatch(panel: KosmoGitDiffPanel, match: KosmoViewerMatch) =
+    if match.source notin 0 ..< panel.snapshot.files.len:
+      return
+    panel.clearSearchSelections()
+    panel.pendingSearchMatch = match
+    panel.searchRevealPending = true
+    if panel.isFileCollapsed(match.source):
+      panel.toggleFile(match.source)
+    discard panel.textViewForFile(match.source)
+    panel.revealPendingSearch()
+
+  method clearTextSearchMatch(panel: KosmoGitDiffPanel) =
+    panel.searchRevealPending = false
+    panel.clearSearchSelections()
+
 proc newKosmoGitDiffPanel(
     rootPath: string,
     markdownStyle: nimkit.MarkdownStyle,
@@ -3487,6 +3641,7 @@ proc newKosmoGitDiffPanel(
   discard result.withProtocol(GitDiffReaderPresentation)
   discard result.withProtocol(KosmoGitDiffHintSurface)
   discard result.withProtocol(GitDiffToolbarFocus)
+  discard result.withProtocol(GitDiffSearchHost)
   let document = GitDiffDocumentView(panel: result.unsafeWeakRef())
   document.initViewFields()
   discard document.withProtocol(GitDiffDocumentDrawing)
@@ -3525,38 +3680,10 @@ proc newKosmoGitDiffPanel(
   result.collapseButton.accessibilityLabel = "Collapse all files"
   result.collapseButton.toolTip = "Collapse all files"
   result.autoRefreshSwitch.accessibilityLabel = "Automatically refresh Git diff"
-  result.autoRefreshSwitch.toolTip = "Automatically refresh Git diff when files change"
+  result.autoRefreshSwitch.toolTip = GitDiffRepositoryAutoRefreshToolTip
   result.autoRefreshSwitch.accessibilityIdentifier = "kosmo.gitDiff.autoRefresh"
   let weakPanel = result.unsafeWeakRef()
-  result.search = newKosmoViewerSearch(
-    result,
-    "Git diff",
-    proc(): seq[string] =
-      if not weakPanel.isNil:
-        for file in weakPanel[].snapshot.files:
-          result.add file.patch.replace("\r\n", "\n")
-    ,
-    proc(match: KosmoViewerMatch) =
-      if not weakPanel.isNil and match.source in 0 ..< weakPanel[].snapshot.files.len:
-        let panel = weakPanel[]
-        for section in panel.sections.values:
-          if not section.textView.isNil:
-            section.textView.selectedRange = nimkit.initTextRange(0, 0)
-        panel.pendingSearchMatch = match
-        panel.searchRevealPending = true
-        if panel.isFileCollapsed(match.source):
-          panel.toggleFile(match.source)
-        discard panel.textViewForFile(match.source)
-        panel.revealPendingSearch()
-    ,
-    proc() =
-      if not weakPanel.isNil:
-        weakPanel[].searchRevealPending = false
-        for section in weakPanel[].sections.values:
-          if not section.textView.isNil:
-            section.textView.selectedRange = nimkit.initTextRange(0, 0)
-    ,
-  )
+  result.search = newKosmoViewerSearch(result, "Git diff")
 
   let keyEquivalentMethod: nimkit.DynamicMethod = proc(
       self: nimkit.DynamicAgent, invocation: var nimkit.Invocation
@@ -3595,10 +3722,10 @@ proc newKosmoGitDiffPanel(
     result.addSubview(view)
   result.search.bar.removeFromSuperview()
   result.addSubview(result.search.bar)
-  result.acceptsFirstResponder = true
+  result.focusable = true
   result.syncComparisonControls()
   let panel = result.unsafeWeakRef()
-  let refreshAction = nimkit.actionSelector("kosmo.refreshGitDiff")
+  let refreshAction = nimkit.actionSelector(sig"kosmo.refreshGitDiff")
   result.refreshButton.action = refreshAction
   result.refreshButton.target = nimkit.newActionTarget(refreshAction) do(
     sender: nimkit.DynamicAgent
@@ -3606,7 +3733,7 @@ proc newKosmoGitDiffPanel(
     discard sender
     if not panel.isNil:
       panel[].refresh()
-  let autoRefreshAction = nimkit.actionSelector("kosmo.toggleGitDiffAutoRefresh")
+  let autoRefreshAction = nimkit.actionSelector(sig"kosmo.toggleGitDiffAutoRefresh")
   result.autoRefreshSwitch.action = autoRefreshAction
   result.autoRefreshSwitch.target = nimkit.newActionTarget(autoRefreshAction) do(
     sender: nimkit.DynamicAgent
@@ -3614,7 +3741,7 @@ proc newKosmoGitDiffPanel(
     discard sender
     if not panel.isNil and not panel[].autoRefreshSwitch.on:
       panel[].refreshPending = false
-  let expandAction = nimkit.actionSelector("kosmo.expandGitDiff")
+  let expandAction = nimkit.actionSelector(sig"kosmo.expandGitDiff")
   result.expandButton.action = expandAction
   result.expandButton.target = nimkit.newActionTarget(expandAction) do(
     sender: nimkit.DynamicAgent
@@ -3622,7 +3749,7 @@ proc newKosmoGitDiffPanel(
     discard sender
     if not panel.isNil:
       panel[].expandAllFiles()
-  let collapseAction = nimkit.actionSelector("kosmo.collapseGitDiff")
+  let collapseAction = nimkit.actionSelector(sig"kosmo.collapseGitDiff")
   result.collapseButton.action = collapseAction
   result.collapseButton.target = nimkit.newActionTarget(collapseAction) do(
     sender: nimkit.DynamicAgent
@@ -3649,6 +3776,7 @@ proc newKosmoGitDiffPanel(
   var worker = GitDiffWorker()
   result.worker = worker.moveToThread(result.pool)
   connectThreaded(result.worker, executeDiff, result.worker, executeDiff)
+  connectThreaded(result.worker, executeDiffCommand, result.worker, executeDiffCommand)
   connectThreaded(result.worker, executeFileDiff, result.worker, executeFileDiff)
   connectThreaded(
     result.worker, diffFinished, result, KosmoGitDiffPanel.repositoryDiffFinished()
@@ -3662,7 +3790,7 @@ proc newKosmoGitDiffPanel(
   var highlighter = GitDiffHighlightWorker(
     cacheReservation: newGitDiffByteReservation(result.control, gdrCached)
   )
-  result.highlightWorker = highlighter.moveToThread(nimkitWorkerPool())
+  result.highlightWorker = highlighter.moveToThread(backgroundWorkerPool())
   connectThreaded(
     result.highlightWorker, highlightDiff, result.highlightWorker, highlightDiff
   )
@@ -3700,4 +3828,4 @@ proc newKosmoGitDiffPanel*(
     newKosmoGitDiffPanel(snapshot.rootPath, markdownStyle, refreshesRepository = false)
   result.displayDiff(snapshot)
 
-var gitDiffWorkerLifetime {.used.}: NimkitBackgroundWorkerLifetime
+var gitDiffWorkerLifetime {.used.}: BackgroundWorkerLifetime

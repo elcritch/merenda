@@ -7,13 +7,18 @@ import ../containers/cascadingviews
 import ../containers/scrollviews
 import ../containers/splitviews
 import ../controls/progressindicators
-import ../foundation/selectors
-import ../foundation/types
+import ../core/selectors
+import ../core/types
 import ../view/views
 
-type SplitDividerAnimationTarget = ref object of DynamicAgent
-  splitView: SplitView
-  dividerIndex: int
+type
+  FrameAnimation* = PropertyAnimation[Rect]
+  AlphaValueAnimation* = PropertyAnimation[float32]
+  ContentOffsetAnimation* = PropertyAnimation[Point]
+
+  SplitDividerAnimationTarget = ref object of DynamicAgent
+    splitView: SplitView
+    dividerIndex: int
 
 protocol ViewAnimProtocol:
   method animFrame*(frame: Rect)

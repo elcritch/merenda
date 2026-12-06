@@ -2,8 +2,8 @@ import std/strutils
 
 import merenda/nimkit except
   Rect, Point, Size, color, point, rect, Event, Key, KeyModifier, MouseButton
-import merenda/nimkit/foundation/events as nkEvents
-import merenda/nimkit/foundation/types as nimkitTypes
+import merenda/nimkit/core/events as nkEvents
+import merenda/nimkit/core/types as nimkitTypes
 import merenda/nimkit/view/uirelaysviews
 import uirelays as ui
 import widgets/synedit as uiSynEdit
@@ -232,7 +232,7 @@ proc newSynEditRelaysView(
   result = SynEditRelaysView()
   result.initUIRelaysViewFields(frame = frame)
   result.buffers = @buffers
-  result.acceptsFirstResponder = true
+  result.focusable = true
   discard result.withProtocol(SynEditRelaysDrawing)
   discard result.withProtocol(SynEditRelaysEvents)
   discard result.withProtocol(SynEditRelaysTextInput)
@@ -258,15 +258,15 @@ proc newSynEditTabsDemoView(): tuple[root: View, editor: SynEditRelaysView] =
     layout = newStackView(laVertical)
 
   tabs.delegate = demo
-  tabs.defaultTabStyle = dtsRounded
+  tabs.defaultStyle = dtsRounded
   tabs.allowsClosing = false
-  tabs.allowsTabReordering = false
+  tabs.allowsReordering = false
   tabs.setHuggingPriority(LayoutPriorityRequired, laVertical)
   tabs.setCompressionPriority(LayoutPriorityRequired, laVertical)
 
   for buffer in buffers:
-    discard tabs.addDocumentTabItem(buffer.newDemoTab())
-  discard tabs.selectDocumentTabAtIndex(0)
+    discard tabs.add(buffer.newDemoTab())
+  tabs.selectedIndex = 0
 
   editor.setHuggingPriority(LayoutPriorityLow, laVertical)
   editor.setCompressionPriority(LayoutPriorityLow, laVertical)

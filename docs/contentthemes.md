@@ -1,20 +1,20 @@
 # Content themes
 
-NimKit's `contentthemes` module provides plain value types for a shared text
-palette. It has no editor-engine dependency. The same theme can color Markdown,
-the built-in syntax editor, and a terminal:
+`merenda/nimkit/themes` provides a shared text palette. The `text` and `terminal`
+modules apply it to Markdown, the built-in syntax editor, and terminal views.
+The terminal example uses the `terminal` Atlas feature.
 
 ```nim
-import merenda/nimkit
+import merenda/nimkit/[terminal, text, themes]
 
 let theme = loadContentTheme("/path/to/theme.toml")
 let reader = newMarkdownView("# Hello")
 let editor = newSynEditView("let answer = 42")
-let terminal = newTerminalView()
+let console = newTerminalView()
 
 reader.contentTheme = theme
 editor.contentTheme = theme
-terminal.contentTheme = theme
+console.contentTheme = theme
 ```
 
 Assignment preserves the Markdown viewer's font and layout settings. For custom

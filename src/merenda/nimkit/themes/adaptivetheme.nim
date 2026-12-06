@@ -8,7 +8,7 @@
 
 import std/[strutils]
 
-import ../contentthemepalettes
+import ./contentthemepalettes
 import ./[defaulttheme, macostheme, themecore]
 import ./private/csscompiler
 

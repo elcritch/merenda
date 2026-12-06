@@ -394,7 +394,7 @@ suite "nimkit application":
       root = newView(frame = rect(0, 0, 240, 160))
       focusView = newView(frame = rect(20, 20, 120, 32))
 
-    focusView.acceptsFirstResponder = true
+    focusView.focusable = true
     root.addSubview(focusView)
 
     check app.showWindow(window, root) == window
@@ -413,8 +413,8 @@ suite "nimkit application":
       firstView = newView(frame = rect(20, 20, 80, 32))
       explicitFocus = newView(frame = rect(20, 64, 80, 32))
 
-    firstView.acceptsFirstResponder = true
-    explicitFocus.acceptsFirstResponder = true
+    firstView.focusable = true
+    explicitFocus.focusable = true
     explicitRoot.addSubview(firstView)
     explicitRoot.addSubview(explicitFocus)
 
@@ -439,7 +439,7 @@ suite "nimkit application":
       inc actionCount
       actionSender = sender
 
-    child.acceptsFirstResponder = true
+    child.focusable = true
     root.addSubview(child)
     window.setContentView(root)
     window.bindKey("k", {kmCommand}, action)
@@ -465,7 +465,7 @@ suite "nimkit application":
     initViewFields(target, rect(10, 10, 80, 30))
     discard target.withProtocol(MenuSpyActions)
     discard target.withProtocol(MenuSpyValidation)
-    target.acceptsFirstResponder = true
+    target.focusable = true
 
     menuSpyEvents = @[]
     menuSpyValidate = true
@@ -473,7 +473,7 @@ suite "nimkit application":
     window.setContentView(root)
     app.addWindow(window)
     app.mainMenu = menu
-    discard menu.addItem(item)
+    discard menu.add(item)
 
     check window.makeFirstResponder(target)
     menu.update(target)
@@ -862,7 +862,7 @@ suite "nimkit application":
       inc actionCount
 
     item.target = newActionTarget(action, onAction)
-    discard menu.addItem(item)
+    discard menu.add(item)
     button.popupPresentation = ppInline
     bar.addSubview(button)
     root.addSubview(bar)
@@ -899,13 +899,13 @@ suite "nimkit application":
     checked.state = bsOn
     mixed.state = bsMixed
     leaf.target = newActionTarget(leafAction, onLeaf)
-    discard submenu.addItem(leaf)
+    discard submenu.add(leaf)
     more.submenu = submenu
-    discard menu.addItem(disabled)
+    discard menu.add(disabled)
     discard menu.addSeparator()
-    discard menu.addItem(checked)
-    discard menu.addItem(mixed)
-    discard menu.addItem(more)
+    discard menu.add(checked)
+    discard menu.add(mixed)
+    discard menu.add(more)
 
     button.popupPresentation = ppInline
     root.addSubview(button)
@@ -1024,8 +1024,8 @@ suite "nimkit application":
 
     item.target = newActionTarget(action, onAction)
     actionsItem.submenu = actionsMenu
-    discard actionsMenu.addItem(item)
-    discard mainMenu.addItem(actionsItem)
+    discard actionsMenu.add(item)
+    discard mainMenu.add(actionsItem)
     menuBar.reload()
     window.setPopupPresentation(ppInline)
     root.addSubview(menuBar)
@@ -1048,7 +1048,7 @@ suite "nimkit application":
       menuBar = newMenuBar(mainMenu, rect(0, 0, 320, 28))
 
     actionsItem.submenu = actionsMenu
-    discard mainMenu.addItem(actionsItem)
+    discard mainMenu.add(actionsItem)
     menuBar.reload()
     root.addSubview(menuBar)
     window.setContentView(root)
@@ -1078,10 +1078,10 @@ suite "nimkit application":
 
     actionsItem.submenu = actionsMenu
     editItem.submenu = editMenu
-    discard actionsMenu.addItem(newMenuItem("Run"))
-    discard editMenu.addItem(newMenuItem("Copy"))
-    discard mainMenu.addItem(actionsItem)
-    discard mainMenu.addItem(editItem)
+    discard actionsMenu.add(newMenuItem("Run"))
+    discard editMenu.add(newMenuItem("Copy"))
+    discard mainMenu.add(actionsItem)
+    discard mainMenu.add(editItem)
     menuBar.reload()
     root.addSubview(menuBar)
     window.setContentView(root)

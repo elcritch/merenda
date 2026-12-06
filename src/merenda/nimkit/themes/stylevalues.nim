@@ -1,15 +1,23 @@
 ## Plain theme values, selectors and property normalization shared by Nim and CSS.
 
 import std/[math, strutils, tables]
-import figdraw
-import ../foundation/types
+import figdraw/common/filltypes
+from figdraw/extras/systemfonttypes import SystemTypeface
+import ../core/types
 
 export
-  figdraw.FillGradientAxis, figdraw.FillKind, figdraw.Linear2, figdraw.Linear3,
-  figdraw.Fill, figdraw.ColorRGBA, figdraw.toFill, figdraw.sampleColor,
-  figdraw.centerColorRgba, figdraw.centerColor, figdraw.`==`
+  FillGradientAxis, FillKind, Linear2, Linear3, Fill, ColorRGBA, toFill, sampleColor,
+  centerColorRgba, centerColor, filltypes.`==`
 
 type
+  ThemeGeneration* = distinct uint64
+
+  FontFaceSet* = object ## Exact local faces for the common styles in one font family.
+    regular*: SystemTypeface
+    italic*: SystemTypeface
+    bold*: SystemTypeface
+    boldItalic*: SystemTypeface
+
   EdgeInsets* = object
     top*: float32
     left*: float32
@@ -311,14 +319,17 @@ func horizontal*(insets: EdgeInsets): float32 =
 func vertical*(insets: EdgeInsets): float32 =
   insets.top + insets.bottom
 
+func `==`*(left, right: ThemeGeneration): bool =
+  uint64(left) == uint64(right)
+
 func fill*(color: Color): Fill =
-  figdraw.fill(color.rgba)
+  filltypes.fill(color.rgba)
 
 func linear*(start, stop: Color, axis: FillGradientAxis): Fill =
-  figdraw.linear(start.rgba, stop.rgba, axis)
+  filltypes.linear(start.rgba, stop.rgba, axis)
 
 func linear*(start, mid, stop: Color, axis: FillGradientAxis, midPos = 128'u8): Fill =
-  figdraw.linear(start.rgba, mid.rgba, stop.rgba, axis, midPos)
+  filltypes.linear(start.rgba, mid.rgba, stop.rgba, axis, midPos)
 
 func initBoxShadow*(
     kind: BoxShadowKind,
@@ -432,7 +443,8 @@ proc newStyleTokenStore*(parent: StyleTokenStore = nil): StyleTokenStore =
   StyleTokenStore(parent: parent, values: initTable[string, StyleValue]())
 
 proc newStylePatch*(): StylePatch =
-  StylePatch(values: initTable[string, StyleValue]())
+  # Most rules set only a few properties, and a theme retains many patches.
+  StylePatch(values: initTable[string, StyleValue](2))
 
 proc cloneText*(value: string): string =
   result = newStringOfCap(value.len)
@@ -491,7 +503,7 @@ proc clone*(tokens: StyleTokenStore): StyleTokenStore =
 proc clone*(patch: StylePatch): StylePatch =
   if patch.isNil:
     return
-  result = newStylePatch()
+  result = StylePatch(values: initTable[string, StyleValue](patch.values.len))
   for name, value in patch.values:
     result.values[name.cloneText] = value.clone
 

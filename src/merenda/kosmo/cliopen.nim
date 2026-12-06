@@ -1,10 +1,12 @@
 ## Local command-line request routing for a running Kosmo application.
 
-import std/[algorithm, json, nativesockets, net, os, sets, strutils, sysrand, times]
+import
+  std/
+    [algorithm, json, monotimes, nativesockets, net, os, sets, strutils, sysrand, times]
 
 import sigils/[core, threadProxies, threads]
 
-import ../nimkit/foundation/[backgroundworkers, timerthreads]
+import ../foundation/[backgroundworkers, timerthreads]
 
 const
   KosmoCliProtocolVersion* = 2
@@ -12,6 +14,10 @@ const
   KosmoCliWindowEnvironment* = "KOSMO_CLI_WINDOW"
   KosmoCliMaxPaths* = 64
   KosmoCliMaxDiffBytes* = 8 * 1024 * 1024
+  KosmoCliMaxDiffCommandBytes* = 64 * 1024
+  KosmoCliMaxClaudeEventBytes* = 64 * 1024
+  KosmoCliClaudeEventTimeoutMilliseconds* = 1_000
+    ## Hooks run synchronously in Claude Code, so a busy Kosmo must not stall them.
   KosmoCliMaxMessageBytes* = KosmoCliMaxDiffBytes * 6 + 64 * 1024
   KosmoCliConnectTimeoutMilliseconds* = 2_000
   KosmoCliResponseTimeoutMilliseconds* = 10_000
@@ -23,6 +29,9 @@ type
     kcrOpenPaths
     kcrShowDiff
     kcrOpenStdin
+    kcrShowDiffCommand
+    kcrAttachTmux
+    kcrClaudeEvent
 
   KosmoCliOpenRequest* = object
     requestId*: string
@@ -32,8 +41,11 @@ type
     originWindow*: string
     workingDirectory*: string
     diffText*: string
+    diffCommand*: string
     stdinName*: string
     stdinText*: string
+    tmuxSession*, sshHost*: string
+    claudeEvent*: string ## Compact Claude Code hook event JSON.
 
   KosmoCliOpenResponse* = object
     delivered*: bool
@@ -134,8 +146,12 @@ proc requestJson(endpoint: KosmoCliEndpoint, request: KosmoCliOpenRequest): Json
     "originWindow": request.originWindow,
     "workingDirectory": request.workingDirectory,
     "diffText": request.diffText,
+    "diffCommand": request.diffCommand,
     "stdinName": request.stdinName,
     "stdinText": request.stdinText,
+    "tmuxSession": request.tmuxSession,
+    "sshHost": request.sshHost,
+    "claudeEvent": request.claudeEvent,
   }
 
 proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequest =
@@ -154,8 +170,12 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
   result.originWindow = node{"originWindow"}.getStr()
   result.workingDirectory = node{"workingDirectory"}.getStr()
   result.diffText = node{"diffText"}.getStr()
+  result.diffCommand = node{"diffCommand"}.getStr()
   result.stdinName = node{"stdinName"}.getStr()
   result.stdinText = node{"stdinText"}.getStr()
+  result.tmuxSession = node{"tmuxSession"}.getStr()
+  result.sshHost = node{"sshHost"}.getStr()
+  result.claudeEvent = node{"claudeEvent"}.getStr()
   for path in node["paths"]:
     result.paths.add path.getStr()
   if result.requestId.len == 0:
@@ -172,6 +192,18 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
         not result.workingDirectory.isAbsolute() or
         result.diffText.len > KosmoCliMaxDiffBytes:
       raise newException(ValueError, "Invalid Kosmo CLI diff request")
+  of kcrShowDiffCommand:
+    if result.paths.len > 0 or result.workingDirectory.len == 0 or
+        not result.workingDirectory.isAbsolute() or result.diffCommand.len == 0 or
+        result.diffCommand.len > KosmoCliMaxDiffCommandBytes:
+      raise newException(ValueError, "Invalid Kosmo CLI diff command request")
+  of kcrAttachTmux:
+    if result.tmuxSession.len > 1024 or result.sshHost.len > 1024:
+      raise newException(ValueError, "Invalid tmux connection target")
+  of kcrClaudeEvent:
+    if result.paths.len > 0 or result.claudeEvent.len == 0 or
+        result.claudeEvent.len > KosmoCliMaxClaudeEventBytes:
+      raise newException(ValueError, "Invalid Kosmo CLI Claude event request")
   of kcrOpenStdin:
     if result.stdinName.len == 0 or result.stdinText.len > KosmoCliMaxDiffBytes or
         not result.workingDirectory.isAbsolute() or result.paths.len > 0:
@@ -219,19 +251,36 @@ proc endpointCandidates(registryDirectory, preferredEndpoint: string): seq[strin
     for instance in instances:
       result.addEndpointCandidate(seen, instance[1])
 
+proc remainingMilliseconds(deadline: MonoTime): int =
+  max(int((deadline - getMonoTime()).inMilliseconds), 1)
+
 proc sendRequest(
-    endpoint: KosmoCliEndpoint, request: KosmoCliOpenRequest
+    endpoint: KosmoCliEndpoint, request: KosmoCliOpenRequest, deadline = MonoTime()
 ): KosmoCliOpenResponse =
+  ## A nonzero `deadline` bounds connecting and waiting for the response together;
+  ## otherwise each step uses its standard timeout.
+  let bounded = deadline != MonoTime()
   let socket = newSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, buffered = false)
   defer:
     socket.close()
   socket.connect(
-    "127.0.0.1", Port(endpoint.port), timeout = KosmoCliConnectTimeoutMilliseconds
+    "127.0.0.1",
+    Port(endpoint.port),
+    timeout =
+      if bounded:
+        deadline.remainingMilliseconds()
+      else:
+        KosmoCliConnectTimeoutMilliseconds,
   )
   socket.send($endpoint.requestJson(request) & "\n")
   try:
     let response = socket.recvLine(
-      timeout = KosmoCliResponseTimeoutMilliseconds, maxLength = KosmoCliMaxMessageBytes
+      timeout =
+        if bounded:
+          deadline.remainingMilliseconds()
+        else:
+          KosmoCliResponseTimeoutMilliseconds,
+      maxLength = KosmoCliMaxMessageBytes,
     )
     if response.len == 0:
       raise newException(IOError, "Kosmo closed the CLI connection without a response")
@@ -244,15 +293,42 @@ proc sendToRunningKosmo(
     request: KosmoCliOpenRequest,
     preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
     registryDirectory = defaultKosmoCliRegistryDirectory(),
+    timeoutMilliseconds = 0,
 ): KosmoCliOpenResponse =
+  ## A positive `timeoutMilliseconds` bounds the whole delivery, across every
+  ## candidate process; otherwise each attempt uses the standard timeouts.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMilliseconds)
   for path in endpointCandidates(registryDirectory, preferredEndpoint):
     try:
       let endpoint = readEndpoint(path)
-      result = endpoint.sendRequest(request)
+      if timeoutMilliseconds > 0:
+        if getMonoTime() >= deadline:
+          return
+        result = endpoint.sendRequest(request, deadline)
+      else:
+        result = endpoint.sendRequest(request)
       if result.delivered:
         return
     except CatchableError:
       discard
+
+proc attachTmuxInRunningKosmo*(
+    session, host: string,
+    preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
+    originWindow = getEnv(KosmoCliWindowEnvironment),
+    registryDirectory = defaultKosmoCliRegistryDirectory(),
+): KosmoCliOpenResponse =
+  sendToRunningKosmo(
+    KosmoCliOpenRequest(
+      requestId: randomIdentifier(),
+      kind: kcrAttachTmux,
+      originWindow: originWindow,
+      tmuxSession: session,
+      sshHost: host,
+    ),
+    preferredEndpoint,
+    registryDirectory,
+  )
 
 proc openInRunningKosmo*(
     paths: openArray[string],
@@ -301,6 +377,54 @@ proc showDiffInRunningKosmo*(
     ),
     preferredEndpoint,
     registryDirectory,
+  )
+
+proc showDiffCommandInRunningKosmo*(
+    command, workingDirectory: string,
+    preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
+    originWindow = getEnv(KosmoCliWindowEnvironment),
+    registryDirectory = defaultKosmoCliRegistryDirectory(),
+): KosmoCliOpenResponse =
+  ## Ask a responsive Kosmo process to show, and refresh, a command's diff output.
+  if workingDirectory.len == 0 or not workingDirectory.isAbsolute():
+    result.errors.add "Kosmo CLI diff working directory must be absolute"
+    return
+  if command.len == 0 or command.len > KosmoCliMaxDiffCommandBytes:
+    result.errors.add "Kosmo diff command must be between 1 byte and 64 KiB"
+    return
+  result = sendToRunningKosmo(
+    KosmoCliOpenRequest(
+      requestId: randomIdentifier(),
+      kind: kcrShowDiffCommand,
+      originWindow: originWindow,
+      workingDirectory: workingDirectory,
+      diffCommand: command,
+    ),
+    preferredEndpoint,
+    registryDirectory,
+  )
+
+proc sendClaudeEventToRunningKosmo*(
+    event: string,
+    preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
+    originWindow = getEnv(KosmoCliWindowEnvironment),
+    registryDirectory = defaultKosmoCliRegistryDirectory(),
+    timeoutMilliseconds = KosmoCliClaudeEventTimeoutMilliseconds,
+): KosmoCliOpenResponse =
+  ## Forward a compact Claude Code hook event to a responsive Kosmo process.
+  if event.len == 0 or event.len > KosmoCliMaxClaudeEventBytes:
+    result.errors.add "Claude Code hook events must be between 1 byte and 64 KiB"
+    return
+  sendToRunningKosmo(
+    KosmoCliOpenRequest(
+      requestId: randomIdentifier(),
+      kind: kcrClaudeEvent,
+      originWindow: originWindow,
+      claudeEvent: event,
+    ),
+    preferredEndpoint,
+    registryDirectory,
+    timeoutMilliseconds,
   )
 
 proc openStdinInRunningKosmo*(
@@ -428,7 +552,7 @@ proc startKosmoCliOpenServer*(
       handler: handler,
     )
     var ticker = KosmoCliTicker()
-    let timerThread = nimkitTimerThread()
+    let timerThread = backgroundTimerThread()
     result.ticker = ticker.moveToThread(timerThread)
     result.timer = newSigilTimer(KosmoCliPollInterval)
     connectThreaded(result.timer, timeout, result.ticker, KosmoCliTicker.tick())
@@ -451,7 +575,7 @@ proc close*(server: KosmoCliOpenServer) =
     return
   server.closed = true
   if not server.timer.isNil:
-    server.timer.cancel(nimkitTimerThread())
+    server.timer.cancel(backgroundTimerThread())
   for client in server.clients.mitems:
     client.socket.close()
   server.clients.setLen(0)
@@ -464,4 +588,4 @@ proc close*(server: KosmoCliOpenServer) =
   server.timer = nil
   server.ticker = nil
 
-var cliOpenWorkerLifetime {.used.}: NimkitBackgroundWorkerLifetime
+var cliOpenWorkerLifetime {.used.}: BackgroundWorkerLifetime

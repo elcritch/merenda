@@ -3,9 +3,10 @@
 import std/[options, strutils, tables]
 import sigils/core
 from sigils/hom import findFirst, get
+import ../../foundation/backrefs
 import ../app/userdefaults
 import ../app/windows
-import ../foundation/selectors
+import ../core/selectors
 import ../view/views
 import ./tablecore
 import ./tablepresentation
@@ -325,21 +326,19 @@ protocol TableViewStateWindowLifecycleSlots of WindowLifecycleEvents:
     tableView.saveAutosavedState()
 
 proc unobserveTableStateWindow(tableView: TableView) =
-  if tableView.xObservedStateWindow.isNil:
-    return
-  tableView.unobserveProtocol(
-    tableView.xObservedStateWindow, TableViewStateWindowLifecycleSlots
-  )
-  tableView.xObservedStateWindow = nil
+  let window = tableView.xObservedStateWindow.target
+  if not window.isNil:
+    tableView.unobserveProtocol(window, TableViewStateWindowLifecycleSlots)
+  tableView.xObservedStateWindow.clear()
 
 proc observeTableStateWindow(tableView: TableView, window: Window) =
-  if tableView.xObservedStateWindow == window:
+  if tableView.xObservedStateWindow.target == window:
     return
   tableView.unobserveTableStateWindow()
   if window.isNil:
     return
   tableView.observeProtocol(window, TableViewStateWindowLifecycleSlots)
-  tableView.xObservedStateWindow = window
+  tableView.xObservedStateWindow.target = window
 
 protocol TableViewStateViewLifecycleSlots of ViewLifecycleProtocol:
   ## Saves and restores table state as window ownership changes.

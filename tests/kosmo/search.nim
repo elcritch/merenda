@@ -3,6 +3,7 @@ import std/[monotimes, options, os, strutils, tempfiles, times, unicode, unittes
 import figdraw
 import sigils/threads
 
+import merenda/services/filesystem/filesearch
 import merenda/nimkit
 import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
@@ -612,7 +613,7 @@ suite "Kosmo":
       let
         frontend = newKosmoApplication(newApplication("Kosmo Terminal Tab Test"))
         fileMenu = frontend.application.mainMenu()[1].submenu()
-        terminalItem = fileMenu.menuItemWithIdentifier(KosmoNewTerminalAction)
+        terminalItem = fileMenu[KosmoNewTerminalAction]
         initialTabCount = frontend.documentTabs.len
       defer:
         frontend.close()
@@ -629,7 +630,7 @@ suite "Kosmo":
       check frontend.editorGroups().len == 1
       check frontend.editorGroups()[0].documents.len == 1
       check frontend.documentTabs.len == initialTabCount + 1
-      let selectedTitle = frontend.documentTabs.selectedDocumentTabItem().title
+      let selectedTitle = frontend.documentTabs.selectedItem().title
       check selectedTitle == "Terminal 1"
       let terminalVisible = frontend.editorPane.contentView of TerminalView
       require terminalVisible

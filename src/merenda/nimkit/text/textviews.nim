@@ -2,7 +2,8 @@ import std/[hashes, math, options, strutils, unicode]
 
 from figdraw import
   GlyphArrangement, arrangedGlyphs, glyphArrangementView, len, lineGlyphRanges,
-  positions, runes, selectionRects, shareGlyphArrangement, sourceRuneRange, `[]`
+  positions, runes, selectionRects, shareGlyphArrangement, sourceRuneRange, spans,
+  fonts, spanColors, `[]`
 from pkg/vmath import x, y
 import threading/smartptrs
 
@@ -11,18 +12,18 @@ import sigils/core
 import ../accessibility/accessibility
 import ../app/dragging
 import ../drawing
-import ../foundation/events
+import ../core/events
 import ../app/pasteboards
 import ../app/workspaces
-import ../foundation/selectors
-import ../foundation/urls
+import ../core/selectors
+import ../../foundation/urls
 import ./textlayout
 import ./textstorage
 import ./textsnapshots
 import ./textruneutils
 import ./texttypes
 import ../themes
-import ../foundation/types
+import ../core/types
 import ../view/views
 
 export views
@@ -568,8 +569,7 @@ proc `editable=`*(textView: TextView, editable: bool) =
     textView.xFlags.incl tvEditable
   else:
     textView.xFlags.excl tvEditable
-  textView.acceptsFirstResponder =
-    tvEditable in textView.xFlags or tvSelectable in textView.xFlags
+  textView.focusable = tvEditable in textView.xFlags or tvSelectable in textView.xFlags
 
 proc selectable*(textView: TextView): bool =
   tvSelectable in textView.xFlags
@@ -581,8 +581,7 @@ proc `selectable=`*(textView: TextView, selectable: bool) =
     textView.xFlags.incl tvSelectable
   else:
     textView.xFlags.excl tvSelectable
-  textView.acceptsFirstResponder =
-    tvEditable in textView.xFlags or tvSelectable in textView.xFlags
+  textView.focusable = tvEditable in textView.xFlags or tvSelectable in textView.xFlags
 
 proc richText*(textView: TextView): bool =
   tvRichText in textView.xFlags
@@ -2868,8 +2867,10 @@ proc glyphLineRevision(
       value = value !& hash(layout.selectionRects[glyphIndex].y)
       value = value !& hash(layout.selectionRects[glyphIndex].w)
       value = value !& hash(layout.selectionRects[glyphIndex].h)
-  for spanIndex, span in layout.spans:
+  # Index the spans: `for` over a boxed field copies the whole seq per line.
+  for spanIndex in 0 ..< layout.spans.len:
     let
+      span = layout.spans[spanIndex]
       first = max(span.a, glyphRange.a)
       last = min(span.b, glyphRange.b)
     if first <= last:
@@ -3759,7 +3760,7 @@ proc initTextViewFields*(
   textView.xMarkedTextAttributes.underlineStyle = tldsSingle
   textView.xDefaultParagraphStyle = initTextParagraphStyle()
   textView.xCompletionPanel = TextCompletionPanel(selectedIndex: -1)
-  textView.acceptsFirstResponder = true
+  textView.focusable = true
   discard textView.withProtocol(DefaultTextViewStyleLayout)
   discard textView.withProtocol(DefaultTextViewLayoutClient)
   discard textView.withProtocol(DefaultTextViewLayoutEventSlots)

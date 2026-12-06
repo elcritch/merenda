@@ -1,11 +1,12 @@
-import std/[algorithm, macros]
+import std/algorithm
 from sigils/hom import findFirst, get
 
+import ../../foundation/backrefs
 import ../app/animations
-import ../foundation/selectors
+import ../core/selectors
 import ../themes
 import ../drawing/drawing
-import ../foundation/types
+import ../core/types
 import ./viewgeometry
 import ./viewbase
 import sigils/core
@@ -130,11 +131,16 @@ protocol ViewProtocol {.setterStyle: nim.} from View:
     let nextFrame = self.resolvedFrame(frame)
     if frame.hasAutoMetric:
       self.autoresizingMaskConstraints = false
+    let containerOutput = self.isContainerLayoutFrame()
     if self.xFrame == nextFrame:
+      if containerOutput:
+        self.setFrameFromLayout(nextFrame)
+      else:
+        self.releaseContainerFrame()
       return
     discard
       recordPropertyAnimation(DynamicAgent(self), `frame=`(), self.xFrame, nextFrame)
-    if self.isContainerLayoutFrame():
+    if containerOutput:
       self.setFrameFromLayout(nextFrame)
       return
     self.xFrame = nextFrame
@@ -495,20 +501,30 @@ proc `{}=`*(view: View, property: ViewProperty, enabled: bool) =
       properties - {property}
 
 proc propagateNeedsDisplayInRect(view: View, rect: Rect) =
-  let clipped = rect.intersection(view.visibleRect())
-  if clipped.isEmpty:
+  if view.isHiddenOrHasHiddenAncestor():
     return
+  var
+    current = view
+    dirty = rect
+  while not current.isNil:
+    # Subviews can draw outside a parent that does not clip, as cascading
+    # submenus do, so only clipping views bound the area that needs display.
+    if current.xClipsToBounds:
+      dirty = dirty.intersection(current.xBounds)
+    if dirty.isEmpty:
+      return
 
-  if vipNeedsDisplay notin view.xPrivProps:
-    view.xPrivProps.incl vipNeedsDisplay
-    view.xInvalidRects = @[clipped]
-  elif view.xInvalidRects.len > 0:
-    view.xInvalidRects[0] = view.xInvalidRects[0].union(clipped)
-    view.xInvalidRects.setLen(1)
+    if vipNeedsDisplay notin current.xPrivProps:
+      current.xPrivProps.incl vipNeedsDisplay
+      current.xInvalidRects = @[dirty]
+    elif current.xInvalidRects.len > 0:
+      current.xInvalidRects[0] = current.xInvalidRects[0].union(dirty)
+      current.xInvalidRects.setLen(1)
 
-  let parent = view.superviewBacklink()
-  if not parent.isNil:
-    parent.propagateNeedsDisplayInRect(view.rectToView(clipped, parent))
+    let parent = current.superviewBacklink()
+    if not parent.isNil:
+      dirty = current.rectToView(dirty, parent)
+    current = parent
 
 proc setNeedsDisplayInRenderSlot*(view: View, slot: RenderSlotId) =
   ## Invalidates one stable drawing slot without rebuilding sibling slots.
@@ -570,7 +586,7 @@ proc setBoundsOriginFromLayout*(view: View, origin: Point) =
   view.markRenderStructureChanged()
 
 proc viewCanBecomeKeyView*(view: View): bool =
-  view.acceptsFirstResponder() and not view.isHiddenOrHasHiddenAncestor()
+  view.focusable() and not view.isHiddenOrHasHiddenAncestor()
 
 proc hasAppearance*(view: View): bool =
   view.xHasAppearance
@@ -716,25 +732,7 @@ proc sortSubviews*(view: View, compare: proc(a, b: View): int) =
 
 type NamedSubview* = tuple[view: View, name: string]
 
-func inferredSubviewIdentifier(node: NimNode): string =
-  case node.kind
-  of nnkIdent:
-    $node
-  of nnkAccQuoted:
-    node.repr
-  else:
-    ""
-
-macro autoNames*(rest: varargs[untyped]): untyped =
-  ## Builds named subview tuples using each simple argument's variable name.
-  let viewType = bindSym"View"
-  result = newTree(nnkBracket)
-  for child in rest:
-    result.add newTree(
-      nnkTupleConstr,
-      newColonExpr(ident"view", newCall(viewType, child)),
-      newColonExpr(ident"name", newLit(child.inferredSubviewIdentifier())),
-    )
+include ./subviewnames
 
 proc addSubviews*(view: View, subviews: openArray[NamedSubview], override = false) =
   ## Adds several subviews and assigns provided names as identifiers.

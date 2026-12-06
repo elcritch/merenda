@@ -4,7 +4,7 @@ from std/unicode import toUpper
 import figdraw except CornerRadii
 from sigils/selectors import DynamicAgent
 
-import ../foundation/types
+import ../core/types
 import ./[stylevalues]
 import ./private/[cssproperties, cssvalues]
 from ./private/csstokens import CssDiagnostic
@@ -43,8 +43,6 @@ type
 
   Chrome* = ref object of DynamicAgent
 
-  ThemeGeneration* = distinct uint64
-
   ThemeSnapshot = ref object
     xTokens: StyleTokenStore
     xRules: seq[StyleRule]
@@ -73,12 +71,6 @@ type
 
   Appearance* = object
     theme*: Theme
-
-  FontFaceSet* = object ## Exact local faces for the common styles in one font family.
-    regular*: SystemTypeface
-    italic*: SystemTypeface
-    bold*: SystemTypeface
-    boldItalic*: SystemTypeface
 
   ControlBoxStyle* = object
     fill*: Fill
@@ -271,9 +263,6 @@ proc chromes*(theme: Theme): Table[string, Chrome] =
 func generation*(theme: Theme): ThemeGeneration =
   if not theme.xSnapshot.isNil:
     result = theme.xSnapshot.xGeneration
-
-func `==`*(left, right: ThemeGeneration): bool =
-  uint64(left) == uint64(right)
 
 func isInitialized*(theme: Theme): bool =
   not theme.xSnapshot.isNil and not theme.xSnapshot.xTokens.isNil
@@ -1417,14 +1406,7 @@ template editAppearanceTheme(appearance: var Appearance, body: untyped) =
     body
     appearance.theme = builder.finish()
 
-proc setStyle*[T](
-    appearance: var Appearance,
-    selector: StyleSelector,
-    key: StyleKey[T],
-    value: StyleValue,
-) =
-  editAppearanceTheme(appearance):
-    builder.setStyle(selector, key, value)
+include ./appearancestyle
 
 proc setStyle*(
     appearance: var Appearance,
@@ -1488,12 +1470,6 @@ proc setStyle*(
 ) =
   editAppearanceTheme(appearance):
     builder.setStyle(selector, key, value)
-
-proc setStyle*[T](
-    appearance: var Appearance, role: StyleRole, key: StyleKey[T], value: StyleValue
-) =
-  editAppearanceTheme(appearance):
-    builder.setStyle(role, key, value)
 
 proc setStyle*(
     appearance: var Appearance, role: StyleRole, key: StyleKey[Color], value: Color

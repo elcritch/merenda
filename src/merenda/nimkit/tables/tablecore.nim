@@ -5,9 +5,10 @@ import std/[algorithm, math, options, strutils, tables]
 
 import sigils/core
 
+import ../../foundation/backrefs
 import ../accessibility/accessibilityprotocols
 import ../drawing
-import ../foundation/events
+import ../core/events
 import ../app/dragging
 import ../app/pasteboards
 import ../app/windows
@@ -16,11 +17,11 @@ import ../containers/listbasics
 import ./tablebasics
 import ./tablecoordination
 import ../containers/scrollviews
-import ../foundation/objectvalues
-import ../foundation/private/itemcollections
-import ../foundation/selectors
+import ../core/objectvalues
+import ../core/private/itemcollections
+import ../core/selectors
 import ../themes
-import ../foundation/types
+import ../core/types
 from ../view/viewgeometry import setFrameFromLayout
 import ../view/views
 
@@ -38,11 +39,11 @@ const
 
 type
   TableRowView* = ref object of View
-    xTableView*: TableView
+    xTableView*: BackRef[TableView]
     xRow*: RowState
 
   TableContentView* = ref object of View
-    xTableView*: TableView
+    xTableView*: BackRef[TableView]
     xRowViews*: seq[TableRowView]
 
   TableModel* = ref object of DynamicAgent
@@ -120,6 +121,7 @@ type
     xRowCount*: int
     xTableDataSource*: DynamicAgent
     xTableDelegate*: DynamicAgent
+    xUsesSelfAsDataSource, xUsesSelfAsDelegate: bool
     xCellSlots*: seq[TableCellSlot]
     xPresentedRowIdentifiers*: seq[string]
     xReusableCellViews: Table[string, seq[View]]
@@ -138,7 +140,7 @@ type
     xStateScope*: TableViewStateScope
     xWorkspaceIdentifier*: string
     xHasRestoredState*: bool
-    xObservedStateWindow*: Window
+    xObservedStateWindow*: BackRef[Window]
     xColumnAutosaveAliases*: Table[string, string]
     xRowIdentifierAliases: Table[string, string]
     xRowIdentifierResolver: TableRowIdentifierResolver
@@ -157,7 +159,7 @@ type
     documentSize*: Size
 
   TableColumn* = ref object
-    xTableView*: TableView
+    xTableView*: BackRef[TableView]
     xIdentifier*: string
     xTitle*: string
     xWidth*: TableColWidth
@@ -171,6 +173,15 @@ type
     xStyleId*: string
     xStyleClasses*: seq[string]
     xUserInfo*: DynamicAgent
+
+proc clone*(column: TableColumn): TableColumn {.gcsafe.} =
+  ## Deep-copied signal payloads carry column data without the owning table.
+  if column.isNil:
+    return
+  new result
+  for name, copyField, sourceField in fieldPairs(result[], column[]):
+    when name != "xTableView":
+      copyField = clone(sourceField)
 
 protocol TableViewDataSource {.selectorScope: protocol.}:
   ## Supplies row counts, cell values, and stable row identities.
@@ -742,10 +753,13 @@ proc normalizedWidth*(value: float32, width: TableColWidth): float32 =
   )
 
 proc tableView*(contentView: TableContentView): TableView =
-  contentView.xTableView
+  contentView.xTableView.target
+
+proc tableView*(rowView: TableRowView): TableView =
+  rowView.xTableView.target
 
 proc tableView*(column: TableColumn): TableView =
-  column.xTableView
+  column.xTableView.target
 
 proc scrollView*(tableView: TableView): ScrollView =
   tableView.xScrollView
@@ -758,7 +772,7 @@ proc initTableBaseChild*(view: View, clipsToBounds: bool) =
   view.background = color(0.0, 0.0, 0.0, 0.0)
   view.autoresizingMaskConstraints = false
   view.clipsToBounds = clipsToBounds
-  view.acceptsFirstResponder = false
+  view.focusable = false
 
 proc rowTextForSummary*(tableView: TableView, row: int): string =
   let column = tableView.columnAt(0)
@@ -810,9 +824,13 @@ proc userInfo*(column: TableColumn): DynamicAgent =
   column.xUserInfo
 
 proc dataSource*(tableView: TableView): DynamicAgent =
+  if tableView.xUsesSelfAsDataSource:
+    return DynamicAgent(tableView)
   tableView.xTableDataSource
 
 proc delegate*(tableView: TableView): DynamicAgent =
+  if tableView.xUsesSelfAsDelegate:
+    return DynamicAgent(tableView)
   tableView.xTableDelegate
 
 proc resolvedRowCount(tableView: TableView): int =
@@ -1989,8 +2007,8 @@ proc hasHostedCell*(tableView: TableView, row: int, column: TableColumn): bool =
 
 proc tableContentItemRect*(contentView: TableContentView, itemIndex: int): Rect =
   let tableView = contentView.tableView()
-  if itemIndex notin 0 ..< tableView.len():
-    return rect(0.0, 0.0, 0.0, 0.0)
+  if tableView.isNil or itemIndex notin 0 ..< tableView.len():
+    return
   rect(
     0.0'f32,
     tableView.rowOffset(itemIndex),
@@ -2000,7 +2018,7 @@ proc tableContentItemRect*(contentView: TableContentView, itemIndex: int): Rect 
 
 proc tableContentItemIndexAtPoint*(contentView: TableContentView, point: Point): int =
   let tableView = contentView.tableView()
-  if not contentView.bounds().contains(point):
+  if tableView.isNil or not contentView.bounds().contains(point):
     return -1
   let index = tableView.rowIndexAtContentY(point.y)
   if index < 0 or index >= tableView.len():
@@ -2009,7 +2027,7 @@ proc tableContentItemIndexAtPoint*(contentView: TableContentView, point: Point):
 
 proc visibleContentRows*(contentView: TableContentView): tuple[first, last: int] =
   let tableView = contentView.tableView()
-  if tableView.len() <= 0:
+  if tableView.isNil or tableView.len() <= 0:
     return (0, 0)
   let visible = contentView.visibleRect()
   if visible.isEmpty:
@@ -2022,7 +2040,9 @@ proc visibleContentRows*(contentView: TableContentView): tuple[first, last: int]
     result.last = result.first
 
 proc configureRowView*(rowView: TableRowView, itemIndex: int) =
-  let tableView = rowView.xTableView
+  let tableView = rowView.tableView()
+  if tableView.isNil:
+    return
   let nextRow = tableView.tableRowState(itemIndex)
   if rowView.xRow != nextRow:
     rowView.xRow = nextRow
@@ -2037,25 +2057,27 @@ proc `rowCount=`*(tableView: TableView, count: int) =
   tableView.requestTableReload()
 
 proc `dataSource=`*(tableView: TableView, dataSource: DynamicAgent) =
-  if tableView.xTableDataSource == dataSource:
+  if tableView.dataSource() == dataSource:
     return
   if not dataSource.isNil:
     discard dataSource.adopt(TableViewDataSource)
   tableView.clearTableCellSlots()
   tableView.xPresentedRowIdentifiers.setLen(0)
-  tableView.xTableDataSource = dataSource
+  tableView.xUsesSelfAsDataSource = dataSource == DynamicAgent(tableView)
+  tableView.xTableDataSource = if tableView.xUsesSelfAsDataSource: nil else: dataSource
   tableView.requestTableReload()
 
 proc `dataSource=`*(tableView: TableView, dataSource: Responder) =
   tableView.dataSource = DynamicAgent(dataSource)
 
 proc `delegate=`*(tableView: TableView, delegate: DynamicAgent) =
-  if tableView.xTableDelegate == delegate:
+  if tableView.delegate() == delegate:
     return
   if not delegate.isNil:
     discard delegate.adopt(TableViewDelegate)
   tableView.clearTableCellSlots()
-  tableView.xTableDelegate = delegate
+  tableView.xUsesSelfAsDelegate = delegate == DynamicAgent(tableView)
+  tableView.xTableDelegate = if tableView.xUsesSelfAsDelegate: nil else: delegate
   tableView.requestTableReload()
 
 proc `delegate=`*(tableView: TableView, delegate: Responder) =

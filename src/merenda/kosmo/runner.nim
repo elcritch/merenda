@@ -2,6 +2,7 @@
 
 import std/[options, os]
 
+import ../services/claudecode
 import ./[application, cli, cliopen]
 when defined(windows):
   import std/strutils
@@ -33,12 +34,33 @@ proc runKosmoDiff*(content: string, workingDirectory = getCurrentDir()) =
     )
   )
 
+proc runKosmoDiffCommand*(command: string, workingDirectory = getCurrentDir()) =
+  ## Run Kosmo with a Git Diff view that shows and refreshes `command`'s output.
+  runKosmoRequest(
+    some(
+      KosmoCliOpenRequest(
+        requestId: randomIdentifier(),
+        kind: kcrShowDiffCommand,
+        workingDirectory: workingDirectory,
+        diffCommand: command,
+      )
+    )
+  )
+
 proc runKosmo*(filePath = "") =
   ## Compatibility overload for callers opening one initial path.
   if filePath.len > 0:
     runKosmo([filePath])
   else:
     runKosmo(newSeq[string]())
+
+proc forwardClaudeHook() =
+  ## Relay a hook event without ever blocking or failing the Claude Code session.
+  try:
+    let event = parseClaudeHookEvent(stdin.readKosmoCliText(KosmoCliMaxDiffBytes))
+    discard sendClaudeEventToRunningKosmo(event.toJson())
+  except CatchableError:
+    discard
 
 proc reportCliErrors(errors: openArray[string]) =
   for message in errors:
@@ -54,6 +76,9 @@ proc runKosmoMain*() =
     if arguments.len == 2 and arguments[0] == KosmoLspExecFlag and
         arguments[1].startsWith("tcp://"):
       runLspTcpChild(arguments[1])
+  if arguments.len == 1 and arguments[0] == KosmoClaudeHookFlag:
+    forwardClaudeHook()
+    return
   kosmoLspLauncherExecutable = getAppFilename()
   let commandLine = parseKosmoCommandLine(arguments)
   if commandLine.help:
@@ -63,6 +88,32 @@ proc runKosmoMain*() =
   elif commandLine.errors.len > 0:
     reportCliErrors(commandLine.errors)
     quit(1)
+  elif commandLine.tmux:
+    let session = commandLine.tmuxSession
+    let host = commandLine.sshHost
+    if commandLine.background:
+      var args = @[KosmoNewFlag, "--tmux"]
+      if session.len > 0:
+        args.add session
+      if host.len > 0:
+        args.add ["--ssh", host]
+      launchKosmoInBackground(args)
+      return
+    if commandLine.reusesRunningInstance():
+      let response = attachTmuxInRunningKosmo(session, host)
+      if response.delivered:
+        reportCliErrors(response.errors)
+        quit(if response.errors.len == 0: 0 else: 1)
+    runKosmoRequest(
+      some(
+        KosmoCliOpenRequest(
+          requestId: randomIdentifier(),
+          kind: kcrAttachTmux,
+          tmuxSession: session,
+          sshHost: host,
+        )
+      )
+    )
   elif commandLine.stdinName.len > 0:
     if commandLine.background:
       stderr.writeLine("Kosmo --bg cannot detach piped --file input; use --new")
@@ -93,6 +144,21 @@ proc runKosmoMain*() =
         )
       )
     )
+  elif commandLine.diff and commandLine.diffCommand.len > 0:
+    if commandLine.background:
+      stderr.writeLine("Kosmo --bg cannot be combined with --diff -c; use --new")
+      quit(1)
+    if commandLine.paths.len > 0:
+      stderr.writeLine("Kosmo --diff does not accept file or folder arguments")
+      quit(1)
+    let workingDirectory = getCurrentDir()
+    if commandLine.reusesRunningInstance():
+      let response =
+        showDiffCommandInRunningKosmo(commandLine.diffCommand, workingDirectory)
+      if response.delivered:
+        reportCliErrors(response.errors)
+        quit(if response.errors.len == 0: 0 else: 1)
+    runKosmoDiffCommand(commandLine.diffCommand, workingDirectory)
   elif commandLine.diff:
     if commandLine.background:
       stderr.writeLine("Kosmo --bg cannot detach piped --diff input; use --new")

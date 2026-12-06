@@ -2,12 +2,15 @@
 
 var
   convenienceSessions {.threadvar.}: seq[KosmoWindowManager]
-  knownSessions {.threadvar.}: seq[nimkit.BackRef[KosmoWindowManager]]
-  adaptiveSession {.threadvar.}: nimkit.BackRef[KosmoWindowManager]
+  knownSessions {.threadvar.}: seq[backrefs.BackRef[KosmoWindowManager]]
+  adaptiveSession {.threadvar.}: backrefs.BackRef[KosmoWindowManager]
   sessionTerminationObserver {.threadvar.}: nimkit.NotificationObserverToken
   sessionStoppedObserver {.threadvar.}: nimkit.NotificationObserverToken
 
 proc close*(manager: KosmoWindowManager)
+proc openProject*(
+  manager: KosmoWindowManager, path: string
+): KosmoApplication {.discardable.}
 
 proc registerKnownSession(manager: KosmoWindowManager): bool =
   for index in countdown(knownSessions.high, 0):
@@ -15,7 +18,7 @@ proc registerKnownSession(manager: KosmoWindowManager): bool =
       knownSessions.delete(index)
     elif knownSessions[index]{} == manager:
       return
-  var reference: nimkit.BackRef[KosmoWindowManager]
+  var reference: backrefs.BackRef[KosmoWindowManager]
   reference.target = manager
   knownSessions.add reference
   result = true
@@ -135,7 +138,7 @@ proc showFileExplorer*(frontend: KosmoApplication): bool {.discardable.} =
   if frontend.isNil or not frontend.hasFileBrowser() or frontend.sidebarTabs.isNil or
       frontend.fileTree.isNil:
     return
-  if not frontend.sidebarTabs.selectCompactTabAtIndex(0):
+  if not frontend.sidebarTabs.trySelect(0):
     return
   frontend.splitView.setPaneCollapsed(0, false)
   frontend.syncSidebarButtons()
@@ -172,7 +175,7 @@ proc showFindInFiles*(
       frontend.searchPanel.isNil:
     return
   frontend.searchPanel.rootPaths = frontend.fileTree.rootPaths
-  if not frontend.sidebarTabs.selectCompactTabAtIndex(1):
+  if not frontend.sidebarTabs.trySelect(1):
     return
   frontend.splitView.setPaneCollapsed(0, false)
   frontend.syncSidebarButtons()
@@ -577,13 +580,13 @@ proc setTheme(
       return
   result = true
 
-proc menuItemWithIdentifier(menu: nimkit.Menu, identifier: string): nimkit.MenuItem =
+proc findNestedMenuItem(menu: nimkit.Menu, identifier: string): nimkit.MenuItem =
   if menu.isNil:
     return
   for item in menu.items():
     if item.identifier() == identifier:
       return item
-    let nested = item.submenu().menuItemWithIdentifier(identifier)
+    let nested = item.submenu().findNestedMenuItem(identifier)
     if not nested.isNil:
       return nested
 
@@ -601,7 +604,7 @@ proc synchronizeKosmoMenuBindings(frontend: KosmoApplication) =
     return
   let menu = frontend.application.mainMenu()
   for action in kosmoActions():
-    let item = menu.menuItemWithIdentifier(action.identifier)
+    let item = menu.findNestedMenuItem(action.identifier)
     if item.isNil:
       continue
     if not action.hasMenuKeyEquivalent():
@@ -747,7 +750,7 @@ proc changeJustifyMarkdown(
     lifecycle: KosmoWindowLifecycle, sender: nimkit.DynamicAgent
 ) {.nimcall.} =
   if not lifecycle.frontend.isNil and sender of nimkit.Button:
-    lifecycle.frontend[].justifyMarkdown = nimkit.Button(sender).state == nimkit.bsOn
+    lifecycle.frontend{}.justifyMarkdown = nimkit.Button(sender).state == nimkit.bsOn
 
 proc showSettings*(frontend: KosmoApplication): bool {.discardable.} =
   ## Present Kosmo's settings, including Merenda's Appearance and Typography
@@ -892,19 +895,45 @@ proc gitDiffOpenFileHandler(
       discard weakFrontend[].openPath(path)
 
 proc showGitDiffSnapshot(
-    frontend: KosmoApplication, snapshot: GitDiffSnapshot, refreshesRepository: bool
+    frontend: KosmoApplication,
+    snapshot: GitDiffSnapshot,
+    refreshesRepository: bool,
+    command = "",
+    identifier = "",
+    title = "",
+    tooltip = "",
 ): bool =
+  ## Show a repository diff, a static snapshot, or the output of `command`.
+  ## A nonempty `identifier` keeps a static snapshot out of the project's
+  ## repository diff tab.
   if frontend.isNil or frontend.dockController.isNil:
     return
   let
     controller = frontend.dockController
-    identifier = gitDiffTabIdentifier(snapshot.rootPath)
+    identifier =
+      if identifier.len > 0:
+        identifier
+      else:
+        gitDiffTabIdentifier(snapshot.rootPath)
     title =
-      "Git Diff · " & (
-        if snapshot.scopePath.len > 0: snapshot.scopePath.lastPathPart()
-        elif refreshesRepository: snapshot.rootPath.lastPathPart()
-        else: "stdin"
-      )
+      if title.len > 0:
+        title
+      else:
+        "Git Diff · " & (
+          if snapshot.scopePath.len > 0: snapshot.scopePath.lastPathPart()
+          elif refreshesRepository: snapshot.rootPath.lastPathPart()
+          elif command.len > 0: command
+          else: "stdin"
+        )
+    tooltip =
+      if tooltip.len > 0:
+        tooltip
+      elif refreshesRepository:
+        "Current Git diff"
+      elif command.len > 0:
+        "Output of `" & command & "` in " & snapshot.rootPath
+      else:
+        "Piped Git diff"
   for group in controller.groups:
     let document = group.documentForIdentifier(identifier)
     if not document.isNil:
@@ -915,11 +944,12 @@ proc showGitDiffSnapshot(
             frontend.gitDiffPanel.displayRepositoryDiff(
               snapshot.rootPath, snapshot.scopePath
             )
+          elif command.len > 0:
+            frontend.gitDiffPanel.displayCommandDiff(command, snapshot.rootPath)
           else:
             frontend.gitDiffPanel.displayDiff(snapshot)
         document.title = title
-        document.tooltip =
-          if refreshesRepository: "Current Git diff" else: "Piped Git diff"
+        document.tooltip = tooltip
         controller.activatePanelWindow(group.window)
         controller.activatePaneTab(group, document.identifier)
         return true
@@ -958,9 +988,9 @@ proc showGitDiffSnapshot(
       title = title,
       contentView = panel,
       preferredFirstResponder = panel.markdownView.textView(),
-      tooltip = if refreshesRepository: "Current Git diff" else: "Piped Git diff",
+      tooltip = tooltip,
       onClose = proc(document: KosmoPaneDocument): bool =
-        discard document
+        let panel = KosmoGitDiffPanel(document.contentView)
         panel.close()
         if not weakFrontend.isNil and weakFrontend[].gitDiffPanel == panel:
           weakFrontend[].gitDiffPanel = nil
@@ -970,6 +1000,8 @@ proc showGitDiffSnapshot(
         true,
     )
   panel.onOpenFile = frontend.gitDiffOpenFileHandler()
+  if command.len > 0:
+    panel.displayCommandDiff(command, snapshot.rootPath)
   panel.keyEquivalentHandler = proc(event: nimkit.KeyEvent): bool =
     if weakFrontend.isNil or weakPanel.isNil or weakFrontend[].dockController.isNil:
       return
@@ -1006,6 +1038,271 @@ proc editorGitDirectory(frontend: KosmoApplication): string =
     if tab.id == id and tab.filePath.isSome:
       return nearestGitDirectory(absolutePath(tab.filePath.get).parentDir())
 
+proc gitViewRoot(frontend: KosmoApplication, path: string): string =
+  if path.len > 0:
+    return nearestGitDirectory(
+      if dirExists(path):
+        path
+      else:
+        absolutePath(path).parentDir()
+    )
+  let editorRoot = frontend.editorGitDirectory()
+  if editorRoot.len > 0:
+    return editorRoot
+  let group = frontend.dockController.activePaneGroup()
+  if not group.isNil:
+    let document = group.documentForIdentifier(group.selectedTabIdentifier)
+    if not document.isNil:
+      if document.contentView of KosmoGitDiffPanel:
+        result = KosmoGitDiffPanel(document.contentView).snapshot.rootPath
+      elif document.contentView of KosmoGitHubPanel:
+        result = KosmoGitHubPanel(document.contentView).snapshot.rootPath
+  if result.len == 0:
+    let projectRoot = frontend.fileTree.rootPath
+    result = nearestGitDirectory(
+      if projectRoot.len > 0:
+        projectRoot
+      else:
+        getCurrentDir()
+    )
+
+proc showBranchComparison(frontend: KosmoApplication, root, branch: string) =
+  if frontend.showGitDiffSnapshot(
+    GitDiffSnapshot(source: gdsRepository, rootPath: nearestGitDirectory(root)),
+    refreshesRepository = true,
+  ):
+    frontend.gitDiffPanel.selectComparison(
+      GitDiffComparison(
+        kind: gdckRevisionRange,
+        fromRevision: "HEAD",
+        toRevision: "refs/heads/" & branch,
+      )
+    )
+
+proc showGitActionError(frontend: KosmoApplication, title, message: string) =
+  let alert = nimkit.newAlert(title, message)
+  defer:
+    alert.window.close()
+  frontend.window.addChildWindow(alert.window)
+  discard frontend.application.runModal(alert)
+
+proc confirmBranchRemoval(
+    frontend: KosmoApplication,
+    root, base: string,
+    branches: seq[gitstatus.GitBranchInfo],
+    cleanup, bulk: bool,
+): seq[gitstatus.GitBranchInfo] =
+  let title =
+    if bulk:
+      "Clean Up Merged Branches"
+    elif cleanup:
+      "Clean Up " & branches[0].name
+    else:
+      "Delete " & branches[0].name
+  let message =
+    if bulk:
+      "Select the local branches to remove from " & root.lastPathPart() & "."
+    elif cleanup:
+      "Remove this local branch after verifying its merge into " & base & "?"
+    else:
+      "This local branch may contain unmerged commits. Delete it anyway?"
+  let confirm =
+    if bulk:
+      "Clean Up Selected"
+    elif cleanup:
+      "Clean Up"
+    else:
+      "Delete Branch"
+  let alert = nimkit.newAlert(
+    title, message, style = nimkit.asWarning, buttons = ["Cancel", confirm]
+  )
+  defer:
+    alert.window.close()
+  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
+  frontend.window.addChildWindow(alert.window)
+  var choices: seq[nimkit.Button]
+  if bulk:
+    let rows = nimkit.newStackView(nimkit.laVertical)
+    rows.spacing = 4
+    rows.alignment = nimkit.svaFill
+    rows.setInheritedAppearance(frontend.window.effectiveAppearance())
+    for branch in branches:
+      let choice = nimkit.newCheckBox(branch.name)
+      choice.state = nimkit.bsOn
+      rows.addArrangedSubview(choice)
+      choices.add choice
+    let
+      size = rows.fittingSize()
+      height = min(size.height, 220.0'f32)
+      scroll = nimkit.newScrollView(documentView = rows)
+    rows.frame = nimkit.rect(0, 0, max(size.width, 400), size.height)
+    scroll.hasVerticalScroller = true
+    scroll.hasHorizontalScroller = true
+    nimkit.newLayoutConstraint(scroll, nimkit.atHeight, constant = height).activate()
+    alert.accessoryView = scroll
+    alert.window.frame =
+      nimkit.rect(alert.window.frame().origin, nimkit.initSize(460, 160 + height))
+  if frontend.application.runModal(alert) != alert.buttonResponse(1):
+    return
+  if bulk:
+    for index, choice in choices:
+      if choice.state == nimkit.bsOn:
+        result.add branches[index]
+  else:
+    result = branches
+
+proc canChangeGitWorkTree(
+    frontend: KosmoApplication, manager: KosmoWindowManager, title: string
+): bool =
+  for existing in manager.frontends:
+    for tab in existing.dockController.editor.tabs():
+      if tab.modified:
+        frontend.showGitActionError(
+          title, "Save or close unsaved editor changes first."
+        )
+        return false
+  true
+
+proc canonicalPath(path: string): string =
+  try:
+    expandFilename(path)
+  except OSError:
+    normalizedPath(absolutePath(path))
+
+func pathWithin(path, directory: string): bool =
+  path == directory or path.startsWith(directory / "")
+
+proc canRemoveWorktree(
+    frontend: KosmoApplication,
+    manager: KosmoWindowManager,
+    worktree: gitstatus.GitWorktreeInfo,
+): bool =
+  const title = "Cannot remove worktree"
+  let directory = canonicalPath(worktree.path)
+  for existing in manager.frontends:
+    for root in existing.fileTree.rootPaths:
+      if canonicalPath(root).pathWithin(directory):
+        frontend.showGitActionError(
+          title, "Close the Kosmo window or folder showing " & root & " first."
+        )
+        return false
+    let editor = existing.dockController.editor
+    for tab in editor.tabs():
+      if tab.modified and tab.filePath.isSome and
+          canonicalPath(absolutePath(tab.filePath.get, editor.workingDirectory))
+          .pathWithin(directory):
+        frontend.showGitActionError(
+          title, "Save or close unsaved editor changes in the worktree first."
+        )
+        return false
+  true
+
+proc confirmWorktreeRemoval(
+    frontend: KosmoApplication, worktree: gitstatus.GitWorktreeInfo
+): tuple[confirmed, force: bool] =
+  let
+    kept =
+      if worktree.branch.len > 0:
+        " The branch " & worktree.branch & " is kept."
+      else:
+        ""
+    message =
+      if worktree.prunable:
+        "The worktree folder at " & worktree.path &
+          " is missing. Remove Git's record of it?"
+      else:
+        "Delete the worktree folder at " & worktree.path & "?" & kept
+    alert = nimkit.newAlert(
+      "Remove Worktree " & worktree.path.lastPathPart(),
+      message,
+      style = nimkit.asWarning,
+      buttons = ["Cancel", "Remove Worktree"],
+    )
+    force = nimkit.newCheckBox("Discard uncommitted and untracked changes")
+  defer:
+    alert.window.close()
+  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
+  frontend.window.addChildWindow(alert.window)
+  if not worktree.prunable:
+    alert.window.frame = nimkit.rect(
+      alert.window.frame().origin,
+      nimkit.initSize(alert.window.frame().size.width, KosmoRenameAlertHeight),
+    )
+    alert.accessoryView = force
+    discard alert.rebuildAlertView()
+  if frontend.application.runModal(alert) == alert.buttonResponse(1):
+    result = (true, force.state == nimkit.bsOn)
+
+proc promptWorktreeCreation(
+    frontend: KosmoApplication, request: gitstatus.GitWorktreeRequest
+): tuple[confirmed, open: bool, request: gitstatus.GitWorktreeRequest] =
+  let
+    title =
+      if request.createBranch:
+        "New Worktree"
+      else:
+        "Check Out " & request.branch & " in New Worktree"
+    message =
+      if request.createBranch:
+        "Create a branch from " & (if request.base.len > 0: request.base else: "HEAD") &
+          " and check it out in a new worktree."
+      else:
+        "Choose where to check out " & request.branch & "."
+    alert = nimkit.newAlert(title, message, buttons = ["Cancel", "Create Worktree"])
+    rows = nimkit.newStackView(nimkit.laVertical)
+    branchField = nimkit.newTextField(request.branch)
+    locationField = nimkit.newTextField(request.path)
+    openBox = nimkit.newCheckBox("Open in a new window")
+  defer:
+    alert.window.close()
+  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
+  frontend.window.addChildWindow(alert.window)
+  rows.spacing = 4
+  rows.alignment = nimkit.svaFill
+  rows.setInheritedAppearance(frontend.window.effectiveAppearance())
+  if request.createBranch:
+    rows.addArrangedSubview(nimkit.newLabel("Branch name"))
+    rows.addArrangedSubview(branchField)
+  locationField.placeholder = "Beside the main worktree, named after the branch"
+  rows.addArrangedSubview(nimkit.newLabel("Location"))
+  rows.addArrangedSubview(locationField)
+  openBox.state = nimkit.bsOn
+  rows.addArrangedSubview(openBox)
+  let size = rows.fittingSize()
+  rows.frame = nimkit.rect(0, 0, 400, size.height)
+  nimkit.newLayoutConstraint(rows, nimkit.atHeight, constant = size.height).activate()
+  alert.accessoryView = rows
+  alert.window.frame =
+    nimkit.rect(alert.window.frame().origin, nimkit.initSize(460, 170 + size.height))
+  discard alert.rebuildAlertView()
+  discard alert.window.makeFirstResponder(
+    if request.createBranch: branchField else: locationField
+  )
+  if frontend.application.runModal(alert) != alert.buttonResponse(1):
+    return
+  result.request = request
+  result.request.branch = branchField.text().strip()
+  result.request.path = locationField.text().strip().expandTilde()
+  if result.request.branch.len == 0:
+    frontend.showGitActionError("Could not create worktree", "Enter a branch name.")
+    return
+  result.confirmed = true
+  result.open = openBox.state == nimkit.bsOn
+
+proc reloadGitWorkTrees(manager: KosmoWindowManager) =
+  for existing in manager.frontends:
+    for tab in existing.dockController.editor.tabs():
+      if tab.filePath.isSome:
+        let path = absolutePath(
+          tab.filePath.get, existing.dockController.editor.workingDirectory
+        )
+        if fileExists(path):
+          existing.dockController.editor.reloadUnmodifiedFile(path)
+    existing.fileTree.refresh()
+    discard existing.fileTree.refreshGitStatus()
+    for group in existing.dockController.groups:
+      group.editorView.refresh()
+
 proc showPullRequestDiff*(
     frontend: KosmoApplication, rootPath: string, item: GitHubItem
 ): bool {.discardable.} =
@@ -1034,28 +1331,18 @@ proc showPullRequestDiff*(
   true
 
 proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
-  ## Show GitHub issues and PRs for an explicit project or the active repository.
+  ## Show GitHub issues and PRs for a path, the focused project root, or the active repository.
   if frontend.isNil or frontend.dockController.isNil:
     return
-  let editorRoot =
-    if path.len == 0:
-      frontend.editorGitDirectory()
-    else:
-      ""
-  let root =
-    if path.len > 0:
-      nearestGitDirectory(
-        if dirExists(path):
-          path
-        else:
-          absolutePath(path).parentDir()
-      )
-    elif editorRoot.len > 0:
-      editorRoot
-    elif frontend.fileTree.rootPath.len > 0:
-      frontend.fileTree.rootPath
-    else:
-      getCurrentDir()
+  var projectPath = path
+  if projectPath.len == 0:
+    let tree = frontend.fileTree
+    let window = frontend.application.keyWindow()
+    if not tree.isNil and not window.isNil and window.firstResponder == tree:
+      let selected = tree.selectedItemIdentifier()
+      if selected in tree.rootPaths:
+        projectPath = selected
+  let root = frontend.gitViewRoot(projectPath)
   let controller = frontend.dockController
   let title = "GitHub · " & root.lastPathPart()
   for group in controller.groups:
@@ -1091,6 +1378,7 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
     preferredFirstResponder = panel.markdownView.textView(),
     tooltip = root,
     onClose = proc(document: KosmoPaneDocument): bool =
+      let panel = KosmoGitHubPanel(document.contentView)
       panel.close()
       if not weakFrontend.isNil and weakFrontend[].gitHubPanel == panel:
         weakFrontend[].gitHubPanel = nil
@@ -1115,37 +1403,116 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   panel.close()
   frontend.gitHubPanel = nil
 
+proc claudeProjectRoot(frontend: KosmoApplication, path: string): string =
+  ## Prefer a candidate folder that already has Claude Code transcripts.
+  var candidates: seq[string]
+  if path.len > 0:
+    candidates.add(
+      if dirExists(path):
+        path
+      else:
+        absolutePath(path).parentDir()
+    )
+  let tree = frontend.fileTree
+  if not tree.isNil:
+    let window = frontend.application.keyWindow()
+    if not window.isNil and window.firstResponder == tree:
+      let selected = tree.selectedItemIdentifier()
+      if selected in tree.rootPaths:
+        candidates.add selected
+    if tree.rootPath.len > 0:
+      candidates.add tree.rootPath
+  candidates.add frontend.gitViewRoot("")
+  candidates.add getCurrentDir()
+  for candidate in candidates:
+    let root = normalizedPath(absolutePath(candidate))
+    if dirExists(claudeProjectDirectory(root)):
+      return root
+  normalizedPath(absolutePath(candidates[0]))
+
+proc claudeTabIdentifier(rootPath: string): string =
+  KosmoClaudeTabIdentifier & ":" & rootPath
+
+proc showClaudeEditDiff(
+    frontend: KosmoApplication, title, rootPath, patch: string
+): bool =
+  let snapshot = parseGitDiff(patch, rootPath)
+  frontend.showGitDiffSnapshot(
+    snapshot,
+    refreshesRepository = false,
+    identifier = KosmoClaudeDiffTabIdentifier,
+    title = "Claude Diff · " & title,
+    tooltip = "Edits recorded by Claude Code in " & rootPath,
+  )
+
+proc showClaudeSessions*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
+  ## Show the prompts and edits of a project's Claude Code sessions.
+  if frontend.isNil or frontend.dockController.isNil:
+    return
+  let
+    controller = frontend.dockController
+    root = frontend.claudeProjectRoot(path)
+    identifier = claudeTabIdentifier(root)
+  for group in controller.groups:
+    let document = group.documentForIdentifier(identifier)
+    if not document.isNil and not group.window.isNil and not group.window.isClosed():
+      KosmoClaudePanel(document.contentView).refresh()
+      controller.activatePanelWindow(group.window)
+      controller.activatePaneTab(group, document.identifier)
+      return true
+  let group = controller.activePaneGroup()
+  if group.isNil:
+    return
+  let panel = newKosmoClaudePanel(
+    root,
+    group.pane.markdownControls.markdownPresentationStyle(KosmoThemeTarget.Markdown),
+  )
+  let weakFrontend = frontend.unsafeWeakRef()
+  let weakPanel = panel.unsafeWeakRef()
+  let document = newKosmoPaneDocument(
+    identifier,
+    panel.tabTitle(),
+    panel,
+    preferredFirstResponder = panel.markdownView.textView(),
+    tooltip = "Claude Code sessions in " & root,
+    onClose = proc(document: KosmoPaneDocument): bool =
+      KosmoClaudePanel(document.contentView).close()
+      true,
+  )
+  panel.keyEquivalentHandler = proc(event: nimkit.KeyEvent): bool =
+    if weakFrontend.isNil or weakPanel.isNil or weakFrontend[].dockController.isNil:
+      return
+    for candidate in weakFrontend[].dockController.groups:
+      let document = candidate.documentForIdentifier(identifier)
+      if not document.isNil and document.contentView == nimkit.View(weakPanel[]):
+        return candidate.editorView.handlePaneKey(event)
+  panel.diffHandler = proc(title, rootPath, patch: string): bool =
+    if not weakFrontend.isNil:
+      return weakFrontend[].showClaudeEditDiff(title, rootPath, patch)
+  panel.openFileHandler = proc(path: string): bool =
+    if not weakFrontend.isNil:
+      return weakFrontend[].openPath(path)
+  if controller.openPaneDocument(group, document):
+    return true
+  panel.close()
+
+proc deliverClaudeHookEvent*(
+    frontend: KosmoApplication, event: ClaudeHookEvent
+): bool {.discardable.} =
+  ## Update open Claude session tabs for the event's project.
+  for (group, document, panel) in frontend.claudeDocuments():
+    if panel.handleHookEvent(event):
+      group.syncClaudeTitle(document, panel)
+      result = true
+
 proc showGitDiff*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   ## Show the selected editor file's repository, or a scoped diff for an explicit path.
   if frontend.isNil:
     return
-  var editorRoot: string
-  if path.len == 0:
-    editorRoot = frontend.editorGitDirectory()
-    if editorRoot.len == 0 and not frontend.dockController.isNil:
-      let group = frontend.dockController.activePaneGroup()
-      if not group.isNil:
-        let document = group.documentForIdentifier(group.selectedTabIdentifier)
-        if not document.isNil and document.contentView of KosmoGitDiffPanel:
-          editorRoot = KosmoGitDiffPanel(document.contentView).snapshot.rootPath
-  let root =
-    if path.len > 0:
-      nearestGitDirectory(
-        if dirExists(path):
-          path
-        else:
-          absolutePath(path).parentDir()
-      )
-    elif editorRoot.len > 0:
-      editorRoot
-    elif frontend.fileTree.rootPath.len > 0:
-      frontend.fileTree.rootPath
-    else:
-      getCurrentDir()
   frontend.showGitDiffSnapshot(
     GitDiffSnapshot(
       source: gdsRepository,
-      rootPath: root,
+      rootPath: frontend.gitViewRoot(path),
       scopePath:
         if path.len > 0:
           normalizedPath(absolutePath(path))
@@ -1221,6 +1588,18 @@ proc performFileTreeAction(
     frontend.window.addChildWindow(failure.window)
     discard frontend.application.runModal(failure)
 
+proc showCommandGitDiff*(
+    frontend: KosmoApplication, command, workingDirectory: string
+): bool {.discardable.} =
+  ## Show the diff printed by a shell command; Refresh re-runs the command.
+  frontend.showGitDiffSnapshot(
+    GitDiffSnapshot(
+      source: gdsStandardInput, rootPath: normalizedPath(absolutePath(workingDirectory))
+    ),
+    refreshesRepository = false,
+    command = command,
+  )
+
 proc showPipedGitDiff*(
     frontend: KosmoApplication, content, workingDirectory: string
 ): bool {.discardable.} =
@@ -1254,7 +1633,7 @@ proc closeKeyAuxiliaryWindow(manager: KosmoWindowManager): bool =
   for frontend in manager.frontends:
     if frontend.ownsWindow(window):
       return
-  discard window.sendAction(nimkit.actionSelector("performClose"))
+  discard window.sendAction(nimkit.actionSelector(sig"performClose"))
   true
 
 proc activeFrontend(manager: KosmoWindowManager): KosmoApplication =
@@ -1319,6 +1698,8 @@ proc performKosmoMenuAction(
     discard active.showGitDiff()
   of KosmoShowGitHubAction:
     discard active.showGitHub()
+  of KosmoShowClaudeAction:
+    discard active.showClaudeSessions()
   of KosmoSaveAction:
     controller.saveCurrentPaneTab(group)
   of KosmoCloseTabAction:
@@ -1352,11 +1733,11 @@ proc installKosmoMenuActions(manager: KosmoWindowManager) =
     "orderFrontStandardAboutPanel", KosmoQuitAction, KosmoOpenFileAction,
     KosmoOpenProjectAction, KosmoShowSettingsAction, KosmoNewFileAction,
     KosmoQuickOpenAction, KosmoNewTerminalAction, KosmoShowTerminalAction,
-    KosmoShowGitDiffAction, KosmoShowGitHubAction, KosmoSaveAction, KosmoCloseTabAction,
-    KosmoCloseWindowAction, KosmoPreviousTabAction, KosmoNextTabAction,
-    KosmoSplitHorizontalAction, KosmoSplitVerticalAction, KosmoShowFileExplorerAction,
-    KosmoRevealActiveFileAction, KosmoFindInFilesAction, KosmoReplaceInFilesAction,
-    KosmoFocusToolbarAction,
+    KosmoShowGitDiffAction, KosmoShowGitHubAction, KosmoShowClaudeAction,
+    KosmoSaveAction, KosmoCloseTabAction, KosmoCloseWindowAction,
+    KosmoPreviousTabAction, KosmoNextTabAction, KosmoSplitHorizontalAction,
+    KosmoSplitVerticalAction, KosmoShowFileExplorerAction, KosmoRevealActiveFileAction,
+    KosmoFindInFilesAction, KosmoReplaceInFilesAction, KosmoFocusToolbarAction,
   ]:
     discard manager.replaceMethod(
       nimkit.actionSelector(identifier), nimkit.DynamicMethod(performKosmoMenuAction)
@@ -1380,7 +1761,7 @@ protocol KosmoWindowLifecycleDelegate of nimkit.WindowDelegateProtocol:
   method windowDidClose(lifecycle: KosmoWindowLifecycle, window: nimkit.Window) =
     discard window
     if not lifecycle.frontend.isNil:
-      lifecycle.frontend[].close()
+      lifecycle.frontend{}.close()
 
 func persistedFontName(appearance: nimkit.Appearance, role: nimkit.FontRole): string =
   appearance.fontName(role)
@@ -1431,7 +1812,7 @@ proc installKosmoSettingsSaveHandler(
   if manager.isNil or manager.configPath.len == 0:
     app.merendaSettingsSaveHandler = nil
   else:
-    var managerRef: nimkit.BackRef[KosmoWindowManager]
+    var managerRef: backrefs.BackRef[KosmoWindowManager]
     managerRef.target = manager
     app.merendaSettingsSaveHandler = proc(settings: nimkit.MerendaSettings): bool =
       let target = managerRef{}
@@ -1466,7 +1847,7 @@ proc newKosmoWindowManager*(
   )
   nimkit.initResponder(result)
   if not app.isNil:
-    var managerRef: nimkit.BackRef[KosmoWindowManager]
+    var managerRef: backrefs.BackRef[KosmoWindowManager]
     managerRef.target = result
     result.appearanceObserver = nimkit.sharedNotificationCenter().observe(
         nimkit.nkApplicationAppearanceDidChange,
@@ -1496,11 +1877,13 @@ func cliWindowId*(frontend: KosmoApplication): string =
     result = frontend.xCliWindowId
 
 func projectWindowTitle(rootPaths: openArray[string]): string =
+  const maxVisibleRoots = 3
   result = "Kosmo"
-  if rootPaths.len > 0:
-    result.add " • " & nimkit.fileBrowserDisplayName(rootPaths[0])
-    if rootPaths.len > 1:
-      result.add " + " & $(rootPaths.len - 1)
+  let visible = min(rootPaths.len, maxVisibleRoots)
+  for index in 0 ..< visible:
+    result.add " • " & listings.fileBrowserDisplayName(rootPaths[index])
+  if visible < rootPaths.len:
+    result.add " • … " & $(rootPaths.len - visible) & " more"
 
 proc updateProjectWindowTitle(frontend: KosmoApplication) =
   if not frontend.isNil and not frontend.window.isNil and not frontend.fileTree.isNil:
@@ -1529,7 +1912,7 @@ proc configureKosmoApplicationMenu(frontend: KosmoApplication) =
     settingsItem.identifier = KosmoShowSettingsAction
     settingsItem.action = nimkit.actionSelector(KosmoShowSettingsAction)
     settingsItem.target = manager
-    let aboutAction = nimkit.actionSelector("orderFrontStandardAboutPanel")
+    let aboutAction = nimkit.actionSelector(sig"orderFrontStandardAboutPanel")
     for item in applicationMenu.items():
       if item.action().name == aboutAction.name:
         item.target = manager
@@ -1575,7 +1958,7 @@ proc configureKosmoWorkspaceMenu(frontend: KosmoApplication) =
   if windowMenu.isNil:
     return
   let manager = frontend.xWindowManager{}
-  if not windowMenu.menuItemWithIdentifier(KosmoNextTabAction).isNil:
+  if not windowMenu.findNestedMenuItem(KosmoNextTabAction).isNil:
     proc retarget(menu: nimkit.Menu) =
       for item in menu.items():
         let identifier = item.identifier()
@@ -1596,7 +1979,7 @@ proc configureKosmoWorkspaceMenu(frontend: KosmoApplication) =
     let item = nimkit.newMenuItem(title, nimkit.actionSelector(identifier))
     item.identifier = identifier
     item.target = manager
-    discard windowMenu.addItem(item)
+    discard windowMenu.add(item)
 
   windowMenu.addSeparator()
   addAction("Previous Tab", KosmoPreviousTabAction)
@@ -1623,8 +2006,8 @@ proc configureKosmoWorkspaceMenu(frontend: KosmoApplication) =
     )
     item.identifier = identifier
     item.target = manager
-    discard focusMenu.addItem(item)
-  discard windowMenu.addItem(focusMenuItem)
+    discard focusMenu.add(item)
+  discard windowMenu.add(focusMenuItem)
   addAction("Focus Tool Toolbar", KosmoFocusToolbarAction)
 
 proc newKosmoApplication*(
@@ -1724,13 +2107,15 @@ proc newKosmoApplication*(
     gitHubItem = nimkit.newMenuItem(
       "Show GitHub Issues and PRs", nimkit.actionSelector(KosmoShowGitHubAction)
     )
+    claudeItem = nimkit.newMenuItem(
+      "Show Claude Sessions", nimkit.actionSelector(KosmoShowClaudeAction)
+    )
     saveItem = nimkit.newMenuItem("Save", nimkit.actionSelector(KosmoSaveAction))
     closeTabItem =
       nimkit.newMenuItem("Close Tab", nimkit.actionSelector(KosmoCloseTabAction))
     closeWindowItem =
       nimkit.newMenuItem("Close Window", nimkit.actionSelector(KosmoCloseWindowAction))
   sidebarTabs.tabBarHeight = 0.0'f32
-  editorView.applyKosmoEditorStyle(app.effectiveAppearance())
   newItem.identifier = KosmoNewFileAction
   openItem.identifier = KosmoOpenFileAction
   openProjectItem.identifier = KosmoOpenProjectAction
@@ -1741,24 +2126,27 @@ proc newKosmoApplication*(
   gitDiffItem.validates = false
   gitHubItem.identifier = KosmoShowGitHubAction
   gitHubItem.validates = false
+  claudeItem.identifier = KosmoShowClaudeAction
+  claudeItem.validates = false
   saveItem.identifier = KosmoSaveAction
   closeTabItem.identifier = KosmoCloseTabAction
   closeWindowItem.identifier = KosmoCloseWindowAction
   fileItem.submenu = fileMenu
-  discard fileMenu.addItem(newItem)
-  discard fileMenu.addItem(openItem)
-  discard fileMenu.addItem(openProjectItem)
+  discard fileMenu.add(newItem)
+  discard fileMenu.add(openItem)
+  discard fileMenu.add(openProjectItem)
   fileMenu.addSeparator()
-  discard fileMenu.addItem(quickOpenItem)
-  discard fileMenu.addItem(terminalItem)
-  discard fileMenu.addItem(showTerminalItem)
-  discard fileMenu.addItem(gitDiffItem)
-  discard fileMenu.addItem(gitHubItem)
+  discard fileMenu.add(quickOpenItem)
+  discard fileMenu.add(terminalItem)
+  discard fileMenu.add(showTerminalItem)
+  discard fileMenu.add(gitDiffItem)
+  discard fileMenu.add(gitHubItem)
+  discard fileMenu.add(claudeItem)
   fileMenu.addSeparator()
-  discard fileMenu.addItem(saveItem)
+  discard fileMenu.add(saveItem)
   fileMenu.addSeparator()
-  discard fileMenu.addItem(closeTabItem)
-  discard fileMenu.addItem(closeWindowItem)
+  discard fileMenu.add(closeTabItem)
+  discard fileMenu.add(closeWindowItem)
 
   if hasFileBrowser:
     splitView.addPane(
@@ -1801,6 +2189,8 @@ proc newKosmoApplication*(
     xCliWindowId: randomIdentifier(),
   )
   result.xWindowManager.target = manager
+  result.window.setInheritedAppearance(app.effectiveAppearance())
+  result.window.applyInterfaceAppearance(manager.interfaceAppearance())
   let
     controller = KosmoDockController(
       editor: editorView.editor,
@@ -1817,9 +2207,10 @@ proc newKosmoApplication*(
       primary: true,
     )
   result.dockController = controller
-  result.xWindowLifecycle = KosmoWindowLifecycle(
-    frontend: result.unsafeWeakRef(), monitorsGitStatus: monitorsGitStatus
-  )
+  var frontendRef: backrefs.BackRef[KosmoApplication]
+  frontendRef.set(result, result.backRefs)
+  result.xWindowLifecycle =
+    KosmoWindowLifecycle(frontend: frontendRef, monitorsGitStatus: monitorsGitStatus)
   nimkit.initResponder(result.xWindowLifecycle)
   discard result.xWindowLifecycle.withProtocol(KosmoWindowLifecycleDelegate)
   result.window.delegate = result.xWindowLifecycle
@@ -1830,54 +2221,54 @@ proc newKosmoApplication*(
   documentView.statusBar.observeWindow(result.window)
   documentView.statusBar.configureKeyModeChoice(controller)
   documentView.statusBar.configureNimdexButton(controller)
-  let weakFrontend = result.unsafeWeakRef()
   if hasFileBrowser:
     documentView.statusBar.fileButton.target = nimkit.newActionTarget(
-      nimkit.actionSelector("kosmo.toggleFilesSidebar"),
+      nimkit.actionSelector(sig"kosmo.toggleFilesSidebar"),
       proc(sender: nimkit.DynamicAgent) =
         discard sender
-        if not weakFrontend.isNil:
-          weakFrontend[].toggleSidebarTab(0)
+        if not frontendRef.isNil:
+          frontendRef{}.toggleSidebarTab(0)
       ,
     )
     documentView.statusBar.fileButton.action =
-      nimkit.actionSelector("kosmo.toggleFilesSidebar")
+      nimkit.actionSelector(sig"kosmo.toggleFilesSidebar")
     documentView.statusBar.findButton.target = nimkit.newActionTarget(
-      nimkit.actionSelector("kosmo.toggleFindSidebar"),
+      nimkit.actionSelector(sig"kosmo.toggleFindSidebar"),
       proc(sender: nimkit.DynamicAgent) =
         discard sender
-        if not weakFrontend.isNil:
-          weakFrontend[].toggleSidebarTab(1)
+        if not frontendRef.isNil:
+          frontendRef{}.toggleSidebarTab(1)
       ,
     )
     documentView.statusBar.findButton.action =
-      nimkit.actionSelector("kosmo.toggleFindSidebar")
+      nimkit.actionSelector(sig"kosmo.toggleFindSidebar")
   result.syncSidebarButtons()
   quickOpenPanel.observeWindow(result.window)
   documentView.onShowFileExplorer = proc() =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].showFileExplorer()
+    if not frontendRef.isNil:
+      discard frontendRef{}.showFileExplorer()
   documentView.onRevealActiveFile = proc() =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].revealActiveFile()
+    if not frontendRef.isNil:
+      discard frontendRef{}.revealActiveFile()
   documentView.onFindInFiles = proc(replacing: bool) =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].showFindInFiles(replacing = replacing)
+    if not frontendRef.isNil:
+      discard frontendRef{}.showFindInFiles(replacing = replacing)
   documentView.onQuickOpen = proc() =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].showQuickOpen()
+    if not frontendRef.isNil:
+      discard frontendRef{}.showQuickOpen()
   documentView.onNewTerminal = proc() =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].newTerminal()
+    if not frontendRef.isNil:
+      discard frontendRef{}.newTerminal()
   documentView.onShowTerminal = proc() =
-    if not controller.frontend.isNil:
-      discard controller.frontend[].showTerminal()
+    if not frontendRef.isNil:
+      discard frontendRef{}.showTerminal()
   documentView.onFocusPanel = proc(panelNumber: int) =
-    discard controller.focusPanel(panelNumber)
+    if not frontendRef.isNil:
+      discard frontendRef{}.dockController.focusPanel(panelNumber)
   documentView.onFocusToolbar = proc(): bool =
-    result = controller.focusToolToolbar()
+    if not frontendRef.isNil:
+      result = frontendRef{}.dockController.focusToolToolbar()
   controller.hosts.add mainHost
-  result.refreshInterfaceAppearance(manager.interfaceAppearance())
   controller.installShortcutBindings(result.window)
   discard controller.newEditorGroup(
     dockView,
@@ -1888,20 +2279,19 @@ proc newKosmoApplication*(
     addToWorkspace = true,
   )
 
-  let frontend = result.unsafeWeakRef()
   result.configureKosmoApplicationMenu()
   result.configureKosmoStandardActionMenus()
   result.configureKosmoWorkspaceMenu()
   result.synchronizeKosmoMenuBindings()
   for item in [
     newItem, openItem, openProjectItem, quickOpenItem, terminalItem, showTerminalItem,
-    gitDiffItem, gitHubItem, saveItem, closeTabItem, closeWindowItem,
+    gitDiffItem, gitHubItem, claudeItem, saveItem, closeTabItem, closeWindowItem,
   ]:
     item.target = manager
   fileTree.onOpenFile = proc(path: string, disposition: FileTreeOpenDisposition) =
-    if frontend.isNil:
+    if frontendRef.isNil:
       return
-    let activeView = frontend[].dockController.editorDestinationView()
+    let activeView = frontendRef{}.dockController.editorDestinationView()
     if activeView.isNil:
       return
     case disposition
@@ -1910,63 +2300,135 @@ proc newKosmoApplication*(
     of fodPermanent:
       discard activeView.openFile(path)
   fileTree.onItemAction = proc(path: string, action: FileTreeItemAction) =
-    if not frontend.isNil:
-      frontend[].performFileTreeAction(path, action)
-  var branchManager: nimkit.BackRef[KosmoWindowManager]
+    if not frontendRef.isNil:
+      frontendRef{}.performFileTreeAction(path, action)
+  var branchManager: backrefs.BackRef[KosmoWindowManager]
   branchManager.target = manager
   fileBrowserPanel.onSelectBranch = proc(root, branch: string) =
-    if frontend.isNil or branchManager.isNil:
-      return
-    for existing in branchManager{}.frontends:
-      for tab in existing.dockController.editor.tabs():
-        if tab.modified:
-          let alert = nimkit.newAlert(
-            "Cannot switch branch",
-            "Save or close unsaved editor changes before switching branches.",
-          )
-          defer:
-            alert.window.close()
-          frontend[].window.addChildWindow(alert.window)
-          discard frontend[].application.runModal(alert)
-          return
-    discard fileTree.switchBranch(root, branch)
+    if not frontendRef.isNil and not branchManager.isNil and
+        frontendRef{}.canChangeGitWorkTree(branchManager{}, "Cannot switch branch"):
+      discard frontendRef{}.fileTree.switchBranch(root, branch)
+  fileBrowserPanel.onCheckOutRemoteBranch = proc(root, remoteBranch: string) =
+    if not frontendRef.isNil and not branchManager.isNil and
+        frontendRef{}.canChangeGitWorkTree(
+          branchManager{}, "Cannot check out remote branch"
+        ):
+      discard frontendRef{}.fileTree.checkOutRemoteBranch(root, remoteBranch)
   fileTree.onBranchSwitched = proc(root, branch: string, code: int, output: string) =
-    if frontend.isNil or branchManager.isNil:
+    if frontendRef.isNil or branchManager.isNil:
       return
-    for existing in branchManager{}.frontends:
-      for tab in existing.dockController.editor.tabs():
-        if tab.filePath.isSome:
-          let path = absolutePath(
-            tab.filePath.get, existing.dockController.editor.workingDirectory
-          )
-          if fileExists(path):
-            existing.dockController.editor.reloadUnmodifiedFile(path)
-      existing.fileTree.refresh()
-      discard existing.fileTree.refreshGitStatus()
-      for group in existing.dockController.groups:
-        group.editorView.refresh()
+    branchManager{}.reloadGitWorkTrees()
     if code != 0:
-      let alert = nimkit.newAlert("Could not switch branch", output.strip())
-      defer:
-        alert.window.close()
-      frontend[].window.addChildWindow(alert.window)
-      discard frontend[].application.runModal(alert)
-  searchPanel.onOpenResult = proc(
-      match: nimkit.FileSearchMatch, disposition: FileTreeOpenDisposition
+      frontendRef{}.showGitActionError("Could not switch branch", output.strip())
+  fileBrowserPanel.onCompareBranch = proc(root, branch: string) =
+    if not frontendRef.isNil:
+      frontendRef{}.showBranchComparison(root, branch)
+  fileBrowserPanel.onRemoveBranches = proc(
+      root, base: string, branches: seq[gitstatus.GitBranchInfo], cleanup, bulk: bool
   ) =
-    if frontend.isNil:
+    if not frontendRef.isNil and branches.len > 0:
+      let selected =
+        frontendRef{}.confirmBranchRemoval(root, base, branches, cleanup, bulk)
+      if frontendRef{}.fileTree.removeBranches(root, selected, cleanup):
+        frontendRef{}.statusLabel.text = "Removing local branches…"
+  fileBrowserPanel.onUpdateRepository = proc(
+      root, branch: string, action: gitstatus.GitRepositoryAction
+  ) =
+    if frontendRef.isNil or branchManager.isNil:
       return
-    let activeView = frontend[].dockController.editorDestinationView()
+    if action == gitstatus.GitRepositoryAction.PullCurrentBranch and
+        not frontendRef{}.canChangeGitWorkTree(
+          branchManager{}, "Cannot pull current branch"
+        ):
+      return
+    if frontendRef{}.fileTree.performGitAction(root, branch, action):
+      frontendRef{}.statusLabel.text = "Updating Git repository…"
+  var opensCreatedWorktree = false
+  fileBrowserPanel.onCreateWorktree = proc(
+      root: string, request: gitstatus.GitWorktreeRequest
+  ) =
+    if frontendRef.isNil:
+      return
+    let choice = frontendRef{}.promptWorktreeCreation(request)
+    if choice.confirmed and frontendRef{}.fileTree.createWorktree(root, choice.request):
+      opensCreatedWorktree = choice.open
+      frontendRef{}.statusLabel.text = "Creating worktree…"
+  fileBrowserPanel.onOpenTerminal = proc(directory: string) =
+    if frontendRef.isNil or frontendRef{}.dockController.isNil:
+      return
+    let controller = frontendRef{}.dockController
+    discard controller.openTerminal(
+      controller.activePaneGroup(),
+      nimkit.initTerminalSpawnOptions(workingDirectory = directory),
+    )
+  fileBrowserPanel.onRemoveWorktree = proc(
+      root: string, worktree: gitstatus.GitWorktreeInfo
+  ) =
+    if frontendRef.isNil or branchManager.isNil or
+        not frontendRef{}.canRemoveWorktree(branchManager{}, worktree):
+      return
+    let choice = frontendRef{}.confirmWorktreeRemoval(worktree)
+    if choice.confirmed and
+        frontendRef{}.fileTree.removeWorktree(root, worktree, choice.force):
+      frontendRef{}.statusLabel.text = "Removing worktree…"
+  fileTree.onRepositoryUpdated = proc(
+      root, branch: string,
+      action: gitstatus.GitRepositoryAction,
+      code: int,
+      output: string,
+  ) =
+    if frontendRef.isNil or branchManager.isNil:
+      return
+    if action == gitstatus.GitRepositoryAction.PullCurrentBranch:
+      branchManager{}.reloadGitWorkTrees()
+    frontendRef{}.statusLabel.text =
+      if code == 0:
+        case action
+        of gitstatus.GitRepositoryAction.PullCurrentBranch:
+          "Updated " & branch
+        of gitstatus.GitRepositoryAction.CleanupBranches:
+          "Cleaned up merged local branches"
+        of gitstatus.GitRepositoryAction.DeleteBranch:
+          "Deleted " & branch
+        of gitstatus.GitRepositoryAction.CreateWorktree:
+          "Created worktree at " & output
+        of gitstatus.GitRepositoryAction.RemoveWorktree:
+          "Removed worktree"
+        else:
+          "Updated " & branch & " from origin"
+      else:
+        case action
+        of gitstatus.GitRepositoryAction.CleanupBranches,
+            gitstatus.GitRepositoryAction.DeleteBranch:
+          "Could not remove some branches"
+        of gitstatus.GitRepositoryAction.CreateWorktree:
+          "Could not create worktree"
+        of gitstatus.GitRepositoryAction.RemoveWorktree:
+          "Could not remove worktree"
+        else:
+          "Git update failed"
+    if code != 0:
+      frontendRef{}.showGitActionError(frontendRef{}.statusLabel.text, output.strip())
+    if action == gitstatus.GitRepositoryAction.CreateWorktree:
+      if code == 0 and opensCreatedWorktree:
+        discard branchManager{}.openProject(output)
+      opensCreatedWorktree = false
+  searchPanel.onOpenResult = proc(
+      match: filesearch.FileSearchMatch, disposition: FileTreeOpenDisposition
+  ) =
+    if frontendRef.isNil:
+      return
+    let activeView = frontendRef{}.dockController.editorDestinationView()
     if not activeView.isNil:
       discard activeView.openSearchResult(match, disposition)
   searchPanel.canReplaceFile = proc(path: string): bool =
-    if frontend.isNil:
+    if frontendRef.isNil:
       return false
-    not frontend[].dockController.editor.hasUnsavedFileChanges(path)
+    not frontendRef{}.dockController.editor.hasUnsavedFileChanges(path)
   searchPanel.onFileReplaced = proc(path: string) =
-    if not frontend.isNil:
-      frontend[].dockController.editor.reloadUnmodifiedFile(path)
-      for group in frontend[].dockController.groups:
+    if not frontendRef.isNil:
+      frontendRef{}.dockController.editor.reloadUnmodifiedFile(path)
+      for group in frontendRef{}.dockController.groups:
         group.editorView.refresh()
   editorView.editor.configureClipboard(
     read = proc(selection: KosmoClipboardSelection): string =
@@ -2193,6 +2655,35 @@ proc openCliRequest(
   if manager.isNil:
     result.errors.add "Kosmo has no active window manager"
     return
+  if request.kind == kcrAttachTmux:
+    var destination = manager.frontendForCliRequest(request.originWindow)
+    if destination.isNil:
+      destination = newKosmoApplication(manager, hasFileBrowser = false)
+      destination.show()
+    else:
+      let group = destination.dockController.activePaneGroup()
+      if not group.isNil:
+        manager.application.activateWindow(group.window)
+    try:
+      destination.attachTmux(request.tmuxSession, request.sshHost)
+    except CatchableError as error:
+      destination.statusLabel.text = error.msg
+      result.errors.add error.msg
+    result.delivered = true
+    return
+  if request.kind == kcrClaudeEvent:
+    let event =
+      try:
+        parseClaudeHookEvent(request.claudeEvent)
+      except ValueError as error:
+        result.errors.add error.msg
+        result.delivered = true
+        return
+    for frontend in manager.frontends:
+      if not frontend.xClosed:
+        frontend.deliverClaudeHookEvent(event)
+    result.delivered = true
+    return
   if request.kind == kcrOpenStdin:
     var destination = manager.frontendForCliRequest(request.originWindow)
     if destination.isNil:
@@ -2208,6 +2699,15 @@ proc openCliRequest(
       group.addBuffer(id.get)
       controller.activatePaneTab(group, id.get.tabIdentifier)
       destination.show()
+    result.delivered = true
+    return
+  if request.kind == kcrShowDiffCommand:
+    var destination = manager.frontendForCliRequest(request.originWindow)
+    if destination.isNil:
+      destination = newKosmoApplication(manager, hasFileBrowser = false)
+      destination.show()
+    if not destination.showCommandGitDiff(request.diffCommand, request.workingDirectory):
+      result.errors.add "Kosmo could not open the Git diff command"
     result.delivered = true
     return
   if request.kind == kcrShowDiff:
@@ -2330,6 +2830,9 @@ proc close*(frontend: KosmoApplication) =
   if frontend.isNil or frontend.xClosed:
     return
   frontend.xClosed = true
+  for attachment in frontend.tmuxAttachments:
+    attachment.disconnectTmux()
+  frontend.tmuxAttachments.setLen(0)
   if not frontend.quickOpenPanel.isNil and frontend.quickOpenPanel.isOpen():
     frontend.quickOpenPanel.dismiss()
   if not frontend.xSettingsWindow.isNil:
@@ -2407,7 +2910,7 @@ proc runKosmoRequest*(initialRequest: Option[KosmoCliOpenRequest]) =
     )
   defer:
     manager.close()
-  var cliManager: nimkit.BackRef[KosmoWindowManager]
+  var cliManager: backrefs.BackRef[KosmoWindowManager]
   cliManager.target = manager
   try:
     manager.cliServer = startKosmoCliOpenServer(

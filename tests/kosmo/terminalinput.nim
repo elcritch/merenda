@@ -1,7 +1,7 @@
 import std/[os, tempfiles, unittest]
 
 import merenda/nimkit
-import merenda/nimkit/foundation/selectors as nimkitSelectors
+import merenda/nimkit/core/selectors as nimkitSelectors
 import merenda/kosmo/kosmo
 
 proc keyEvent(key: Key, modifiers: set[nimkit.KeyModifier] = {}, text = ""): KeyEvent =
@@ -152,7 +152,7 @@ suite "Kosmo terminal input routing":
     frontend.contentView.frame = rect(0, 0, 1000, 700)
     require frontend.openDocument(document)
     # A single document duplicates on split; multiple tabs move the selected tab.
-    require frontend.documentTabs.closeDocumentTabAtIndex(0)
+    require frontend.documentTabs.closeTab(frontend.documentTabs[0])
     require frontend.documentTabs.len == 1
     frontend.contentView.layoutSubtreeIfNeeded()
     require frontend.window.terminalIsFocused(terminal)

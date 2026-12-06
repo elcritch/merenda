@@ -1,9 +1,9 @@
 import ../accessibility/accessibility
 import ../drawing
 import ../themes
-import ../foundation/events
-import ../foundation/selectors
-import ../foundation/types
+import ../core/events
+import ../core/selectors
+import ../core/types
 import ./controls
 
 export controls
@@ -301,7 +301,7 @@ proc initSwitchButtonFields*(
 ) =
   initControlFields(switchButton, frame, newSwitchButtonCell())
   switchButton.state = (if on: bsOn else: bsOff)
-  switchButton.acceptsFirstResponder = true
+  switchButton.focusable = true
   switchButton.setHuggingPriority(LayoutPriorityHigh, laHorizontal)
   switchButton.setCompressionPriority(LayoutPriorityRequired, laHorizontal)
   discard switchButton.withProtocol(DefaultSwitchStyleLayout)

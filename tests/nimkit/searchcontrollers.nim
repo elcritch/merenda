@@ -1,5 +1,6 @@
 import std/[options, strutils, unittest]
 
+import merenda/foundation/backrefs
 import merenda/nimkit
 
 suite "NimKit reusable search":
@@ -288,3 +289,5 @@ suite "NimKit reusable search":
     check text.selectedRange().length == 0
     expect ValueError:
       discard newTextSearchController(host, "missing", TextSearchAdapter())
+    expect ValueError:
+      discard newTextSearchController(host, "missing host protocol")

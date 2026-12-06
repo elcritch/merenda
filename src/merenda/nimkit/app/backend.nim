@@ -42,9 +42,9 @@ when defined(macosx):
 import ../drawing/images
 import ../drawing/renderresources
 import ../drawing/renderscenes
-import ../foundation/types
-import ../foundation/events
-import ../foundation/terminaltrace
+import ../core/types
+import ../core/events
+import ../terminal/terminaltrace
 import ./pasteboards
 import ./workspaces
 import ./windoweffects
@@ -53,6 +53,7 @@ when defined(macosx):
   proc setOpaque(window: NSWindow, opaque: BOOL) {.objc: "setOpaque:".}
 
 var nativeEventLoopSigilThread {.threadvar.}: SigilThreadPtr
+var nativeEventLoopClientSigilThread {.threadvar.}: SigilThreadPtr
 var nativeEventLoopWakerInstalled {.threadvar.}: bool
 
 proc wakeNativeEventLoop*() =
@@ -62,6 +63,13 @@ proc installNativeEventLoopWaker*(thread: SigilThreadPtr) =
   if not thread.isNil and thread != nativeEventLoopSigilThread:
     thread.installSiwinEventLoopWaker(siwinshim.sharedSiwinGlobals())
     nativeEventLoopSigilThread = thread
+    nativeEventLoopWakerInstalled = true
+
+proc installClientNativeEventLoopWaker*(thread: SigilThreadPtr) =
+  if not thread.isNil and thread != nativeEventLoopSigilThread and
+      thread != nativeEventLoopClientSigilThread:
+    thread.installSiwinEventLoopWaker(siwinshim.sharedSiwinGlobals())
+    nativeEventLoopClientSigilThread = thread
     nativeEventLoopWakerInstalled = true
 
 proc acknowledgeNativeEventLoopWake*() =
@@ -1536,6 +1544,10 @@ proc setLogicalSize*(host: HostWindow, size: Size) =
     return
   host.xNativeWindow.size = nativeWindowSize(size, host.nativeSizeScale())
 
+proc repositionNativePopup*(host: HostWindow, placement: siwinshim.PopupPlacement) =
+  if host.isReady:
+    host.xNativeWindow.reposition(placement)
+
 proc setMinimumSize*(host: HostWindow, size: Size) =
   if not host.isReady:
     return
@@ -1578,10 +1590,14 @@ proc setIcon*(host: HostWindow, icon: ImageResource) =
 proc setVisible*(host: HostWindow, visible: bool) =
   if not host.isReady:
     return
-  if visible and host.xNativeWindow.visible() and not host.xNativeWindow.focused():
+  if visible and host.xNativeWindow.visible() and not host.xNativeWindow.focused() and
+      host.xNativeWindow.siwinDisplayServerName() != "wayland":
     # Raising an already mapped window needs the unmap+remap below to make the
-    # window manager focus it. Remapping applies the window manager's placement
-    # again, so re-assert the window's actual position afterwards.
+    # window manager focus it (X11). Remapping applies the window manager's
+    # placement again, so re-assert the window's actual position afterwards.
+    # Not on Wayland: a client cannot raise itself there, and once siwin
+    # unmaps on `visible = false` this would unmap and remap an unfocused
+    # window on every call, so it would never be shown.
     let savedPos = host.xNativeWindow.pos
     host.xNativeWindow.visible = false
     host.xNativeWindow.visible = true
@@ -2180,6 +2196,7 @@ proc createPopupHostWindow*(
     owner: HostWindow,
     placement: siwinshim.PopupPlacement,
     callbacks: HostWindowCallbacks,
+    focusContent = true,
 ): HostWindow =
   if not owner.isReady:
     return nil
@@ -2194,8 +2211,9 @@ proc createPopupHostWindow*(
     xCallbacks: callbacks, xTransparent: true, xResources: newRenderResourceManager()
   )
   result.xNativeWindow = siwinshim.sharedSiwinGlobals().newPopupWindow(
-      owner.xNativeWindow, placement, transparent = true, grab = true
+      owner.xNativeWindow, placement, transparent = true, grab = focusContent
     )
+  result.xNativeWindow.canBecomeKeyWindow = focusContent
   result.configureHostUiScale(scaleOverride)
   when defined(merenda.softwareRenderer):
     result.initSoftwareRenderer()

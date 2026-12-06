@@ -1,6 +1,6 @@
 ## Kosmo action registry, shortcut profiles, and key-binding configuration.
 
-import std/[json, os, strutils]
+import std/[json, options, os, strutils]
 
 import ../nimkit as nimkit
 
@@ -12,6 +12,7 @@ const
   KosmoShowTerminalAction* = "kosmo.showTerminal"
   KosmoShowGitDiffAction* = "kosmo.showGitDiff"
   KosmoShowGitHubAction* = "kosmo.showGitHub"
+  KosmoShowClaudeAction* = "kosmo.showClaude"
   KosmoSaveAction* = "kosmo.save"
   KosmoCloseTabAction* = "kosmo.closeTab"
   KosmoCloseWindowAction* = "kosmo.closeWindow"
@@ -41,6 +42,37 @@ const
   KosmoHintInsertAction* = "kosmo.hintInsert"
   KosmoFocusPanelActionPrefix* = "kosmo.focusPanel"
   KosmoMaxFocusPanelShortcut* = 8
+
+proc nativeEditingCommand*(
+    selector: nimkit.CommandSelector
+): Option[nimkit.CommandSelector] =
+  case $selector.name
+  of KosmoCopyAction, "copy":
+    some(nimkit.copy())
+  of KosmoCutAction, "cut":
+    some(nimkit.cut())
+  of KosmoPasteAction, "paste":
+    some(nimkit.paste())
+  of KosmoSelectAllAction, "selectAll":
+    some(nimkit.selectAll())
+  of KosmoUndoAction, "undo":
+    some(nimkit.undo())
+  of KosmoRedoAction, "redo":
+    some(nimkit.redo())
+  else:
+    none(nimkit.CommandSelector)
+
+# Translate Kosmo's namespaced editing actions to NimKit commands so the
+# focused text field handles them before they reach the underlying editor.
+protocol KosmoFieldEditorCommandDispatch of nimkit.ResponderCommandDispatchProtocol:
+  method dispatchCommand(
+      editor: nimkit.FieldEditor, args: nimkit.TryToPerformArgs
+  ): bool =
+    let selector = args.selector.nativeEditingCommand().get(args.selector)
+    editor.sendLocalIfHandled(selector, nimkit.ActionArgs(sender: args.sender))
+
+proc installKosmoFieldEditorCommands*(editor: nimkit.FieldEditor) =
+  discard editor.withProtocol(KosmoFieldEditorCommandDispatch)
 
 type
   KosmoShortcutProfile* {.pure.} = enum
@@ -183,6 +215,11 @@ func kosmoActions*(): seq[KosmoAction] =
       identifier: KosmoShowGitHubAction,
       title: "Show GitHub Issues and PRs",
       description: "Read the project's GitHub issues and pull requests in a tab.",
+    ),
+    KosmoAction(
+      identifier: KosmoShowClaudeAction,
+      title: "Show Claude Sessions",
+      description: "List the project's Claude Code prompts and the edits each one made.",
     ),
     KosmoAction(
       identifier: KosmoSaveAction,
@@ -420,6 +457,7 @@ proc initKosmoKeyBindings*(
   result.addBinding("primary-j", KosmoShowTerminalAction, profile, platform)
   result.addBinding("primary-shift-d", KosmoShowGitDiffAction, profile, platform)
   result.addBinding("primary-shift-h", KosmoShowGitHubAction, profile, platform)
+  result.addBinding("primary-shift-k", KosmoShowClaudeAction, profile, platform)
   result.addBinding("primary-s", KosmoSaveAction, profile, platform)
   if nimkit.kmControl notin profile.primaryModifiers(platform):
     result.addBinding("primary-w", KosmoCloseTabAction, profile, platform)

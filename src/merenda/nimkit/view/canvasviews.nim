@@ -8,8 +8,8 @@ import figdraw as fd
 
 import ../accessibility/accessibilityprotocols
 import ../drawing
-import ../foundation/selectors
-import ../foundation/types
+import ../core/selectors
+import ../core/types
 import ./views
 
 type
@@ -40,7 +40,7 @@ type
     translation*: Point
     case kind*: CanvasOperationKind
     of cokDrawable:
-      drawOps*: seq[fd.DrawableOp]
+      drawOps*: fd.DrawOps
       drawableFill*: Color
       drawableStroke*: Color
       drawableLineWidth*: float32
@@ -340,7 +340,7 @@ proc addDrawable(
     CanvasOperation(
       kind: cokDrawable,
       target: context.canvasTarget(),
-      drawOps: drawOps,
+      drawOps: fd.toDrawOps(drawOps),
       drawableFill: fillStyle,
       drawableStroke: strokeStyle,
       drawableLineWidth: lineWidth,

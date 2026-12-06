@@ -2,11 +2,11 @@ import std/[tables, sets]
 
 import sigils/core
 
-import ../foundation/selectors
-import ../foundation/viewprofiling
+import ../core/selectors
+import ../debug/viewprofiling
 import ../themes
-import ../foundation/types
-import ../view/viewgeometry
+import ../core/types
+from ../view/viewgeometry import applyLayoutFrame, releaseContainerFrame
 import ../view/views
 
 export views
@@ -646,11 +646,7 @@ func toArrangedSubview*(view: View): ArrangedSubview =
   ## Converts a view to an arranged input using automatic sizing.
   ArrangedSubview(view: view)
 
-func toArrangedSubview*[T: View | typeof(nil)](
-    item: (T, StackViewSizingPolicy)
-): ArrangedSubview =
-  ## Converts a `(view, sizingPolicy)` pair to an arranged input.
-  ArrangedSubview(view: item[0], sizingPolicy: item[1])
+include ./arrangedsubviewpairs
 
 proc addArrangedSubview*(
     stackView: StackView, children: varargs[ArrangedSubview, toArrangedSubview]
@@ -702,6 +698,7 @@ proc removeArrangedSubview*(stackView: StackView, child: View) =
     return
   stackView.xArrangedSubviews.delete(index)
   stackView.xArrangedSubviewSizing.delete(index)
+  child.releaseContainerFrame()
   stackView.invalidateStackLayout()
 
 protocol StackViewLifecycleSlots of ViewLifecycleProtocol:

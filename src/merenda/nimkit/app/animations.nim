@@ -2,9 +2,11 @@ import std/[algorithm, locks, math, monotimes, options, times]
 
 import sigils/[reactive, threadProxies, threads]
 
-import ../foundation/[selectors, timerthreads, types]
+import ../../foundation/timerthreads
+import ../core/[selectors, types]
+import ./animationtime
 
-export reactive
+export animationtime, reactive
 
 type
   AnimationState* = enum
@@ -52,8 +54,6 @@ type
     controlPoint2*: Point
     springResponse*: float32
     springDampingRatio*: float32
-
-  AnimationSetterSelector*[T] = Selector[T, EmptyArgs]
 
   AnimationScheduler* = ref object of DynamicAgent
     xAnimations: seq[Animation]
@@ -120,19 +120,23 @@ type
     xGroup: ParallelAnimationGroup
     xEntries: seq[AnimationTransactionEntry]
 
-proc started*(animation: Animation) {.signal.}
-proc paused*(animation: Animation) {.signal.}
-proc resumed*(animation: Animation) {.signal.}
-proc stopped*(animation: Animation, finished: bool) {.signal.}
-proc finished*(animation: Animation) {.signal.}
-proc stateChanged*(
-  animation: Animation, state: AnimationState, oldState: AnimationState
-) {.signal.}
+protocol AnimationEvents:
+  proc started*(animation: Animation) {.signal.}
+  proc paused*(animation: Animation) {.signal.}
+  proc resumed*(animation: Animation) {.signal.}
+  proc stopped*(animation: Animation, finished: bool) {.signal.}
+  proc finished*(animation: Animation) {.signal.}
+  proc stateChanged*(
+    animation: Animation, state: AnimationState, oldState: AnimationState
+  ) {.signal.}
 
-proc progressChanged*(animation: Animation, progress: float32) {.signal.}
-proc progressMarkReached*(animation: Animation, mark: float32) {.signal.}
+  proc progressChanged*(animation: Animation, progress: float32) {.signal.}
+  proc progressMarkReached*(animation: Animation, mark: float32) {.signal.}
+
+protocol AnimationSchedulerEvents:
+  proc schedulerTicked*(scheduler: AnimationScheduler, delta: Duration) {.signal.}
+
 proc valueChanged*[T](animation: ValueAnimation[T], value: T) {.signal.}
-proc schedulerTicked*(scheduler: AnimationScheduler, delta: Duration) {.signal.}
 proc clockTickQueued*(clock: AnimationSchedulerClock, delta: Duration) {.signal.}
 proc clockTicked(ticker: AnimationClockTicker, delta: Duration) {.signal.}
 
@@ -315,9 +319,6 @@ func durationRatio(value, total: Duration): float32 =
 
 func durationAtProgress(total: Duration, progress: float32): Duration =
   initDuration(nanoseconds = int64(total.inNanoseconds.float64 * progress.float64))
-
-func ms*(milliseconds: SomeInteger): Duration =
-  initDuration(milliseconds = milliseconds.int64)
 
 proc newPropertyAnimation*[T](
   target: DynamicAgent,
@@ -937,6 +938,16 @@ proc newPropertyAnimation*[T](
 ): PropertyAnimation[T] =
   result = PropertyAnimation[T]()
   initPropertyAnimationFields(result, target, setter, startValue, endValue, duration)
+
+proc newFloatPropertyAnimation*(
+    target: DynamicAgent,
+    setterName: SigilName,
+    startValue, endValue: float32,
+    duration = initDuration(milliseconds = 250),
+): Animation =
+  ## Animate a float property through its selector.
+  let setter = AnimationSetterSelector[float32](name: setterName)
+  newPropertyAnimation[float32](target, setter, startValue, endValue, duration)
 
 proc initAnimationGroupFields*(
     group: AnimationGroup,

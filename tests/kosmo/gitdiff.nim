@@ -4,8 +4,8 @@ import figdraw
 import sigils/[core, threads]
 import merenda/nimkit
 import merenda/kosmo/kosmo
-import merenda/kosmo/workspacefiles
-from merenda/nimkit/foundation/mainthreadwork import drainMainThreadWork
+import merenda/services/filesystem/workspacefiles
+from merenda/foundation/mainthreadwork import drainMainThreadWork
 
 proc git(root: string, args: varargs[string]) =
   var arguments = @["-c", "commit.gpgsign=false", "-C", root]
@@ -46,11 +46,10 @@ proc detachDiffViewer(
   frontend.contentView.layoutSubtreeIfNeeded()
   let
     tabs = frontend.documentTabs
-    index =
-      tabs.indexOfDocumentTabIdentifier(gitDiffTabIdentifier(panel.snapshot.rootPath))
+    index = tabs.find(gitDiffTabIdentifier(panel.snapshot.rootPath))
   require index >= 0
   let
-    bounds = tabs.documentTabRect(index)
+    bounds = tabs.tabRect(index)
     start = tabs.pointToWindow(initPoint(bounds.minX + 30, bounds.minY + 12))
     stop = initPoint(
       frontend.window.frame().size.width + 180 + offset,
@@ -134,6 +133,10 @@ suite "Kosmo Git diff":
     check frontend.gitDiffPanel.snapshot.comparison.toRevision == comparison.toRevision
     check frontend.gitDiffPanel.fromRevisionButton.title == "main"
     check frontend.gitDiffPanel.toRevisionButton.title == "feature"
+    let checkedOut = frontend.gitDiffPanel.snapshot.branch
+    require checkedOut.len > 0
+    check frontend.gitDiffPanel.toRevisionButton.toolTip ==
+      "Select the ending Git revision\nSelected: feature\nChecked out: " & checkedOut
     git(root, "update-ref", "-d", "refs/pull/8/head")
     let missing = readGitDiff(root, comparison = comparison)
     check "Could not fetch pull request diff" in missing.errorMessage
@@ -201,6 +204,62 @@ suite "Kosmo Git diff":
     check handlerCalls == 1
     check not panel.performKeyEquivalentInChain(KeyEvent(key: keyF3))
     check handlerCalls == 2
+
+  test "diff commands rerun on refresh and poll while auto-refresh is on":
+    let root = createTempDir("kosmo-diff-command-", "")
+    defer:
+      removeDir(root)
+    proc writePatch(count: int) =
+      var patch: string
+      for index in 0 ..< count:
+        let path = "file" & $index & ".nim"
+        patch.add "diff --git a/" & path & " b/" & path & "\n" &
+          "@@ -1 +1 @@\n-let value = 0\n+let value = " & $index & "\n"
+      writeFile(root / "changes.patch", patch)
+
+    writePatch(1)
+    let panel = newKosmoGitDiffPanel(parseGitDiff("", root))
+    defer:
+      panel.close()
+    panel.frame = rect(0, 0, 600, 400)
+    const patchCommand =
+      when defined(windows): "type changes.patch" else: "cat changes.patch"
+    panel.displayCommandDiff(patchCommand, root)
+    require panel.waitForDiff()
+    check panel.diffCommand == patchCommand
+    check panel.snapshot.files.len == 1
+    check panel.snapshot.files[0].path.endsWith("file0.nim")
+    check panel.refreshButton.enabled
+    check panel.autoRefreshSwitch.enabled
+    check not panel.autoRefreshSwitch.on
+
+    writePatch(2)
+    check not panel.pollRepositoryRefresh()
+    panel.refresh()
+    require panel.waitForDiff()
+    check panel.snapshot.files.len == 2
+
+    writePatch(3)
+    panel.autoRefreshSwitch.on = true
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    while panel.snapshot.files.len != 3 and getMonoTime() < deadline:
+      discard panel.pollRepositoryRefresh()
+      discard getCurrentSigilThread().pollAll(NonBlocking)
+      discard drainMainThreadWork()
+      sleep(5)
+    check panel.snapshot.files.len == 3
+    panel.autoRefreshSwitch.on = false
+
+    const failingCommand =
+      when defined(windows): "echo broken>&2 & exit /b 3" else: "echo broken >&2; exit 3"
+    panel.displayCommandDiff(failingCommand, root)
+    require panel.waitForDiff()
+    check panel.snapshot.files.len == 0
+    check "exited with status 3: broken" in panel.snapshot.errorMessage
+
+    panel.displayDiff(parseGitDiff("", root))
+    check panel.diffCommand.len == 0
+    check not panel.autoRefreshSwitch.enabled
 
   test "piped Git output becomes static per-file diff sections":
     let snapshot = parseGitDiff(
@@ -1320,17 +1379,13 @@ suite "Kosmo Git diff":
     check panel.toHistoryButton.title == "^*"
     check panel.toHistoryButton.enabled
     check panel.toHistoryButton.menu().len == 5
-    let treeChoice =
-      panel.toHistoryButton.menu().menuItemWithIdentifier("kosmo.gitDiff.to.history.^*")
+    let treeChoice = panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.^*"]
     require not treeChoice.isNil
     check treeChoice.title == "^* Working Tree"
     check treeChoice.state == bsOn
-    check panel.toRevisionButton
-      .menu()
-      .menuItemWithIdentifier("kosmo.gitDiff.to.WORKTREE").isNil
-    let currentBranch = panel.toRevisionButton.menu().menuItemWithIdentifier(
-        "kosmo.gitDiff.to.refs/heads/feature"
-      )
+    check panel.toRevisionButton.menu(){"kosmo.gitDiff.to.WORKTREE"}.isNil
+    let currentBranch =
+      panel.toRevisionButton.menu()["kosmo.gitDiff.to.refs/heads/feature"]
     require not currentBranch.isNil
     check currentBranch.state == bsOn
     require currentBranch.perform(window)
@@ -1346,7 +1401,7 @@ suite "Kosmo Git diff":
     for item in fromMenu.items():
       check '^' notin item.title
       check '~' notin item.title
-    let mainItem = fromMenu.menuItemWithIdentifier("kosmo.gitDiff.from.refs/heads/main")
+    let mainItem = fromMenu["kosmo.gitDiff.from.refs/heads/main"]
     require not mainItem.isNil
     check mainItem.perform(window)
     require panel.waitForDiff()
@@ -1358,9 +1413,7 @@ suite "Kosmo Git diff":
     check panel.snapshot.files[0].path == "feature.txt"
     check panel.snapshot.files[1].path == "working.txt"
 
-    let otherItem = panel.toRevisionButton.menu().menuItemWithIdentifier(
-        "kosmo.gitDiff.to.refs/heads/other"
-      )
+    let otherItem = panel.toRevisionButton.menu()["kosmo.gitDiff.to.refs/heads/other"]
     require not otherItem.isNil
     check otherItem.perform(window)
     require panel.waitForDiff()
@@ -1374,13 +1427,11 @@ suite "Kosmo Git diff":
     require panel.waitForDiff()
     check "+feature" in panel.snapshot.files[0].patch
 
-    let workingItem =
-      panel.toHistoryButton.menu().menuItemWithIdentifier("kosmo.gitDiff.to.history.^*")
+    let workingItem = panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.^*"]
     require not workingItem.isNil
     check workingItem.perform(window)
     require panel.waitForDiff()
-    let headItem =
-      panel.fromRevisionButton.menu().menuItemWithIdentifier("kosmo.gitDiff.from.HEAD")
+    let headItem = panel.fromRevisionButton.menu()["kosmo.gitDiff.from.HEAD"]
     require not headItem.isNil
     check headItem.perform(window)
     require panel.waitForDiff()
@@ -1393,11 +1444,9 @@ suite "Kosmo Git diff":
     require panel.requestFilePatch(0)
     require panel.waitForDiff()
     check "+working" in panel.snapshot.files[0].patch
-    check panel.toRevisionButton
-      .menu()
-      .menuItemWithIdentifier("kosmo.gitDiff.to.refs/heads/feature").state == bsOn
-    let tip =
-      panel.toHistoryButton.menu().menuItemWithIdentifier("kosmo.gitDiff.to.history.-")
+    check panel.toRevisionButton.menu()["kosmo.gitDiff.to.refs/heads/feature"].state ==
+      bsOn
+    let tip = panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.-"]
     require not tip.isNil
     require tip.perform(window)
     require panel.waitForDiff()
@@ -1405,12 +1454,10 @@ suite "Kosmo Git diff":
     check panel.snapshot.comparison.toRevision == "HEAD"
     check panel.toHistoryButton.title == "-"
     check panel.snapshot.files.len == 0
-    let tree =
-      panel.toHistoryButton.menu().menuItemWithIdentifier("kosmo.gitDiff.to.history.^*")
+    let tree = panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.^*"]
     require tree.perform(window)
     require panel.waitForDiff()
-    let parent =
-      panel.toHistoryButton.menu().menuItemWithIdentifier("kosmo.gitDiff.to.history.^")
+    let parent = panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.^"]
     require parent.perform(window)
     require panel.waitForDiff()
     check panel.snapshot.comparison.toRevision == "HEAD^"
@@ -1461,23 +1508,18 @@ suite "Kosmo Git diff":
     window.setContentView(panel)
     panel.layoutSubtreeIfNeeded()
     require panel.waitForDiff()
-    let mainBranch = panel.fromRevisionButton.menu().menuItemWithIdentifier(
-        "kosmo.gitDiff.from.refs/heads/main"
-      )
+    let mainBranch =
+      panel.fromRevisionButton.menu()["kosmo.gitDiff.from.refs/heads/main"]
     require not mainBranch.isNil
     require mainBranch.perform(window)
     require panel.waitForDiff()
-    let mainParent = panel.fromHistoryButton.menu().menuItemWithIdentifier(
-        "kosmo.gitDiff.from.history.^"
-      )
+    let mainParent = panel.fromHistoryButton.menu()["kosmo.gitDiff.from.history.^"]
     require not mainParent.isNil
     check mainParent.perform(window)
     require panel.waitForDiff()
     check panel.fromRevisionButton.title == "main"
     check panel.fromHistoryButton.title == "^"
-    let mainTip = panel.toRevisionButton.menu().menuItemWithIdentifier(
-        "kosmo.gitDiff.to.refs/heads/main"
-      )
+    let mainTip = panel.toRevisionButton.menu()["kosmo.gitDiff.to.refs/heads/main"]
     require not mainTip.isNil
     check mainTip.perform(window)
     require panel.waitForDiff()
@@ -1487,25 +1529,21 @@ suite "Kosmo Git diff":
     require panel.waitForDiff()
     check "+main change" in panel.snapshot.files[0].patch
 
-    let headParent =
-      panel.fromRevisionButton.menu().menuItemWithIdentifier("kosmo.gitDiff.from.HEAD")
+    let headParent = panel.fromRevisionButton.menu()["kosmo.gitDiff.from.HEAD"]
     require not headParent.isNil
     check headParent.perform(window)
     require panel.waitForDiff()
     check panel.snapshot.comparison.fromRevision == "HEAD^"
     check panel.fromRevisionButton.title == "feature"
     check panel.fromHistoryButton.title == "^"
-    let headTip =
-      panel.toRevisionButton.menu().menuItemWithIdentifier("kosmo.gitDiff.to.HEAD")
+    let headTip = panel.toRevisionButton.menu()["kosmo.gitDiff.to.HEAD"]
     require not headTip.isNil
     check headTip.perform(window)
     require panel.waitForDiff()
     require panel.snapshot.files.len == 1
     check panel.snapshot.files[0].path == "feature.txt"
 
-    let secondAncestor = panel.fromHistoryButton.menu().menuItemWithIdentifier(
-        "kosmo.gitDiff.from.history.^2"
-      )
+    let secondAncestor = panel.fromHistoryButton.menu()["kosmo.gitDiff.from.history.^2"]
     require not secondAncestor.isNil
     require secondAncestor.perform(window)
     require panel.waitForDiff()
@@ -1518,8 +1556,7 @@ suite "Kosmo Git diff":
       check "^2" in panel.fromHistoryButton.renderedControlText()
     check panel.snapshot.errorMessage == ""
     check panel.snapshot.files.len == 2
-    let toParent =
-      panel.toHistoryButton.menu().menuItemWithIdentifier("kosmo.gitDiff.to.history.^")
+    let toParent = panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.^"]
     require not toParent.isNil
     require toParent.perform(window)
     require panel.waitForDiff()
@@ -1529,16 +1566,13 @@ suite "Kosmo Git diff":
     check panel.toHistoryButton.title == "^"
     require panel.snapshot.files.len == 1
     check panel.snapshot.files[0].path == "main.txt"
-    let workingTree =
-      panel.toHistoryButton.menu().menuItemWithIdentifier("kosmo.gitDiff.to.history.^*")
+    let workingTree = panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.^*"]
     require not workingTree.isNil
     require workingTree.perform(window)
     require panel.waitForDiff()
     check panel.toHistoryButton.title == "^*"
     check panel.toHistoryButton.enabled
-    let current = panel.fromHistoryButton.menu().menuItemWithIdentifier(
-        "kosmo.gitDiff.from.history.-"
-      )
+    let current = panel.fromHistoryButton.menu()["kosmo.gitDiff.from.history.-"]
     require not current.isNil
     require current.perform(window)
     require panel.waitForDiff()
@@ -1564,9 +1598,7 @@ suite "Kosmo Git diff":
       require panel.waitForDiff()
       check panel.toHistoryButton.title == "^*"
       check panel.toHistoryButton.enabled
-      let item = panel.toHistoryButton.menu().menuItemWithIdentifier(
-          "kosmo.gitDiff.to.history.^*"
-        )
+      let item = panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.^*"]
       require not item.isNil
       check item.state == bsOn
       check item.enabled
@@ -1857,8 +1889,7 @@ suite "Kosmo Git diff":
     require frontend.window.clickAt(point)
     check sameFile(frontend.editorView.editor.tabs()[^1].filePath.get, path)
     check frontend.editorPane.contentView == View(frontend.editorView)
-    check frontend.documentTabs.indexOfDocumentTabIdentifier(gitDiffTabIdentifier(root)) >=
-      0
+    check frontend.documentTabs.find(gitDiffTabIdentifier(root)) >= 0
 
   test "file header keyboard navigation visits open buttons in both directions":
     let root = createTempDir("kosmo-diff-open-navigation-", "")
@@ -1960,8 +1991,7 @@ diff --git a/second.txt b/second.txt
     frontend.contentView.frame = rect(0, 0, 1000, 700)
     frontend.contentView.layoutSubtreeIfNeeded()
     app.activateWindow(frontend.window)
-    let item =
-      app.mainMenu()[1].submenu().menuItemWithIdentifier(KosmoShowGitDiffAction)
+    let item = app.mainMenu()[1].submenu()[KosmoShowGitDiffAction]
     require not item.isNil
     check item.title == "Show Git Diff"
     check item.keyEquivalent().key == keyD
@@ -1971,27 +2001,24 @@ diff --git a/second.txt b/second.txt
     require not frontend.gitDiffPanel.isNil
     require frontend.gitDiffPanel.waitForDiff()
 
-    check frontend.documentTabs.selectedDocumentTabIdentifier ==
-      gitDiffTabIdentifier(root)
+    check frontend.documentTabs.selectedIdentifier == gitDiffTabIdentifier(root)
     check frontend.editorPane.contentView == View(frontend.gitDiffPanel)
     check frontend.gitDiffPanel.snapshot.files.len == 1
-    let diffTabIndex =
-      frontend.documentTabs.indexOfDocumentTabIdentifier(gitDiffTabIdentifier(root))
-    require diffTabIndex >= 0
-    check frontend.documentTabs.documentTabModels()[diffTabIndex].title ==
-      "Git Diff · " & root.lastPathPart()
+    let diffTabId = gitDiffTabIdentifier(root)
+    require not frontend.documentTabs[diffTabId].isNil
+    check frontend.documentTabs[diffTabId].title == "Git Diff · " & root.lastPathPart()
     require frontend.showPipedGitDiff("", root)
     require frontend.gitDiffPanel.waitForDiff()
-    check frontend.documentTabs.documentTabModels()[diffTabIndex].title ==
-      "Git Diff · stdin"
+    require not frontend.documentTabs[diffTabId].isNil
+    check frontend.documentTabs[diffTabId].title == "Git Diff · stdin"
     require frontend.showGitDiff()
     require frontend.gitDiffPanel.waitForDiff()
-    check frontend.documentTabs.documentTabModels()[diffTabIndex].title ==
-      "Git Diff · " & root.lastPathPart()
+    require not frontend.documentTabs[diffTabId].isNil
+    check frontend.documentTabs[diffTabId].title == "Git Diff · " & root.lastPathPart()
     require frontend.showGitDiff(root / "menu.txt")
     require frontend.gitDiffPanel.waitForDiff()
-    check frontend.documentTabs.documentTabModels()[diffTabIndex].title ==
-      "Git Diff · menu.txt"
+    require not frontend.documentTabs[diffTabId].isNil
+    check frontend.documentTabs[diffTabId].title == "Git Diff · menu.txt"
     check frontend.gitDiffPanel.snapshot.scopePath == root / "menu.txt"
     require frontend.showGitDiff()
     require frontend.gitDiffPanel.waitForDiff()
@@ -2017,11 +2044,9 @@ diff --git a/second.txt b/second.txt
       darkStyle.syntaxTokenColors[stcString]
     check item.perform(frontend.window)
     check frontend.documentTabs.len == originalTabCount
-    check frontend.documentTabs.selectedDocumentTabIdentifier ==
-      gitDiffTabIdentifier(root)
+    check frontend.documentTabs.selectedIdentifier == gitDiffTabIdentifier(root)
     require frontend.gitDiffPanel.waitForDiff()
-    let closeItem =
-      app.mainMenu()[1].submenu().menuItemWithIdentifier(KosmoCloseTabAction)
+    let closeItem = app.mainMenu()[1].submenu()[KosmoCloseTabAction]
     check closeItem.perform(frontend.window)
     check frontend.gitDiffPanel.isNil
     check not frontend.window.isClosed()
@@ -2032,15 +2057,13 @@ diff --git a/second.txt b/second.txt
     )
     require not frontend.gitDiffPanel.isNil
     check frontend.documentTabs.len == originalTabCount
-    check frontend.documentTabs.selectedDocumentTabIdentifier ==
-      gitDiffTabIdentifier(root)
+    check frontend.documentTabs.selectedIdentifier == gitDiffTabIdentifier(root)
     require frontend.gitDiffPanel.waitForDiff()
 
-    let tabIndex =
-      frontend.documentTabs.indexOfDocumentTabIdentifier(gitDiffTabIdentifier(root))
+    let tabIndex = frontend.documentTabs.find(gitDiffTabIdentifier(root))
     require tabIndex >= 0
     let
-      tabBounds = frontend.documentTabs.documentTabRect(tabIndex)
+      tabBounds = frontend.documentTabs.tabRect(tabIndex)
       dragStart = frontend.documentTabs.pointToWindow(
         initPoint(tabBounds.minX + 30, tabBounds.minY + 12)
       )
@@ -2065,8 +2088,7 @@ diff --git a/second.txt b/second.txt
     check item.perform(frontend.window)
     require not frontend.gitDiffPanel.isNil
     check frontend.gitDiffPanel != detachedPanel
-    check frontend.documentTabs.selectedDocumentTabIdentifier ==
-      gitDiffTabIdentifier(root)
+    check frontend.documentTabs.selectedIdentifier == gitDiffTabIdentifier(root)
     require frontend.gitDiffPanel.waitForDiff()
 
   test "Git diff tab participates in control-W pane navigation":
@@ -2345,8 +2367,6 @@ suite "Kosmo editor repository diff":
         $frontend.gitDiffPanel.snapshot.files & " reads=" &
         $frontend.gitDiffPanel.repositoryReadCount()
       check siblingIncluded
-      let index =
-        frontend.documentTabs.indexOfDocumentTabIdentifier(gitDiffTabIdentifier(root))
-      require index >= 0
-      check frontend.documentTabs.documentTabModels()[index].title ==
-        "Git Diff · " & root.lastPathPart()
+      let tab = frontend.documentTabs[gitDiffTabIdentifier(root)]
+      require not tab.isNil
+      check tab.title == "Git Diff · " & root.lastPathPart()

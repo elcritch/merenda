@@ -15,8 +15,10 @@ type CliClientState = object
   endpoint: array[ClientValueCapacity, char]
   registry: array[ClientValueCapacity, char]
   origin: array[ClientValueCapacity, char]
+  sshHost: array[ClientValueCapacity, char]
   showsDiff: bool
   opensStdin: bool
+  sendsClaudeEvent: bool
   addsPaths: bool
   delivered: Atomic[bool]
   errorCount: Atomic[int]
@@ -33,7 +35,22 @@ proc load(buffer: ptr array[ClientValueCapacity, char]): string =
 proc sendOpenRequest(state: ptr CliClientState) {.thread.} =
   try:
     let response =
-      if state.opensStdin:
+      if state.sshHost[0] != '\0':
+        attachTmuxInRunningKosmo(
+          state.path.addr.load(),
+          state.sshHost.addr.load(),
+          preferredEndpoint = state.endpoint.addr.load(),
+          originWindow = state.origin.addr.load(),
+          registryDirectory = state.registry.addr.load(),
+        )
+      elif state.sendsClaudeEvent:
+        sendClaudeEventToRunningKosmo(
+          state.diffText.addr.load(),
+          preferredEndpoint = state.endpoint.addr.load(),
+          originWindow = state.origin.addr.load(),
+          registryDirectory = state.registry.addr.load(),
+        )
+      elif state.opensStdin:
         openStdinInRunningKosmo(
           state.path.addr.load(),
           state.diffText.addr.load(),
@@ -67,10 +84,12 @@ proc sendOpenRequest(state: ptr CliClientState) {.thread.} =
 proc requestWhilePumping(
     path, endpoint, registry: string,
     origin = "",
+    sshHost = "",
     diffText = "",
     workingDirectory = "",
     showsDiff = false,
     opensStdin = false,
+    sendsClaudeEvent = false,
     addsPaths = false,
 ): tuple[delivered: bool, errorCount: int] =
   let state = cast[ptr CliClientState](allocShared0(sizeof(CliClientState)))
@@ -82,8 +101,10 @@ proc requestWhilePumping(
   endpoint.store(state.endpoint)
   registry.store(state.registry)
   origin.store(state.origin)
+  sshHost.store(state.sshHost)
   state.showsDiff = showsDiff
   state.opensStdin = opensStdin
+  state.sendsClaudeEvent = sendsClaudeEvent
   state.addsPaths = addsPaths
   var thread: Thread[ptr CliClientState]
   createThread(thread, sendOpenRequest, state)
@@ -99,6 +120,30 @@ proc requestWhilePumping(
   )
 
 suite "Kosmo CLI open transport":
+  test "an SSH tmux request preserves its origin and optional session name":
+    let registry = createTempDir("kosmo-tmux-transport-", "")
+    defer:
+      removeDir(registry)
+    var received: seq[KosmoCliOpenRequest]
+    let server = startKosmoCliOpenServer(
+      proc(request: KosmoCliOpenRequest): KosmoCliOpenResponse =
+        received.add request
+        KosmoCliOpenResponse(),
+      registry,
+    )
+    defer:
+      server.close()
+    for session in ["figdraw", ""]:
+      let response = requestWhilePumping(
+        session, server.endpointPath(), registry, origin = "source", sshHost = "me@dev"
+      )
+      require response.delivered and response.errorCount == 0
+      require received.len > 0
+      check received[^1].kind == kcrAttachTmux
+      check received[^1].originWindow == "source"
+      check received[^1].tmuxSession == session
+      check received[^1].sshHost == "me@dev"
+
   test "source position syntax including Nim diagnostic spaces survives transport":
     let registry = createTempDir("kosmo-location-transport-", "")
     defer:
@@ -149,6 +194,55 @@ suite "Kosmo CLI open transport":
     check received[0].stdinName == "output.log"
     check received[0].stdinText == "hello λ\nworld\n"
     check received[0].originWindow == "stdin-window"
+
+  test "Claude Code hook events survive transport":
+    let registry = createTempDir("kosmo-claude-transport-", "")
+    defer:
+      removeDir(registry)
+    var received: seq[KosmoCliOpenRequest]
+    let server = startKosmoCliOpenServer(
+      proc(request: KosmoCliOpenRequest): KosmoCliOpenResponse =
+        received.add request
+        KosmoCliOpenResponse(),
+      registry,
+    )
+    defer:
+      server.close()
+    let event = """{"hook_event_name":"Stop","session_id":"s"}"""
+    let response = requestWhilePumping(
+      "", server.endpointPath(), registry, diffText = event, sendsClaudeEvent = true
+    )
+    check response.delivered
+    check response.errorCount == 0
+    require received.len == 1
+    check received[0].kind == kcrClaudeEvent
+    check received[0].claudeEvent == event
+
+  test "Claude Code hook events give up quickly on an unresponsive process":
+    let registry = createTempDir("kosmo-claude-timeout-", "")
+    defer:
+      removeDir(registry)
+    let server = startKosmoCliOpenServer(
+      proc(request: KosmoCliOpenRequest): KosmoCliOpenResponse =
+        KosmoCliOpenResponse(),
+      registry,
+    )
+    defer:
+      server.close()
+    # Without pumping this thread's event loop, the server never answers.
+    let started = getMonoTime()
+    let response = sendClaudeEventToRunningKosmo(
+      """{"hook_event_name":"Stop"}""",
+      preferredEndpoint = server.endpointPath(),
+      registryDirectory = registry,
+      timeoutMilliseconds = 200,
+    )
+    let elapsed = getMonoTime() - started
+    # The request connected and then timed out waiting for a confirmation.
+    check response.delivered
+    check response.errors == @["Kosmo did not confirm the CLI open request"]
+    check elapsed >= initDuration(milliseconds = 150)
+    check elapsed < initDuration(seconds = 1)
 
   test "authenticated requests reach the newest responsive process":
     let

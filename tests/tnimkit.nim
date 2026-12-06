@@ -2,7 +2,11 @@
 import std/exitprocs
 import merenda/nimkit
 
-when defined(nimkitOwnershipTests):
+when defined(merendaNimkitDynlib):
+  import nimkit/dynlibappimports
+  import nimkit/dynlibimports
+  import nimkit/dynlibprotocols
+elif defined(nimkitOwnershipTests):
   import nimkit/backrefs_arc
   import nimkit/modals
   import nimkit/gaptextbuffers
@@ -37,8 +41,6 @@ else:
   import nimkit/datepickers
   import nimkit/daterangepickers
   import nimkit/declarativedragging
-  import nimkit/declarativedemo
-  import nimkit/declarativeviews
   import nimkit/directbindings
   import nimkit/directlifetimes
   import nimkit/directvisibility
@@ -59,6 +61,7 @@ else:
   import nimkit/fontpickers
   import nimkit/formviews
   import nimkit/formdrafts
+  import nimkit/uploadform
   import nimkit/gaptextbuffers
   import nimkit/gitstatus
   import nimkit/gridviews
@@ -114,6 +117,7 @@ else:
   import nimkit/textviews
   import nimkit/theme
   import nimkit/tokenfields
+  import nimkit/tagpickers
   import nimkit/tooltips
   import nimkit/treeviewdemo
   import nimkit/twodocumenteditors

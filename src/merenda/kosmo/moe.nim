@@ -50,7 +50,9 @@ import moepkg/config_mode as moeConfigMode
 import moepkg/help_viewer as moeHelpViewer
 import moepkg/highlight as moeHighlight
 from moepkg/buffer/file_io import loadFileWithContent
-from moepkg/buffer/core import BufferId, getLine, getTextString, len
+from moepkg/buffer/core import
+  BufferId, getLine, getTextString, len, setContentReplacedHook, setFileReadHook,
+  setRowsMovedHook
 from moepkg/command_handlers/visual_commands import visualDelete, operandArea
 from moepkg/registers import storeYanked
 from moepkg/color import EditorColorPairIndex
@@ -70,13 +72,20 @@ import sigils/threads
 import sigils/weakrefs
 
 import ../nimkit/text/mattergrammarassets
-import ../nimkit/foundation/textsearch
+import ../services/textsearch
 import ./matterworkers
 import ./moelogging
 import ./cli
-import ../nimkit/contentthemes
-from ../nimkit/foundation/assetcache import nimkitAssetCacheDirectory
-export contentthemes
+import ../nimkit/themes/contentthemepalettes
+from ../nimkit/text/markdownviews import applyContentTheme, `contentTheme=`
+from ../nimkit/text/syneditviews import toSynEditTheme, `contentTheme=`
+from ../nimkit/terminal/terminalpalettes import toTerminalPalette
+when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
+  from ../nimkit/terminal/terminalviews import `contentTheme=`
+from ../services/assetcache import assetCacheDirectory
+export
+  contentthemepalettes, applyContentTheme, toSynEditTheme, toTerminalPalette,
+  `contentTheme=`
 import ./vscodegrammars
 
 when not defined(moe.embedded):
@@ -413,7 +422,7 @@ proc moeThemesDirectory*(): string =
 
 proc bundledMoeThemesDirectory*(): string =
   ## Install embedded Moe themes and return their directory in Kosmo's asset cache.
-  installBundledContentThemes(nimkitAssetCacheDirectory("kosmo") / "moe")
+  installBundledContentThemes(assetCacheDirectory("kosmo") / "moe")
 
 proc activeMoeThemeIdentifier*(editor: KosmoEditor): string =
   ## Return the stable identifier for the theme currently configured in Moe.
@@ -1011,6 +1020,11 @@ proc close*(editor: KosmoEditor) =
     editor.editor.hostResultFilter = nil
     editor.stopFrontendWork()
     editor.clearFrontendHooks()
+    # Moe's installed buffer hooks capture the engine that owns those buffers.
+    for buffer in editor.editor.buffers:
+      buffer.setRowsMovedHook(nil, nil)
+      buffer.setContentReplacedHook(nil)
+      buffer.setFileReadHook(nil)
     editor.editor = nil
 
 proc useEventDrivenGit*(editor: KosmoEditor) =
@@ -1667,10 +1681,20 @@ proc revealLocation*(
   editor.editor.setActiveWindowScreenCursor(window)
   result = true
 
-proc prepareSearch(editor: KosmoEditor, query: string, regularExpression: bool): bool =
+proc prepareSearch(
+    editor: KosmoEditor,
+    query: string,
+    regularExpression: bool,
+    caseSensitive: Option[bool] = none(bool),
+): bool =
   let state = editor.editor.state
   let ignoreCase =
-    shouldIgnoreCase(query, state.input.search.ignorecase, state.input.search.smartcase)
+    if caseSensitive.isSome:
+      not caseSensitive.get
+    else:
+      shouldIgnoreCase(
+        query, state.input.search.ignorecase, state.input.search.smartcase
+      )
   editor.searchState.error = ""
   state.input.search.last.pattern = ""
   state.input.search.hlsearchTempDisabled = true
@@ -1767,13 +1791,14 @@ proc searchFrom*(
     start: KosmoBufferCursor,
     direction = KosmoSearchDirection.Forward,
     regularExpression = false,
+    caseSensitive: Option[bool] = none(bool),
 ): bool {.discardable.} =
   ## Search with literal text or opt-in Reni expressions, centering the result.
   if editor.isNil or editor.editor.isNil or query.len == 0:
     return
   editor.resetBufferSelection()
   if not editor.revealLocation(start.line, start.column) or
-      not editor.prepareSearch(query, regularExpression):
+      not editor.prepareSearch(query, regularExpression, caseSensitive):
     return
   try:
     let match =
@@ -1827,6 +1852,7 @@ proc replaceSearch*(
     query, replacement: string,
     all = false,
     regularExpression = false,
+    caseSensitive: Option[bool] = none(bool),
 ): int =
   ## Replace original matches as one undo transaction. Validate before editing.
   if editor.isNil or editor.editor.isNil or query.len == 0:
@@ -1834,7 +1860,9 @@ proc replaceSearch*(
   let buffer = editor.editor.activeBuffer
   let state = editor.editor.state
   let cursor = editor.editor.cursor
-  if buffer.readOnly or not editor.prepareSearch(query, regularExpression):
+  if buffer.readOnly or not editor.prepareSearch(
+    query, regularExpression, caseSensitive
+  ):
     return
   let matchCursor = editor.searchStart(cursor)
   type Replacement = object
@@ -1907,11 +1935,14 @@ proc replaceSearch*(
     state.statusMessage = state.statusMessage & "; search error: " & error.msg
 
 proc hasSearchMatches*(
-    editor: KosmoEditor, query: string, regularExpression = false
+    editor: KosmoEditor,
+    query: string,
+    regularExpression = false,
+    caseSensitive: Option[bool] = none(bool),
 ): bool =
   if editor.isNil or editor.editor.isNil or query.len == 0:
     return
-  if not editor.prepareSearch(query, regularExpression):
+  if not editor.prepareSearch(query, regularExpression, caseSensitive):
     return
   try:
     for line in 0 ..< editor.editor.activeBuffer.len:

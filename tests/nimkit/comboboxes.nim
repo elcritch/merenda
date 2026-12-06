@@ -326,12 +326,21 @@ suite "nimkit comboboxes":
     check combo.itemAtIndex(0) == "Apple"
     check combo.itemAtIndex(1) == "Apricot"
     check combo.indexOfOptionIdentifier("banana") == -1
+    check options.find("apricot") == 1
+    check options.optionAt(1).identifier == "apricot"
+    check options.optionAt(-1).identifier == ""
 
     combo.optionFilterText = ""
     check window.makeFirstResponder(combo)
     check window.dispatchKeyDown(KeyEvent(text: "y", key: keyY, keyCode: keyY.ord))
     check combo.selectedOptionIdentifier() == "banana"
     check combo.stringValue == "Banana"
+    combo.optionFilterText = "ap"
+    check options.find("banana") == -1
+    check options.delete("banana")
+    check options.sourceLen == 3
+    combo.optionFilterText = ""
+    check options.find("banana") == -1
 
   test "disabled and separator combo options are not activated":
     let
@@ -372,8 +381,8 @@ suite "nimkit comboboxes":
           following = newView(frame = rect(8, 72, 100, 24))
         defer:
           window.close()
-        previous.acceptsFirstResponder = true
-        following.acceptsFirstResponder = true
+        previous.focusable = true
+        following.focusable = true
         combo.editable = editable
         combo.popupPresentation = ppInline
         combo.selectedIndex = 0

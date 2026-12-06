@@ -9,30 +9,34 @@ Kosmo requires the "kosmo" feature. Enable it with Atlas:
 """
   .}
 
-import std/[math, monotimes, options, os, strutils, times, unicode]
+import std/[algorithm, math, monotimes, options, os, strutils, tables, times, unicode]
 
 from figdraw import len, `[]`
 from sigils/hom import findFirst, isSome
 
 import ./readerpresentation
+import ../foundation/[backrefs, urls]
 import ../nimkit as nimkit
+import ../services/filesystem/[filesearch, listings, workspacefiles]
+import ../services/git/status as gitstatus
 from ../nimkit/text/textruneutils import utf8RunesForText
-from ../nimkit/foundation/mainthreadwork import scheduleMainThreadWork
+from ../foundation/mainthreadwork import scheduleMainThreadWork, scheduleMainThreadTimer
 from ../nimkit/view/viewgeometry import setFrameFromLayout
-import ../nimkit/foundation/selectors as nimkitSelectors
+import ../nimkit/core/selectors as nimkitSelectors
 import
   ./[
-    about, applicationassets, cliopen, config, contextpanel, filesearchpanel, filetree,
-    gitdiff, githubviewer, hintsmode, inputtranslation, matterworkers, moe,
-    moehighlighting, panedocuments, panekeys, quickopen, recovery, scrolling, searchbar,
-    settings, shortcutpresentation, shortcuts, terminalsearch, textbackendlogging,
-    viewersearch, updater, workspacefiles,
+    about, applicationassets, claudeviewer, cliopen, config, contextpanel,
+    filesearchpanel, filetree, gitdiff, githubviewer, hintsmode, inputtranslation,
+    matterworkers, moe, moehighlighting, panedocuments, panekeys, quickopen, recovery,
+    scrolling, searchbar, settings, shortcutpresentation, shortcuts, terminalsearch,
+    textbackendlogging, viewersearch, updater, tmuxcontrol,
   ]
 
 export
-  cliopen, config, contextpanel, filesearchpanel, filetree, gitdiff, githubviewer,
-  hintsmode, moe, moehighlighting, panedocuments, quickopen, settings, shortcuts,
+  claudeviewer, cliopen, config, contextpanel, filesearchpanel, filetree, gitdiff,
+  githubviewer, hintsmode, moe, moehighlighting, panedocuments, quickopen, settings,
   terminalsearch
+export shortcuts except nativeEditingCommand, installKosmoFieldEditorCommands
 export applicationassets except configureKosmoApplicationAssets
 export shortcutpresentation except focusPanelNumber
 

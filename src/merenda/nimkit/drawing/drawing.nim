@@ -15,12 +15,11 @@ import ./images
 import ./renderresources
 import ./svgimages
 import ../themes
-import ../themes/themecore as themeCore
 import ../text/textstorage
 import ../text/textsnapshots
 import ../text/texttypes
-import ../foundation/types as nimkitTypes
-import ../foundation/assetcache
+import ../core/types as nimkitTypes
+import ../../services/assetcache
 
 export
   figdraw.FillGradientAxis, figdraw.FillKind, figdraw.Linear2, figdraw.Linear3,
@@ -273,7 +272,7 @@ proc uniformCornerRadii(
     if corner in roundedCorners:
       result[corner] = clamped.round().uint16
 
-proc figCornerRadii(radii: themeCore.CornerRadii): array[DirectionCorners, uint16] =
+proc figCornerRadii(radii: themes.CornerRadii): array[DirectionCorners, uint16] =
   result[dcTopLeft] = radii.topLeft.round().uint16
   result[dcTopRight] = radii.topRight.round().uint16
   result[dcBottomLeft] = radii.bottomLeft.round().uint16
@@ -373,7 +372,10 @@ proc normalizeLineAdvances(layout: var GlyphArrangement) =
     hasLineTop = false
     minimumY = float32.high
     maximumY = -float32.high
-  for line in layout.lines:
+  # Index the lines: `edit()` below may move `layout` to new storage, and the
+  # old storage can be freed by another owner while a `for` still borrows it.
+  for lineIndex in 0 ..< layout.lines.len:
+    let line = layout.lines[lineIndex]
     var
       lineMinimumY = float32.high
       lineMaximumY = -float32.high
@@ -397,23 +399,31 @@ proc normalizeLineAdvances(layout: var GlyphArrangement) =
       hasLineTop = true
     let offset = nextLineTop - lineMinimumY
     if abs(offset) > 0.001'f32:
+      # Unshare only when a line moves, so aligned layouts stay shared.
+      let data = addr layout.edit()
       for glyphIndex in line:
-        if glyphIndex >= 0 and glyphIndex < layout.arrangedGlyphs.len:
-          layout.arrangedGlyphs[glyphIndex].rect.y += offset
-          layout.arrangedGlyphs[glyphIndex].pos.y += offset
-        if glyphIndex >= 0 and glyphIndex < layout.selectionRects.len:
-          layout.selectionRects[glyphIndex].y += offset
-        if glyphIndex >= 0 and glyphIndex < layout.positions.len:
-          layout.positions[glyphIndex].y += offset
+        if glyphIndex >= 0 and glyphIndex < data[].arrangedGlyphs.len:
+          data[].arrangedGlyphs[glyphIndex].rect.y += offset
+          data[].arrangedGlyphs[glyphIndex].pos.y += offset
+        if glyphIndex >= 0 and glyphIndex < data[].selectionRects.len:
+          data[].selectionRects[glyphIndex].y += offset
+        if glyphIndex >= 0 and glyphIndex < data[].positions.len:
+          data[].positions[glyphIndex].y += offset
     let lineHeight = max(lineMaximumY - lineMinimumY, 0.0'f32)
     minimumY = min(minimumY, nextLineTop)
     maximumY = max(maximumY, nextLineTop + lineHeight)
     nextLineTop += lineHeight
 
   if hasLineTop:
-    layout.bounding.y = minimumY
-    layout.bounding.h = max(maximumY - minimumY, 0.0'f32)
-    layout.maxSize.y = max(layout.maxSize.y, layout.bounding.h)
+    let
+      height = max(maximumY - minimumY, 0.0'f32)
+      maxHeight = max(layout.maxSize.y, height)
+    if layout.bounding.y != minimumY or layout.bounding.h != height or
+        layout.maxSize.y != maxHeight:
+      let data = addr layout.edit()
+      data[].bounding.y = minimumY
+      data[].bounding.h = height
+      data[].maxSize.y = maxHeight
 
 proc paragraphIndices[T](runes: T): seq[int] =
   result = newSeq[int](runes.len + 1)
@@ -485,12 +495,13 @@ proc appendParagraphLayout(
     lines: openArray[Slice[int]],
     source: GlyphArrangement,
 ) =
+  let data = addr target.edit()
   for line in lines:
-    target.lines.add line
+    data[].lines.add line
     for glyphIndex in line:
-      target.arrangedGlyphs[glyphIndex] = source.arrangedGlyphs[glyphIndex]
-      target.positions[glyphIndex] = source.positions[glyphIndex]
-      target.selectionRects[glyphIndex] = source.selectionRects[glyphIndex]
+      data[].arrangedGlyphs[glyphIndex] = source.arrangedGlyphs[glyphIndex]
+      data[].positions[glyphIndex] = source.positions[glyphIndex]
+      data[].selectionRects[glyphIndex] = source.selectionRects[glyphIndex]
       visited[glyphIndex] = true
 
 proc mixedLineBreakLayout(
@@ -621,7 +632,9 @@ proc applyTextColors*(
     colors: seq[Fill]
     run: TextAttributeRun
     previousColor: nimkitTypes.Color
-  for spanIndex, span in layout.spans:
+  # Index the spans: `for` over a boxed field copies the whole seq.
+  for spanIndex in 0 ..< layout.spans.len:
+    let span = layout.spans[spanIndex]
     for glyphIndex in span:
       let sourceIndex =
         if not layout.isGlyphView() and layout.arrangedGlyphs.len == 0:
@@ -791,7 +804,10 @@ proc textLayout*(
     wrap,
   )
 
-proc textNaturalSize*(text: string, style: TextStyle): nimkitTypes.Size =
+proc naturalTextLayout(
+    text: string, style: TextStyle
+): tuple[layout: GlyphArrangement, size: nimkitTypes.Size] =
+  ## Unwrapped layout of `text` and the natural size measured from it.
   let
     fontSize = style.fontSize
     font = style.fontFor()
@@ -803,18 +819,21 @@ proc textNaturalSize*(text: string, style: TextStyle): nimkitTypes.Size =
         if ch == '\n':
           inc count
       count
-    layout = typesetForMeasurement(
-      bumpy.rect(0.0, 0.0, 10000.0, max(lineHeight * lineCount.float32, 100.0'f32)),
-      [(style, text)],
-      hAlign = Left,
-      vAlign = Top,
-      minContent = false,
-      wrap = false,
-    )
-  initSize(
-    max(layout.bounding.w, layout.maxSize.x),
-    max(lineHeight * lineCount.float32, layout.bounding.h),
+  result.layout = typesetForMeasurement(
+    bumpy.rect(0.0, 0.0, 10000.0, max(lineHeight * lineCount.float32, 100.0'f32)),
+    [(style, text)],
+    hAlign = Left,
+    vAlign = Top,
+    minContent = false,
+    wrap = false,
   )
+  result.size = initSize(
+    max(result.layout.bounding.w, result.layout.maxSize.x),
+    max(lineHeight * lineCount.float32, result.layout.bounding.h),
+  )
+
+proc textNaturalSize*(text: string, style: TextStyle): nimkitTypes.Size =
+  naturalTextLayout(text, style).size
 
 proc textNaturalSize*(text: string): nimkitTypes.Size =
   text.textNaturalSize(
@@ -831,21 +850,67 @@ proc runePrefix(text: string, count: int): string =
     result.add rune.toUTF8()
     inc index
 
+proc estimatedClipRunes(
+    layout: GlyphArrangement, budget: float32, runeCount: int
+): int =
+  ## Runes before the first glyph that ends past `budget`, from one layout.
+  result = runeCount
+  for glyphIndex in 0 ..< layout.arrangedGlyphs.len:
+    let glyph = layout.arrangedGlyphs[glyphIndex]
+    if glyph.rect.x + glyph.rect.w > budget:
+      result = min(result, glyph.source.runeStart)
+  result = max(result, 0)
+
 proc clippedText*(text: string, width: float32, style: TextStyle): string =
   if text.len == 0 or width <= 0.0'f32:
     return ""
-  if text.textNaturalSize(style).width <= width:
-    return text
+  let runeCount = text.runeLen()
+  # Glyphs are rarely narrower than a fifth of the font size, so a prefix of
+  # this many runes overflows whenever the visible text does. Shaping only the
+  # prefix keeps long strings in narrow cells cheap; if it fits after all, the
+  # whole text is measured.
+  let visibleRunes = int(width / max(style.fontSize * 0.2'f32, 1.0'f32)) + 2
+  var natural: tuple[layout: GlyphArrangement, size: nimkitTypes.Size]
+  if visibleRunes < runeCount:
+    natural = naturalTextLayout(text.runePrefix(visibleRunes), style)
+  if visibleRunes >= runeCount or natural.size.width <= width:
+    natural = naturalTextLayout(text, style)
+    if natural.size.width <= width:
+      return text
   let ellipsisWidth = TextEllipsis.textNaturalSize(style).width
   if ellipsisWidth > width:
     return ""
 
+  proc fits(count: int): bool =
+    (text.runePrefix(count) & TextEllipsis).textNaturalSize(style).width <= width
+
+  # Each probe typesets the prefix, so start from the cut the full layout's
+  # glyph geometry predicts and confirm it, instead of bisecting from scratch.
+  # Kerning against the ellipsis or reshaping at the cut can move the answer
+  # by a rune or two; bisect the remaining bracket in that case.
   var
     low = 0
-    high = text.runeLen()
+    high = runeCount
+  let estimate = clamp(
+    natural.layout.estimatedClipRunes(width - ellipsisWidth, runeCount), low, high
+  )
+  if fits(estimate):
+    low = estimate
+    if estimate < high:
+      if fits(estimate + 1):
+        low = estimate + 1
+      else:
+        high = estimate
+  else:
+    high = estimate - 1
+    if high > low:
+      if fits(high):
+        low = high
+      else:
+        dec high
   while low < high:
     let middle = (low + high + 1) div 2
-    if (text.runePrefix(middle) & TextEllipsis).textNaturalSize(style).width <= width:
+    if fits(middle):
       low = middle
     else:
       high = middle - 1
@@ -1378,13 +1443,15 @@ proc addRenderDrawable*(
     layer: ZLevel,
     parent: FigIdx,
     rect: nimkitTypes.Rect,
-    drawOps: openArray[DrawableOp],
+    drawOps: DrawOps,
     fillValue: Fill,
     stroke = RenderStroke(),
     drawSteps = 0'u16,
     drawAa = 0.0'f32,
 ): FigIdx {.discardable.} =
-  ## Adds one FigDraw drawable node containing caller-provided primitive operations.
+  ## Adds one FigDraw drawable node that shares `drawOps` with the caller.
+  ## The node and the caller reference the same storage until either side
+  ## edits it, so retained operations are not copied on each redraw.
   context.addFig(
     layer,
     parent,
@@ -1395,8 +1462,24 @@ proc addRenderDrawable*(
       drawStroke: stroke,
       drawSteps: drawSteps,
       drawAa: drawAa,
-      drawOps: @drawOps,
+      drawOps: drawOps,
     ),
+  )
+
+proc addRenderDrawable*(
+    context: DrawContext,
+    layer: ZLevel,
+    parent: FigIdx,
+    rect: nimkitTypes.Rect,
+    drawOps: openArray[DrawableOp],
+    fillValue: Fill,
+    stroke = RenderStroke(),
+    drawSteps = 0'u16,
+    drawAa = 0.0'f32,
+): FigIdx {.discardable.} =
+  ## Adds one FigDraw drawable node containing caller-provided primitive operations.
+  context.addRenderDrawable(
+    layer, parent, rect, toDrawOps(@drawOps), fillValue, stroke, drawSteps, drawAa
   )
 
 proc addRenderDrawable*(
@@ -1579,6 +1662,8 @@ proc appendSvg(
     for index in first ..< list.nodes.len:
       list.nodes[index].zlevel = layer
       case list.nodes[index].kind
+      of nkText:
+        resources.addFonts(list.nodes[index].textLayout)
       of nkImage:
         resources.addImage(list.nodes[index].image.id)
       of nkMsdfImage:

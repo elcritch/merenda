@@ -22,7 +22,7 @@ import std/[hashes, tables]
 import figdraw
 
 import ./renderresources
-import ../foundation/types
+import ../core/types
 
 type
   RenderViewId* = distinct uint64
@@ -197,59 +197,15 @@ proc newRenderSceneReplica*(): RenderScene =
   result.replicaMode = true
 
 proc copyRenderList(list: RenderList): RenderList =
+  ## Copies the node storage for the renderer. FigDraw keeps glyph, rune and
+  ## drawable payloads in atomically refcounted, copy-on-write boxes, so the
+  ## copies share them safely across threads without deep isolation.
   result.nodes = newSeqOfCap[Fig](list.nodes.len)
   for node in list.nodes:
     result.nodes.add node
   result.rootIds = newSeqOfCap[FigIdx](list.rootIds.len)
   for root in list.rootIds:
     result.rootIds.add root
-
-proc isolateSequence[T](values: openArray[T]): seq[T] =
-  result = newSeqOfCap[T](values.len)
-  for value in values:
-    result.add value
-
-proc isolateGlyphArrangement(layout: GlyphArrangement): GlyphArrangement =
-  result = layout
-  result.lines = layout.lines.isolateSequence()
-  result.spans = layout.spans.isolateSequence()
-  result.fonts = layout.fonts.isolateSequence()
-  result.spanColors = layout.spanColors.isolateSequence()
-  if layout.isGlyphView():
-    return
-  result.sourceRunes = layout.sourceRunes.copyUtf8Runes()
-  result.arrangedGlyphs = layout.arrangedGlyphs.isolateSequence()
-  if layout.sourceRunes.sameUtf8Runes(layout.runes):
-    result.runes = result.sourceRunes
-  else:
-    result.runes = layout.runes.copyUtf8Runes()
-  result.positions = layout.positions.isolateSequence()
-  result.selectionRects = layout.selectionRects.isolateSequence()
-
-proc isolateDrawableOp(operation: DrawableOp): DrawableOp =
-  result = operation
-  if operation.kind == dkBezier:
-    result.controls = operation.controls.isolateSequence()
-
-proc isolateFig(node: Fig): Fig =
-  result = node
-  case node.kind
-  of nkText:
-    result.textLayout = node.textLayout.isolateGlyphArrangement()
-  of nkDrawable:
-    result.drawOps = newSeqOfCap[DrawableOp](node.drawOps.len)
-    for operation in node.drawOps:
-      result.drawOps.add operation.isolateDrawableOp()
-  else:
-    discard
-
-proc isolateRenderList(list: RenderList): RenderList =
-  ## Clones nested glyph/drawable sequences as well as the outer node storage.
-  ## Renderer updates must not share ARC-managed payloads with the UI scene.
-  result.nodes = newSeqOfCap[Fig](list.nodes.len)
-  for node in list.nodes:
-    result.nodes.add node.isolateFig()
-  result.rootIds = list.rootIds.isolateSequence()
 
 proc nodeRenderList(node: Fig): RenderList =
   discard result.addRoot(node)
@@ -943,7 +899,7 @@ proc copyLayerContributions(
   result = newSeqOfCap[RenderLayerContribution](layers.len)
   for layer in layers:
     result.add RenderLayerContribution(
-      level: layer.level, contents: layer.contents.isolateRenderList()
+      level: layer.level, contents: layer.contents.copyRenderList()
     )
 
 proc transferFrame(
@@ -962,10 +918,10 @@ proc transferFrame(
     captured: captured,
   )
   if captured:
-    result.placement = entry.placement.isolateFig()
-    result.shell = entry.shell.isolateFig()
-    result.contentTransform = entry.contentTransform.isolateFig()
-    result.escapedTransform = entry.escapedTransform.isolateFig()
+    result.placement = entry.placement
+    result.shell = entry.shell
+    result.contentTransform = entry.contentTransform
+    result.escapedTransform = entry.escapedTransform
     result.slots = newSeqOfCap[RenderViewSlotFrame](entry.slotOrder.len)
     for slotId in entry.slotOrder:
       let slot = entry.slots[slotId]
@@ -979,8 +935,8 @@ proc transferFrame(
         usesVisibleRect: slot.usesVisibleRect,
       )
       if slotCaptured:
-        frameSlot.contents = slot.contents.isolateRenderList()
-        frameSlot.escapedContents = slot.escapedContents.isolateRenderList()
+        frameSlot.contents = slot.contents.copyRenderList()
+        frameSlot.escapedContents = slot.escapedContents.copyRenderList()
         frameSlot.extraLayers = slot.extraLayers.copyLayerContributions()
       result.slots.add move frameSlot
 

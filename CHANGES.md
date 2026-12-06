@@ -2,6 +2,175 @@
 
 ## Unreleased
 
+- Render updates no longer deep-copy text layouts and drawable paths before
+  handing them to the renderer thread. FigDraw now shares these payloads
+  through atomically refcounted, copy-on-write boxes, so Merenda's isolation
+  pass is gone. Canvas drawables share their operations with the render tree
+  instead of copying them on every redraw, and text line alignment only
+  copies a shared layout when a line actually moves. Requires FigDraw 0.51.0
+  and thetos 0.15.0 or later. Against FigDraw 0.50.2 with the text fixes
+  below, a full redraw frame drops from 5.2 ms to 4.1 ms, Markdown load from
+  91 ms to 84 ms, and typing into a large TextView from 26 ms to 23 ms.
+- Text line metrics find each line's fonts once per span, by binary search,
+  instead of scanning every span for every glyph, and resolve the text
+  containers once per layout instead of once per line. Loops over shared
+  glyph fields index them instead of copying the whole seq, which a `for`
+  loop over a boxed FigDraw field would do. Markdown load and resize are
+  roughly 2x faster together with the clipping change below.
+- Clipped single-line text (text fields, labels, buttons, menus and table
+  cells) shapes far less text per draw. `clippedText` measures only the
+  prefix that could be visible and starts from the cut point the shaped
+  glyphs predict, so it confirms the result with one or two measurements
+  instead of bisecting with a full typeset per step. Text fields no longer
+  lay out their whole string on every draw when not editing; the new
+  `TextLayoutManager.containerBounds` gives the text rect without layout.
+- Kosmo's **Show Claude Sessions** tab (`primary-Shift-K`) lists the prompts in
+  a project's Claude Code sessions, newest first, with the files each prompt
+  edited. Select an edit to see its diff in a separate Claude Diff tab, or
+  combine a prompt's or the whole session's edits. Add `kosmo --claude-hook`
+  as a Claude Code hook to refresh the tab immediately and show whether Claude
+  is working or waiting for input. See [Claude Code sessions](docs/claude-code.md).
+- Nested NimKit submenus, such as Kosmo's **Check Out Remote Branch**, redraw
+  when scrolled or hovered. Views drawn outside a parent that does not clip now
+  trigger a window redraw at any depth.
+- New Kosmo windows and editor panes use the tab colors selected in Kosmo Settings.
+- Kosmo keeps the branch checkout menu stable during Git updates and measures it
+  once when opening.
+- GitHub auto-refresh pauses between requests during ongoing workspace changes.
+- Kosmo scrolls smoothly while agents or other tools edit files and run Git.
+  Git status refreshes no longer rebuild the branch menu unless branches or
+  worktrees change. NimKit only reinstalls the native macOS menu bar when a
+  menu it presents changes, not when a popup or context menu does.
+- Hidden NimKit views no longer trigger window redraws, so busy terminals in
+  hidden containers stop costing frames.
+- On macOS, Metal rendering no longer flushes the hidden OpenGL surface on the
+  main thread every frame. FigDraw 0.50.2 includes the upstream Siwin change.
+- NimKit reuses the font and image ID sets sent to the renderer on placement-only
+  scene updates, reducing the cost of moving image-heavy views.
+- Attach a tmux session with `kosmo --tmux work`, creating it if needed, or add
+  `--ssh user@host` for a remote session. Each pane opens in a labeled terminal
+  tab with scrollback in the originating or active Kosmo window. Closing the
+  session's last tab detaches it from that window. Omit the session name to
+  create a new tmux session locally or over SSH.
+- Right-click a Kosmo tmux tab to open a tmux window or reopen a hidden pane
+  in that session. Right-click a disconnected tmux tab to reconnect it.
+- Use Terminex 0.4.3 to keep shell title updates out of command output.
+- Release closed terminal tabs, Markdown previews, and editor panes in Kosmo.
+  Closing a window also releases its file browser and table views.
+- NimKit's `MonoTextView.rawEventAction` accepts a `nimcall` proc that receives
+  the view and the input event. Existing `rawEventHandler` closures still work.
+- Kosmo's Markdown, Git diff, and GitHub viewers implement NimKit's
+  `TextSearchHostProtocol` to supply search text, reveal matches, and clear selections.
+- Markdown previews draw fenced `mermaid` diagrams as SVG with native FigDraw
+  text and support zooming and panning inside the preview. The Atlas `mermaid`
+  feature is enabled automatically for Kosmo. Fences that cannot be rendered
+  remain visible as code.
+- Markdown previews use the zoomable SVG viewer for linked and embedded SVGs.
+  Kosmo opens SVG and Mermaid files with its source and preview toolbar.
+- Require Sigils 0.39.4 and Thetos 0.10.1 or later.
+- Import NimKit by area, for example `merenda/nimkit/[controls, text, view]`.
+  The full toolkit remains available from `merenda/nimkit`.
+- The experimental NimKit shared library supports the button, checkbox, radio,
+  counter, matrix, split-view, and text-field demos. Install dependencies with
+  Atlas, then run `nim buildDynlib` using Nim 2.4.2 with `nifler`, `nifmake`,
+  and the compiler sources. Compile clients with `nim c -d:merenda.nimkitDynlib`.
+- Shared-library clients use the library's resource, theme, and widget
+  implementations. Area imports such as `merenda/nimkit/[controls, view]`
+  use the shared bindings with `-d:merenda.nimkitDynlib`, which also enables
+  short imports such as `import nimkit/app`.
+- Code that uses table setup helpers such as `installTableDrawingProtocols`
+  can import `merenda/nimkit/tables/tableviews`. View layout internals such
+  as `markLocalNeedsDisplay` are available from `merenda/nimkit/view/viewbase`.
+- For direct imports, use `merenda/nimkit/view` for view bindings and
+  `merenda/nimkit/debug/intrinsicprofiling` for intrinsic profiling. Import
+  `merenda/nimkit/themes` for content palettes and `merenda/nimkit/text` or
+  `merenda/nimkit/terminal` to apply them to widgets.
+
+- Hold Option or Alt in Kosmo’s Files branch selector for branch actions.
+  The Repository submenu fetches or pulls, and inactive local branches can be
+  fast-forwarded from their matching branches on origin.
+- Update → Fetch from Origin is now Repository → Fetch origin main:main (or
+  master:master), which runs
+  `git fetch origin main:main` for the default branch instead of fetching all
+  of origin. It is disabled while that branch is checked out in a worktree.
+- `kosmo --diff -c 'git diff main...'` shows the diff a shell command prints.
+  The view's Refresh button re-runs the command, and Auto-refresh re-runs it
+  every 2 seconds.
+- Git Diff's revision selector tooltips show the full selected branch name
+  and the checked-out branch.
+- Repository → Check Out Remote Branch lists remote branches that have no
+  local branch yet and switches to a new local branch that tracks the chosen
+  one.
+- Create and remove Git worktrees from Kosmo’s branch selector. Repository →
+  New Worktree… creates a branch from the default branch, and a branch’s
+  Check Out in New Worktree… uses an existing branch. Both place the worktree
+  beside the main checkout by default and can open it in a new window.
+  Branches checked out in another worktree appear in cyan, as in `git branch`,
+  and offer Open Terminal Here. Linked worktrees also offer Remove Worktree…,
+  which keeps the branch, refuses worktrees open in Kosmo, and can discard
+  uncommitted changes.
+- Clean up merged local branches, including squash merges whose changes
+  are in the default branch. Repository → Clean Up All shows a selectable list
+  before deleting branches.
+- Import Git, subprocess, file listing, file search, workspace watch and
+  inventory, and HTTP download APIs from `merenda/services`.
+- Import URL values, atomic file writes, and back references from
+  `merenda/foundation/[urls, atomicfiles, backrefs]`.
+- Import shared workers, application-thread work scheduling, and timer dispatch
+  from `merenda/foundation/[backgroundworkers, mainthreadwork, timerthreads]`.
+- Import undo history and signal dispatch helpers from `merenda/foundation` and
+  asset installation and URL loading from `merenda/services`.
+- Import NimKit's shared UI types and selectors from `merenda/nimkit/core`.
+- Merge open pull requests from Kosmo's GitHub view with a merge commit,
+  squash merge, or rebase merge.
+- Open the selected project's GitHub view with the shortcut when its root has
+  focus in Files.
+- Solve independent groups of constrained views separately, and skip the
+  solver for views without constraints. In the DirectView task demo, 100-row
+  live updates are 3–24 times faster. In the synthetic 300-row form and stack,
+  the first layout is 8 times faster. Solved frames are unchanged.
+- Reuse each view's solver variables across layout passes instead of
+  allocating new ones for every solve.
+
+- Keep frames that a container such as `StackView` assigns when the layout
+  solver runs. The solver no longer resizes those views to their intrinsic
+  size before the container stretches them back. Each layout pass now moves
+  only views whose geometry changes, and geometry observers no longer cause
+  repeated layout feedback.
+- Add `performAfterLayout` to run work once the current layout pass finishes.
+  Popup hosts use it to follow their anchor when layout moves it.
+- Name the view whose frame changed in layout feedback diagnostics, rather than
+  the root view.
+- Redraw a control when its field editor starts or ends editing, so hosted
+  table cells hide their previous value.
+
+- Add a model-backed tag picker with shared input and chip views, configurable
+  placement, and a reactive upload form example.
+- Replace TokenField's `onSelect`, `onRemove`, and `onChange` callbacks with
+  `tokenFieldDidSelect`, `tokenFieldDidRemove`, and `tokenFieldDidChange` Sigils
+  signals. Connect a slot to the corresponding signal. Selection with
+  `notify = false` skips the aggregate change signal and control action.
+  The select signal and any query-clear signal still fire.
+
+- Restore clipboard shortcuts in Kosmo Quick Open and show file paths in
+  document tab tooltips.
+- Add a match-case control to editor search and replacement.
+- Limit Kosmo's Close Others tab action to the clicked tab's pane.
+- Complete document tab closes by identity after a reload or deferred approval.
+  Share relative tab selection between NimKit and Kosmo.
+- Use collection operations on `DocumentTabs`, including `find`, `add`, `insert`,
+  `delete`, `move`, and `clear`. Look up displayed tabs with `tabs[index]` or
+  `tabs[id]`, select them with `selectedItem=`, and request a close with `closeTab`.
+  Data sources supply models on reload.
+- Use shorter collection APIs on `TabView`, `CompactTabView`, `Menu`,
+  `ComboBoxOptionList`, `OutlineView`, and `CollectionView`. Set tab selection
+  with `selectedIndex=` and use `trySelect` when the result matters. Menu
+  lookups use displayed item indices: `menu{index}` and `menu{id}` return nil
+  when absent, while `menu[index]` and `menu[id]` require an existing item.
+- Rename NimKit's `acceptsFirstResponder` property to `focusable`, including in
+  DirectView widget arguments and responder protocol overrides.
+- Remove the experimental ViewSpec API. Use DirectView for declarative views.
+
 - Show Kosmo's About information in a NimKit window that closes with Cmd-W.
 - Open web links in Kosmo's Markdown previews in the system default browser.
 - Scroll faster in Quick Open while holding Control.
@@ -32,6 +201,21 @@
 - DirectView `onAction` and `onChange` handlers take the typed widget first,
   followed by the receiver and optional context. The receiver parameter can use
   a base type such as `Responder` or `DynamicAgent`.
+- Pass an `ActionSelector` or a named sender-first proc directly to DirectView
+  `onAction` and `onChange`, as shown in the form editor examples.
+- Allow helpers to call `bindTextField` and `bindValue` on a mounted DirectView
+  widget to use its existing scope. Bindings stop updating when the owning
+  composition is released.
+- Replace `arrangedSizing(policy)` with `this.arrangedSizing = policy` in the
+  widget body.
+- Use `this.patchText(value)` to preserve text drafts across body updates.
+  `TextField(stringValue = value)` and `this.stringValue = value` can now
+  overwrite a draft when the body reruns.
+- Register DirectView bindings and actions through the widget with
+  `this.bindTextField`, `this.bindValue`, `this.onAction`, and `this.onChange`.
+  Add the widget receiver to existing calls in DirectView bodies.
+- Bind a writable `Sigil[string]` directly with `bindTextField`. Use context-free
+  callbacks when text or value bindings only need the controller.
 - Fix DirectView bodies evaluating the host expression twice. A host can be
   cleared and rebuilt after a nested setter or key check raises.
 - Preserve pending binding updates across callback failures and synchronize
@@ -131,7 +315,7 @@
 - Add opt-in typed undo coalescing, explicit gesture boundaries and a total
   undo/redo group limit. See `docs/undo-history.md` for checkpoint and replay
   contracts. The formatted-form experiment demonstrates local/shared drafts,
-  explicit acceptance and owned bindings in `examples/form_editors.nim`.
+  explicit acceptance and owned bindings in `examples/form_editors/`.
 - Batch DirectView stack ordering and reuse FormView child measurements within
   each layout pass. Synthetic arrangement measurements and their limits are in
   `docs/benchmarks/layout/README.md`.

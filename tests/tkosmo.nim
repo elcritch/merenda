@@ -5,6 +5,7 @@ import merenda/nimkit
 import merenda/kosmo/kosmo
 import kosmo/fixtures/ui
 import kosmo/adaptiveappearance
+import kosmo/claudesessions
 import kosmo/cli
 import kosmo/cliopen
 import kosmo/config
@@ -19,6 +20,7 @@ import kosmo/github
 import kosmo/hostcommands
 import kosmo/frontendwork
 import kosmo/hintsmode
+import kosmo/lifetimes
 import kosmo/lsptcp
 import kosmo/markdownactivation
 import kosmo/markdownpreviewbudget

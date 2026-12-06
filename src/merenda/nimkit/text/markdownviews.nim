@@ -5,7 +5,7 @@
 ## construction between application frames. HTML image tags share the native
 ## Markdown image path; other raw HTML stays inert. Local images resolve
 ## explicitly, remote images load through a background worker, and unavailable
-## images use linked alt text.
+## images use linked alt text. Mermaid fences can render as native diagram images.
 
 import
   std/[
@@ -16,7 +16,8 @@ import
 import std/hashes
 from pkg/pixie import resize
 
-from figdraw import SystemTypeface, Utf8Runes, arrangedGlyphs, len, pairs, `[]`
+from figdraw import FontRef, SystemTypeface, Utf8Runes, arrangedGlyphs, len, pairs, `[]`
+from pkg/vmath import x, y
 
 import markdown as markdownParser
 from markdownpkg/entities import htmlEntityToUtf8
@@ -28,18 +29,20 @@ from ../app/windows import Window, firstResponder, makeFirstResponder
 import ../containers/outlineviews
 import ../controls/buttons
 import ../drawing
-import ../foundation/backrefs
-import ../foundation/events
-import ../foundation/mainthreadwork
-import ../foundation/selectors
-import ../foundation/types
-import ../foundation/urlassets
-import ../foundation/urls
+import ../drawing/svgviews
+import ../../foundation/backrefs
+import ../core/events
+import ../../foundation/mainthreadwork
+import ../core/selectors
+import ../core/types
+import ../../services/urlassets
+import ../../foundation/urls
 import ../themes
 from ../view/viewgeometry import setFrameFromLayout
 import ./textruneutils
 import ../view/views
 import ./markdownhtmlimages
+import ./markdownmermaid
 import ./markdownparsing
 import ./matterhighlighting
 import ./syntaxhighlighting
@@ -80,7 +83,12 @@ type
   MarkdownImageLoader* = proc(url: string): ImageResource {.closure.}
     ## Application-provided resolver for non-local or generated Markdown images.
 
-  MarkdownImageContentTypeLoader = proc(url: string): string {.closure.}
+  MarkdownImageAsset = object
+    image: ImageResource
+    svg: SvgMtsdfResource
+    mediaType: string
+
+  MarkdownImageAssetLoader = proc(url: string): MarkdownImageAsset {.closure.}
 
   MarkdownBlockStyle* = object ## Native panel styling for a Markdown block.
     backgroundColor*: Color ## Fill behind the block contents.
@@ -136,6 +144,7 @@ type
   MarkdownImagePresentation = object
     range: TextRange
     image: ImageResource
+    svgView: SvgView
     displaySize: Size
 
   MarkdownRangeLayout = object
@@ -254,8 +263,7 @@ type
     images: seq[MarkdownImagePresentation]
     imageUrls: seq[string]
     style: MarkdownStyle
-    imageLoader: MarkdownImageLoader
-    imageContentTypeLoader: MarkdownImageContentTypeLoader
+    imageLoader: MarkdownImageAssetLoader
     syntaxHighlighter: SyntaxHighlighter
     codeIndex: proc(token: markdownParser.Token): int {.closure.}
     cachedCodeSpans: proc(index: int): seq[SyntaxTokenSpan] {.closure.}
@@ -401,8 +409,7 @@ type
     xImageBasePath: string
     xImageLoader: MarkdownImageLoader
     xUrlAssetLoader: UrlAssetLoader
-    xImageCache: Table[string, ImageResource]
-    xImageMediaTypes: Table[string, string]
+    xImageCache: Table[string, MarkdownImageAsset]
     xPendingUrlAssets: Table[string, UrlAssetHandle]
     xCollapsedMarkdownHeadings: HashSet[string]
     xKnownMarkdownHeadings: HashSet[string]
@@ -444,9 +451,18 @@ func markdownSource(view: MarkdownView): lent string =
 func headingCollapsed(view: MarkdownView, headingIdentifier: string): bool =
   not view.isNil and headingIdentifier in view.xCollapsedMarkdownHeadings
 
-proc markdownHeadingDidToggle*(
-  view: MarkdownView, identifier: string, collapsed: bool
-) {.signal.}
+protocol MarkdownViewEvents:
+  proc markdownHeadingDidToggle*(
+    view: MarkdownView, identifier: string, collapsed: bool
+  ) {.signal.}
+
+  ## Emitted on the view's owning thread after the latest parse is applied.
+  ## `workerThreadId` is `-1` for a parser with synchronous extensions.
+  proc markdownDidFinishParsing*(view: MarkdownView, workerThreadId: int) {.signal.}
+
+  proc markdownRetainedCostDidChange*(view: MarkdownView) {.signal.}
+  proc markdownOwnerRetentionDidChange*(owner: MarkdownDocumentOwner) {.signal.}
+  proc markdownRetirementDidChange*(receipt: MarkdownRetirement) {.signal.}
 
 proc toggleHeading(view: MarkdownView, headingIdentifier: string): bool =
   if view.isNil or headingIdentifier.len == 0:
@@ -560,7 +576,7 @@ proc newMarkdownHeadingDisclosureButton(
   discard result.withProtocol(MarkdownHeadingDisclosureDrawing)
   discard result.withProtocol(MarkdownHeadingDisclosureAccessibility)
   let weakButton = result.unsafeWeakRef()
-  let toggleAction = actionSelector("nimkit.toggleMarkdownHeading")
+  let toggleAction = actionSelector(sig"nimkit.toggleMarkdownHeading")
   result.action = toggleAction
   result.target = newActionTarget(toggleAction) do(sender: DynamicAgent):
     discard sender
@@ -675,10 +691,6 @@ proc resolvedConfig(config: MarkdownParserConfig): MarkdownParserConfig =
   else:
     config
 
-proc markdownOwnerRetentionDidChange*(owner: MarkdownDocumentOwner) {.signal.}
-proc markdownRetainedCostDidChange*(view: MarkdownView) {.signal.}
-proc markdownRetirementDidChange*(receipt: MarkdownRetirement) {.signal.}
-
 func isMarkdownRetirementPending*(receipt: MarkdownRetirement): bool =
   not receipt.isNil and receipt.xPending
 
@@ -750,6 +762,9 @@ proc markdownAstPayload(token: markdownParser.Token): uint64 =
   result = uint64(sizeof(token[]) + token.doc.len)
   if token of markdownParser.CodeBlock:
     result += uint64(markdownParser.CodeBlock(token).info.len)
+  when MarkdownMermaidEnabled:
+    if token of MarkdownMermaidBlock:
+      result += uint64(sizeof(string) + MarkdownMermaidBlock(token).svg.len)
   if token of markdownParser.Paragraph:
     result += uint64(markdownParser.Paragraph(token).trailing.len)
   if token of markdownParser.Blockquote:
@@ -831,9 +846,14 @@ proc retainedMarkdownCost*(view: MarkdownView): MarkdownRetainedCost =
   for index in 0 ..< textView.markdownImages.len:
     let presentation {.cursor.} = textView.markdownImages[index]
     payload.addMarkdownImagePayload(presentation.image)
-  for key, image in view.xImageCache:
+    if not presentation.svgView.isNil:
+      payload.addTextPayloadBytes(presentation.svgView.layerStorageBytes())
+  for key, asset in view.xImageCache:
     payload.addTextPayloadBytes(key.len + sizeof(string))
-    payload.addMarkdownImagePayload(image)
+    payload.addMarkdownImagePayload(asset.image)
+    payload.addTextPayloadBytes(
+      asset.mediaType.len + asset.svg.layers.len * sizeof(SvgLayer)
+    )
   payload.addTextPayloadBytes(
     view.xMarkdownNavigationItems.len * sizeof(MarkdownNavigationItem)
   )
@@ -910,13 +930,25 @@ proc imageLineFontSize(attributes: TextAttributes, imageHeight: float32): float3
       break
     result *= targetLineHeight / measuredLineHeight
 
-proc resolvedImageContentType(builder: MarkdownBuilder, url: string): string =
-  if not builder.imageContentTypeLoader.isNil:
-    result = builder.imageContentTypeLoader(url).normalizedMediaType()
+proc resolvedImageContentType(asset: MarkdownImageAsset, url: string): string =
+  result = asset.mediaType.normalizedMediaType()
   if not result.isImageMediaType():
     result = initUrl(url).mediaType()
   if not result.isImageMediaType():
     result = "image/*"
+
+proc markdownSvgResource(
+    data: string, style: MarkdownStyle, language = defaultLanguageTag()
+): SvgMtsdfResource =
+  let fontName = style.bodyFontName
+  let fontFace = style.bodyFontFace
+  newSvgMtsdfResource(
+    data,
+    resolveFont = proc(family: string, size: float32): FontRef =
+      TextStyle(
+        fontName: fontName, fontFace: fontFace, fontSize: size, language: language
+      ).textFont(),
+  )
 
 func bodyAttributes(style: MarkdownStyle): TextAttributes =
   defaultTextAttributes(
@@ -997,12 +1029,11 @@ proc add(builder: var MarkdownBuilder, rendered: sink MarkdownBuilder) =
     for slice in shifted.sourceSlices.mitems:
       slice.documentStart += offset
     builder.codeBlocks.add shifted
-  for presentation in rendered.images:
-    var shifted = presentation
-    shifted.range = initTextRange(
-      offset + int(presentation.range.location), int(presentation.range.length)
-    )
-    builder.images.add shifted
+  for presentation in rendered.images.mitems:
+    var shifted = move presentation
+    shifted.range =
+      initTextRange(offset + int(shifted.range.location), int(shifted.range.length))
+    builder.images.add move shifted
   for presentation in rendered.tables:
     var shifted = presentation
     shifted.range = initTextRange(
@@ -1057,6 +1088,53 @@ proc renderInlineChildren(
           continue
     builder.renderInline(child, attributes)
 
+proc addImageAttachment(
+    builder: var MarkdownBuilder,
+    presentation: sink MarkdownImagePresentation,
+    attachment: TextAttachment,
+    attributes: TextAttributes,
+) =
+  if builder.text.len > 0 and not builder.text.endsWith("\n"):
+    builder.add("\n", attributes)
+
+  let start = builder.runeLength
+  var imageAttributes = attributes
+  imageAttributes.foregroundColor = color(0.0, 0.0, 0.0, 0.0)
+  imageAttributes.fontSize = attributes.imageLineFontSize(attachment.size.height)
+  imageAttributes.link = attachment.fileUrl
+  imageAttributes.attachment = attachment
+  builder.add(" ", imageAttributes)
+  presentation.range = initTextRange(start, 1)
+  presentation.displaySize = attachment.size
+  builder.images.add move presentation
+  builder.add("\n", attributes)
+
+proc renderSvgBlock(
+    builder: var MarkdownBuilder,
+    data, identifier, label: string,
+    attributes: TextAttributes,
+): bool =
+  try:
+    var svg = markdownSvgResource(data, builder.style, attributes.language)
+    let size =
+      initSize(svg.size.x, svg.size.y).scaledDown(builder.style.maximumImageSize)
+    let attachment = initTextAttachment(
+      identifier = identifier,
+      contentType = "image/svg+xml",
+      size = svgPreviewSize(size),
+      metadata = [TextMetadataItem(key: "alt", value: label)],
+    )
+    builder.addImageAttachment(
+      MarkdownImagePresentation(
+        svgView: newSvgView(move svg, accessibilityLabel = label)
+      ),
+      attachment,
+      attributes,
+    )
+    return true
+  except CatchableError:
+    discard
+
 proc renderImage(
     builder: var MarkdownBuilder,
     token: markdownParser.Image,
@@ -1064,14 +1142,22 @@ proc renderImage(
     requestedSize = Size(),
 ) =
   builder.imageUrls.add(token.url)
-  var image: ImageResource
+  var asset: MarkdownImageAsset
   if not builder.imageLoader.isNil:
     try:
-      image = builder.imageLoader(token.url)
+      asset = builder.imageLoader(token.url)
     except CatchableError:
       discard
 
-  if image.isNil or image.size().width <= 0.0'f32 or image.size().height <= 0.0'f32:
+  let hasSvg = asset.svg.layers.len > 0
+  let imageSize =
+    if hasSvg:
+      initSize(asset.svg.size.x, asset.svg.size.y)
+    elif not asset.image.isNil:
+      asset.image.size()
+    else:
+      Size()
+  if imageSize.width <= 0 or imageSize.height <= 0:
     var fallbackAttributes = attributes
     fallbackAttributes.foregroundColor = builder.style.linkColor
     fallbackAttributes.link = token.url
@@ -1082,39 +1168,52 @@ proc renderImage(
       builder.renderInlineChildren(token, fallbackAttributes)
     return
 
-  if builder.text.len > 0 and not builder.text.endsWith("\n"):
-    builder.add("\n", attributes)
-
   let
-    displaySize = image.size().resolvedImageSize(requestedSize).scaledDown(
+    displaySize = imageSize.resolvedImageSize(requestedSize).scaledDown(
         builder.style.maximumImageSize
       )
-    start = builder.runeLength
     fileName = initUrl(token.url).lastPathComponent()
-  var imageAttributes = attributes
-  imageAttributes.foregroundColor = color(0.0, 0.0, 0.0, 0.0)
-  imageAttributes.fontSize = attributes.imageLineFontSize(displaySize.height)
-  imageAttributes.link = token.url
-  imageAttributes.attachment = initTextAttachment(
+  let attachment = initTextAttachment(
     identifier = "markdown-image:" & token.url,
-    contentType = builder.resolvedImageContentType(token.url),
+    contentType = asset.resolvedImageContentType(token.url),
     fileName = fileName,
     fileUrl = token.url,
-    size = displaySize,
+    size =
+      if hasSvg:
+        svgPreviewSize(displaySize)
+      else:
+        displaySize,
     metadata = [
       TextMetadataItem(key: "alt", value: token.alt),
       TextMetadataItem(key: "title", value: token.title),
     ],
   )
-  builder.add(" ", imageAttributes)
-  builder.images.add MarkdownImagePresentation(
-    range: initTextRange(start, 1), image: image, displaySize: displaySize
-  )
-  builder.add("\n", attributes)
+  let presentation =
+    if hasSvg:
+      let label = if token.alt.len > 0: token.alt else: "SVG image"
+      MarkdownImagePresentation(
+        svgView: newSvgView(move asset.svg, accessibilityLabel = label)
+      )
+    else:
+      MarkdownImagePresentation(image: asset.image)
+  builder.addImageAttachment(presentation, attachment, attributes)
+
+proc renderRawSvg(
+    builder: var MarkdownBuilder, html: string, attributes: TextAttributes
+): bool =
+  if html.len == 0 or (html[0] != '<' and not html[0].isSpaceAscii):
+    return
+  let markup = html.strip()
+  markup.startsWith("<svg") and markup.endsWith("</svg>") and
+    builder.renderSvgBlock(
+      markup, "markdown-svg:" & $hash(markup), "SVG image", attributes
+    )
 
 proc renderHtmlImages(
     builder: var MarkdownBuilder, html: string, attributes: TextAttributes
 ): bool =
+  if builder.renderRawSvg(html, attributes):
+    return true
   var htmlImages: seq[MarkdownHtmlImage]
   if not html.parseMarkdownHtmlImages(htmlImages):
     return
@@ -1260,8 +1359,8 @@ proc listPrefixWidth(prefix: string, attributes: TextAttributes): float32 =
     rect(0.0'f32, 0.0'f32, 10_000.0'f32, max(measured.fontSize * 4.0'f32, 100.0'f32)),
     newTextStorage(prefix, measured),
   )
-  for glyph in layout.arrangedGlyphs:
-    result += glyph.advance[0]
+  for glyphIndex in 0 ..< layout.arrangedGlyphs.len:
+    result += layout.arrangedGlyphs[glyphIndex].advance[0]
   listPrefixWidths[key] = result
 
 proc renderListItem(
@@ -1547,11 +1646,9 @@ proc addTableCellLine(
       if attributes.hasAttachment:
         for image in cell.images:
           if int(image.range.location) <= index and image.range.maxIndex > index:
-            builder.images.add MarkdownImagePresentation(
-              range: initTextRange(start, 1),
-              image: image.image,
-              displaySize: image.displaySize,
-            )
+            var placed = image
+            placed.range = initTextRange(start, 1)
+            builder.images.add move placed
   if rightPadding > 0:
     builder.add(" ".repeat(rightPadding), paddingAttributes)
 
@@ -1580,7 +1677,6 @@ proc renderTable(
         var renderedCell = MarkdownBuilder(
           style: builder.style,
           imageLoader: builder.imageLoader,
-          imageContentTypeLoader: builder.imageContentTypeLoader,
           syntaxHighlighter: builder.syntaxHighlighter,
           codeIndex: builder.codeIndex,
           cachedCodeSpans: builder.cachedCodeSpans,
@@ -1723,7 +1819,6 @@ proc renderContainerChild(
   var rendered = MarkdownBuilder(
     style: builder.style,
     imageLoader: builder.imageLoader,
-    imageContentTypeLoader: builder.imageContentTypeLoader,
     syntaxHighlighter: builder.syntaxHighlighter,
     codeIndex: builder.codeIndex,
     cachedCodeSpans: builder.cachedCodeSpans,
@@ -1764,7 +1859,6 @@ proc renderBlockquote(
   var quoted = MarkdownBuilder(
     style: builder.style,
     imageLoader: builder.imageLoader,
-    imageContentTypeLoader: builder.imageContentTypeLoader,
     syntaxHighlighter: builder.syntaxHighlighter,
     codeIndex: builder.codeIndex,
     cachedCodeSpans: builder.cachedCodeSpans,
@@ -1844,7 +1938,8 @@ proc renderBlock(
   if token.isNil:
     return
   if token of markdownParser.Paragraph:
-    builder.renderParagraph(token, attributes)
+    if not builder.renderRawSvg(token.doc, attributes):
+      builder.renderParagraph(token, attributes)
   elif token of markdownParser.Heading:
     let heading = markdownParser.Heading(token)
     var headingAttributes = attributes
@@ -1872,10 +1967,23 @@ proc renderBlock(
       )
   elif token of markdownParser.CodeBlock:
     let code = markdownParser.CodeBlock(token)
+    when MarkdownMermaidEnabled:
+      if token of MarkdownMermaidBlock and
+          builder.renderSvgBlock(
+            MarkdownMermaidBlock(token).svg,
+            "markdown-mermaid:" & $hash(code.doc),
+            "Mermaid diagram",
+            attributes,
+          ):
+        return
+    if code.info.cmpIgnoreCase("svg") == 0 and
+        builder.renderSvgBlock(
+          code.doc, "markdown-svg:" & $hash(code.doc), "SVG image", attributes
+        ):
+      return
     var renderedCode = MarkdownBuilder(
       style: builder.style,
       imageLoader: builder.imageLoader,
-      imageContentTypeLoader: builder.imageContentTypeLoader,
       syntaxHighlighter: builder.syntaxHighlighter,
       codeIndex: builder.codeIndex,
       cachedCodeSpans: builder.cachedCodeSpans,
@@ -2017,14 +2125,10 @@ proc parseMarkdownRoot(
 proc markdownDocument(
     root: markdownParser.Token,
     style = initMarkdownStyle(),
-    imageLoader: MarkdownImageLoader = nil,
-    imageContentTypeLoader: MarkdownImageContentTypeLoader = nil,
     syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
 ): MarkdownDocument =
   var builder = MarkdownBuilder(
     style: style,
-    imageLoader: imageLoader,
-    imageContentTypeLoader: imageContentTypeLoader,
     syntaxHighlighter: syntaxHighlighter,
     tableColumnLimit: MarkdownTableDefaultColumnLimit,
   )
@@ -2036,19 +2140,19 @@ proc markdownDocument(
     source: string,
     style = initMarkdownStyle(),
     config: MarkdownParserConfig = nil,
-    imageLoader: MarkdownImageLoader = nil,
-    imageContentTypeLoader: MarkdownImageContentTypeLoader = nil,
     syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
 ): MarkdownDocument =
-  source.parseMarkdownRoot(config).markdownDocument(
-    style, imageLoader, imageContentTypeLoader, syntaxHighlighter
-  )
+  source.parseMarkdownRoot(config).markdownDocument(style, syntaxHighlighter)
+
+func defaultMarkdownSyntaxHighlighter*(): SyntaxHighlighter =
+  ## Return the highlighter that enables the built-in Markdown worker path.
+  matterSyntaxHighlighter
 
 proc markdownTextStorage*(
     source: string,
     style = initMarkdownStyle(),
     config: MarkdownParserConfig = nil,
-    syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
+    syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
 ): TextStorage =
   ## Parses `source` and returns native attributed text without creating a view.
   ## A nil configuration selects GFM so tables and strikethrough work by default.
@@ -2092,7 +2196,11 @@ proc imageRect(
       max(textView.bounds.maxX - rightInset - anchor.origin.x, 0.0'f32),
       anchor.size.height,
     )
-    drawSize = presentation.displaySize.scaledDown(availableSize)
+  let drawSize =
+    if not presentation.svgView.isNil:
+      fittedSvgPreviewSize(presentation.displaySize, availableSize)
+    else:
+      presentation.displaySize.scaledDown(availableSize)
   if drawSize.width <= 0.0'f32 or drawSize.height <= 0.0'f32:
     return
   rect(anchor.origin.x, anchor.origin.y, drawSize.width, drawSize.height)
@@ -2548,8 +2656,32 @@ func containsRect(outer, inner: Rect): bool =
   inner.minX >= outer.minX and inner.maxX <= outer.maxX and inner.minY >= outer.minY and
     inner.maxY <= outer.maxY
 
+func hasMarkdownSvgViews(textView: MarkdownTextView): bool =
+  for presentation in textView.markdownImages:
+    if not presentation.svgView.isNil:
+      return true
+
+proc layoutMarkdownSvgViews(
+    textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
+) =
+  for presentation in textView.markdownImages:
+    let preview = presentation.svgView
+    if not preview.isNil:
+      let frame =
+        if presentation.range.textRangeIntersectsRect(snapshot, bufferedVisible):
+          textView.imageRect(presentation)
+        else:
+          Rect()
+      if frame.isEmpty:
+        preview.removeFromSuperview()
+      else:
+        if preview.superviewBacklink() != textView:
+          textView.addSubview(preview)
+        preview.setFrameFromLayout(frame)
+
 proc markdownViewportGeometryDidChange(textView: MarkdownTextView) {.slot.} =
-  if textView.markdownCodeBlocks.len == 0 and textView.markdownTables.len == 0:
+  if textView.markdownCodeBlocks.len == 0 and textView.markdownTables.len == 0 and
+      not textView.hasMarkdownSvgViews():
     return
   let visible = textView.visibleRect()
   if textView.markdownViewportLayoutPending or
@@ -2570,7 +2702,7 @@ proc markdownViewportGeometryDidChange(textView: MarkdownTextView) {.slot.} =
 protocol MarkdownTextViewLayout of ViewLayoutProtocol:
   method layoutSubviews(textView: MarkdownTextView) =
     if textView.markdownCodeBlocks.len == 0 and textView.markdownTables.len == 0 and
-        textView.markdownHeadings.len == 0:
+        textView.markdownHeadings.len == 0 and not textView.hasMarkdownSvgViews():
       return
     let
       snapshot = textView.layoutManager().layoutSnapshot()
@@ -2580,6 +2712,7 @@ protocol MarkdownTextViewLayout of ViewLayoutProtocol:
     textView.layoutMarkdownHeadings(snapshot)
     textView.layoutMarkdownCodeBlocks(snapshot, bufferedVisible)
     textView.layoutMarkdownTables(snapshot, bufferedVisible)
+    textView.layoutMarkdownSvgViews(snapshot, bufferedVisible)
 
 protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
   method drawUnderlay(textView: MarkdownTextView, context: DrawContext) =
@@ -2622,7 +2755,8 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
               cornerRadius = MarkdownQuoteBarWidth / 2.0'f32,
             )
       for presentation in textView.markdownImages:
-        if presentation.range.textRangeIntersectsRect(snapshot, bufferedVisible):
+        if not presentation.image.isNil and
+            presentation.range.textRangeIntersectsRect(snapshot, bufferedVisible):
           let imageRect = textView.imageRect(presentation)
           if not imageRect.isEmpty:
             discard context.addImage(imageRect, presentation.image)
@@ -2648,13 +2782,6 @@ proc pruneMarkdownImageCache(view: MarkdownView, imageUrls: openArray[string]) =
   for key in obsoleteKeys:
     view.xImageCache.del(key)
 
-  obsoleteKeys.setLen(0)
-  for key in view.xImageMediaTypes.keys:
-    if key notin activeKeys:
-      obsoleteKeys.add(key)
-  for key in obsoleteKeys:
-    view.xImageMediaTypes.del(key)
-
   var obsoleteUrls: seq[string]
   for url in view.xPendingUrlAssets.keys:
     if view.markdownImageCacheKey(url) notin activeKeys:
@@ -2665,7 +2792,11 @@ proc pruneMarkdownImageCache(view: MarkdownView, imageUrls: openArray[string]) =
 proc applyMarkdownDocument(view: MarkdownView, document: sink MarkdownDocument) =
   let textView = MarkdownTextView(view.textView())
   textView.codeBlockStyle = view.xMarkdownStyle.codeBlockStyle
-  textView.markdownImages = document.images
+  for image in textView.markdownImages:
+    if not image.svgView.isNil:
+      image.svgView.removeFromSuperview()
+  textView.markdownImages = move document.images
+  textView.setNeedsLayout()
   textView.markdownQuotes = move document.quotes
   textView.quoteBarColor = view.xMarkdownStyle.ruleColor
   view.xHasMarkdownTables = document.hasTables
@@ -2769,6 +2900,19 @@ proc scheduleMarkdownTableResize(view: MarkdownView) =
 proc markdownViewGeometryDidChange(view: MarkdownView) {.slot.} =
   view.scheduleMarkdownTableResize()
 
+proc readMarkdownImageAsset(
+    view: MarkdownView, path, name, mediaType: string
+): MarkdownImageAsset =
+  result.mediaType = mediaType
+  if mediaType.normalizedMediaType() == "image/svg+xml":
+    try:
+      result.svg = markdownSvgResource(readFile(path), view.xMarkdownStyle)
+      return
+    except CatchableError:
+      discard
+  result.image =
+    view.imageForMarkdownDisplay(newImageResourceFromFile(path, name = name))
+
 proc markdownUrlAssetDidFinish(view: MarkdownView, handle: UrlAssetHandle) {.slot.} =
   let url = handle.result().url
   if url notin view.xPendingUrlAssets or view.xPendingUrlAssets[url] != handle:
@@ -2778,11 +2922,8 @@ proc markdownUrlAssetDidFinish(view: MarkdownView, handle: UrlAssetHandle) {.slo
     return
   try:
     let key = view.markdownImageCacheKey(url)
-    let image = view.imageForMarkdownDisplay(
-      newImageResourceFromFile(handle.result().path, name = url)
-    )
-    view.xImageCache[key] = image
-    view.xImageMediaTypes[key] = handle.result().mediaType
+    view.xImageCache[key] =
+      view.readMarkdownImageAsset(handle.result().path, url, handle.result().mediaType)
     view.renderCurrentMarkdownDocument()
   except CatchableError:
     discard
@@ -2795,36 +2936,32 @@ proc resolvedUrlAssetLoader(view: MarkdownView): UrlAssetLoader =
       view.xUrlAssetLoader
   result.connect(urlAssetDidFinish, view, markdownUrlAssetDidFinish)
 
-proc loadMarkdownImage(view: MarkdownView, url: string): ImageResource =
+proc loadMarkdownImage(view: MarkdownView, url: string): MarkdownImageAsset =
   let key = view.markdownImageCacheKey(url)
   if key in view.xImageCache:
     return view.xImageCache[key]
   try:
     if not view.xImageLoader.isNil:
-      result = view.xImageLoader(url)
+      let image = view.xImageLoader(url)
+      if not image.isNil:
+        result.image = view.imageForMarkdownDisplay(image)
     else:
       let parsedUrl = initUrl(url)
       let path = parsedUrl.localFilePath(view.xImageBasePath)
       if path.len > 0 and path.fileExists:
-        result = newImageResourceFromFile(path, name = path)
-        view.xImageMediaTypes[key] = parsedUrl.mediaType()
+        result = view.readMarkdownImageAsset(path, path, parsedUrl.mediaType())
       elif parsedUrl.isHttpUrl():
         let handle = view.resolvedUrlAssetLoader().load(url)
         if handle.succeeded():
-          result = newImageResourceFromFile(handle.result().path, name = url)
-          view.xImageMediaTypes[key] = handle.result().mediaType
+          result = view.readMarkdownImageAsset(
+            handle.result().path, url, handle.result().mediaType
+          )
         else:
           view.xPendingUrlAssets[url] = handle
-    if not result.isNil:
-      result = view.imageForMarkdownDisplay(result)
+    if not result.image.isNil or result.svg.layers.len > 0:
       view.xImageCache[key] = result
   except CatchableError:
-    result = nil
-
-## Emitted on the view's owning thread after the latest parse is applied.
-## `workerThreadId` is `-1` only for a custom parser configuration that must
-## retain its synchronous extension behavior.
-proc markdownDidFinishParsing*(view: MarkdownView, workerThreadId: int) {.signal.}
+    result = MarkdownImageAsset()
 
 proc startLatestMarkdownParse(view: MarkdownView)
 
@@ -2842,15 +2979,11 @@ proc takeMarkdownViewLease(view: MarkdownView): MarkdownView =
       break
 
 proc configureMarkdownImageLoaders(view: MarkdownView, builder: var MarkdownBuilder) =
-  builder.imageLoader = proc(url: string): ImageResource =
+  builder.imageLoader = proc(url: string): MarkdownImageAsset =
     view.loadMarkdownImage(url)
-  builder.imageContentTypeLoader = proc(url: string): string =
-    let key = view.markdownImageCacheKey(url)
-    view.xImageMediaTypes.getOrDefault(key, initUrl(url).mediaType())
 
 proc clearMarkdownImageLoaders(builder: var MarkdownBuilder) =
   builder.imageLoader = nil
-  builder.imageContentTypeLoader = nil
 
 proc finishMarkdownWork(view: MarkdownView) =
   if view.xActiveMarkdownGeneration == 0 and view.xActiveMarkdownHighlightGeneration == 0 and
@@ -3469,6 +3602,8 @@ proc startLatestMarkdownParse(view: MarkdownView) =
     view.xMatterCodeIndices.clear()
     view.xMatterHighlights.setLen(0)
     view.xMarkdownRoot = view.markdownSource().parseMarkdownRoot(view.xMarkdownConfig)
+    when MarkdownMermaidEnabled:
+      view.xMarkdownRoot.prepareMermaidDiagrams()
     view.xStandaloneAstBytes = markdownAstPayload(view.xMarkdownRoot)
     view.xMarkdownRootHeadingIdentifiers = view.xMarkdownHeadingIdentifiers
     view.xMarkdownRootGeneration = view.xMarkdownGeneration
@@ -3932,7 +4067,6 @@ proc suspendMarkdownImpl(view: MarkdownView): MarkdownViewState =
   view.xCollapsedMarkdownHeadings.clear()
   view.xKnownMarkdownHeadings.clear()
   view.xImageCache.clear()
-  view.xImageMediaTypes.clear()
   view.xPendingUrlAssets.clear()
   view.xPendingRestoredState = default(MarkdownViewState)
   view.xPendingRestoreGeneration = 0
@@ -4122,7 +4256,6 @@ proc `imageBasePath=`*(view: MarkdownView, basePath: string) =
     return
   view.xImageBasePath = basePath
   view.xImageCache.clear()
-  view.xImageMediaTypes.clear()
   view.xPendingUrlAssets.clear()
   view.renderCurrentMarkdownDocument()
 
@@ -4134,7 +4267,6 @@ proc `imageLoader=`*(view: MarkdownView, loader: MarkdownImageLoader) =
   ## Changes the image resolver and rerenders the current document.
   view.xImageLoader = loader
   view.xImageCache.clear()
-  view.xImageMediaTypes.clear()
   view.xPendingUrlAssets.clear()
   view.renderCurrentMarkdownDocument()
 
@@ -4153,7 +4285,6 @@ proc `urlAssetLoader=`*(view: MarkdownView, loader: UrlAssetLoader) =
     return
   view.xUrlAssetLoader = loader
   view.xImageCache.clear()
-  view.xImageMediaTypes.clear()
   view.xPendingUrlAssets.clear()
   view.renderCurrentMarkdownDocument()
 
@@ -4196,13 +4327,45 @@ proc `markdownStyle=`*(view: MarkdownView, style: MarkdownStyle) =
   ## Applies `style` and incrementally rerenders the current source.
   if view.xMarkdownStyle == style:
     return
-  let maximumImageSizeChanged =
-    view.xMarkdownStyle.maximumImageSize != style.maximumImageSize
+  let imageStyleChanged =
+    view.xMarkdownStyle.maximumImageSize != style.maximumImageSize or
+    view.xMarkdownStyle.bodyFontName != style.bodyFontName or
+    view.xMarkdownStyle.bodyFontFace != style.bodyFontFace
   view.xMarkdownStyle = style
-  if maximumImageSizeChanged:
+  if imageStyleChanged:
     view.xImageCache.clear()
   view.applyMarkdownStyle()
   view.renderCurrentMarkdownDocument()
+
+proc applyContentTheme*(style: var MarkdownStyle, theme: ContentTheme) =
+  ## Apply colors while preserving the reader's fonts and layout settings.
+  let p = theme.palette
+  style.backgroundColor = p.background.toColor()
+  style.textColor = p.foreground.toColor()
+  style.headingColor = p.functionName.toColor()
+  style.strongColor = p.foreground.toColor()
+  style.emphasisColor = p.keyword.toColor()
+  style.linkColor = p.cyan.toColor()
+  style.codeColor = p.stringLiteral.toColor()
+  style.quoteColor = p.comment.toColor()
+  style.mutedColor = p.comment.toColor()
+  style.ruleColor = p.comment.toColor()
+  style.codeBlockStyle.backgroundColor = p.background.toColor()
+  style.codeBlockStyle.outlineColor = p.comment.toColor()
+  for token in SyntaxTokenClass:
+    style.syntaxTokenColors[token] = style.textColor
+  style.syntaxTokenColors[stcKeyword] = p.keyword.toColor()
+  style.syntaxTokenColors[stcIdentifier] = p.functionName.toColor()
+  style.syntaxTokenColors[stcString] = p.stringLiteral.toColor()
+  style.syntaxTokenColors[stcNumber] = p.yellow.toColor()
+  style.syntaxTokenColors[stcComment] = p.comment.toColor()
+  style.syntaxTokenColors[stcOperator] = p.cyan.toColor()
+  style.syntaxTokenColors[stcPreprocessor] = p.keyword.toColor()
+
+proc `contentTheme=`*(view: MarkdownView, theme: ContentTheme) =
+  var style = view.markdownStyle()
+  style.applyContentTheme(theme)
+  view.markdownStyle = style
 
 proc markdownConfig*(view: MarkdownView): MarkdownParserConfig =
   ## Returns the active parser configuration.
@@ -4227,7 +4390,7 @@ proc initMarkdownViewFields*(
     imageBasePath = "",
     imageLoader: MarkdownImageLoader = nil,
     urlAssetLoader: UrlAssetLoader = nil,
-    syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
+    syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
 ) =
   ## Initializes a custom `MarkdownView` subtype.
   ##
@@ -4252,8 +4415,7 @@ proc initMarkdownViewFields*(
   view.xUrlAssetLoader = urlAssetLoader
   view.xSyntaxHighlighter = syntaxHighlighter
   view.xGrammarContext = newMarkdownGrammarContext(@[])
-  view.xImageCache = initTable[string, ImageResource]()
-  view.xImageMediaTypes = initTable[string, string]()
+  view.xImageCache = initTable[string, MarkdownImageAsset]()
   view.xPendingUrlAssets = initTable[string, UrlAssetHandle]()
   view.xCollapsedMarkdownHeadings = initHashSet[string]()
   view.xMarkdownTableColumnLimit = view.markdownTableColumnLimit()
@@ -4284,7 +4446,7 @@ proc newMarkdownView*(
     imageBasePath = "",
     imageLoader: MarkdownImageLoader = nil,
     urlAssetLoader: UrlAssetLoader = nil,
-    syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
+    syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
 ): MarkdownView =
   ## Creates a scrollable, selectable, read-only Markdown document view.
   ##

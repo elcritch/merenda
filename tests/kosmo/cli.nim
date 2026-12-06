@@ -19,6 +19,46 @@ suite "Kosmo command line":
     ]:
       check parseKosmoCommandLine(args).errors.len > 0
 
+  test "tmux consumes session and SSH destination and rejects competing startup modes":
+    let parsed = parseKosmoCommandLine(["--ssh", "me@dev", "--tmux", "my session"])
+    check parsed.errors.len == 0
+    check parsed.paths.len == 0
+    check parsed.tmuxSession == "my session"
+    check parsed.sshHost == "me@dev"
+    for args in [
+      @["--tmux"], @["--tmux", "--ssh", "me@dev"], @["--ssh", "me@dev", "--tmux"]
+    ]:
+      let fresh = parseKosmoCommandLine(args)
+      check fresh.errors.len == 0
+      check fresh.tmux and fresh.tmuxSession.len == 0
+      check fresh.sshHost == (if args.len == 1: "" else: "me@dev")
+    for args in [
+      @["--tmux", "--tmux"],
+      @["--tmux", "--ssh"],
+      @["--tmux", "--diff"],
+      @["--ssh", "dev"],
+      @["--tmux", "s", "--diff"],
+      @["--tmux", "s", "file"],
+      @["--tmux", "s", "--ssh"],
+    ]:
+      check parseKosmoCommandLine(args).errors.len > 0
+
+  test "diff commands are parsed only with --diff":
+    let parsed = parseKosmoCommandLine(@["--diff", "-c", "git diff HEAD~3 -- src"])
+    check parsed.diff
+    check parsed.diffCommand == "git diff HEAD~3 -- src"
+    check parsed.paths.len == 0
+    check parsed.errors.len == 0
+    check parseKosmoCommandLine(@["--command", "git diff", "--diff"]).diffCommand ==
+      "git diff"
+    for args in [
+      @["-c", "git diff"],
+      @["--diff", "-c"],
+      @["--diff", "-c", ""],
+      @["--diff", "-c", "git diff", "-c", "git diff HEAD"],
+    ]:
+      check parseKosmoCommandLine(args).errors.len > 0
+
   test "background launch removes every background flag and keeps other arguments":
     let commandLine = parseKosmoCommandLine(
       @["--bg", "notes.md", "--literal", "--bg", "with spaces.md"]

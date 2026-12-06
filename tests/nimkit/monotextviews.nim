@@ -334,6 +334,43 @@ suite "nimkit mono text views":
     check window.mouseDownAt(point)
     check forwarded == @[mtreKeyDown, mtreKeyDown]
 
+  test "a saved raw action keeps its receiver when a closure replaces it":
+    proc recordInput(
+        receiver: MonoTextView, event: MonoTextRawEvent
+    ): bool {.nimcall.} =
+      receiver.stringValue = event.input
+      true
+
+    let
+      window = newWindow("Mono raw action", frame = rect(0, 0, 240, 120))
+      view = newMonoTextViewer()
+    view.rawEventAction = recordInput
+    window.setContentView(view)
+    require window.makeFirstResponder(view)
+    require window.dispatchKeyDown(KeyEvent(key: keyA, text: "a"))
+    check view.stringValue == "a"
+
+    let saved = view.rawEventHandler()
+    require not saved.isNil
+    var calls = 0
+    view.rawEventHandler = proc(event: MonoTextRawEvent): bool =
+      inc calls
+      true
+    require window.dispatchKeyDown(KeyEvent(key: keyB, text: "b"))
+    check calls == 1
+    check view.stringValue == "a"
+    check saved(MonoTextRawEvent(kind: mtreKeyDown, input: "saved"))
+    check view.stringValue == "saved"
+    check calls == 1
+
+    view.rawEventAction = recordInput
+    require window.dispatchKeyDown(KeyEvent(key: keyC, text: "c"))
+    check view.stringValue == "c"
+    check calls == 1
+    view.rawEventHandler = nil
+    check view.rawEventHandler().isNil
+    check not window.dispatchKeyDown(KeyEvent(key: keyD, text: "d"))
+
   test "raw event policy checkboxes drive synthesized user input":
     let
       window = newWindow("Mono policy controls", frame = rect(0, 0, 420, 180))

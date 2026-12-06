@@ -1,9 +1,11 @@
-import std/[os, strutils, tempfiles, times, unicode, unittest]
+import std/[options, os, strutils, tempfiles, times, unicode, unittest]
 
 import figdraw
 
 import merenda/nimkit
-import merenda/kosmo/[kosmo, workspacefiles]
+import merenda/services/git/status
+import merenda/kosmo/kosmo
+import merenda/services/filesystem/workspacefiles
 import fixtures/ui
 
 func center(bounds: Rect): Point =
@@ -34,26 +36,68 @@ proc rendersFill(view: View, fillValue: Fill): bool =
     if node.kind == nkRectangle and node.fill == fillValue:
       return true
 
-proc rendersTextWithColor(view: View, text: string, textColor: Color): bool =
+proc rendersTextWithColor(
+    view: View, text: string, textColor: Color, level = DefaultDrawLevel
+): bool =
   let renders = buildRenders(view)
-  if DefaultDrawLevel notin renders:
+  if level notin renders:
     return
-  for node in renders[DefaultDrawLevel].nodes:
+  for node in renders[level].nodes:
     if node.kind == nkText and node.renderedText() == text:
       for spanColor in node.textLayout.spanColors:
         if spanColor.kind == flColor and spanColor.color == textColor.rgba:
           return true
 
 suite "Kosmo file tree interactions":
-  test "branch selector displays Git branches above the file tree":
-    let root = createTempDir("kosmo-branch-selector-", "")
-    let tree = newFileTree(root)
-    let panel = newFileBrowserPanel(tree)
-    let window = newWindow("Git branches", rect(0, 0, 280, 320))
+  test "Git status updates keep the open branch menu stable until selection":
+    let
+      root = createTempDir("kosmo-branch-menu-reuse-", "")
+      tree = newFileTree(root)
+      panel = newFileBrowserPanel(tree)
+      window = newWindow("Git branch refresh", rect(0, 0, 640, 320))
+      menu = panel.branchButton.menu()
     defer:
       window.close()
       removeDir(root)
     window.setContentView(panel)
+    var snapshot = GitStatusSnapshot(
+      rootPath: root, isRepository: true, branch: "main", branches: @["main", "feature"]
+    )
+    tree.applyGitStatus(snapshot)
+    require menu.len == 3
+    let feature = menu[1]
+
+    snapshot.entries = @[GitStatusEntry(path: "edited.nim", workTreeCode: 'M')]
+    tree.applyGitStatus(snapshot)
+    check menu[1] == feature
+
+    var selectedBranch: string
+    panel.onSelectBranch = proc(root, branch: string) =
+      selectedBranch = branch
+    panel.branchButton.openPopup()
+    require panel.branchButton.popupOpen()
+    require panel.branchButton.dispatchPopupKeyDown(KeyEvent(key: keyArrowDown))
+    snapshot.branches.insert("another", 1)
+    tree.applyGitStatus(snapshot)
+    check menu[1] == feature
+    require panel.branchButton.dispatchPopupKeyDown(KeyEvent(key: keyEnter))
+    check selectedBranch == "feature"
+    check not panel.branchButton.popupOpen()
+    require menu.len == 4
+    check menu[1].title == "another"
+
+  test "branch selector switches directly and shows update and alternate actions":
+    let root = createTempDir("kosmo-branch-selector-", "")
+    let tree = newFileTree(root)
+    let panel = newFileBrowserPanel(tree)
+    let window = newWindow("Git branches", rect(0, 0, 680, 320))
+    let content = newView(frame = rect(0, 0, 680, 320))
+    defer:
+      window.close()
+      removeDir(root)
+    panel.frame = rect(0, 0, 240, 320)
+    content.addSubview(panel)
+    window.setContentView(content)
     check panel.branchButton.hidden
     tree.applyGitStatus(
       GitStatusSnapshot(
@@ -67,16 +111,15 @@ suite "Kosmo file tree interactions":
     check not panel.branchButton.hidden
     check panel.branchButton.title == "main"
     check panel.branchButton.frame().maxY <= tree.frame().minY
-    require panel.branchButton.menu().items().len == 2
+    require panel.branchButton.menu().items().len == 3
     check panel.branchButton.menu()[0].state == bsOn
     check panel.branchButton.menu()[1].title == "feature"
     var selectedRoot, selectedBranch: string
     panel.onSelectBranch = proc(root, branch: string) =
       selectedRoot = root
       selectedBranch = branch
-    panel.branchButton.popupPresentation = ppInline
     panel.branchButton.openPopup()
-    let popup = panel.popupIn()
+    let popup = content.popupIn()
     require not popup.isNil
     let index = popup.choiceIndex("feature")
     require index >= 0
@@ -84,8 +127,209 @@ suite "Kosmo file tree interactions":
     check window.clickAt(popup.pointToWindow(itemBounds.center()))
     check selectedRoot == root
     check selectedBranch == "feature"
+
+    var updatedBranch: string
+    var updateAction: GitRepositoryAction
+    var updateCalls = 0
+    panel.onUpdateRepository = proc(root, branch: string, action: GitRepositoryAction) =
+      check root == tree.rootPath
+      updatedBranch = branch
+      updateAction = action
+      inc updateCalls
+    require window.makeFirstResponder(panel.branchButton)
+    panel.branchButton.openPopup()
+    let branchPopup = content.popupIn()
+    require not branchPopup.isNil
+    let updateIndex = branchPopup.choiceIndex("Repository")
+    require updateIndex >= 0
+    check branchPopup.itemHasSubmenu(updateIndex)
+    check not branchPopup.itemHasSubmenu(index)
+    require window.dispatchFlagsChanged(KeyEvent(modifiers: {kmOption}))
+    check branchPopup.itemHasSubmenu(index)
+    require window.dispatchFlagsChanged(KeyEvent())
+    check not branchPopup.itemHasSubmenu(index)
+    check branchPopup.itemHasSubmenu(updateIndex)
+    require window.dispatchFlagsChanged(KeyEvent(modifiers: {kmOption}))
+    let branchBounds = branchPopup.popupListItemRect(branchPopup.bounds(), index)
+    require window.clickAt(branchPopup.pointToWindow(branchBounds.center()))
+    let branchActions = panel.branchButton.activeSubmenuButton()
+    require not branchActions.isNil
+    check branchActions.popupOpen()
+    discard window.dispatchFlagsChanged(KeyEvent())
+    require window.dispatchKeyDown(KeyEvent(key: keyEnd))
+    require window.dispatchKeyDown(KeyEvent(key: keyEnter))
+    check updateCalls == 1
+    check updatedBranch == "feature"
+    check updateAction == GitRepositoryAction.UpdateBranch
+    check not panel.branchButton.popupOpen()
+
+    panel.branchButton.openPopup()
+    let updatePopup = content.popupIn()
+    require not updatePopup.isNil
+    let updateBounds = updatePopup.popupListItemRect(updatePopup.bounds(), updateIndex)
+    require window.mouseMovedAt(updatePopup.pointToWindow(updateBounds.center()))
+    let updateActions = updatePopup.popupIn()
+    require not updateActions.isNil
+    let pullIndex = updateActions.choiceIndex("Pull Current Branch (Fast-forward Only)")
+    require pullIndex >= 0
+    let pullBounds = updateActions.popupListItemRect(updateActions.bounds(), pullIndex)
+    let pullPoint = updateActions.pointToWindow(pullBounds.center())
+    check not panel.bounds().contains(panel.pointFromWindow(pullPoint))
+    require window.clickAt(pullPoint)
+    check updateCalls == 2
+    check updateAction == GitRepositoryAction.PullCurrentBranch
+    check updatedBranch == "main"
     check tree.removeRootPath(root)
     check panel.branchButton.hidden
+
+  test "branch cleanup menus offer only eligible local branches for bulk review":
+    let root = createTempDir("kosmo-branch-cleanup-menu-", "")
+    defer:
+      removeDir(root)
+    let tree = newFileTree(root)
+    let panel = newFileBrowserPanel(tree)
+    tree.applyGitStatus(
+      GitStatusSnapshot(
+        rootPath: root,
+        isRepository: true,
+        branch: "main",
+        cleanupBase: "main",
+        branches: @["main", "done", "work", "linked"],
+        branchInfo: @[
+          GitBranchInfo(name: "main", head: "a", protected: true),
+          GitBranchInfo(name: "done", head: "b", merged: true),
+          GitBranchInfo(name: "work", head: "c"),
+          GitBranchInfo(name: "linked", head: "d", merged: true, protected: true),
+        ],
+      )
+    )
+    let menu = panel.branchButton.menu()
+    check menu[0].optionSubmenu().items()[^1].title == "Update from origin/main"
+    check menu[1].optionSubmenu().items()[^1].title == "Clean Up Branch…"
+    check menu[2].optionSubmenu().items()[^1].title == "Delete Branch…"
+    check menu[3].optionSubmenu().items()[^1].title == "Update from origin/linked"
+    let cleanupAll = menu[4].submenu().items()[^1]
+    check cleanupAll.title == "Clean Up All…"
+    var reviewed: seq[string]
+    panel.onRemoveBranches = proc(
+        target, base: string, branches: seq[GitBranchInfo], cleanup, bulk: bool
+    ) =
+      check target == root
+      check base == "main"
+      check cleanup and bulk
+      for branch in branches:
+        reviewed.add branch.name
+    require cleanupAll.perform(nil)
+    check reviewed == @["done"]
+
+  test "worktree menus fetch the default branch and create or remove worktrees":
+    let root = createTempDir("kosmo-worktree-menu-", "")
+    defer:
+      removeDir(root)
+    let
+      tree = newFileTree(root)
+      panel = newFileBrowserPanel(tree)
+      linked = GitWorktreeInfo(path: root & "-linked", head: "d", branch: "linked")
+      parent = root.parentDir()
+    tree.applyGitStatus(
+      GitStatusSnapshot(
+        rootPath: root,
+        isRepository: true,
+        branch: "work",
+        cleanupBase: "main",
+        branches: @["main", "work", "linked"],
+        remoteBranches: @["origin/main", "origin/feature/remote", "upstream/linked"],
+        worktrees: @[
+          GitWorktreeInfo(
+            path: root, head: "c", branch: "work", main: true, current: true
+          ), linked,
+        ],
+      )
+    )
+    let menu = panel.branchButton.menu()
+    require menu.items().len == 4
+    check menu[0].textColor.isNone
+    check menu[1].textColor.isNone
+    require menu[2].textColor.isSome
+    let window = newWindow("Worktree branches", rect(0, 0, 680, 320))
+    defer:
+      window.close()
+    panel.frame = rect(0, 0, 240, 320)
+    window.setContentView(panel)
+    panel.branchButton.openPopup()
+    let popup = panel.popupIn()
+    require not popup.isNil
+    check popup.rendersTextWithColor("linked", menu[2].textColor.get, PopupDrawLevel)
+    check not popup.rendersTextWithColor("work", menu[2].textColor.get, PopupDrawLevel)
+    panel.branchButton.closePopup()
+    let repository = menu[3].submenu().items()
+    check menu[3].title == "Repository"
+    let fetch = repository[0]
+    check fetch.title == "Fetch origin main:main"
+    check fetch.enabled
+    var updated: seq[(string, GitRepositoryAction)]
+    panel.onUpdateRepository = proc(
+        target, branch: string, action: GitRepositoryAction
+    ) =
+      updated.add (branch, action)
+    require fetch.perform(nil)
+    check updated == @[("main", GitRepositoryAction.UpdateBranch)]
+
+    var requests: seq[GitWorktreeRequest]
+    panel.onCreateWorktree = proc(target: string, request: GitWorktreeRequest) =
+      check target == root
+      requests.add request
+    let
+      mainCheckout = menu[0].optionSubmenu().items()[3]
+      linkedCheckout = menu[2].optionSubmenu().items()[3]
+    check mainCheckout.title == "Check Out in New Worktree…"
+    check mainCheckout.enabled
+    check not linkedCheckout.enabled
+    let linkedActions = menu[2].optionSubmenu().items()
+    check linkedActions[4].title == "Open Terminal Here"
+    for actions in [menu[0].optionSubmenu(), menu[1].optionSubmenu()]:
+      for item in actions.items():
+        check item.title != "Open Terminal Here"
+    var terminalDirectories: seq[string]
+    panel.onOpenTerminal = proc(directory: string) =
+      terminalDirectories.add directory
+    require linkedActions[4].perform(nil)
+    check terminalDirectories == @[linked.path]
+    check not linkedActions[^2].enabled
+    require mainCheckout.perform(nil)
+    check requests[^1] ==
+      GitWorktreeRequest(path: parent / root.lastPathPart() & "-main", branch: "main")
+
+    let remoteItem = repository[2]
+    check remoteItem.title == "Check Out Remote Branch"
+    check remoteItem.enabled
+    let remoteChoices = remoteItem.submenu().items()
+    require remoteChoices.len == 1
+    check remoteChoices[0].title == "origin/feature/remote"
+    var checkedOut: seq[string]
+    panel.onCheckOutRemoteBranch = proc(target, remoteBranch: string) =
+      check target == root
+      checkedOut.add remoteBranch
+    require remoteChoices[0].perform(nil)
+    check checkedOut == @["origin/feature/remote"]
+
+    let newWorktree = repository[4]
+    check newWorktree.title == "New Worktree…"
+    require newWorktree.perform(nil)
+    check requests[^1] == GitWorktreeRequest(base: "main", createBranch: true)
+    check repository[^1].title == "Clean Up All…"
+
+    let removal = linkedActions[^1]
+    check removal.title == "Remove Worktree " & linked.path.lastPathPart() & "…"
+    check removal.enabled
+    for actions in [menu[0].optionSubmenu(), menu[1].optionSubmenu()]:
+      for item in actions.items():
+        check not item.title.startsWith("Remove Worktree")
+    var removed: seq[GitWorktreeInfo]
+    panel.onRemoveWorktree = proc(target: string, worktree: GitWorktreeInfo) =
+      removed.add worktree
+    require removal.perform(nil)
+    check removed == @[linked]
 
   test "h j k l navigate the focused tree exactly like arrow keys":
     let root = createTempDir("kosmo-tree-navigation-", "")

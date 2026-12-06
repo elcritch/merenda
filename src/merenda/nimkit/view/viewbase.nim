@@ -1,18 +1,21 @@
 import std/tables
 when defined(merendaPersistentLayout):
   import pkg/kiwiberry
+else:
+  from pkg/kiwiberry import Variable
 
 import ../responder/responders
 import ../themes
-import ../foundation/backrefs
-import ../foundation/types
+import ../../foundation/backrefs
+import ../core/types
 import ../drawing/renderresources
 
 import ../drawing/renderscenes
+import ./layoutdiagnostics
 
 from figdraw import Renders
 
-export responders
+export layoutdiagnostics, responders
 
 type
   LayoutInvalidationReason* = enum
@@ -47,27 +50,6 @@ type
 
   LayoutInputSources* = set[LayoutInputSource]
 
-  LayoutSolveLimitKind* = enum
-    lslNone
-    lslViews
-    lslConstraints
-    lslCoefficients
-    lslMemory
-    lslTime
-
-  LayoutSolveLimits* = object
-    ## Bounds applied to one temporary constraint solve.
-    ##
-    ## A zero value disables an individual bound. The default limits are
-    ## installed on every new view and can be replaced on a solve root.
-    maxViews*: Natural
-    maxConstraints*: Natural
-    maxCoefficients*: Natural
-    ## Projected sparse solver working-set bound; not an allocator sample.
-    maxMemoryBytes*: Natural
-    ## Cooperative deadline checked between solver operations.
-    maxMilliseconds*: Natural
-
   LayoutFeedbackLimits* = object
     ## Thresholds for consecutive transactions that leave a layout root dirty.
     ## Zero disables the corresponding warning or hard limit.
@@ -83,16 +65,6 @@ type
     blocked*: bool
     limits*: LayoutSolveLimits
     inputRevision*: uint64
-
-  LayoutSolveDiagnostic* = object
-    ## Snapshot of a solve that was stopped before it could commit frames.
-    failed*: bool
-    limit*: LayoutSolveLimitKind
-    views*: Natural
-    constraints*: Natural
-    coefficients*: Natural
-    estimatedMemoryBytes*: Natural
-    elapsedMilliseconds*: Natural
 
   LayoutInputKind* = enum
     likConstraint
@@ -138,6 +110,9 @@ type
     vipNeedsLocalConstraintLayout
     vipLayoutSubtreeInProgress
     vipAutoresizingMaskConstraints
+    vipContainerOwnedFrame
+      ## The superview's layout callback placed this view, so the solver keeps
+      ## its frame instead of sizing it to its intrinsic content.
     vipHasCachedRenders
     vipContextMenuHandlerInstalled
 
@@ -199,6 +174,11 @@ type
     aggregateStructureDirty*: bool
     sourceGenerations*: array[LayoutInputSource, Natural]
     generation*: Natural
+
+  SolverVariables* = object
+    ## A view's alignment-rect variables, created by its first solve and reused
+    ## by later solves so that layout passes do not allocate them again.
+    left*, top*, width*, height*: Variable
 
   PersistentSolverView* = object
     when defined(merendaPersistentLayout):
@@ -293,6 +273,7 @@ type
     xCompressionPriority*: array[LayoutAxis, LayoutPriority]
     xConstraints*: seq[LayoutConstraint]
     xLayoutInputCache*: LayoutInputCache
+    xSolverVariables*: SolverVariables
     when defined(merendaPersistentLayout):
       xPersistentLayout*: PersistentLayoutCache
     xCssLayoutDiagnostics*: array[LayoutSolveMode, seq[CssLayoutDiagnostic]]
@@ -300,6 +281,7 @@ type
     xPreviousKeyView*: BackRef[View]
     xSuperview*: BackRef[View]
     xWindow*: BackRef[Responder]
+    xDirectNode*: BackRef[Responder]
     xSubviews*: seq[View]
     xToolTip*: string
     xCursorRects*: seq[ViewCursorRect]
@@ -488,6 +470,11 @@ proc noteLayoutInvalidation*(
   if not requiresFollowUp:
     return
 
+  if transaction.followUpRequested and
+      reason in {lirDescendantGeometry, lirDescendantIntrinsic}:
+    # Ancestors are notified after the view that changed. Keep naming that view
+    # rather than the root at the end of the walk.
+    return
   let invalidatingView =
     if transaction.currentView.isNil: target else: transaction.currentView
   transaction.followUpRequested = true

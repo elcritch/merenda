@@ -135,10 +135,10 @@ Handles are bounded to four and expire after fifteen seconds. **Poll the result
 handle; do not resend the original input command.** `sendDevRequest` and the CLI
 perform these steps automatically within one overall timeout.
 
-The public `DevRequest`, `DevResponse`, selector descriptors and JSON hooks live in
-`merenda/nimkit/devcontrol/protocol`; `devSocketPath`, `sendDevRpcRequest`, and
-`sendDevRequest` live in `merenda/nimkit/devcontrol/transport`. These modules have no
-GUI dependencies. A future MCP server can call the registered selectors through
-JSON-RPC, or reuse the synchronous client wrapper and return PNG payloads directly.
+Import `merenda/nimkit/devcontrol` for the request and response types, selector
+descriptors, JSON hooks, and client calls such as `devSocketPath` and
+`sendDevRequest`. This client can run without a GUI. A future MCP server can call the
+registered selectors through JSON-RPC, or reuse the synchronous client wrapper and
+return PNG payloads directly.
 Discovery, view selectors, accessibility trees, OS-level input, native-menu
 automation and an MCP server itself are deferred.

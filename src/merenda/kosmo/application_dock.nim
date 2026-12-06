@@ -115,7 +115,7 @@ proc activeEditorView(controller: KosmoDockController): KosmoEditorView =
     result = group.editorView
 
 proc installShortcutBindings(controller: KosmoDockController, window: nimkit.Window) =
-  discard window.fieldEditor().withProtocol(KosmoFieldEditorCommandDispatch)
+  window.fieldEditor().installKosmoFieldEditorCommands()
   var bindings = window.keyBindings()
   for command in kosmoShortcutCommands():
     discard bindings.remove(nimkit.actionSelector(command))
@@ -256,8 +256,7 @@ proc configureGroupView(
   let host = controller.hostForWorkspace(group.workspace)
   if not host.isNil:
     view.statusLabel = host.statusLabel
-  if not controller.frontend.isNil:
-    view.applyKosmoEditorStyle(controller.frontend[].application.effectiveAppearance())
+  view.applyKosmoEditorStyle(group.window.effectiveAppearance())
   view.tabsDelegate.observeAppearance(group.window)
   view.refresh()
 
@@ -364,7 +363,7 @@ proc finishTabClose(controller: KosmoDockController, view: KosmoEditorView) =
       discard replacement.window.makeFirstResponder(replacement.editorView)
       replacement.editorView.refresh()
     return
-  let selectedItem = view.documentTabs.selectedDocumentTabItem()
+  let selectedItem = view.documentTabs.selectedItem()
   if not selectedItem.isNil:
     controller.activatePaneTab(group, selectedItem.identifier())
     return
@@ -379,10 +378,10 @@ proc closeCurrentPaneTab(controller: KosmoDockController, group: KosmoEditorGrou
     return
   controller.activeGroup = group
   group.editorView.editor.dismissCommandLine()
-  let index =
-    group.pane.documentTabs.indexOfDocumentTabIdentifier(group.selectedTabIdentifier)
-  if index >= 0:
-    discard group.pane.documentTabs.closeDocumentTabAtIndex(index)
+  let tabs = group.pane.documentTabs
+  let item = tabs[group.selectedTabIdentifier]
+  if not item.isNil:
+    discard tabs.closeTab(item)
   else:
     group.editorView.refresh()
 
@@ -500,19 +499,7 @@ proc selectRelativeTab(
     controller.selectRelativePaneTab(group, offset)
     return
   controller.activateGroup(view)
-  let tabs = view.visibleTabs(view.editor.tabs())
-  if tabs.len == 0:
-    return
-  var selectedIndex = 0
-  if view.selectedBufferId.isSome:
-    for index, tab in tabs:
-      if tab.id == view.selectedBufferId.get:
-        selectedIndex = index
-        break
-  let targetIndex = (selectedIndex + offset + tabs.len) mod tabs.len
-  discard view.documentTabs.selectDocumentTabWithIdentifier(
-    tabs[targetIndex].id.tabIdentifier
-  )
+  discard view.documentTabs.selectRelative(offset, wrap = true)
 
 proc selectRelativePaneTab(
     controller: KosmoDockController, group: KosmoEditorGroup, offset: int
@@ -520,14 +507,7 @@ proc selectRelativePaneTab(
   if controller.isNil or group.isNil or group.pane.documentTabs.len == 0:
     return
   controller.activeGroup = group
-  var selectedIndex =
-    group.pane.documentTabs.indexOfDocumentTabIdentifier(group.selectedTabIdentifier)
-  if selectedIndex < 0:
-    selectedIndex = 0
-  let targetIndex =
-    (selectedIndex + offset + group.pane.documentTabs.len) mod
-    group.pane.documentTabs.len
-  discard group.pane.documentTabs.selectDocumentTabAtIndex(targetIndex)
+  discard group.pane.documentTabs.selectRelative(offset, wrap = true)
 
 proc finishPaneTabMove(
     controller: KosmoDockController,
@@ -556,7 +536,7 @@ proc finishPaneTabMove(
     else:
       source.editorView.lastTabs.setLen(0)
       source.editorView.refresh()
-      let fallback = source.pane.documentTabs.selectedDocumentTabItem()
+      let fallback = source.pane.documentTabs.selectedItem()
       if not fallback.isNil:
         controller.activatePaneTab(source, fallback.identifier(), focus = false)
   controller.activeGroup = target
@@ -572,7 +552,7 @@ proc splitCurrentPaneTab(
 ): bool =
   if controller.isNil or source.isNil or position == nimkit.dpCenter:
     return false
-  let selectedItem = source.pane.documentTabs.selectedDocumentTabItem()
+  let selectedItem = source.pane.documentTabs.selectedItem()
   if selectedItem.isNil:
     return false
   let
@@ -670,7 +650,7 @@ proc splitCurrentBuffer(
     source: KosmoEditorGroup,
     position: nimkit.DockPosition,
 ): bool =
-  let selectedItem = source.pane.documentTabs.selectedDocumentTabItem()
+  let selectedItem = source.pane.documentTabs.selectedItem()
   if selectedItem.isNil:
     return
   var id: KosmoBufferId
@@ -795,9 +775,8 @@ proc handleHostCommand(view: KosmoEditorView, command: KosmoHostCommand): bool =
         not controller.bufferIsVisibleOutside(source, id):
       let outcome = source.editorView.closeTab(id, discardChanges = true)
       if outcome.closed:
-        discard
-          source.pane.documentTabs.removeDocumentTabWithIdentifier(id.tabIdentifier)
-        controller.finishTabClose(source.editorView)
+        if not source.pane.documentTabs.completeClose(id.tabIdentifier):
+          controller.finishTabClose(source.editorView)
         return true
     controller.closeCurrentPaneTab(source)
     return true
@@ -1204,6 +1183,8 @@ proc detachPaneTab(
     lifecycle = KosmoDetachedWindowLifecycle(controller: controller.unsafeWeakRef())
   lifecycle.initResponder()
   discard lifecycle.withProtocol(KosmoDetachedWindowLifecycleDelegate)
+  window.setInheritedAppearance(frontend.application.effectiveAppearance())
+  frontend.applyInterfaceAppearance(window)
   contentView.statusBar.observeWindow(window)
   window.delegate = lifecycle
   controller.hosts.add host
@@ -1220,7 +1201,6 @@ proc detachPaneTab(
   controller.finishPaneTabMove(source, group, identifier)
   window.setContentView(contentView)
   frontend.application.addWindow(window)
-  frontend.applyInterfaceAppearance(window)
   if frontend.application.isRunning():
     frontend.application.activateWindow(window)
 
@@ -1274,6 +1254,7 @@ proc openPaneDocument(
     document: KosmoPaneDocument,
     insertAfterSelected = false,
     preserveVisibleTabs = false,
+    select = true,
 ): bool =
   if controller.isNil or group.isNil or document.isNil or document.identifier.len == 0 or
       document.contentView.isNil:
@@ -1283,7 +1264,8 @@ proc openPaneDocument(
     return
   for candidate in controller.groups:
     if not candidate.documentForIdentifier(document.identifier).isNil:
-      controller.activatePaneTab(candidate, document.identifier)
+      if select:
+        controller.activatePaneTab(candidate, document.identifier)
       return true
   if document.preferredFirstResponder.isNil:
     document.preferredFirstResponder = document.contentView
@@ -1300,6 +1282,9 @@ proc openPaneDocument(
     else:
       group.tabOrder.len,
   )
+  if not select:
+    group.editorView.syncTabs(group.editorView.editor.tabs())
+    return true
   group.selectedTabIdentifier = document.identifier
   if not preserveVisibleTabs:
     group.editorView.lastTabs.setLen(0)
@@ -1310,7 +1295,7 @@ proc openPaneDocument(
 proc openTerminalLink(lifecycle: KosmoWindowLifecycle, link: string) {.slot.} =
   if lifecycle.isNil or lifecycle.frontend.isNil:
     return
-  let frontend = lifecycle.frontend[]
+  let frontend = lifecycle.frontend{}
   if not frontend.isNil and not frontend.application.isNil:
     discard frontend.application.workspace().openUrl(link)
 
@@ -1324,7 +1309,8 @@ proc openFileLocation(
     let target = controller.activeEditorView()
     if location.line > 0:
       for tab in controller.editor.tabs():
-        if tab.active and tab.isMarkdownTab and target.markdownMode(tab.id) == kmmPreview:
+        if tab.active and tab.isPreviewableTab and
+            target.markdownMode(tab.id) == kmmPreview:
           discard target.toggleMarkdownMode(tab.id)
       discard controller.editor.revealLocation(
         location.line - 1, max(location.column - 1, 0), centered = true
@@ -1336,7 +1322,7 @@ proc openTerminalFile(
     lifecycle: KosmoWindowLifecycle, location: nimkit.TerminalFileLocation
 ) {.slot.} =
   if not lifecycle.isNil and not lifecycle.frontend.isNil:
-    discard lifecycle.frontend[].openFileLocation(location)
+    discard lifecycle.frontend{}.openFileLocation(location)
 
 proc showHintMode(
     controller: KosmoDockController, kind: KosmoHintKind, action: KosmoHintAction
@@ -1353,6 +1339,8 @@ proc showHintMode(
   if window.isNil or window.isClosed():
     return false
   let frontend = controller.frontend[]
+  var frontendOwner: BackRef[KosmoApplication]
+  frontendOwner.set(frontend, frontend.backRefs)
   result = performKosmoHintModeInChain(
     window.firstResponder(),
     KosmoHintModeArgs(
@@ -1360,9 +1348,15 @@ proc showHintMode(
       action: action,
       activation: KosmoHintActivation(
         openLink: proc(url: string): bool =
-          frontend.application.workspace().openUrl(url).succeeded,
+          let frontend = frontendOwner.target
+          if not frontend.isNil and not frontend.xClosed:
+            result = frontend.application.workspace().openUrl(url).succeeded
+        ,
         openFile: proc(location: nimkit.TerminalFileLocation): bool =
-          frontend.openFileLocation(location),
+          let frontend = frontendOwner.target
+          if not frontend.isNil and not frontend.xClosed:
+            result = frontend.openFileLocation(location)
+        ,
       ),
     ),
   )
@@ -1388,10 +1382,28 @@ iterator gitDiffPanels(frontend: KosmoApplication): KosmoGitDiffPanel =
           if document.contentView of KosmoGitDiffPanel:
             yield KosmoGitDiffPanel(document.contentView)
 
+iterator claudeDocuments(
+    frontend: KosmoApplication
+): (KosmoEditorGroup, KosmoPaneDocument, KosmoClaudePanel) =
+  if not frontend.isNil and not frontend.xClosed and not frontend.dockController.isNil:
+    for group in frontend.dockController.groups:
+      if not group.window.isNil and not group.window.isClosed():
+        for document in group.documents:
+          if document.contentView of KosmoClaudePanel:
+            yield (group, document, KosmoClaudePanel(document.contentView))
+
+proc syncClaudeTitle(
+    group: KosmoEditorGroup, document: KosmoPaneDocument, panel: KosmoClaudePanel
+) =
+  let title = panel.tabTitle()
+  if document.title != title:
+    document.title = title
+    group.editorView.syncTabs(group.editorView.editor.tabs())
+
 proc workspaceGitChanged(lifecycle: KosmoWindowLifecycle) {.slot.} =
-  if not lifecycle.frontend.isNil and not lifecycle.frontend[].xClosed:
+  if not lifecycle.frontend.isNil and not lifecycle.frontend{}.xClosed:
     # All panes share one Moe engine. Invalidate once, not once per pane.
-    let frontend = lifecycle.frontend[]
+    let frontend = lifecycle.frontend{}
     frontend.dockController.editor.notifyGitRepositoryChanged()
     for panel in frontend.gitDiffPanels():
       panel.scheduleRepositoryRefresh()
@@ -1399,13 +1411,16 @@ proc workspaceGitChanged(lifecycle: KosmoWindowLifecycle) {.slot.} =
       frontend.gitHubPanel.scheduleRepositoryRefresh()
 
 proc pollWorkspaceGit(lifecycle: KosmoWindowLifecycle) {.slot.} =
-  if not lifecycle.frontend.isNil and not lifecycle.frontend[].xClosed:
-    let frontend = lifecycle.frontend[]
+  if not lifecycle.frontend.isNil and not lifecycle.frontend{}.xClosed:
+    let frontend = lifecycle.frontend{}
     let controller = frontend.dockController
     for panel in frontend.gitDiffPanels():
       discard panel.pollRepositoryRefresh()
     if not frontend.gitHubPanel.isNil:
       discard frontend.gitHubPanel.pollRepositoryRefresh()
+    for (group, document, panel) in frontend.claudeDocuments():
+      panel.pollTranscripts()
+      group.syncClaudeTitle(document, panel)
     if lifecycle.monitorsGitStatus:
       frontend.fileTree.workspaceFiles.setGitRoots(controller.editor.gitWatchRoots())
     if controller.editor.pollGitStatus():
@@ -1439,6 +1454,35 @@ proc prepareInteractiveTerminal(options: var nimkit.TerminexSpawnOptions) =
       # login shell rebuild it, then replace that shell with the interactive one.
       options.command = "exec " & quoteShell(shell)
 
+proc configureTerminalView(
+    controller: KosmoDockController, terminalView: KosmoTerminalView, localFiles = true
+) =
+  if not controller.frontend.isNil:
+    let frontend = controller.frontend[]
+    terminalView.palette = frontend.xTerminalPalette
+    terminalView.optionAsMeta = frontend.xTerminalOptionAsMeta
+    terminalView.allowsLinkActivation = frontend.xTerminalLinksEnabled
+    terminalView.terminalInputPolicy = frontend.xTerminalInputPolicy
+    terminalView.connect(
+      nimkit.terminalHyperlinkWasActivated, frontend.xWindowLifecycle, openTerminalLink
+    )
+    if localFiles:
+      terminalView.connect(
+        nimkit.terminalFileWasActivated, frontend.xWindowLifecycle, openTerminalFile
+      )
+
+proc closeTerminalDocument(document: KosmoPaneDocument): bool =
+  let terminal = KosmoTerminalView(document.contentView)
+  terminal.observeShortcutWindow(nil)
+  terminal.close()
+  terminal.paneCommandHandler = nil
+  terminal.inputWriter = nil
+  terminal.viewportResized = nil
+  # Closing a Terminex session reaps the process and keeps its output history.
+  # The discarded tab has no use for that history.
+  terminal.session().clearScrollback()
+  true
+
 proc newTerminalDocument(
     controller: KosmoDockController, options: nimkit.TerminexSpawnOptions
 ): KosmoPaneDocument =
@@ -1450,18 +1494,9 @@ proc newTerminalDocument(
   let terminalView = newKosmoTerminalView()
   var resolvedOptions = options
   resolvedOptions.prepareInteractiveTerminal()
+  controller.configureTerminalView(terminalView)
   if not controller.frontend.isNil:
     let frontend = controller.frontend[]
-    terminalView.palette = frontend.xTerminalPalette
-    terminalView.optionAsMeta = frontend.xTerminalOptionAsMeta
-    terminalView.allowsLinkActivation = frontend.xTerminalLinksEnabled
-    terminalView.terminalInputPolicy = frontend.xTerminalInputPolicy
-    terminalView.connect(
-      nimkit.terminalHyperlinkWasActivated, frontend.xWindowLifecycle, openTerminalLink
-    )
-    terminalView.connect(
-      nimkit.terminalFileWasActivated, frontend.xWindowLifecycle, openTerminalFile
-    )
     if not frontend.xWindowManager.isNil:
       let manager = frontend.xWindowManager{}
       if not manager.cliServer.isNil:
@@ -1484,10 +1519,7 @@ proc newTerminalDocument(
     title = "Terminal " & $controller.nextDocumentIdentifier,
     contentView = terminalView,
     tooltip = "Terminal",
-    onClose = proc(document: KosmoPaneDocument): bool =
-      discard document
-      terminalView.close()
-      true,
+    onClose = closeTerminalDocument,
     onDuplicate = proc(document: KosmoPaneDocument): KosmoPaneDocument =
       discard document
       if not weakController.isNil:
@@ -1504,7 +1536,7 @@ proc terminalWorkingDirectory(group: KosmoEditorGroup): string =
     return
   let currentDirectory =
     nimkit.TerminalView(document.contentView).session().screenInfo().currentDirectory
-  let url = nimkit.initUrl(currentDirectory)
+  let url = urls.initUrl(currentDirectory)
   var path = url.localFilePath()
   when defined(posix):
     # Local shells may include the machine name in OSC 7 file URLs. Treat
@@ -1542,7 +1574,7 @@ proc presentTerminalError(
   discard alert.contentView()
   group.window.addChildWindow(alert.window)
   discard app.beginModalSession(alert.window)
-  var weakWindow: nimkit.BackRef[nimkit.Window]
+  var weakWindow: backrefs.BackRef[nimkit.Window]
   weakWindow.target = alert.window
   # The application owns the modal window. Button callbacks must not retain the
   # Alert/content tree or the application through a reference cycle.
@@ -1575,6 +1607,8 @@ proc openTerminal(
     return true
   discard document.close()
 
+include application_tmux
+
 proc newEditorTab*(frontend: KosmoApplication): bool {.discardable.} =
   ## Create and select an unnamed buffer in the preferred editor pane.
   if frontend.isNil or frontend.dockController.isNil:
@@ -1598,6 +1632,10 @@ proc newTerminal*(frontend: KosmoApplication): bool {.discardable.} =
   let
     controller = frontend.dockController
     group = controller.activePaneGroup()
+  if not group.isNil:
+    for attachment in frontend.tmuxAttachments:
+      if attachment.hasSelectedPane(group):
+        return attachment.openTmuxWindow(group)
   result = controller.openTerminal(group)
 
 proc showTerminal*(frontend: KosmoApplication): bool {.discardable.} =

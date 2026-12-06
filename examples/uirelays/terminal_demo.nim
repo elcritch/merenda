@@ -2,8 +2,8 @@ import std/strutils
 
 import merenda/nimkit except
   Rect, Point, Size, color, point, rect, Event, Key, KeyModifier, MouseButton
-import merenda/nimkit/foundation/events as nkEvents
-import merenda/nimkit/foundation/types as nimkitTypes
+import merenda/nimkit/core/events as nkEvents
+import merenda/nimkit/core/types as nimkitTypes
 import merenda/nimkit/view/uirelaysviews
 import uirelays as ui
 import widgets/terminal as uiTerminal
@@ -200,7 +200,7 @@ proc newTerminalRelaysView(
   result = TerminalRelaysView()
   result.initUIRelaysViewFields(frame = frame)
   result.commandLog = commandLog
-  result.acceptsFirstResponder = true
+  result.focusable = true
   discard result.withProtocol(TerminalRelaysDrawing)
   discard result.withProtocol(TerminalRelaysEvents)
   discard result.withProtocol(TerminalRelaysTextInput)

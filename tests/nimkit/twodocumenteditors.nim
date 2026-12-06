@@ -1,9 +1,10 @@
 import std/[monotimes, os, times, unittest]
 import sigils/[core, reactive]
+import merenda/foundation/backrefs
 import merenda/nimkit
-import merenda/nimkit/[declarative, directviews]
-import merenda/nimkit/foundation/mainthreadwork
-import ../../examples/[two_document_tasks, two_document_direct, two_document_spec]
+import merenda/nimkit/directviews
+import merenda/foundation/mainthreadwork
+import ../../examples/[two_document_tasks, two_document_direct]
 
 template waitUntil(condition: untyped) =
   block:
@@ -240,4 +241,3 @@ template editorChecks(name: string, factory: untyped) =
       check queue.applied == 0
 
 editorChecks("two document editors: direct", newDirectEditor)
-editorChecks("two document editors: ViewSpec", newSpecEditor)

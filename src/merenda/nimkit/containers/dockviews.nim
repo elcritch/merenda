@@ -3,10 +3,10 @@
 import sigils/core
 
 import ../drawing
-import ../foundation/selectors
-import ../foundation/types
+import ../core/selectors
+import ../core/types
 import ../themes
-import ../view/viewgeometry
+from ../view/viewgeometry import setFrameFromLayout
 import ../view/views
 import ./splitviews
 

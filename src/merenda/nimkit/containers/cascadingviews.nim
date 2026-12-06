@@ -7,16 +7,16 @@ import ../app/animations
 import ../app/windows
 import ../controls/controls
 import ../drawing
-import ../foundation/events
-import ../foundation/notifications
-import ../foundation/objectvalues
-import ../foundation/selectors
-import ../foundation/types
+import ../core/events
+import ../app/notifications
+import ../core/objectvalues
+import ../core/selectors
+import ../core/types
 import ../themes
 import ../view/views
 import ./listbasics
 import ./scrollviews
-import ../tables/tableviews
+import ../tables as tableviews
 
 export controls, scrollviews, tableviews
 
@@ -1016,7 +1016,7 @@ proc initCascadingTableView(view: CascadingView): TableView =
   result.addColumn(column)
   `hasHorizontalScroller=`(result.scrollView(), false)
   result.autoresizingMaskConstraints = false
-  result.acceptsFirstResponder = true
+  result.focusable = true
 
 proc focusedColumnTable(view: CascadingView): TableView =
   let owner = view.window()
@@ -1779,7 +1779,7 @@ proc initCascadingMillerColumn*(view: CascadingView, frame: Rect = AutoRect) =
   view.xScrollView.horizontalLineScroll = view.xColumnWidth
   view.xScrollView.autoresizingMaskConstraints = false
   view.addSubview(view.xScrollView)
-  view.acceptsFirstResponder = false
+  view.focusable = false
   discard view.withProto()
   discard view.withProtocol(CascadingTableDataSource)
   discard view.withProtocol(CascadingTableDelegate)

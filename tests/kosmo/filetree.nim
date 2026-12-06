@@ -4,6 +4,8 @@ import figdraw
 import figdraw/debugtools
 
 import merenda/nimkit
+import merenda/services/filesystem/listings
+import merenda/services/git/status
 import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 
@@ -424,12 +426,18 @@ suite "Kosmo":
 
     check frontend.openPath(folder)
     check frontend.fileTree.rootPaths == @[initialRoot, absolutePath(folder)]
-    check frontend.window.title == "Kosmo • " & initialRootName & " + 1"
+    check frontend.window.title == "Kosmo • " & initialRootName & " • folder"
 
     check frontend.openPath(secondFolder)
     check frontend.fileTree.rootPaths ==
       @[initialRoot, absolutePath(folder), absolutePath(secondFolder)]
-    check frontend.window.title == "Kosmo • " & initialRootName & " + 2"
+    let threeProjects = "Kosmo • " & initialRootName & " • folder • second-folder"
+    check frontend.window.title == threeProjects
+    for i in 1 .. 3:
+      let extra = root / ("extra-" & $i)
+      createDir(extra)
+      check frontend.openPath(extra)
+      check frontend.window.title == threeProjects & " • … " & $i & " more"
     frontend.close()
 
   test "opening a project creates a new window with its own file browser":

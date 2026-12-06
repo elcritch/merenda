@@ -1,14 +1,15 @@
-## Reusable Reni search controller with adapters for document text and selections.
+## Reusable Reni search controller for document text and selections.
 
 import std/[options, unicode]
-import sigils/core
+import sigils/[core, selectors]
+import ../../foundation/backrefs
 import ../app/windows
 import ../containers/scrollviews
 import ../controls/searchbars
-import ../foundation/[events, types]
+import ../core/[events, types]
 import ../responder/keybindings
 import ./[textfields, textlayout, textviews]
-import ../view/[viewconstraints, views]
+import ../view/views
 import ./searchmatching
 
 export searchbars, searchmatching
@@ -31,12 +32,22 @@ type
 
   TextSearchController* = ref object of Agent ## Retained search state and controls.
     bar*: SearchBar
-    host: WeakRef[View]
+    host: BackRef[View]
     floatingConstraints: seq[LayoutConstraint]
-    adapter: TextSearchAdapter
+    adapter: TextSearchAdapter ## An empty adapter dispatches through the host protocol.
     caseSensitive: bool
     matches: seq[TextSearchLocation]
     selected: int
+
+protocol TextSearchHostProtocol:
+  method textSearchSources*(): seq[string]
+    ## Text snapshots in a stable order until the next search reset.
+
+  method revealTextSearchMatch*(match: TextSearchLocation)
+    ## Select and bring the match into view.
+
+  method clearTextSearchMatch*()
+    ## Remove any selection or pending reveal created by search.
 
 proc plainSearchRanges*(text, query: string): seq[TextRange] =
   ## Case-insensitive literal Reni matches in rune coordinates.
@@ -47,16 +58,37 @@ proc plainSearchRanges*(text, query: string): seq[TextRange] =
 proc searchVisible*(search: TextSearchController): bool =
   not search.isNil and not search.bar.hidden
 
-proc revealSelected(search: TextSearchController) =
-  if search.selected in 0 ..< search.matches.len:
-    if not search.adapter.reveal.isNil:
-      search.adapter.reveal(search.matches[search.selected])
-  else:
+proc clearSearchMatch(search: TextSearchController) =
+  if not search.adapter.sources.isNil:
     if not search.adapter.clear.isNil:
       search.adapter.clear()
+  else:
+    let host = search.host.target
+    if not host.isNil:
+      host.clearTextSearchMatch()
+
+proc revealSelected(search: TextSearchController) =
+  if search.selected notin 0 ..< search.matches.len:
+    search.clearSearchMatch()
+    return
+  let match = search.matches[search.selected]
+  if not search.adapter.sources.isNil:
+    if not search.adapter.reveal.isNil:
+      search.adapter.reveal(match)
+  else:
+    let host = search.host.target
+    if not host.isNil:
+      host.revealTextSearchMatch(match)
+
+proc searchSources(search: TextSearchController): seq[string] =
+  if not search.adapter.sources.isNil:
+    return search.adapter.sources()
+  let host = search.host.target
+  if not host.isNil:
+    result = host.textSearchSources()
 
 proc refreshSearch*(search: TextSearchController, reset = false) =
-  ## Rescan the adapter's current text snapshots and keep the selected match.
+  ## Rescan the current text snapshots and keep the selected match.
   ## Use reset when sources change order or when starting a different query.
   if not search.searchVisible():
     return
@@ -71,7 +103,7 @@ proc refreshSearch*(search: TextSearchController, reset = false) =
     try:
       let pattern =
         initTextSearchPattern(query, search.bar.regularExpression, search.caseSensitive)
-      for source, text in search.adapter.sources():
+      for source, text in search.searchSources():
         for range in pattern.searchRanges(text):
           let match = TextSearchLocation(source: source, range: range)
           if match == previous:
@@ -99,24 +131,27 @@ proc dismissSearch*(search: TextSearchController) =
   search.bar.hidden = true
   search.matches.setLen(0)
   search.selected = -1
-  if not search.adapter.clear.isNil:
-    search.adapter.clear()
-  if not search.host.isNil:
-    let owner = search.host[].window()
+  search.clearSearchMatch()
+  let host = search.host.target
+  if not host.isNil:
+    let owner = host.window()
     if owner of Window:
-      discard Window(owner).makeFirstResponder(search.host[])
+      discard Window(owner).makeFirstResponder(host)
 
 proc showSearch*(
     search: TextSearchController, replacing = false
 ): bool {.discardable.} =
-  if search.isNil or search.host.isNil:
+  if search.isNil:
     return
-  let owner = search.host[].window()
+  let host = search.host.target
+  if host.isNil:
+    return
+  let owner = host.window()
   if not (owner of Window):
     return
   search.bar.hidden = false
   search.bar.replacementVisible = replacing
-  search.host[].layoutSubtreeIfNeeded()
+  host.layoutSubtreeIfNeeded()
   search.refreshSearch()
   search.bar.queryField().selectedRange = initTextRange(0, search.bar.query().runeLen)
   Window(owner).makeFirstResponder(search.bar.queryField())
@@ -159,27 +194,15 @@ proc replaceMatch*(search: TextSearchController, all = false): int =
   except CatchableError as error:
     search.bar.errorMessage = "Replacement error: " & error.msg
 
-proc newTextSearchController*(
+proc initTextSearchController(
     host: View,
     subject: string,
     adapter: TextSearchAdapter,
-    caseSensitive = false,
-    backwardsSearch = false,
+    caseSensitive, backwardsSearch: bool,
 ): TextSearchController =
-  ## Attach floating search controls to a host. Supply a text snapshot callback;
-  ## optional reveal, clear, and replacement hooks adapt other data sources.
-  ## Keep source ordering stable until a reset; capture hosts with weak references
-  ## when the host owns the controller to avoid a reference cycle.
-  ## Retain the controller while its controls are attached; close it before
-  ## releasing it if the host view remains alive.
-  if host.isNil or adapter.sources.isNil:
-    raise newException(ValueError, "Search requires a host and a text source callback")
-  result = TextSearchController(
-    host: host.unsafeWeakRef(),
-    adapter: adapter,
-    caseSensitive: caseSensitive,
-    selected: -1,
-  )
+  result =
+    TextSearchController(adapter: adapter, caseSensitive: caseSensitive, selected: -1)
+  result.host.target = host
   let search = result.unsafeWeakRef()
   result.bar = newSearchBar(
     subject,
@@ -233,6 +256,36 @@ proc newTextSearchController*(
   ]
   activate(result.floatingConstraints)
 
+proc newTextSearchController*(
+    host: View,
+    subject: string,
+    adapter: TextSearchAdapter,
+    caseSensitive = false,
+    backwardsSearch = false,
+): TextSearchController =
+  ## Attach floating search controls to a host. Supply a text snapshot callback;
+  ## optional reveal, clear, and replacement hooks adapt other data sources.
+  ## Keep source ordering stable until a reset; capture hosts with weak references
+  ## when the host owns the controller to avoid a reference cycle.
+  ## Retain the controller while its controls are attached; close it before
+  ## releasing it if the host view remains alive.
+  if host.isNil or adapter.sources.isNil:
+    raise newException(ValueError, "Search requires a host and a text source callback")
+  initTextSearchController(host, subject, adapter, caseSensitive, backwardsSearch)
+
+proc newTextSearchController*(
+    host: View, subject: string, caseSensitive = false, backwardsSearch = false
+): TextSearchController =
+  ## Attach floating find controls to a view implementing TextSearchHostProtocol.
+  ## Retain the controller while its controls are attached.
+  if host.isNil or not host.canConformTo(TextSearchHostProtocol):
+    raise newException(
+      ValueError, "Search requires a host implementing TextSearchHostProtocol"
+    )
+  initTextSearchController(
+    host, subject, TextSearchAdapter(), caseSensitive, backwardsSearch
+  )
+
 func searchMatchCount*(search: TextSearchController): int =
   search.matches.len
 
@@ -240,16 +293,15 @@ func selectedSearchMatch*(search: TextSearchController): int =
   search.selected
 
 proc close*(search: TextSearchController) =
-  ## Detach controls and release adapter callbacks without changing focus.
+  ## Detach controls and release search sources without changing focus.
   if search.isNil:
     return
-  if not search.adapter.clear.isNil:
-    search.adapter.clear()
+  search.clearSearchMatch()
   deactivate(search.floatingConstraints)
   search.floatingConstraints.setLen(0)
   search.bar.close()
   search.adapter = TextSearchAdapter()
-  search.host = default(WeakRef[View])
+  search.host.clear()
   search.matches.setLen(0)
   search.selected = -1
 

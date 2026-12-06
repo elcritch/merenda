@@ -1,12 +1,13 @@
-import ../foundation/events
+import ../../foundation/backrefs
+import ../core/events
 import ../drawing
 import ../responder/responders
-import ../foundation/objectvalues
-import ../foundation/selectors
+import ../core/objectvalues
+import ../core/selectors
 import ./textstorage
 import ./texttypes
 import ./textviews
-import ../foundation/types
+import ../core/types
 
 type FieldEditor* = ref object of TextView
   xClient: BackRef[Responder]
@@ -165,7 +166,7 @@ proc cancelEditing*(editor: FieldEditor): bool =
   editor.finishEditing(terCancel)
 
 protocol DefaultFieldEditorResponder of ResponderProtocol:
-  method acceptsFirstResponder(editor: FieldEditor): bool =
+  method focusable(editor: FieldEditor): bool =
     true
 
   method shouldResignFirstResponder(editor: FieldEditor): bool =
@@ -385,7 +386,7 @@ proc initFieldEditorFields*(editor: FieldEditor) =
   editor.selectable = true
   editor.richText = true
   editor.fieldEditor = true
-  editor.acceptsFirstResponder = true
+  editor.focusable = true
   discard editor.withProtocol(DefaultFieldEditorResponder)
   discard editor.withProtocol(DefaultFieldEditorView)
   discard editor.withProtocol(DefaultFieldEditorEvents)

@@ -9,13 +9,17 @@ import ../app/dragging
 import ../app/pasteboards
 import ../app/windows
 import ../text/fieldeditors
-import ../foundation/events
-import ../foundation/objectvalues
-import ../foundation/selectors
-import ../foundation/types
+import ../core/events
+import ../core/objectvalues
+import ../core/selectors
+import ../core/types
 import ../view/views
 
 export cells, objectvalues, views, actiontargets
+
+# Protocol implementations pass the bare selector to Sigils. Give that expression
+# a typed value alongside the Cell and Matrix overloads used for calls.
+let cellSize* = cells.cellSize()
 
 type Control* = ref object of View
   xCell: Cell
@@ -121,7 +125,7 @@ protocol ControlProtocol {.setterStyle: nim.} from Control:
     self.isEnabled() and View(self).viewCanBecomeKeyView()
 
   method shouldBecomeFirstResponder*(self: Control): bool =
-    self.isEnabled() and self.acceptsFirstResponder()
+    self.isEnabled() and self.focusable()
 
   method layoutIntrinsicContentSize*(self: Control): IntrinsicSize =
     self.controlIntrinsicContentSize()
@@ -316,7 +320,11 @@ proc activeEditor*(control: Control): FieldEditor =
   control.xCurrentEditor
 
 proc setCurrentEditor*(control: Control, editor: FieldEditor) =
+  if control.xCurrentEditor == editor:
+    return
   control.xCurrentEditor = editor
+  # Controls draw their own value only while no field editor covers it.
+  control.needsDisplay = true
 
 proc target*(control: Control): DynamicAgent =
   let selected = control.selectedCell()

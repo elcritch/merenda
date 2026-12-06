@@ -3,9 +3,10 @@ import std/[hashes, monotimes, options, os, sets, strutils, times, unicode, unit
 import sigils/core
 import sigils/threads
 from figdraw import
-  GlyphArrangement, len, sameUtf8Runes, sourceRunes, utf8RunesFromText, `[]`
+  GlyphArrangement, len, sameUtf8Runes, sourceRunes, spanColors, utf8RunesFromText, `[]`
 from threading/smartptrs import `[]`
-import merenda/nimkit/foundation/mainthreadwork
+import merenda/foundation/backrefs
+import merenda/foundation/mainthreadwork
 
 import merenda/nimkit
 import merenda/nimkit/text/textlayoutworkers
@@ -1395,6 +1396,18 @@ suite "nimkit text layout":
       if index > 0:
         check snapshot.lineFragments[index].fragmentRect.minY >=
           snapshot.lineFragments[index - 1].fragmentRect.maxY - TextLayoutEpsilon
+
+  test "container bounds match layout bounds without laying out text":
+    let manager = newTextLayoutManager(
+      newTextStorage("Alpha\nBeta"),
+      initTextContainer(initSize(160.0, 80.0), insets(4.0), wraps = false),
+    )
+
+    let bounds = manager.containerBounds()
+    check not manager.hasValidLayout()
+    check bounds == manager.layoutBounds()
+    checkClose(bounds.origin.x, 4.0)
+    checkClose(bounds.origin.y, 4.0)
 
   test "layout lifecycle and scalar queries expose current cached layout":
     let manager = newTextLayoutManager(

@@ -3,21 +3,18 @@ import std/[os, strutils]
 import sigils/core
 
 import ../containers/filebrowsers
+import ../../services/filesystem/listings
 import ../containers/stackviews
 import ../controls/buttons
-import ../foundation/selectors
-import ../foundation/types
-import ../foundation/urls
+import ../core/selectors
+import ../core/types
+import ../../foundation/urls
 import ../text/textfields
 import ../themes
 import ../view/views
-import ./windows
+import ./[panelresponses, windows]
 
-export windows
-
-const
-  PanelResponseCancel* = 0
-  PanelResponseOk* = 1
+export panelresponses, windows
 
 const
   PanelContentInsets = insets(22.0'f32, 24.0'f32, 22.0'f32, 24.0'f32)
@@ -33,9 +30,6 @@ proc validateSelection*(panel: SavePanel): bool
 proc refreshSavePanelValidation(panel: SavePanel, sender: DynamicAgent) {.slot.} =
   discard sender
   discard panel.validateSelection()
-
-func normalizedFileType*(fileType: string): string =
-  urls.normalizedFileType(fileType)
 
 proc filePathFromUrl*(fileUrl: string): string =
   initUrl(fileUrl).localFilePath()
@@ -292,7 +286,7 @@ proc newResponseButton(
     title: string, response: int, callback: proc(response: int) {.closure.}
 ): Button =
   result = newButton(title)
-  let action = actionSelector("panelResponse")
+  let action = actionSelector(sig"panelResponse")
   result.action = action
   result.target = newActionTarget(action) do(sender: DynamicAgent):
     discard sender
