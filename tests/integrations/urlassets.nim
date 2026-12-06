@@ -1,11 +1,11 @@
 ## URL asset loading integration behavior.
 import
   std/[
-    appdirs, atomics, monotimes, nativesockets, net, os, paths, strutils, tempfiles,
-    times, unittest,
+    appdirs, atomics, monotimes, nativesockets, net, os, paths, strtabs, strutils,
+    tempfiles, times, unittest,
   ]
 
-import merenda/services/urlassets
+import merenda/services/[backgroundprocesses, urlassets]
 import merenda/foundation/urls
 import merenda/nimkit/text/markdownviews
 
@@ -32,6 +32,18 @@ type
   TestServer = ref object
     state: ptr TestServerState
     thread: Thread[ptr TestServerState]
+
+  ThreadAssetLoad = object
+    url, cache: string
+    workerThreadId: int
+
+proc loadAssetFromThread(request: ptr ThreadAssetLoad) {.thread.} =
+  let loader = newUrlAssetLoader("org.example.merenda-tests", request.cache)
+  defer:
+    loader.close()
+  let handle = loader.load(request.url)
+  if loader.waitFor(handle, 5_000) and handle.succeeded():
+    request.workerThreadId = handle.result().workerThreadId
 
 proc responseBody(state: ptr TestServerState): string =
   case state.bodyKind
@@ -391,6 +403,118 @@ suite "URL asset loader":
     check replacement.state == ualsCancelled
     check loader.pendingCount() == 0
     check partialFileCount(cache) == 0
+
+  when not defined(features.merenda.chronos):
+    test "a stalled stdlib download times out and releases its queue slot":
+      let cache = createTempDir("merenda-url-timeout-", "")
+      defer:
+        removeDir(cache)
+      let stalled = newTestServer(streaming = 1)
+      defer:
+        stalled.close()
+      let next = newTestServer()
+      defer:
+        next.close()
+      let loader = newUrlAssetLoader(
+        "org.example.merenda-tests", cache, maximumConcurrentLoads = 1
+      )
+      defer:
+        loader.close()
+      let blocked = loader.load(stalled.url("/stalled"))
+      require loader.waitForFlag(stalled.state.bodyStarted)
+      let queued = loader.load(next.url("/queued"))
+      require loader.waitFor(blocked, 5_000)
+      check blocked.state == ualsFailed
+      check "timed out" in blocked.result().errorMessage
+      check loader.waitForFlag(stalled.state.peerClosed)
+      require loader.waitFor(queued, 5_000)
+      require queued.succeeded()
+      check readFile(queued.result().path) == TestBody
+      check partialFileCount(cache) == 0
+
+  test "closing one loader leaves other downloads running":
+    let cache = createTempDir("merenda-url-independent-loaders-", "")
+    defer:
+      removeDir(cache)
+    let first = newTestServer(streaming = 1)
+    defer:
+      first.close()
+    let second = newTestServer(streaming = 1)
+    defer:
+      second.close()
+    let firstLoader = newUrlAssetLoader("org.example.merenda-tests", cache / "first")
+    defer:
+      firstLoader.close()
+    let secondLoader = newUrlAssetLoader("org.example.merenda-tests", cache / "second")
+    defer:
+      secondLoader.close()
+
+    let cancelled = firstLoader.load(first.url("/cancel"))
+    let completed = secondLoader.load(second.url("/finish"))
+    require firstLoader.waitForFlag(first.state.bodyStarted)
+    require secondLoader.waitForFlag(second.state.bodyStarted)
+    firstLoader.close()
+    check cancelled.state == ualsCancelled
+    check firstLoader.waitForFlag(first.state.peerClosed)
+    check completed.state == ualsPending
+    second.state.allowFinish.store(true, moRelease)
+    require secondLoader.waitFor(completed, 5_000)
+    require completed.succeeded()
+    check readFile(completed.result().path) == "12345678"
+
+  test "short-lived owners reuse the download scheduler":
+    let cache = createTempDir("merenda-url-owner-threads-", "")
+    defer:
+      removeDir(cache)
+    var workerIds: array[2, int]
+    for index in 0 ..< workerIds.len:
+      let server = newTestServer()
+      defer:
+        server.close()
+      var
+        request = ThreadAssetLoad(url: server.url("/asset-" & $index), cache: cache)
+        owner: Thread[ptr ThreadAssetLoad]
+      createThread(owner, loadAssetFromThread, addr request)
+      joinThread(owner)
+      require request.workerThreadId > 0
+      workerIds[index] = request.workerThreadId
+    check workerIds[0] == workerIds[1]
+
+  test "normal process exit removes in-flight partial downloads":
+    const childUrlVariable = "MERENDA_TEST_ASSET_SHUTDOWN_URL"
+    let childUrl = getEnv(childUrlVariable)
+    if childUrl.len > 0:
+      let cache = getEnv("MERENDA_TEST_ASSET_SHUTDOWN_CACHE")
+      let loader = newUrlAssetLoader("org.example.merenda-tests", cache)
+      let handle = loader.load(childUrl)
+      let deadline = getMonoTime() + initDuration(seconds = 5)
+      while partialFileCount(cache) == 0 and not handle.isFinished() and
+          getMonoTime() < deadline:
+        discard loader.poll()
+        sleep(1)
+      check partialFileCount(cache) == 1
+      check handle.state() == ualsPending
+    else:
+      let cache = createTempDir("merenda-url-exit-", "")
+      defer:
+        removeDir(cache)
+      let server = newTestServer(streaming = 1)
+      defer:
+        server.close()
+      let environment = newStringTable(modeCaseSensitive)
+      for key, value in envPairs():
+        environment[key] = value
+      environment[childUrlVariable] = server.url("/stalled")
+      environment["MERENDA_TEST_ASSET_SHUTDOWN_CACHE"] = cache
+      let child = runBackgroundCommand(
+        getAppFilename(),
+        ["URL asset loader::normal process exit removes in-flight partial downloads"],
+        environment = environment,
+        diagnosticName = "URL asset shutdown test",
+      )
+      checkpoint child.output
+      check child.exitCode == 0
+      check partialFileCount(cache) == 0
 
   test "Markdown views rerender remote images after asynchronous loading":
     let
