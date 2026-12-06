@@ -4,6 +4,8 @@
 
 - Set a default theme shared by Merenda apps in `merenda/config.json`.
   See [Merenda configuration](docs/configuration.md).
+- Choose inline or native popup presentation at runtime in the global
+  [Merenda configuration](docs/configuration.md#popup-presentation).
 - Render updates no longer deep-copy text layouts and drawable paths before
   handing them to the renderer thread. FigDraw now shares these payloads
   through atomically refcounted, copy-on-write boxes, so Merenda's isolation

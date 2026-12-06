@@ -6,6 +6,7 @@ const MerendaConfigEnv* = "MERENDA_CONFIG"
 
 type MerendaConfig* = object
   theme*: string ## Default theme name. Empty uses the platform theme.
+  popupPresentation*: string ## Default popup presentation by name.
 
 proc defaultMerendaConfigPath*(): string =
   getConfigDir() / "merenda" / "config.json"
@@ -16,6 +17,7 @@ proc loadMerendaConfig*(path: string): MerendaConfig =
     let node = parseFile(path)
     if node.kind == JObject:
       result.theme = node.getOrDefault("theme").getStr()
+      result.popupPresentation = node.getOrDefault("popupPresentation").getStr()
   except CatchableError:
     discard
 

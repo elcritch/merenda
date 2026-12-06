@@ -1,8 +1,9 @@
 ## Native window lifecycle regressions.
-import std/[unittest]
+import std/[os, tempfiles, unittest]
 
 import figdraw/windowing/siwinshim
 
+import merenda/config
 import merenda/nimkit
 import merenda/nimkit/app/windows as nimkitWindows
 import merenda/kosmo/kosmo
@@ -24,6 +25,40 @@ protocol NativeWindowDelegateSpyHooks of WindowDelegateProtocol:
     delegate.events.add("didClose")
 
 suite "NimKit native window lifecycle":
+  test "global Merenda config controls automatic popup presentation":
+    let
+      directory = createTempDir("merenda-popup-config-", "")
+      inlinePath = directory / "inline.json"
+      windowPath = directory / "window.json"
+      previousConfig = getEnv(MerendaConfigEnv)
+      hadPreviousConfig = existsEnv(MerendaConfigEnv)
+      window = newWindow("Popup presentation", frame = rect(80, 80, 320, 240))
+    defer:
+      window.close()
+      if hadPreviousConfig:
+        putEnv(MerendaConfigEnv, previousConfig)
+      else:
+        delEnv(MerendaConfigEnv)
+      removeDir(directory)
+
+    writeFile(inlinePath, "{\"popupPresentation\":\"inline\"}")
+    writeFile(windowPath, "{\"popupPresentation\":\"window\"}")
+    putEnv(MerendaConfigEnv, inlinePath)
+    window.makeKeyAndOrderFront()
+    window.ensureNativeWindow()
+    require window.supportsNativePopupWindows()
+
+    check window.effectivePopupPresentation() == ppInline
+    check window.resolvedPopupPresentation(ppWindow) == ppWindow
+    window.setPopupPresentation(ppWindow)
+    check window.effectivePopupPresentation() == ppWindow
+    window.setPopupPresentation(ppAutomatic)
+
+    putEnv(MerendaConfigEnv, windowPath)
+    check window.effectivePopupPresentation() == ppWindow
+    window.setPopupPresentation(ppInline)
+    check window.effectivePopupPresentation() == ppInline
+
   test "replacing a native popup keeps the replacement open and reusable":
     let
       window = newWindow("Native popup replacement", frame = rect(80, 80, 320, 240))

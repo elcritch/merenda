@@ -1,4 +1,5 @@
 import std/[math, monotimes, options, os, tables, times, unicode]
+from std/strutils import toLowerAscii
 
 import pkg/chronicles
 import pkg/vmath as vmath
@@ -10,6 +11,7 @@ type SiwinWindow = siwinshim.Window
 import sigils/core
 from sigils/hom import findFirst, findFirstReply, get, isSome
 
+from ../../config import merendaConfig, MerendaConfig
 import ../../foundation/backrefs
 import ../accessibility/accessibility
 import ./backend as nimkitBackend
@@ -1222,6 +1224,27 @@ proc supportsNativePopupWindows*(window: Window): bool =
   not window.isNil and not window.xHostWindow.isNil and
     window.xHostWindow.supportsPopupWindows()
 
+const NimKitPopupPresentationEnv = "NIMKIT_POPUP_PRESENTATION"
+
+proc configuredPopupPresentation(): PopupPresentation =
+  let overrideName =
+    if envOverrideAllowed(NimKitPopupPresentationEnv):
+      getEnv(NimKitPopupPresentationEnv).strip()
+    else:
+      ""
+  let name =
+    if overrideName.len > 0:
+      overrideName
+    else:
+      merendaConfig().popupPresentation.strip()
+  case name.toLowerAscii()
+  of "inline":
+    ppInline
+  of "window":
+    ppWindow
+  else:
+    when defined(nimkitInlinePopups): ppInline else: ppWindow
+
 proc resolvedPopupPresentation*(
     window: Window, preference: PopupPresentation
 ): PopupPresentation =
@@ -1231,14 +1254,7 @@ proc resolvedPopupPresentation*(
       return ppInline
     preferred = window.xPopupPresentation
     if preferred == ppAutomatic:
-      when defined(nimkitInlinePopups) or (defined(linux) and not defined(android)):
-        # On Linux, popup windows are created (menus, context menus) but
-        # never drawn -- on Wayland and under XWayland alike, e.g.
-        # examples/menu_demo on labwc -- so popups are drawn inline until
-        # they are. An explicit ppWindow preference still asks for windows.
-        preferred = ppInline
-      else:
-        preferred = ppWindow
+      preferred = configuredPopupPresentation()
   if preferred == ppWindow and window.supportsNativePopupWindows():
     ppWindow
   else:
