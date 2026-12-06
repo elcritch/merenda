@@ -52,9 +52,10 @@ Build your app with threads enabled and ARC or ORC, for example
 `nim ic -r --threads:on --mm:arc main.nim`. The examples in this repository
 already have those settings.
 
-The default Markdown downloader supports HTTPS when you build with `-d:ssl`
-and OpenSSL is available at runtime. Run `atlas install --feature:chronos` to
-select the Chronos backend in this checkout.
+Markdown downloads use Nim's standard async HTTP client by default. Build with
+`-d:ssl` and make OpenSSL available at runtime for HTTPS. The Atlas `chronos`
+feature selects Chronos, as in the Kosmo build below. See
+[download backends](docs/reliability.md#download-backends) for build options.
 
 ## A few small apps
 

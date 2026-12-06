@@ -84,15 +84,48 @@ reuse, and edit notifications.
 admission happens on the caller thread, bounding queued worker messages as well
 as downloads. A full queue returns a finished failed handle.
 
-Bodies stream to temporary files through a 32 KiB application buffer per active
-transfer. The byte limit applies during reading, including chunked responses and
-cached files. A one-byte probe detects overflow at the exact boundary. HTTP
-errors, cancellation, and overflow remove partial files; successful downloads
-replace the cache entry only after the response is complete. Chronos connection
-buffers and decoded image memory are additional costs.
+The downloader follows up to five redirects and checks the byte limit as it
+reads each response, including chunked bodies. A shared background scheduler
+streams the final body to a temporary file. HTTP errors, cancellation, and
+overflow remove partial files. A successful download is published to the cache
+only after the response is complete. Cached files also respect the byte limit.
 
 These are per-loader limits. Disk-cache capacity and aggregate budgets across
 independent image, Markdown, and Git-diff caches remain separate follow-up work.
+
+### Download backends
+
+The default Atlas install uses Sigils' `std/asyncdispatch` HTTP queue.
+Build with `-d:ssl` for HTTPS. On macOS, make OpenSSL available to the
+process if the system LibreSSL fails TLS handshakes. A plain build without
+`-d:ssl` supports HTTP. The loader requests cancellation after 18 seconds
+without final response headers (including redirects), or after three seconds
+of body inactivity. Cancellation can close an established socket. DNS lookup
+and TCP connection setup run to completion or their system timeout, so a
+pending connection can hold a queue slot and delay `close()` beyond 18 seconds.
+
+In this checkout, `atlas install -tuk --feature:chronos` selects the Chronos
+HTTP queue and NimKit timer scheduler. HTTPS uses BearSSL. In a consuming package,
+request the feature with `requires "merenda [chronos]"`.
+
+When the `chronos` feature is active, `-d:merendaUrlAssetBackend=async -d:ssl`
+selects the stdlib HTTP queue and keeps the Chronos timer scheduler.
+For the shared library, pass these flags when building the library, for
+example `nim -d:ssl buildDynlib`.
+
+### Timers and terminal sessions
+
+Without Merenda's `chronos` feature, NimKit's background timers use Sigils'
+`std/selectors` scheduler. Applications can use this scheduler alongside
+Terminex's Chronos worker. Enable `--feature:terminal` for the interactive
+`TerminalView`, or `--feature:kosmo` for Kosmo's terminal and editor. Both
+features install Chronos for terminal I/O and keep the default selectors timer
+scheduler and stdlib downloads. Kosmo also uses Chronos through its embedded
+Moe editor. The documented `--features:kosmo,chronos` build selects Chronos for
+downloads, timers, and terminal I/O.
+
+The base package exposes Terminex's terminal parser, screen buffer, and
+synchronous sessions through `merenda/nimkit/terminal`.
 
 ## Ownership sanitizers
 

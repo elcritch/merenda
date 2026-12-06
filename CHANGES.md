@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- Set a default theme shared by Merenda apps in `merenda/config.json`.
-  See [Merenda configuration](docs/configuration.md).
-- Choose inline or native popup presentation at runtime in the global
-  [Merenda configuration](docs/configuration.md#popup-presentation).
+- Markdown and URL asset downloads use Sigils 0.40.0's bounded async HTTP
+  queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
+  `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available
+  to switch the HTTP queue back to the stdlib in a Chronos build.
+
 - Render updates no longer deep-copy text layouts and drawable paths before
   handing them to the renderer thread. FigDraw now shares these payloads
   through atomically refcounted, copy-on-write boxes, so Merenda's isolation
@@ -37,6 +38,10 @@
 - Nested NimKit submenus, such as Kosmo's **Check Out Remote Branch**, redraw
   when scrolled or hovered. Views drawn outside a parent that does not clip now
   trigger a window redraw at any depth.
+- Set a default theme shared by Merenda apps in `merenda/config.json`.
+  See [Merenda configuration](docs/configuration.md).
+- Choose inline or native popup presentation at runtime in the global
+  [Merenda configuration](docs/configuration.md#popup-presentation).
 - New Kosmo windows and editor panes use the tab colors selected in Kosmo Settings.
 - Kosmo keeps the branch checkout menu stable during Git updates and measures it
   once when opening.
