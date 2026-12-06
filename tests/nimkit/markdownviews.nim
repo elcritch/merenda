@@ -270,6 +270,12 @@ sibling body
     check "replacement body" in view.textStorage().stringValue()
 
   test "heading text can toggle sections without intercepting body links":
+    func glyphCenter(glyph: Rect): Point =
+      initPoint(
+        glyph.origin.x + glyph.size.width * 0.5'f32,
+        glyph.origin.y + glyph.size.height * 0.5'f32,
+      )
+
     let view = newMarkdownView(
       "# A long heading that wraps across several lines in the narrow viewport\n\n" &
         "[Body link](https://example.com)\n\nsection body",
@@ -281,11 +287,9 @@ sibling body
       textView = view.textView()
       title = "A long heading that wraps across several lines in the narrow viewport"
       button = view.markdownHeadingDisclosure(title)
-      lastGlyph = textView.characterRect(title.runeLen - 1)
-      point = initPoint(
-        lastGlyph.origin.x + lastGlyph.size.width * 0.5'f32,
-        lastGlyph.origin.y + lastGlyph.size.height * 0.5'f32,
-      )
+      lastCharacter = title.runeLen - 1
+      lastGlyph = textView.characterRect(lastCharacter)
+      point = lastGlyph.glyphCenter()
     require not button.isNil
     check lastGlyph.origin.y > textView.characterRect(0).origin.y
     check not view.headingsToggleOnClick
@@ -298,22 +302,22 @@ sibling body
     require view.waitForMarkdownLayout()
     check button.accessibilityValue() == "collapsed"
     check "section body" notin view.textStorage().stringValue()
-    require textView.clickAt(point)
+    # The vertical scroller can disappear and rewrap the heading after collapse.
+    let collapsedPoint = textView.characterRect(lastCharacter).glyphCenter()
+    require textView.hitTest(collapsedPoint) == button
+    require textView.clickAt(collapsedPoint)
     require view.waitForMarkdownRendering()
     require view.waitForMarkdownLayout()
     check button.accessibilityValue() == "expanded"
-    let
-      linkGlyph = textView.characterRect(
-        view.textStorage().stringValue().runeIndexOf("Body link")
-      )
-      linkPoint = initPoint(
-        linkGlyph.origin.x + linkGlyph.size.width * 0.5'f32,
-        linkGlyph.origin.y + linkGlyph.size.height * 0.5'f32,
-      )
-    check textView.hitTest(linkPoint) == textView
+    let expandedText = view.textStorage().stringValue()
+    check "section body" in expandedText
+    let linkIndex = expandedText.runeIndexOf("Body link")
+    require linkIndex >= 0
+    check textView.hitTest(textView.characterRect(linkIndex).glyphCenter()) == textView
     view.headingsToggleOnClick = false
     require view.waitForMarkdownLayout()
-    check textView.hitTest(point) == textView
+    check textView.hitTest(textView.characterRect(lastCharacter).glyphCenter()) ==
+      textView
 
   test "stable heading identities preserve nested folds across refreshed content":
     let view = newMarkdownView(frame = rect(0, 0, 480, 320))
