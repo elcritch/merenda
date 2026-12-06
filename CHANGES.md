@@ -2,13 +2,11 @@
 
 ## Unreleased
 
-- Kosmo has floating sticky notes. **File > New Sticky Note** adds one over the
-  workspace: translucent yellow paper over a blurred backdrop, with its top-left
-  corner folded over. Drag the header to move a note, the bottom-right grip to
-  resize it, and the × to delete it. Notes draw on their own FigDraw layer,
-  above editors and below popups, and clicks in the folded-away corner reach
-  whatever is underneath. Each project folder keeps its own notes, saved in
-  `stickies/` beside Kosmo's `config.json` rather than in the project.
+- Markdown and URL asset downloads use Sigils 0.40.0's bounded async HTTP
+  queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
+  `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available
+  to switch the HTTP queue back to the stdlib in a Chronos build.
+
 - Render updates no longer deep-copy text layouts and drawable paths before
   handing them to the renderer thread. FigDraw now shares these payloads
   through atomically refcounted, copy-on-write boxes, so Merenda's isolation
@@ -31,6 +29,13 @@
   instead of bisecting with a full typeset per step. Text fields no longer
   lay out their whole string on every draw when not editing; the new
   `TextLayoutManager.containerBounds` gives the text rect without layout.
+- Kosmo has floating sticky notes. **File > New Sticky Note** adds one over the
+  workspace: translucent yellow paper over a blurred backdrop, with its top-left
+  corner folded over. Drag the header to move a note, the bottom-right grip to
+  resize it, and the × to delete it. Notes draw on their own FigDraw layer,
+  above editors and below popups, and clicks in the folded-away corner reach
+  whatever is underneath. Each project folder keeps its own notes, saved in
+  `stickies/` beside Kosmo's `config.json` rather than in the project.
 - Kosmo's **Show Claude Sessions** tab (`primary-Shift-K`) lists the prompts in
   a project's Claude Code sessions, newest first, with the files each prompt
   edited. Select an edit to see its diff in a separate Claude Diff tab, or

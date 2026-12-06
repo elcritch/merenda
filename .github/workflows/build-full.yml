@@ -84,7 +84,7 @@ jobs:
           - os: ubuntu-26.04
             nimversion: '2.2.12'
             display: x11
-            nimargs: '-- --opt:none'
+            nimargs: '-- --opt:none -d:ssl'
             features: kosmo,nifDemo
     steps:
     - uses: actions/checkout@v5
