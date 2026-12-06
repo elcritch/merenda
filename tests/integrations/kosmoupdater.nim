@@ -69,7 +69,15 @@ when defined(posix):
         else:
           delEnv("KOSMO_UPDATE_TEST_PID")
         removeDir(root)
-      installFakeCurl(root, "echo $$ > \"$KOSMO_UPDATE_TEST_PID\"\nexec sleep 30")
+      installFakeCurl(
+        root,
+        """
+set -e
+echo $$ > "$KOSMO_UPDATE_TEST_PID.tmp"
+mv "$KOSMO_UPDATE_TEST_PID.tmp" "$KOSMO_UPDATE_TEST_PID"
+exec sleep 30
+""",
+      )
       putEnv("PATH", root & $PathSep & originalPath)
       putEnv("KOSMO_UPDATE_TEST_PID", pidPath)
       let checker = startKosmoUpdateCheck(
