@@ -40,6 +40,7 @@ import ../../foundation/urls
 import ../themes
 from ../view/viewgeometry import setFrameFromLayout
 import ./textruneutils
+import ./doctrees/doctree
 import ../view/views
 import ./markdownhtmlimages
 import ./markdownmermaid
@@ -266,6 +267,10 @@ type
     imageLoader: MarkdownImageAssetLoader
     syntaxHighlighter: SyntaxHighlighter
     codeIndex: proc(token: markdownParser.Token): int {.closure.}
+    docCodeIndex: proc(position: DocPos): int {.closure.}
+      ## The highlight index of a document's code block, or -1.
+    docMermaidSvg: proc(position: DocPos): string {.closure.}
+      ## The SVG of a document's Mermaid block, or "".
     cachedCodeSpans: proc(index: int): seq[SyntaxTokenSpan] {.closure.}
     tableColumnLimit: int
     tables: seq[MarkdownTablePresentation]
@@ -996,6 +1001,35 @@ func emphasizedFontFace(
   else:
     if strong: style.strongFontFace else: style.emphasisFontFace
 
+func emphasisAttributes(
+    style: MarkdownStyle, attributes: TextAttributes, strong: bool
+): TextAttributes =
+  result = attributes
+  result.foregroundColor = if strong: style.strongColor else: style.emphasisColor
+  result.fontName = style.emphasizedFontName(result.fontName, strong)
+  result.fontFace = style.emphasizedFontFace(result.fontName, strong)
+
+func linkAttributes(
+    style: MarkdownStyle, attributes: TextAttributes, url: string
+): TextAttributes =
+  result = attributes
+  result.foregroundColor = style.linkColor
+  result.link = url
+  result.underlineStyle = tldsSingle
+
+func childBuilder(builder: MarkdownBuilder): MarkdownBuilder =
+  ## An empty builder with the same style, loaders and highlighting.
+  MarkdownBuilder(
+    style: builder.style,
+    imageLoader: builder.imageLoader,
+    syntaxHighlighter: builder.syntaxHighlighter,
+    codeIndex: builder.codeIndex,
+    docCodeIndex: builder.docCodeIndex,
+    docMermaidSvg: builder.docMermaidSvg,
+    cachedCodeSpans: builder.cachedCodeSpans,
+    tableColumnLimit: builder.tableColumnLimit,
+  )
+
 proc add(builder: var MarkdownBuilder, value: string, attributes: TextAttributes) =
   let length = value.runeLen
   if length == 0:
@@ -1137,15 +1171,18 @@ proc renderSvgBlock(
 
 proc renderImage(
     builder: var MarkdownBuilder,
-    token: markdownParser.Image,
+    url, alt, title: string,
     attributes: TextAttributes,
     requestedSize = Size(),
+    description: markdownParser.Token = nil,
 ) =
-  builder.imageUrls.add(token.url)
+  ## Add an image attachment, or a link to the image when it cannot be loaded.
+  ## The link shows `description`'s inlines when given, else `alt`.
+  builder.imageUrls.add(url)
   var asset: MarkdownImageAsset
   if not builder.imageLoader.isNil:
     try:
-      asset = builder.imageLoader(token.url)
+      asset = builder.imageLoader(url)
     except CatchableError:
       discard
 
@@ -1160,37 +1197,37 @@ proc renderImage(
   if imageSize.width <= 0 or imageSize.height <= 0:
     var fallbackAttributes = attributes
     fallbackAttributes.foregroundColor = builder.style.linkColor
-    fallbackAttributes.link = token.url
+    fallbackAttributes.link = url
     builder.add(builder.style.imagePrefix, fallbackAttributes)
-    if token.children.head.isNil:
-      builder.add(token.alt, fallbackAttributes)
+    if description.isNil or description.children.head.isNil:
+      builder.add(alt, fallbackAttributes)
     else:
-      builder.renderInlineChildren(token, fallbackAttributes)
+      builder.renderInlineChildren(description, fallbackAttributes)
     return
 
   let
     displaySize = imageSize.resolvedImageSize(requestedSize).scaledDown(
         builder.style.maximumImageSize
       )
-    fileName = initUrl(token.url).lastPathComponent()
+    fileName = initUrl(url).lastPathComponent()
   let attachment = initTextAttachment(
-    identifier = "markdown-image:" & token.url,
-    contentType = asset.resolvedImageContentType(token.url),
+    identifier = "markdown-image:" & url,
+    contentType = asset.resolvedImageContentType(url),
     fileName = fileName,
-    fileUrl = token.url,
+    fileUrl = url,
     size =
       if hasSvg:
         svgPreviewSize(displaySize)
       else:
         displaySize,
     metadata = [
-      TextMetadataItem(key: "alt", value: token.alt),
-      TextMetadataItem(key: "title", value: token.title),
+      TextMetadataItem(key: "alt", value: alt),
+      TextMetadataItem(key: "title", value: title),
     ],
   )
   let presentation =
     if hasSvg:
-      let label = if token.alt.len > 0: token.alt else: "SVG image"
+      let label = if alt.len > 0: alt else: "SVG image"
       MarkdownImagePresentation(
         svgView: newSvgView(move asset.svg, accessibilityLabel = label)
       )
@@ -1218,10 +1255,13 @@ proc renderHtmlImages(
   if not html.parseMarkdownHtmlImages(htmlImages):
     return
   for htmlImage in htmlImages:
-    let image = markdownParser.Image(
-      url: htmlImage.url, alt: htmlImage.alt, title: htmlImage.title
+    builder.renderImage(
+      htmlImage.url,
+      htmlImage.alt,
+      htmlImage.title,
+      attributes,
+      initSize(htmlImage.width, htmlImage.height),
     )
-    builder.renderImage(image, attributes, initSize(htmlImage.width, htmlImage.height))
   true
 
 proc renderInline(
@@ -1252,36 +1292,25 @@ proc renderInline(
     strikeAttributes.strikethroughStyle = tldsSingle
     builder.add(token.doc, strikeAttributes)
   elif token of markdownParser.Em:
-    var emphasisAttributes = attributes
-    emphasisAttributes.foregroundColor = builder.style.emphasisColor
-    emphasisAttributes.fontName =
-      builder.style.emphasizedFontName(emphasisAttributes.fontName, strong = false)
-    emphasisAttributes.fontFace =
-      builder.style.emphasizedFontFace(emphasisAttributes.fontName, strong = false)
-    builder.renderInlineChildren(token, emphasisAttributes)
+    builder.renderInlineChildren(
+      token, builder.style.emphasisAttributes(attributes, strong = false)
+    )
   elif token of markdownParser.Strong:
-    var strongAttributes = attributes
-    strongAttributes.foregroundColor = builder.style.strongColor
-    strongAttributes.fontName =
-      builder.style.emphasizedFontName(strongAttributes.fontName, strong = true)
-    strongAttributes.fontFace =
-      builder.style.emphasizedFontFace(strongAttributes.fontName, strong = true)
-    builder.renderInlineChildren(token, strongAttributes)
+    builder.renderInlineChildren(
+      token, builder.style.emphasisAttributes(attributes, strong = true)
+    )
   elif token of markdownParser.Link:
-    var linkAttributes = attributes
-    linkAttributes.foregroundColor = builder.style.linkColor
-    linkAttributes.link = markdownParser.Link(token).url
-    linkAttributes.underlineStyle = tldsSingle
-    builder.renderInlineChildren(token, linkAttributes)
+    builder.renderInlineChildren(
+      token, builder.style.linkAttributes(attributes, markdownParser.Link(token).url)
+    )
   elif token of markdownParser.AutoLink:
     let link = markdownParser.AutoLink(token)
-    var linkAttributes = attributes
-    linkAttributes.foregroundColor = builder.style.linkColor
-    linkAttributes.link = link.url
-    linkAttributes.underlineStyle = tldsSingle
-    builder.add(link.text, linkAttributes)
+    builder.add(link.text, builder.style.linkAttributes(attributes, link.url))
   elif token of markdownParser.Image:
-    builder.renderImage(markdownParser.Image(token), attributes)
+    let image = markdownParser.Image(token)
+    builder.renderImage(
+      image.url, image.alt, image.title, attributes, description = image
+    )
   elif token of markdownParser.InlineHtml:
     if not builder.renderHtmlImages(token.doc, attributes):
       builder.add(token.doc, builder.style.mutedCodeAttributes(attributes))
@@ -1290,6 +1319,21 @@ proc renderInline(
   else:
     builder.add(token.doc, attributes)
 
+func paragraphAttributes(
+    style: MarkdownStyle, attributes: TextAttributes
+): TextAttributes =
+  result = attributes
+  if style.justifiesParagraphs:
+    result.paragraphStyle.alignment = taJustified
+
+proc addParagraphNavigation(builder: var MarkdownBuilder, start: int) =
+  ## Make the text added since `start` a block for keyboard navigation.
+  if builder.runeLength > start:
+    builder.navigationItems.add MarkdownNavigationItem(
+      range: initTextRange(start, builder.runeLength - start),
+      sectionIdentifier: builder.sectionIdentifier,
+    )
+
 proc renderParagraph(
     builder: var MarkdownBuilder,
     token: markdownParser.Token,
@@ -1297,15 +1341,10 @@ proc renderParagraph(
     skipPrefixBytes = 0,
 ) =
   let start = builder.runeLength
-  var paragraphAttributes = attributes
-  if builder.style.justifiesParagraphs:
-    paragraphAttributes.paragraphStyle.alignment = taJustified
-  builder.renderInlineChildren(token, paragraphAttributes, skipPrefixBytes)
-  if builder.runeLength > start:
-    builder.navigationItems.add MarkdownNavigationItem(
-      range: initTextRange(start, builder.runeLength - start),
-      sectionIdentifier: builder.sectionIdentifier,
-    )
+  builder.renderInlineChildren(
+    token, builder.style.paragraphAttributes(attributes), skipPrefixBytes
+  )
+  builder.addParagraphNavigation(start)
 
 proc renderBlock(
   builder: var MarkdownBuilder, token: markdownParser.Token, attributes: TextAttributes
@@ -1363,6 +1402,39 @@ proc listPrefixWidth(prefix: string, attributes: TextAttributes): float32 =
     result += layout.arrangedGlyphs[glyphIndex].advance[0]
   listPrefixWidths[key] = result
 
+proc addListItemMarker(
+    builder: var MarkdownBuilder,
+    marker, taskSymbol: string,
+    depth: int,
+    attributes: TextAttributes,
+): tuple[continuation: string, itemAttributes: TextAttributes] =
+  ## Add an item's indentation and marker. Returns the indentation that lines
+  ## the item's later blocks up with its text, and the attributes that hang
+  ## its wrapped lines there.
+  let
+    itemMarker =
+      if taskSymbol.len == 0:
+        marker
+      elif marker == "•":
+        taskSymbol
+      else:
+        marker & " " & taskSymbol
+    indentation = " ".repeat(max(depth * builder.style.listIndent, 0))
+    prefix = indentation & itemMarker & " "
+  result.continuation = indentation & " ".repeat(itemMarker.runeLen + 1)
+  result.itemAttributes = attributes
+  result.itemAttributes.paragraphStyle.headIndent =
+    attributes.paragraphStyle.firstLineHeadIndent + prefix.listPrefixWidth(attributes)
+  var markerAttributes = result.itemAttributes
+  markerAttributes.foregroundColor = builder.style.mutedColor
+  builder.add(prefix, markerAttributes)
+
+proc addListItemSeparator(builder: var MarkdownBuilder, attributes: TextAttributes) =
+  if builder.endsWithCodeBlock():
+    builder.addBlockBreak(attributes)
+  else:
+    builder.add("\n", attributes)
+
 proc renderListItem(
     builder: var MarkdownBuilder,
     item: markdownParser.Li,
@@ -1372,31 +1444,13 @@ proc renderListItem(
 ) =
   let
     task = item.taskListMarker()
-    itemMarker =
-      if task.symbol.len == 0:
-        marker
-      elif marker == "•":
-        task.symbol
-      else:
-        marker & " " & task.symbol
-    indentation = " ".repeat(max(depth * builder.style.listIndent, 0))
-    continuation = indentation & " ".repeat(itemMarker.runeLen + 1)
-    prefix = indentation & itemMarker & " "
-  # Wrapped lines hang under the item text instead of returning to the margin.
-  var itemAttributes = attributes
-  itemAttributes.paragraphStyle.headIndent =
-    attributes.paragraphStyle.firstLineHeadIndent + prefix.listPrefixWidth(attributes)
-  var markerAttributes = itemAttributes
-  markerAttributes.foregroundColor = builder.style.mutedColor
-  builder.add(prefix, markerAttributes)
+    (continuation, itemAttributes) =
+      builder.addListItemMarker(marker, task.symbol, depth, attributes)
 
   var first = true
   for child in item.children:
     if child of markdownParser.Ul or child of markdownParser.Ol:
-      if builder.endsWithCodeBlock():
-        builder.addBlockBreak(attributes)
-      else:
-        builder.add("\n", attributes)
+      builder.addListItemSeparator(attributes)
       builder.renderList(child, depth + 1, attributes)
     else:
       if child of markdownParser.CodeBlock or builder.endsWithCodeBlock():
@@ -1426,10 +1480,7 @@ proc renderList(
   for child in token.children:
     if child of markdownParser.Li:
       if not first:
-        if builder.endsWithCodeBlock():
-          builder.addBlockBreak(attributes)
-        else:
-          builder.add("\n", attributes)
+        builder.addListItemSeparator(attributes)
       let marker =
         if token of markdownParser.Ol:
           $index & "."
@@ -1652,47 +1703,74 @@ proc addTableCellLine(
   if rightPadding > 0:
     builder.add(" ".repeat(rightPadding), paddingAttributes)
 
+func tableTextAttributes(
+    builder: MarkdownBuilder, attributes: TextAttributes
+): TextAttributes =
+  result = attributes
+  result.fontName = builder.style.codeFontName
+  result.fontFace = builder.style.codeFontFace
+  result.fontSize = max(builder.style.bodyFontSize * MarkdownTableFontScale, 1.0'f32)
+  result.paragraphStyle.lineBreakMode = tlbmClipping
+
+func tableRowAttributes(
+    builder: MarkdownBuilder, tableAttributes: TextAttributes, header: bool
+): TextAttributes =
+  result = tableAttributes
+  if header:
+    result.foregroundColor = builder.style.headingColor
+    result.fontName = builder.style.strongCodeFontName
+    result.fontFace = builder.style.strongCodeFontFace
+
+proc addTableCell(
+    builder: var MarkdownBuilder,
+    row: var MarkdownTableRow,
+    rendered: var MarkdownBuilder,
+    alignment: MarkdownTableAlignment,
+    rowAttributes: TextAttributes,
+) =
+  builder.imageUrls.add(rendered.imageUrls)
+  row.cells.add MarkdownTableCell(
+    content: utf8RunesForText(rendered.text),
+    runs: move rendered.runs,
+    images: move rendered.images,
+    alignment: alignment,
+    paddingAttributes: rowAttributes,
+  )
+
+proc layoutTable(
+  builder: var MarkdownBuilder,
+  rows: seq[MarkdownTableRow],
+  tableAttributes: TextAttributes,
+)
+
 proc renderTable(
     builder: var MarkdownBuilder,
     table: markdownParser.Token,
     attributes: TextAttributes,
 ) =
-  var tableAttributes = attributes
-  tableAttributes.fontName = builder.style.codeFontName
-  tableAttributes.fontFace = builder.style.codeFontFace
-  tableAttributes.fontSize =
-    max(builder.style.bodyFontSize * MarkdownTableFontScale, 1.0'f32)
-  tableAttributes.paragraphStyle.lineBreakMode = tlbmClipping
+  let tableAttributes = builder.tableTextAttributes(attributes)
   var rows: seq[MarkdownTableRow]
   for section in table.children:
     let isHeader = section of markdownParser.THead
     for row in section.children:
-      var rowAttributes = tableAttributes
-      if isHeader:
-        rowAttributes.foregroundColor = builder.style.headingColor
-        rowAttributes.fontName = builder.style.strongCodeFontName
-        rowAttributes.fontFace = builder.style.strongCodeFontFace
+      let rowAttributes = builder.tableRowAttributes(tableAttributes, isHeader)
       var renderedRow = MarkdownTableRow(header: isHeader)
       for cell in row.children:
-        var renderedCell = MarkdownBuilder(
-          style: builder.style,
-          imageLoader: builder.imageLoader,
-          syntaxHighlighter: builder.syntaxHighlighter,
-          codeIndex: builder.codeIndex,
-          cachedCodeSpans: builder.cachedCodeSpans,
-          tableColumnLimit: builder.tableColumnLimit,
-        )
+        var renderedCell = builder.childBuilder()
         renderedCell.renderInlineChildren(cell, rowAttributes)
-        builder.imageUrls.add(renderedCell.imageUrls)
-        renderedRow.cells.add MarkdownTableCell(
-          content: utf8RunesForText(renderedCell.text),
-          runs: move renderedCell.runs,
-          images: move renderedCell.images,
-          alignment: cell.tableAlignment(),
-          paddingAttributes: rowAttributes,
+        builder.addTableCell(
+          renderedRow, renderedCell, cell.tableAlignment(), rowAttributes
         )
       rows.add move renderedRow
+  builder.layoutTable(rows, tableAttributes)
 
+proc layoutTable(
+    builder: var MarkdownBuilder,
+    rows: seq[MarkdownTableRow],
+    tableAttributes: TextAttributes,
+) =
+  ## Fit the rendered rows' columns to the column limit and lay them out as
+  ## monospaced text, keeping overflowing tables as a scrollable presentation.
   var columnCount = 0
   for row in rows:
     columnCount = max(columnCount, row.cells.len)
@@ -1809,24 +1887,13 @@ proc renderTable(
   builder.tables.add move presentation
   builder.hasTables = true
 
-proc renderContainerChild(
+proc addContainerBlock(
     builder: var MarkdownBuilder,
-    child: markdownParser.Token,
+    rendered: sink MarkdownBuilder,
     attributes: TextAttributes,
     wroteBlock: var bool,
-    headingIdentifier = "",
 ) =
-  var rendered = MarkdownBuilder(
-    style: builder.style,
-    imageLoader: builder.imageLoader,
-    syntaxHighlighter: builder.syntaxHighlighter,
-    codeIndex: builder.codeIndex,
-    cachedCodeSpans: builder.cachedCodeSpans,
-    tableColumnLimit: builder.tableColumnLimit,
-    headingIdentifier: headingIdentifier,
-    sectionIdentifier: builder.sectionIdentifier,
-  )
-  rendered.renderBlock(child, attributes)
+  ## Add one rendered block of a container, separated from the one before.
   if rendered.text.len > 0:
     let previousBlockEndsWithImage =
       builder.images.len > 0 and builder.text.endsWith("\n") and
@@ -1835,6 +1902,19 @@ proc renderContainerChild(
       builder.addBlockBreak(attributes)
     builder.add(rendered)
     wroteBlock = true
+
+proc renderContainerChild(
+    builder: var MarkdownBuilder,
+    child: markdownParser.Token,
+    attributes: TextAttributes,
+    wroteBlock: var bool,
+    headingIdentifier = "",
+) =
+  var rendered = builder.childBuilder()
+  rendered.headingIdentifier = headingIdentifier
+  rendered.sectionIdentifier = builder.sectionIdentifier
+  rendered.renderBlock(child, attributes)
+  builder.addContainerBlock(rendered, attributes, wroteBlock)
 
 proc renderContainer(
     builder: var MarkdownBuilder,
@@ -1845,27 +1925,18 @@ proc renderContainer(
   for child in token.children:
     builder.renderContainerChild(child, attributes, wroteBlock)
 
-proc renderBlockquote(
-    builder: var MarkdownBuilder,
-    quote: markdownParser.Token,
-    attributes: TextAttributes,
-) =
+func quoteAttributes(style: MarkdownStyle, attributes: TextAttributes): TextAttributes =
   ## Quotes indent every wrapped line; the view draws the bar in that margin.
-  var quoteAttributes = attributes
-  quoteAttributes.foregroundColor = builder.style.quoteColor
-  quoteAttributes.paragraphStyle.firstLineHeadIndent += MarkdownQuoteIndent
-  quoteAttributes.paragraphStyle.headIndent += MarkdownQuoteIndent
+  result = attributes
+  result.foregroundColor = style.quoteColor
+  result.paragraphStyle.firstLineHeadIndent += MarkdownQuoteIndent
+  result.paragraphStyle.headIndent += MarkdownQuoteIndent
 
-  var quoted = MarkdownBuilder(
-    style: builder.style,
-    imageLoader: builder.imageLoader,
-    syntaxHighlighter: builder.syntaxHighlighter,
-    codeIndex: builder.codeIndex,
-    cachedCodeSpans: builder.cachedCodeSpans,
-    tableColumnLimit: builder.tableColumnLimit,
-    sectionIdentifier: builder.sectionIdentifier,
-  )
-  quoted.renderContainer(quote, quoteAttributes)
+proc addQuote(
+    builder: var MarkdownBuilder,
+    quoted: sink MarkdownBuilder,
+    quoteAttributes: TextAttributes,
+) =
   if quoted.runeLength == 0:
     return
   let start = builder.runeLength
@@ -1874,6 +1945,17 @@ proc renderBlockquote(
     range: initTextRange(start, builder.runeLength - start),
     contentIndent: quoteAttributes.paragraphStyle.headIndent,
   )
+
+proc renderBlockquote(
+    builder: var MarkdownBuilder,
+    quote: markdownParser.Token,
+    attributes: TextAttributes,
+) =
+  let quoteAttributes = builder.style.quoteAttributes(attributes)
+  var quoted = builder.childBuilder()
+  quoted.sectionIdentifier = builder.sectionIdentifier
+  quoted.renderContainer(quote, quoteAttributes)
+  builder.addQuote(quoted, quoteAttributes)
 
 proc addHighlightedCode(
     builder: var MarkdownBuilder,
@@ -1930,6 +2012,81 @@ proc addHighlightedCode(
   if position < runeCount:
     builder.add(source[positionByte ..< source.len], attributes)
 
+proc renderCodeBlock(
+    builder: var MarkdownBuilder,
+    source, info: string,
+    codeIndex: int,
+    attributes: TextAttributes,
+) =
+  ## A code block's `[info]` label and highlighted source, kept as an
+  ## embedded presentation the view can scroll sideways.
+  var renderedCode = builder.childBuilder()
+  var codeAttributes = renderedCode.style.codeAttributes(attributes)
+  codeAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
+  codeAttributes.paragraphStyle.lineBreakMode = tlbmClipping
+  if info.len > 0:
+    var infoAttributes = renderedCode.style.mutedCodeAttributes(attributes)
+    infoAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
+    infoAttributes.paragraphStyle.lineBreakMode = tlbmClipping
+    renderedCode.add("[" & info & "]\n", infoAttributes)
+  let codeStart = renderedCode.runeLength
+  renderedCode.addHighlightedCode(source, info, codeAttributes, codeIndex)
+  if renderedCode.runeLength > 0:
+    var presentation = MarkdownCodeBlockPresentation(
+      range: initTextRange(0, renderedCode.runeLength),
+      storage: newTextStorage(renderedCode.text, renderedCode.runs),
+      sourceSlices: @[
+        MarkdownCodeSlice(
+          sourceRange: initTextRange(0, renderedCode.runeLength), documentStart: 0
+        )
+      ],
+      codeStart: codeStart,
+      codeIndex: codeIndex,
+      codeAttributes: codeAttributes,
+    )
+    let codeLength = renderedCode.runeLength - codeStart
+    if codeLength > 0:
+      presentation.slices.add MarkdownCodeSlice(
+        sourceRange: initTextRange(0, codeLength), documentStart: codeStart
+      )
+    renderedCode.codeBlocks.add move presentation
+    builder.add(move renderedCode)
+
+func headingAttributes(
+    style: MarkdownStyle, attributes: TextAttributes, level: range[1 .. 6]
+): TextAttributes =
+  result = attributes
+  result.foregroundColor = style.headingColor
+  result.fontName = style.strongFontName
+  result.fontFace = style.strongFontFace
+  result.fontSize = max(style.headingFontSizes[level - 1], 1.0'f32)
+
+proc addHeadingPresentation(
+    builder: var MarkdownBuilder, level: range[1 .. 6], headingStart, titleStart: int
+) =
+  ## Record the heading rendered since `headingStart` for navigation and, when
+  ## it has an identifier, for folding.
+  if builder.runeLength <= headingStart:
+    return
+  let range = initTextRange(headingStart, builder.runeLength - headingStart)
+  builder.navigationItems.add MarkdownNavigationItem(
+    range: range,
+    headingIdentifier: builder.headingIdentifier,
+    sectionIdentifier: builder.sectionIdentifier,
+  )
+  if builder.headingIdentifier.len > 0:
+    builder.headings.add MarkdownHeadingPresentation(
+      identifier: builder.headingIdentifier,
+      title: builder.text[titleStart ..< builder.text.len],
+      level: level,
+      range: range,
+    )
+
+proc addThematicBreak(builder: var MarkdownBuilder, attributes: TextAttributes) =
+  var ruleAttributes = attributes
+  ruleAttributes.foregroundColor = builder.style.ruleColor
+  builder.add(builder.style.thematicBreak, ruleAttributes)
+
 proc renderBlock(
     builder: var MarkdownBuilder,
     token: markdownParser.Token,
@@ -1941,30 +2098,14 @@ proc renderBlock(
     if not builder.renderRawSvg(token.doc, attributes):
       builder.renderParagraph(token, attributes)
   elif token of markdownParser.Heading:
-    let heading = markdownParser.Heading(token)
-    var headingAttributes = attributes
-    headingAttributes.foregroundColor = builder.style.headingColor
-    headingAttributes.fontName = builder.style.strongFontName
-    headingAttributes.fontFace = builder.style.strongFontFace
-    let level = min(max(heading.level, 1), 6)
-    headingAttributes.fontSize = max(builder.style.headingFontSizes[level - 1], 1.0'f32)
     let
+      level = min(max(markdownParser.Heading(token).level, 1), 6)
       headingStart = builder.runeLength
       titleStart = builder.text.len
-    builder.renderInlineChildren(token, headingAttributes)
-    if builder.runeLength > headingStart:
-      builder.navigationItems.add MarkdownNavigationItem(
-        range: initTextRange(headingStart, builder.runeLength - headingStart),
-        headingIdentifier: builder.headingIdentifier,
-        sectionIdentifier: builder.sectionIdentifier,
-      )
-    if builder.headingIdentifier.len > 0 and builder.runeLength > headingStart:
-      builder.headings.add MarkdownHeadingPresentation(
-        identifier: builder.headingIdentifier,
-        title: builder.text[titleStart ..< builder.text.len],
-        level: level,
-        range: initTextRange(headingStart, builder.runeLength - headingStart),
-      )
+    builder.renderInlineChildren(
+      token, builder.style.headingAttributes(attributes, level)
+    )
+    builder.addHeadingPresentation(level, headingStart, titleStart)
   elif token of markdownParser.CodeBlock:
     let code = markdownParser.CodeBlock(token)
     when MarkdownMermaidEnabled:
@@ -1981,57 +2122,17 @@ proc renderBlock(
           code.doc, "markdown-svg:" & $hash(code.doc), "SVG image", attributes
         ):
       return
-    var renderedCode = MarkdownBuilder(
-      style: builder.style,
-      imageLoader: builder.imageLoader,
-      syntaxHighlighter: builder.syntaxHighlighter,
-      codeIndex: builder.codeIndex,
-      cachedCodeSpans: builder.cachedCodeSpans,
-      tableColumnLimit: builder.tableColumnLimit,
+    builder.renderCodeBlock(
+      code.doc.strip(chars = {'\n'}),
+      code.info,
+      if builder.codeIndex.isNil:
+        -1
+      else:
+        builder.codeIndex(code),
+      attributes,
     )
-    var codeAttributes = renderedCode.style.codeAttributes(attributes)
-    codeAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
-    codeAttributes.paragraphStyle.lineBreakMode = tlbmClipping
-    if code.info.len > 0:
-      var infoAttributes = renderedCode.style.mutedCodeAttributes(attributes)
-      infoAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
-      infoAttributes.paragraphStyle.lineBreakMode = tlbmClipping
-      renderedCode.add("[" & code.info & "]\n", infoAttributes)
-    let
-      codeSource = (source: code.doc.strip(chars = {'\n'}), language: code.info)
-      codeStart = renderedCode.runeLength
-      codeIndex =
-        if builder.codeIndex.isNil:
-          -1
-        else:
-          builder.codeIndex(code)
-    renderedCode.addHighlightedCode(
-      codeSource.source, codeSource.language, codeAttributes, codeIndex
-    )
-    if renderedCode.runeLength > 0:
-      var presentation = MarkdownCodeBlockPresentation(
-        range: initTextRange(0, renderedCode.runeLength),
-        storage: newTextStorage(renderedCode.text, renderedCode.runs),
-        sourceSlices: @[
-          MarkdownCodeSlice(
-            sourceRange: initTextRange(0, renderedCode.runeLength), documentStart: 0
-          )
-        ],
-        codeStart: codeStart,
-        codeIndex: codeIndex,
-        codeAttributes: codeAttributes,
-      )
-      let codeLength = renderedCode.runeLength - codeStart
-      if codeLength > 0:
-        presentation.slices.add MarkdownCodeSlice(
-          sourceRange: initTextRange(0, codeLength), documentStart: codeStart
-        )
-      renderedCode.codeBlocks.add move presentation
-      builder.add(move renderedCode)
   elif token of markdownParser.ThematicBreak:
-    var ruleAttributes = attributes
-    ruleAttributes.foregroundColor = builder.style.ruleColor
-    builder.add(builder.style.thematicBreak, ruleAttributes)
+    builder.addThematicBreak(attributes)
   elif token of markdownParser.Blockquote:
     builder.renderBlockquote(token, attributes)
   elif token of markdownParser.Ul or token of markdownParser.Ol:
@@ -2049,6 +2150,440 @@ proc renderBlock(
     builder.renderContainer(token, attributes)
   else:
     builder.add(token.doc, attributes)
+
+type
+  DocFragment = object ## One chunk's part of a node.
+    chunk: int ## The chunk's index in the tree.
+    node: int
+
+  DocBlock = object
+    ## A block to render: an element whose fragments join the parts that
+    ## continue in later chunks, or a run of loose inline siblings in one chunk.
+    first: DocFragment
+    rest: seq[DocFragment]
+    inlineStop: int ## For an inline run, the index after its last sibling.
+
+iterator fragments(item: DocBlock): DocFragment =
+  yield item.first
+  for fragment in item.rest:
+    yield fragment
+
+proc addDocChild(
+    blocks: var seq[DocBlock], chunk: DocChunk, fragment: DocFragment, continues: bool
+) =
+  ## Add a child to the blocks of its parent: joined to the block before when
+  ## it continues that element or extends a run of inlines.
+  let node = chunk[fragment.node]
+  if blocks.len > 0:
+    let last = addr blocks[^1]
+    if continues and dfContinued in node.flags and last.inlineStop == 0:
+      last.rest.add fragment
+      return
+    if node.kind in InlineKinds and last.inlineStop == fragment.node and
+        last.rest.len == 0 and last.first.chunk == fragment.chunk:
+      last.inlineStop = chunk.subtreeEnd(fragment.node)
+      return
+  blocks.add DocBlock(
+    first: fragment,
+    inlineStop:
+      if node.kind in InlineKinds:
+        chunk.subtreeEnd(fragment.node)
+      else:
+        0,
+  )
+
+proc docRootBlocks(tree: DocTree): seq[DocBlock] =
+  for chunkIndex in 0 ..< tree.len:
+    var first = true
+    for root in tree[chunkIndex].roots:
+      result.addDocChild(
+        tree[chunkIndex], DocFragment(chunk: chunkIndex, node: root), first
+      )
+      first = false
+
+proc docChildBlocks(tree: DocTree, item: DocBlock): seq[DocBlock] =
+  ## The blocks inside an element, across every chunk it spans.
+  var laterFragment = false
+  for fragment in item.fragments:
+    var first = true
+    for child in tree[fragment.chunk].children(fragment.node):
+      result.addDocChild(
+        tree[fragment.chunk],
+        DocFragment(chunk: fragment.chunk, node: child),
+        laterFragment and first,
+      )
+      first = false
+    laterFragment = true
+
+proc kind(tree: DocTree, item: DocBlock): DocKind =
+  if item.inlineStop > 0:
+    dkParagraph
+  else:
+    tree[item.first.chunk][item.first.node].kind
+
+proc docText(chunk: DocChunk, index: int): string =
+  ## The text inside a node, with line breaks as newlines.
+  for descendant in index ..< chunk.subtreeEnd(index):
+    case chunk[descendant].kind
+    of dkText:
+      result.add chunk.text(chunk[descendant])
+    of dkSoftBreak, dkHardBreak:
+      result.add '\n'
+    else:
+      discard
+
+proc docImageSize(chunk: DocChunk, index: int): Size =
+  ## The size an image's `width` and `height` attributes ask for.
+  proc dimension(value: string): float32 =
+    try:
+      float32(parseFloat(value.strip().strip(leading = false, chars = {'p', 'x'})))
+    except ValueError:
+      0.0'f32
+
+  initSize(
+    chunk.attr(index, dakWidth).dimension(), chunk.attr(index, dakHeight).dimension()
+  )
+
+proc renderDocInline(
+  builder: var MarkdownBuilder, chunk: DocChunk, index: int, attributes: TextAttributes
+)
+
+proc renderDocInlines(
+    builder: var MarkdownBuilder,
+    chunk: DocChunk,
+    start, stop: int,
+    attributes: TextAttributes,
+) =
+  ## Render the sibling nodes from `start` up to `stop`.
+  var index = start
+  while index < stop:
+    builder.renderDocInline(chunk, index, attributes)
+    index = chunk.subtreeEnd(index)
+
+proc renderDocInlineChildren(
+    builder: var MarkdownBuilder,
+    chunk: DocChunk,
+    index: int,
+    attributes: TextAttributes,
+) =
+  builder.renderDocInlines(chunk, index + 1, chunk.subtreeEnd(index), attributes)
+
+proc renderDocInline(
+    builder: var MarkdownBuilder,
+    chunk: DocChunk,
+    index: int,
+    attributes: TextAttributes,
+) =
+  let node = chunk[index]
+  case node.kind
+  of dkText:
+    builder.add(chunk.text(node), attributes)
+  of dkSoftBreak:
+    builder.add(" ", attributes)
+  of dkHardBreak:
+    builder.add("\n", attributes)
+  of dkCode, dkKeyboard:
+    builder.add(chunk.docText(index), builder.style.codeAttributes(attributes))
+  of dkStrike:
+    var strikeAttributes = attributes
+    strikeAttributes.strikethroughStyle = tldsSingle
+    builder.renderDocInlineChildren(chunk, index, strikeAttributes)
+  of dkInsert:
+    var insertAttributes = attributes
+    insertAttributes.underlineStyle = tldsSingle
+    builder.renderDocInlineChildren(chunk, index, insertAttributes)
+  of dkEmphasis, dkStrong:
+    builder.renderDocInlineChildren(
+      chunk,
+      index,
+      builder.style.emphasisAttributes(attributes, strong = node.kind == dkStrong),
+    )
+  of dkLink:
+    builder.renderDocInlineChildren(
+      chunk, index, builder.style.linkAttributes(attributes, chunk.attr(index, dakHref))
+    )
+  of dkImage:
+    builder.renderImage(
+      chunk.attr(index, dakSrc),
+      chunk.attr(index, dakAlt),
+      chunk.attr(index, dakTitle),
+      attributes,
+      chunk.docImageSize(index),
+    )
+  of dkHtml:
+    let html = chunk.docText(index)
+    if not builder.renderHtmlImages(html, attributes):
+      builder.add(html, builder.style.mutedCodeAttributes(attributes))
+  of dkThematicBreak:
+    builder.addThematicBreak(attributes)
+  else:
+    if node.span > 1:
+      builder.renderDocInlineChildren(chunk, index, attributes)
+    else:
+      builder.add(chunk.text(node), attributes)
+
+proc renderDocParagraph(
+    builder: var MarkdownBuilder,
+    chunk: DocChunk,
+    start, stop: int,
+    attributes: TextAttributes,
+) =
+  ## Render the inline siblings from `start` up to `stop` as a paragraph. One
+  ## that is entirely an SVG element is drawn as an image.
+  if start < stop and chunk[start].kind == dkHtml:
+    var markup = ""
+    for index in start ..< stop:
+      case chunk[index].kind
+      of dkText:
+        markup.add chunk.text(chunk[index])
+      of dkSoftBreak, dkHardBreak:
+        markup.add '\n'
+      else:
+        discard
+    if markup.startsWith("<svg") and builder.renderRawSvg(markup, attributes):
+      return
+  let paragraphStart = builder.runeLength
+  builder.renderDocInlines(
+    chunk, start, stop, builder.style.paragraphAttributes(attributes)
+  )
+  builder.addParagraphNavigation(paragraphStart)
+
+proc renderDocBlock(
+  builder: var MarkdownBuilder,
+  tree: DocTree,
+  item: DocBlock,
+  attributes: TextAttributes,
+)
+
+proc renderDocContainer(
+    builder: var MarkdownBuilder,
+    tree: DocTree,
+    item: DocBlock,
+    attributes: TextAttributes,
+) =
+  var wroteBlock = false
+  for child in tree.docChildBlocks(item):
+    var rendered = builder.childBuilder()
+    rendered.sectionIdentifier = builder.sectionIdentifier
+    rendered.renderDocBlock(tree, child, attributes)
+    builder.addContainerBlock(rendered, attributes, wroteBlock)
+
+proc renderDocList(
+  builder: var MarkdownBuilder,
+  tree: DocTree,
+  list: DocBlock,
+  depth: int,
+  attributes: TextAttributes,
+)
+
+proc renderDocListItem(
+    builder: var MarkdownBuilder,
+    tree: DocTree,
+    item: DocBlock,
+    marker: string,
+    depth: int,
+    attributes: TextAttributes,
+) =
+  const TaskSymbols: array[DocTaskState, string] = ["", "☐", "☑", "☒"]
+  let
+    task = tree[item.first.chunk][item.first.node].taskState
+    (continuation, itemAttributes) =
+      builder.addListItemMarker(marker, TaskSymbols[task], depth, attributes)
+  var first = true
+  for child in tree.docChildBlocks(item):
+    let kind = tree.kind(child)
+    if kind == dkList:
+      builder.addListItemSeparator(attributes)
+      builder.renderDocList(tree, child, depth + 1, attributes)
+    else:
+      if kind == dkCodeBlock or builder.endsWithCodeBlock():
+        builder.addBlockBreak(attributes)
+        builder.add(continuation, itemAttributes)
+      elif not first:
+        builder.add("\n", attributes)
+        builder.add(continuation, itemAttributes)
+      builder.renderDocBlock(tree, child, itemAttributes)
+    first = false
+
+proc renderDocList(
+    builder: var MarkdownBuilder,
+    tree: DocTree,
+    list: DocBlock,
+    depth: int,
+    attributes: TextAttributes,
+) =
+  let
+    chunk = tree[list.first.chunk]
+    ordered = dfOrdered in chunk[list.first.node].flags
+  var
+    number =
+      if ordered:
+        chunk.listStart(list.first.node)
+      else:
+        1
+    first = true
+  for child in tree.docChildBlocks(list):
+    if tree.kind(child) != dkListItem:
+      continue
+    if not first:
+      builder.addListItemSeparator(attributes)
+    let marker =
+      if ordered:
+        $number & "."
+      else:
+        "•"
+    builder.renderDocListItem(tree, child, marker, depth, attributes)
+    inc number
+    first = false
+
+func docTableAlignment(node: DocNode): MarkdownTableAlignment =
+  case node.alignment
+  of daCenter: mtaCenter
+  of daRight: mtaRight
+  else: mtaLeft
+
+proc addDocTableRow(
+    builder: var MarkdownBuilder,
+    rows: var seq[MarkdownTableRow],
+    chunk: DocChunk,
+    row: int,
+    inHead: bool,
+    tableAttributes: TextAttributes,
+) =
+  ## Render a row; outside a table head, a row of header cells is a header.
+  var header = inHead
+  if not header:
+    header = true
+    for cell in chunk.children(row):
+      if dfHeaderCell notin chunk[cell].flags:
+        header = false
+  let rowAttributes = builder.tableRowAttributes(tableAttributes, header)
+  var renderedRow = MarkdownTableRow(header: header)
+  for cell in chunk.children(row):
+    var renderedCell = builder.childBuilder()
+    renderedCell.renderDocInlineChildren(chunk, cell, rowAttributes)
+    builder.addTableCell(
+      renderedRow, renderedCell, chunk[cell].docTableAlignment(), rowAttributes
+    )
+  rows.add move renderedRow
+
+proc renderDocTable(
+    builder: var MarkdownBuilder,
+    chunk: DocChunk,
+    table: int,
+    attributes: TextAttributes,
+) =
+  let tableAttributes = builder.tableTextAttributes(attributes)
+  var rows: seq[MarkdownTableRow]
+  for section in chunk.children(table):
+    case chunk[section].kind
+    of dkTableHead, dkTableBody:
+      for row in chunk.children(section):
+        if chunk[row].kind == dkRow:
+          builder.addDocTableRow(
+            rows, chunk, row, chunk[section].kind == dkTableHead, tableAttributes
+          )
+    of dkRow:
+      builder.addDocTableRow(rows, chunk, section, false, tableAttributes)
+    else:
+      discard
+  builder.layoutTable(rows, tableAttributes)
+
+proc renderDocCodeBlock(
+    builder: var MarkdownBuilder,
+    chunk: DocChunk,
+    index: int,
+    attributes: TextAttributes,
+) =
+  let
+    source = chunk.docText(index)
+    language = chunk.attr(index, dakLanguage)
+    position = DocPos(chunk: chunk.id, node: uint32(index))
+  when MarkdownMermaidEnabled:
+    if not builder.docMermaidSvg.isNil:
+      let svg = builder.docMermaidSvg(position)
+      if svg.len > 0 and
+          builder.renderSvgBlock(
+            svg, "markdown-mermaid:" & $hash(source), "Mermaid diagram", attributes
+          ):
+        return
+  if language.cmpIgnoreCase("svg") == 0 and
+      builder.renderSvgBlock(
+        source, "markdown-svg:" & $hash(source), "SVG image", attributes
+      ):
+    return
+  builder.renderCodeBlock(
+    source.strip(chars = {'\n'}),
+    language,
+    if builder.docCodeIndex.isNil:
+      -1
+    else:
+      builder.docCodeIndex(position),
+    attributes,
+  )
+
+proc renderDocBlock(
+    builder: var MarkdownBuilder,
+    tree: DocTree,
+    item: DocBlock,
+    attributes: TextAttributes,
+) =
+  let
+    chunk = tree[item.first.chunk]
+    index = item.first.node
+  if item.inlineStop > 0:
+    builder.renderDocParagraph(chunk, index, item.inlineStop, attributes)
+    return
+  let node = chunk[index]
+  case node.kind
+  of dkParagraph:
+    builder.renderDocParagraph(chunk, index + 1, chunk.subtreeEnd(index), attributes)
+  of dkHeading:
+    let
+      level = range[1 .. 6](clamp(int(node.extra), 1, 6))
+      headingStart = builder.runeLength
+      titleStart = builder.text.len
+    builder.renderDocInlineChildren(
+      chunk, index, builder.style.headingAttributes(attributes, level)
+    )
+    builder.addHeadingPresentation(level, headingStart, titleStart)
+  of dkCodeBlock:
+    builder.renderDocCodeBlock(chunk, index, attributes)
+  of dkThematicBreak:
+    builder.addThematicBreak(attributes)
+  of dkBlockquote:
+    let quoteAttributes = builder.style.quoteAttributes(attributes)
+    var quoted = builder.childBuilder()
+    quoted.sectionIdentifier = builder.sectionIdentifier
+    quoted.renderDocContainer(tree, item, quoteAttributes)
+    builder.addQuote(quoted, quoteAttributes)
+  of dkList:
+    builder.renderDocList(tree, item, 0, attributes)
+  of dkTable:
+    builder.renderDocTable(chunk, index, attributes)
+  of dkHtmlBlock:
+    let html = chunk.docText(index).strip(chars = {'\n'})
+    if not builder.renderHtmlImages(html, attributes):
+      builder.add(html, builder.style.mutedCodeAttributes(attributes))
+  of dkFrontMatter:
+    discard
+  else:
+    builder.renderDocContainer(tree, item, attributes)
+
+proc renderDocRootBlock(
+    builder: var MarkdownBuilder,
+    tree: DocTree,
+    item: DocBlock,
+    attributes: TextAttributes,
+    wroteBlock: var bool,
+    headingIdentifier = "",
+) =
+  ## Render a top-level block as one block of the document.
+  var rendered = builder.childBuilder()
+  rendered.headingIdentifier = headingIdentifier
+  rendered.sectionIdentifier = builder.sectionIdentifier
+  rendered.renderDocBlock(tree, item, attributes)
+  builder.addContainerBlock(rendered, attributes, wroteBlock)
 
 proc sharedEmbeddedStorage(
     parent: TextSnapshot, storage: TextStorage, slices: openArray[MarkdownCodeSlice]
@@ -2137,6 +2672,22 @@ proc markdownDocument(
   builder.toMarkdownDocument()
 
 proc markdownDocument(
+    tree: DocTree,
+    style = initMarkdownStyle(),
+    syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
+): MarkdownDocument =
+  var builder = MarkdownBuilder(
+    style: style,
+    syntaxHighlighter: syntaxHighlighter,
+    tableColumnLimit: MarkdownTableDefaultColumnLimit,
+  )
+  let attributes = style.bodyAttributes()
+  var wroteBlock = false
+  for item in tree.docRootBlocks():
+    builder.renderDocRootBlock(tree, item, attributes, wroteBlock)
+  builder.toMarkdownDocument()
+
+proc markdownDocument(
     source: string,
     style = initMarkdownStyle(),
     config: MarkdownParserConfig = nil,
@@ -2157,6 +2708,15 @@ proc markdownTextStorage*(
   ## Parses `source` and returns native attributed text without creating a view.
   ## A nil configuration selects GFM so tables and strikethrough work by default.
   source.markdownDocument(style, config, syntaxHighlighter = syntaxHighlighter).storage
+
+proc markdownTextStorage*(
+    tree: DocTree,
+    style = initMarkdownStyle(),
+    syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
+): TextStorage =
+  ## Returns native attributed text for a parsed Markdown or HTML document
+  ## without creating a view.
+  tree.markdownDocument(style, syntaxHighlighter).storage
 
 proc codeBlockRect(
     textView: MarkdownTextView, contentRect: Rect, style: MarkdownBlockStyle

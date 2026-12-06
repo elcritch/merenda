@@ -417,11 +417,15 @@ step, after the model has settled.
    capacity, atoms, token trees and rendered storage, compared with nim-markdown
    and `std/htmlparser` on the Nim manual and a DevDocs page.
 3. Done: a native CommonMark and GitHub Markdown parser that writes into the
-   builder, passing the CommonMark 0.29 examples. Next, port a slice of the
-   renderer (paragraphs, headings, emphasis, code, lists, links) and compare
-   its output with `MarkdownBuilder` on the existing test documents. Then port
-   the rest, switch `MarkdownView` with no visible change, and drop
-   nim-markdown.
+   builder, passing the CommonMark 0.29 examples. Also done: `MarkdownBuilder`
+   renders a `DocTree`, joining containers that continue across chunks and
+   treating loose inline HTML content as paragraphs. On this repository's
+   Markdown and 271 dependency documents it matches the nim-markdown path
+   exactly, except where nim-markdown departs from CommonMark (soft breaks
+   after images, empty link text, lazy continuation lines, emphasis before
+   punctuation, pipes in table code spans). Next, switch `MarkdownView`'s
+   worker, render job, highlighting and Mermaid to `DocTree` with no visible
+   change, and drop nim-markdown.
 4. HTML inside Markdown, the shared base view and `HtmlView`. Update the tests
    that expect raw HTML shown as muted code.
 5. Yoggy on `HtmlView` with anchors by id; `htmlmarkdown` rewritten as a
