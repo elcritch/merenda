@@ -98,9 +98,11 @@ independent image, Markdown, and Git-diff caches remain separate follow-up work.
 The default Atlas install uses Sigils' `std/asyncdispatch` HTTP queue.
 Build with `-d:ssl` for HTTPS. On macOS, make OpenSSL available to the
 process if the system LibreSSL fails TLS handshakes. A plain build without
-`-d:ssl` supports HTTP. The stdlib queue allows 18 seconds for the final
-response headers, including redirects, then uses a three-second body idle
-deadline.
+`-d:ssl` supports HTTP. The loader requests cancellation after 18 seconds
+without final response headers (including redirects), or after three seconds
+of body inactivity. Cancellation can close an established socket. DNS lookup
+and TCP connection setup run to completion or their system timeout, so a
+pending connection can hold a queue slot and delay `close()` beyond 18 seconds.
 
 In this checkout, `atlas install -tuk --feature:chronos` selects the Chronos
 HTTP queue and NimKit timer scheduler. HTTPS uses BearSSL. In a consuming package,
