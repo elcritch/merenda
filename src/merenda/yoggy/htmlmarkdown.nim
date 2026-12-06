@@ -178,8 +178,20 @@ proc addBlock(state: var Converter, markdown: string) =
   state.pendingIds.setLen(0)
   state.blocks.add text
 
+func trimTrailingBreaks(text: string): string =
+  ## Drop `<br>` hard breaks that end a block, which Markdown would show as a
+  ## literal backslash. An odd run of trailing backslashes ends in a break.
+  result = text.strip()
+  while true:
+    var count = 0
+    while count < result.len and result[result.high - count] == '\\':
+      inc count
+    if count mod 2 == 0:
+      break
+    result = result[0 ..< result.high].strip()
+
 proc flushParagraph(state: var Converter) =
-  let text = state.paragraph.strip()
+  let text = state.paragraph.trimTrailingBreaks()
   state.paragraph.setLen(0)
   if text.len > 0:
     state.addBlock(text.escapeLineStart())

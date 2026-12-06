@@ -9,6 +9,10 @@
   types, `module.symbol` narrows a search, and opening an entry scrolls to it.
   Pages are converted from the small HTML subset documentation uses (about
   thirty tags), so no HTML engine is involved.
+  A language menu switches between Nim and Nimony (built from the Markdown
+  guides in nimony's `doc/` folder) and downloads a language on first use. The
+  results show each entry's module in a second column. A toolbar above the page
+  offers a searchable section list, reader themes and text size.
 - Kosmo's quick-open fuzzy scorer moved to `services/fuzzymatch` as
   `fuzzyMatchScore`, with configurable word boundaries, so other pickers share it.
 - Render updates no longer deep-copy text layouts and drawable paths before

@@ -3,11 +3,14 @@
 ## DevDocs publishes each documentation set as two JSON files: `index.json`
 ## lists the searchable entries and their modules (`types`), and `db.json`
 ## maps each page path to cleaned HTML. Yoggy keeps one directory per set,
-## named by its DevDocs slug, with a `meta.json` recording its title and release.
+## named by its DevDocs slug, with a `meta.json` recording its title, release
+## and page format. Sets built from Markdown guides use the same layout, with
+## Markdown pages in `db.json` instead of HTML.
 
 import std/[algorithm, json, os, strutils, tables, uri]
 
-import ../services/[downloads, fuzzymatch]
+import ../services/[backgroundprocesses, downloads, fuzzymatch]
+import ./[htmlmarkdown, markdowndocs]
 
 const
   DevDocsDocumentsUrl* = "https://documents.devdocs.io"
@@ -16,8 +19,23 @@ const
   DocDownloadTimeoutSeconds = 180
   DocDownloadLimitBytes = 512 * 1024 * 1024
   DefaultDocSearchLimit* = 200
+  GitHubApiUrl* = "https://api.github.com"
+  GitHubRawUrl* = "https://raw.githubusercontent.com"
 
 type
+  DocFormat* = enum
+    dfHtml ## DevDocs' cleaned HTML.
+    dfMarkdown ## Markdown guides.
+
+  DocSource* = object
+    ## Where a documentation set comes from: DevDocs when `repository` is empty,
+    ## otherwise the Markdown guides in `directory` of a GitHub repository.
+    slug*: string
+    name*: string
+    repository*: string
+    branch*: string
+    directory*: string
+
   DocEntry* = object ## One searchable symbol or section in a documentation set.
     name*: string
     path*: string ## Page path, optionally followed by `#fragment`.
@@ -33,6 +51,7 @@ type
     name*: string
     release*: string
     directory*: string
+    format*: DocFormat
     entries*: seq[DocEntry]
     modules*: seq[DocModule]
     pages: Table[string, string]
@@ -50,6 +69,24 @@ type
   DocInstallResult* = object
     docSet*: DocSet
     error*: string
+
+const YoggyDocSources* = [
+  DocSource(slug: "nim", name: "Nim"),
+  DocSource(
+    slug: "nimony",
+    name: "Nimony",
+    repository: "nim-lang/nimony",
+    branch: "master",
+    directory: "doc",
+  ),
+] ## The languages Yoggy offers before anything is installed.
+
+func docSource*(slug: string): DocSource =
+  ## Return the known source for `slug`, or a DevDocs source named by its slug.
+  for source in YoggyDocSources:
+    if source.slug == slug:
+      return source
+  DocSource(slug: slug, name: slug)
 
 func defaultYoggyLibraryDirectory*(): string =
   ## Return where Yoggy installs documentation sets.
@@ -81,17 +118,22 @@ func baseName*(entry: DocEntry): string =
   else:
     entry.name
 
-func displayName*(entry: DocEntry): string =
-  ## Return a result title that tells overloads apart, as in
-  ## `hash(string, int, int) (hashes)`. DevDocs names all overloads `hash (hashes)`.
-  let fragment = splitDocPath(entry.path).fragment
-  let comma = fragment.find(',')
-  if comma < 0:
-    return entry.name
+func signatureName*(entry: DocEntry): string =
+  ## Return an entry's name with overload parameters and without its module, as
+  ## in `hash(string, int, int)`. DevDocs names all overloads `hash (hashes)`.
   let
     base = entry.baseName()
-    suffix = entry.name[base.len .. ^1]
-  base & "(" & fragment[comma + 1 .. ^1].replace(",", ", ") & ")" & suffix
+    fragment = splitDocPath(entry.path).fragment
+    comma = fragment.find(',')
+  if comma < 0:
+    base
+  else:
+    base & "(" & fragment[comma + 1 .. ^1].replace(",", ", ") & ")"
+
+func displayName*(entry: DocEntry): string =
+  ## Return a result title that tells overloads apart, as in
+  ## `hash(string, int, int) (hashes)`.
+  entry.signatureName() & entry.name[entry.baseName().len .. ^1]
 
 proc parseDocIndex(docSet: DocSet, source: string) =
   let root = parseJson(source)
@@ -119,11 +161,13 @@ proc loadDocSet*(directory: string): DocSet =
     result.parseDocIndex(readFile(indexPath))
   except CatchableError:
     return nil
-  result.name = result.slug
+  result.name = docSource(result.slug).name
   try:
     let meta = parseJson(readFile(directory / "meta.json"))
-    result.name = meta{"name"}.getStr(result.slug)
+    result.name = meta{"name"}.getStr(result.name)
     result.release = meta{"release"}.getStr()
+    if meta{"format"}.getStr() == "markdown":
+      result.format = dfMarkdown
   except CatchableError:
     discard
 
@@ -164,6 +208,28 @@ proc hasPage*(docSet: DocSet, page: string): bool =
     docSet.loadPages()
     result = page in docSet.pages
 
+proc pageMarkdown*(docSet: DocSet, page: string): MarkdownPage =
+  ## Return a page as Markdown for the viewer, with its anchors.
+  if docSet.isNil:
+    return
+  case docSet.format
+  of dfHtml:
+    htmlToMarkdown(docSet.pageHtml(page), codeLanguage = docSet.slug)
+  of dfMarkdown:
+    markdownDocPage(docSet.pageHtml(page))
+
+proc homePage*(docSet: DocSet): string =
+  ## Return the page a set opens at: its `index` overview when it has one,
+  ## otherwise its first page.
+  if docSet.isNil:
+    return
+  if docSet.hasPage(MarkdownIndexPage):
+    return MarkdownIndexPage
+  for entry in docSet.entries:
+    let page = splitDocPath(entry.path).page
+    if docSet.hasPage(page):
+      return page
+
 func resolveDocLink*(current: DocLocation, href: string): DocLocation =
   ## Resolve a link inside a page relative to the page it appears on.
   ## DevDocs links are relative to the set's root: `tables#hash`, or `#anchor`.
@@ -176,6 +242,9 @@ func resolveDocLink*(current: DocLocation, href: string): DocLocation =
     path = path[path.find('/') + 1 .. ^1]
   result = splitDocPath(path)
   result.page = decodeUrl(result.page, decodePlus = false)
+  # Markdown guides link to each other by file name, as in `language.md#types`.
+  if result.page.endsWith(".md"):
+    result.page.setLen(result.page.len - ".md".len)
 
 func entryScore(entry: DocEntry, query: string): int =
   let target = entry.baseName()
@@ -231,6 +300,39 @@ proc catalogEntry(catalog, slug: string): JsonNode =
   except CatchableError:
     discard
 
+proc download(
+    url: string, cancelled: proc(): bool {.closure, gcsafe.}
+): BackgroundCommandResult =
+  downloadUrl(
+    url,
+    YoggyUserAgent,
+    timeoutSeconds = DocDownloadTimeoutSeconds,
+    maxOutputBytes = DocDownloadLimitBytes,
+    cancelled = cancelled,
+  )
+
+proc writeDocSet(
+    libraryDirectory, slug, index, pages: string, meta: JsonNode
+): DocInstallResult =
+  ## Replace set `slug` with the given files, staging them beside it first.
+  let
+    directory = libraryDirectory / slug
+    staging = libraryDirectory / ("." & slug & ".installing")
+  try:
+    removeDir(staging)
+    createDir(staging)
+    writeFile(staging / "index.json", index)
+    writeFile(staging / "db.json", pages)
+    writeFile(staging / "meta.json", meta.pretty())
+    removeDir(directory)
+    moveDir(staging, directory)
+  except CatchableError as error:
+    result.error = "could not install " & slug & ": " & error.msg
+    return
+  result.docSet = loadDocSet(directory)
+  if result.docSet.isNil:
+    result.error = "installed " & slug & " but could not read its index"
+
 proc installDevDocs*(
     slug: string,
     libraryDirectory = defaultYoggyLibraryDirectory(),
@@ -245,13 +347,7 @@ proc installDevDocs*(
     return
   var files: array[2, string]
   for index, name in ["index.json", "db.json"]:
-    let response = downloadUrl(
-      documentsUrl & "/" & slug & "/" & name,
-      YoggyUserAgent,
-      timeoutSeconds = DocDownloadTimeoutSeconds,
-      maxOutputBytes = DocDownloadLimitBytes,
-      cancelled = cancelled,
-    )
+    let response = download(documentsUrl & "/" & slug & "/" & name, cancelled)
     if response.exitCode != 0:
       result.error = "could not download " & slug & "/" & name & " from DevDocs"
       return
@@ -262,35 +358,82 @@ proc installDevDocs*(
       return
     files[index] = response.output
 
-  var meta = %*{"slug": slug, "name": slug, "release": "", "source": "devdocs"}
+  var meta =
+    %*{"slug": slug, "name": docSource(slug).name, "release": "", "source": "devdocs"}
   if catalogUrl.len > 0:
-    let catalog = downloadUrl(
-      catalogUrl,
-      YoggyUserAgent,
-      timeoutSeconds = DocDownloadTimeoutSeconds,
-      maxOutputBytes = DocDownloadLimitBytes,
-      cancelled = cancelled,
-    )
+    let catalog = download(catalogUrl, cancelled)
     if catalog.exitCode == 0:
       let item = catalog.output.catalogEntry(slug)
       if not item.isNil:
         meta["name"] = %item{"name"}.getStr(slug)
         meta["release"] = %item{"release"}.getStr()
+  writeDocSet(libraryDirectory, slug, files[0], files[1], meta)
 
-  let
-    directory = libraryDirectory / slug
-    staging = libraryDirectory / ("." & slug & ".installing")
-  try:
-    removeDir(staging)
-    createDir(staging)
-    writeFile(staging / "index.json", files[0])
-    writeFile(staging / "db.json", files[1])
-    writeFile(staging / "meta.json", meta.pretty())
-    removeDir(directory)
-    moveDir(staging, directory)
-  except CatchableError as error:
-    result.error = "could not install " & slug & ": " & error.msg
+func gitHubListingUrl*(source: DocSource): string =
+  ## Return the GitHub API URL listing a source's guide directory.
+  GitHubApiUrl & "/repos/" & source.repository & "/contents/" & source.directory &
+    "?ref=" & source.branch
+
+func gitHubRawUrl*(source: DocSource): string =
+  ## Return the URL that a guide's file name is appended to for download.
+  GitHubRawUrl & "/" & source.repository & "/" & source.branch & "/" & source.directory
+
+proc installMarkdownDocs*(
+    source: DocSource,
+    libraryDirectory = defaultYoggyLibraryDirectory(),
+    listingUrl = source.gitHubListingUrl(),
+    rawUrl = source.gitHubRawUrl(),
+    cancelled: proc(): bool {.closure, gcsafe.} = nil,
+): DocInstallResult =
+  ## Download the Markdown guides a GitHub directory listing names and install
+  ## them as set `source.slug`. Subdirectories are skipped.
+  ## Blocks while downloading; call it from a background worker in a GUI.
+  if not source.slug.isDocSlug():
+    result.error = "invalid documentation set name: " & source.slug
     return
-  result.docSet = loadDocSet(directory)
-  if result.docSet.isNil:
-    result.error = "installed " & slug & " but could not read its index"
+  let listing = download(listingUrl, cancelled)
+  if listing.exitCode != 0:
+    result.error = "could not list " & source.name & " documentation"
+    return
+  var names: seq[string]
+  try:
+    for item in parseJson(listing.output).getElems():
+      let name = item{"name"}.getStr()
+      if item{"type"}.getStr() == "file" and name.endsWith(".md") and '/' notin name and
+          not name.startsWith('.'):
+        names.add name
+  except CatchableError:
+    result.error = "invalid " & source.name & " documentation listing"
+    return
+  if names.len == 0:
+    result.error = "no " & source.name & " documentation found"
+    return
+  var guides: seq[(string, string)]
+  for name in names:
+    let response = download(rawUrl & "/" & name, cancelled)
+    if response.exitCode != 0:
+      result.error = "could not download " & source.name & " guide " & name
+      return
+    guides.add (name[0 ..< name.len - ".md".len], response.output)
+  let
+    (index, pages) = markdownDocIndex(guides, source.name & " Documentation")
+    meta = %*{
+      "slug": source.slug,
+      "name": source.name,
+      "release": "",
+      "source": source.repository,
+      "format": "markdown",
+    }
+  writeDocSet(libraryDirectory, source.slug, $index, $pages, meta)
+
+proc installDocSource*(
+    slug: string,
+    libraryDirectory = defaultYoggyLibraryDirectory(),
+    cancelled: proc(): bool {.closure, gcsafe.} = nil,
+): DocInstallResult =
+  ## Install `slug` from its known source, or from DevDocs when it has none.
+  let source = docSource(slug)
+  if source.repository.len > 0:
+    installMarkdownDocs(source, libraryDirectory, cancelled = cancelled)
+  else:
+    installDevDocs(slug, libraryDirectory, cancelled = cancelled)

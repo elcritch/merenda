@@ -50,3 +50,11 @@ let x = 1
 \# not a heading moving
 """
     check page.unknownTags == @["marquee"]
+
+  test "a line break that ends a block is dropped":
+    # DevDocs' Nim overview ends each item with `<br>`; Markdown would show `\`.
+    let page = htmlToMarkdown(
+      """<ul><li><p><a href="manual">Manual</a><br>The manual.<br></p></li></ul>
+<p>Path C:\<br></p>"""
+    )
+    check page.markdown == "- [Manual](manual)\\\n  The manual.\n\nPath C:\\\\\n"

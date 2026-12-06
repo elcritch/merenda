@@ -12,8 +12,15 @@ nim c -o:yoggy src/merenda/yoggy/yoggy.nim
 ./yoggy tables.hash   # open it with a search
 ```
 
-With no documentation installed, the first launch downloads Nim's standard
-library documentation from [DevDocs](https://devdocs.io) in the background.
+With no documentation installed, the first launch downloads Nim's
+documentation from [DevDocs](https://devdocs.io) in the background; the page
+shows a spinner until it opens at the documentation's overview.
+
+## Languages
+
+The menu above the search field picks the documentation to search. It offers
+Nim and Nimony, plus any other installed sets. Choosing one that is not
+installed downloads it. Each language opens at its overview page.
 
 ## Search
 
@@ -26,8 +33,19 @@ query.
 - Use Up and Down to move through results; each selection opens its page and
   scrolls to the entry. Return moves focus to the page.
 - With an empty search, the results list every module and guide.
+- The second column names each result's module, or for guides, the guide.
 
 Links between pages stay in Yoggy; web links open in your browser.
+
+## Reading
+
+The toolbar above the page holds:
+
+- **Go to section…** lists the page's headings. Pick one, or type to narrow
+  the list, then press Return.
+- A theme menu. *Automatic* follows the window's light or dark appearance;
+  the other choices are NimKit's bundled reader themes.
+- **A−** and **A+**, which change the text size and keep the open section in view.
 
 ## Documentation sets
 
@@ -39,6 +57,11 @@ yoggy --install nim
 yoggy --install python~3.12
 yoggy --list
 ```
+
+Nimony has no DevDocs set. `yoggy --install nimony` downloads the Markdown
+guides in the `doc/` folder of [nim-lang/nimony](https://github.com/nim-lang/nimony)
+and stores them in the same layout. Each heading becomes a search entry, and a
+generated contents page lists the guides.
 
 Sets are stored under your data directory, such as
 `~/.local/share/yoggy/docsets/<name>/`. Installing a set again replaces it.

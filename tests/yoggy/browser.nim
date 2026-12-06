@@ -33,11 +33,13 @@ suite "Yoggy browser":
     window.setContentView(browser)
     browser.layoutSubtreeIfNeeded()
     require window.makeFirstResponder(browser.searchField)
+    check browser.language() == "nim"
     check browser.resultTitles() == @["strutils", "tables"]
+    check browser.currentLocation() == DocLocation(page: "index")
 
     browser.search("toupper")
-    check browser.resultTitles() ==
-      @["toUpperAscii(string) (strutils)", "toUpperAscii(char) (strutils)"]
+    check browser.resultTitles() == @["toUpperAscii(string)", "toUpperAscii(char)"]
+    check browser.resultModules() == @["strutils", "strutils"]
     check browser.currentLocation() ==
       DocLocation(page: "strutils", fragment: "toUpperAscii,string")
     check "```nim\nfunc toUpperAscii(s: string): string\n```" in
@@ -60,3 +62,60 @@ suite "Yoggy browser":
     check "proc hash[K, V](s: Table[K, V]): Hash" in browser.currentMarkdown()
     check not browser.followLink("missing#anchor")
     check browser.currentLocation().page == "tables"
+
+    # Typing in the section box narrows the page's sections; Return opens one.
+    browser.search("toupper")
+    check browser.sectionTitles() == @["std/strutils", "Procs"]
+    let sections = browser.sectionBox
+    require window.makeFirstResponder(sections)
+    check window.dispatchTextInput("pro")
+    check sections.numberOfItems() == 1
+    check sections.popupOpen()
+    browser.viewer.scrollView().contentOffset = initPoint(0, 0)
+    require window.dispatchKeyDown(KeyEvent(key: keyEnter, keyCode: keyEnter.ord))
+    check sections.stringValue() == "Procs"
+    check app.waitUntil(
+      proc(): bool =
+        browser.viewer.scrollView().contentOffset().y > 0
+    )
+
+  test "choosing a language searches its guides and opens headings below the fold":
+    let
+      root = createTempDir("yoggy-languages-", "")
+      guides = root / "guides"
+      library = root / "library"
+    defer:
+      removeDir(root)
+    createDir(library / "nim")
+    writeFile(library / "nim" / "index.json", $fixtureIndex())
+    writeFile(library / "nim" / "db.json", $fixturePages())
+    writeFixtureGuides(guides)
+    require installMarkdownDocs(
+      docSource("nimony"),
+      library,
+      listingUrl = (guides / "listing.json").fileUrl(),
+      rawUrl = guides.fileUrl(),
+    ).error.len == 0
+    let
+      app = sharedApplication()
+      window = newWindow("Yoggy test", rect(0, 0, 900, 600))
+      browser = newYoggyBrowser(library)
+    defer:
+      browser.close()
+      window.close()
+    window.setContentView(browser)
+    browser.layoutSubtreeIfNeeded()
+
+    browser.selectLanguage("nimony")
+    check browser.currentLocation() == DocLocation(page: "index")
+    check not browser.busy()
+    browser.search("tables")
+    # Only the chosen language is searched.
+    check browser.resultModules()[0] == "Standard Library Guide"
+    check "tables" notin browser.resultModules()
+    check browser.currentLocation() == DocLocation(page: "stdlib", fragment: "tables")
+    # The heading sits sixty paragraphs down, past the same word in body text.
+    check app.waitUntil(
+      proc(): bool =
+        browser.viewer.scrollView().contentOffset().y > 400
+    )

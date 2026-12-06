@@ -1,6 +1,6 @@
-import std/[os, tempfiles, unittest]
+import std/[os, strutils, tempfiles, unittest]
 
-import merenda/yoggy/devdocs
+import merenda/yoggy/[devdocs, htmlmarkdown, markdowndocs]
 import ./fixtures
 
 suite "Yoggy DevDocs library":
@@ -42,6 +42,47 @@ suite "Yoggy DevDocs library":
     let overloads = searchDocs(sets, "strutils.toUpper")
     require overloads.len == 2
     check overloads[0].entryOf().displayName() == "toUpperAscii(string) (strutils)"
+
+  test "installs Markdown guides as a set with heading entries and a contents page":
+    let
+      root = createTempDir("yoggy-guides-", "")
+      guides = root / "guides"
+      library = root / "library"
+    defer:
+      removeDir(root)
+    writeFixtureGuides(guides)
+    let installed = installMarkdownDocs(
+      docSource("nimony"),
+      library,
+      listingUrl = (guides / "listing.json").fileUrl(),
+      rawUrl = guides.fileUrl(),
+    )
+    require installed.error.len == 0
+    let nimony = loadDocLibrary(library)[0]
+    check (nimony.slug, nimony.name, nimony.format) == ("nimony", "Nimony", dfMarkdown)
+    check not nimony.hasPage("notes.txt") and not nimony.hasPage("internals")
+
+    # Headings in code blocks are not entries; repeated headings get unique ids.
+    var paths: seq[string]
+    for entry in nimony.entries:
+      paths.add entry.path
+    check paths ==
+      @[
+        "language", "stdlib", "stdlib#tables", "stdlib#table-constructor",
+        "stdlib#tables-1",
+      ]
+    let tables = searchDocs([nimony], "tables")[0].entryOf()
+    check (tables.name, tables.kind) == ("tables", "Standard Library Guide")
+
+    check nimony.homePage() == MarkdownIndexPage
+    let contents = nimony.pageMarkdown(MarkdownIndexPage).markdown
+    check contents.startsWith("# Nimony Documentation\n")
+    check "- [Language guide](language)" in contents
+    let stdlib = nimony.pageMarkdown("stdlib")
+    check MarkdownAnchor(id: "table-constructor", text: "Table constructor") in
+      stdlib.anchors
+    check DocLocation(page: "language").resolveDocLink("stdlib.md#tables") ==
+      DocLocation(page: "stdlib", fragment: "tables")
 
   test "entry paths and page links resolve to a page and its anchor":
     check splitDocPath("tables#hash%2CTable%5BK%2CV%5D") ==

@@ -15,6 +15,7 @@ proc fixturePages*(): JsonNode =
 <div id="toUpperAscii,char"> <dt><pre data-language="nim">func toUpperAscii(c: char): char</pre></dt>
 <dd><p>Converts a character.</p></dd></div></dl>"""
   %*{
+    "index": "<h1>Nim Documentation Overview</h1><p>Start here.</p>",
     "strutils": strutils,
     "tables":
       """<h1>std/tables</h1> <dl><div id="hash,Table[K,V]"> <dt><pre data-language="nim">proc hash[K, V](s: Table[K, V]): Hash</pre></dt><dd>Hashes a table.</dd></div></dl>""",
@@ -63,3 +64,38 @@ proc writeFixtureDocuments*(directory: string, slug = "nim") =
 
 proc fileUrl*(path: string): string =
   "file://" & path.replace('\\', '/')
+
+proc fixtureGuides*(): seq[(string, string)] =
+  ## Markdown guides in which `tables` appears in body text above its heading.
+  var stdlib = "# Standard Library Guide\n\nUse tables for maps.\n\n"
+  for index in 0 ..< 60:
+    stdlib.add "Padding paragraph so later sections sit below the fold.\n\n"
+  stdlib.add """## tables
+
+Hash tables.
+
+```nim
+# not a heading
+```
+
+### `Table` constructor
+
+## tables
+
+A repeated heading.
+"""
+  @[
+    ("stdlib", stdlib),
+    ("language", "# Language guide\n\nSee [tables](stdlib.md#tables).\n"),
+  ]
+
+proc writeFixtureGuides*(directory: string) =
+  ## Write a guide folder and the GitHub contents listing that names it.
+  createDir(directory)
+  var listing = newJArray()
+  for (page, markdown) in fixtureGuides():
+    writeFile(directory / (page & ".md"), markdown)
+    listing.add %*{"name": page & ".md", "type": "file"}
+  listing.add %*{"name": "internals", "type": "dir"}
+  listing.add %*{"name": "notes.txt", "type": "file"}
+  writeFile(directory / "listing.json", $listing)

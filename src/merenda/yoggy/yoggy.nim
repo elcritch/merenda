@@ -24,7 +24,8 @@ Yoggy - browse API documentation.
 
 Usage:
   yoggy [query]              open the browser, optionally searching for query
-  yoggy --install slug...    download DevDocs sets, such as nim or python~3.12
+  yoggy --install slug...    download documentation sets: nimony, or DevDocs
+                             sets such as nim or python~3.12
   yoggy --list               list installed documentation sets
   yoggy --help | --version
 
@@ -32,17 +33,18 @@ Documentation sets are stored in """ &
     defaultYoggyLibraryDirectory() & "\n"
 
 proc runYoggy*(query = "", libraryDirectory = defaultYoggyLibraryDirectory()) =
-  ## Open a Yoggy window. With no documentation installed, download Nim's.
+  ## Open a Yoggy window, downloading the selected language's documentation
+  ## when it is not installed yet.
   let
     app = nimkit.sharedApplication()
     window = nimkit.newWindow("Yoggy", nimkit.rect(120, 90, 1100, 760))
     browser = newYoggyBrowser(libraryDirectory)
   discard app.showWindow(window, browser, browser.searchField)
   browser.applyReaderTheme()
-  if browser.docSets.len == 0:
-    browser.installDocSet(YoggyDefaultDocSet)
-  elif query.len > 0:
+  if query.len > 0:
     browser.search(query)
+  if not browser.languageInstalled():
+    browser.selectLanguage(browser.language())
   app.run()
   browser.close()
 
@@ -50,7 +52,7 @@ proc installFromCommandLine(slugs: openArray[string]): int =
   for slug in slugs:
     stdout.write "Installing " & slug & "… "
     stdout.flushFile()
-    let outcome = installDevDocs(slug)
+    let outcome = installDocSource(slug)
     if outcome.error.len > 0:
       echo "failed"
       stderr.writeLine outcome.error
@@ -67,7 +69,7 @@ proc runYoggyMain*() =
     echo YoggyVersion
   elif arguments.len > 0 and arguments[0] == "--install":
     if arguments.len == 1:
-      stderr.writeLine "yoggy --install needs a DevDocs set name, such as nim"
+      stderr.writeLine "yoggy --install needs a documentation set name, such as nim"
       quit(1)
     quit(installFromCommandLine(arguments[1 .. ^1]))
   elif arguments.len > 0 and arguments[0] == "--list":
