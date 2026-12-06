@@ -48,11 +48,9 @@ proc parseAtExit(worker: ExitParseWorker) {.slot.} =
   while not exitStarted.load(moAcquire) and getMonoTime() < deadline:
     sleep(1)
   doAssert exitStarted.load(moAcquire), "main thread did not begin shutdown"
-  let config = initCommonmarkConfig()
   for index in 0 ..< 1000:
-    let root =
-      parseMarkdownRoot("![image](image.png) [link](https://example.com)", config)
-    doAssert not root.children.head.isNil
+    let tree = parseMarkdownTree("![image](image.png) [link](https://example.com)")
+    doAssert tree.len > 0
   workerFinished.store(true, moRelease)
 
 suite "NimKit direct-import worker shutdown":

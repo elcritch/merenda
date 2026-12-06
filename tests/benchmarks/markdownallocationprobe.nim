@@ -6,7 +6,6 @@
 ## high-water mark, not a peak live-heap measurement.
 
 import std/[json, monotimes, os, strutils, tables, times]
-import markdown
 import merenda/nimkit
 import merenda/nimkit/app/diagnostics
 import merenda/nimkit/drawing/renderscenes
@@ -91,10 +90,10 @@ when isMainModule:
   report(workload, mode, "source", count, source.len, 0, start)
   case mode
   of "parse":
-    let root = parseMarkdownRoot(source, initGfmConfig())
-    doAssert not root.isNil
+    let root = parseMarkdownTree(source, MarkdownOptions(gfm: true))
+    doAssert root.len > 0
     report(workload, mode, "parsed", count, source.len, 0, start)
-    doAssert not root.isNil
+    doAssert root.len > 0
   of "storage":
     let storage = markdownTextStorage(source, syntaxHighlighter = nil)
     let length = storage.len

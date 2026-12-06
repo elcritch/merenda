@@ -1,11 +1,11 @@
-## Compares the memory a parsed document holds as a `DocTree`, as an
-## `std/htmlparser` tree and as a nim-markdown token tree.
+## Measures the memory a parsed document holds as a `DocTree`, and for HTML
+## also as an `std/htmlparser` tree.
 ##
-## Usage: doctree_memory MARKDOWN_FILE [DEVDOCS_DB_JSON [PAGE]]
+## Usage: doctree_memory FILE [DEVDOCS_DB_JSON [PAGE]]
 ##
-## The Markdown file is measured as nim-markdown tokens and as a `DocTree`, then
-## rendered to HTML and measured as an `XmlNode` tree and as a `DocTree`. A DevDocs `db.json`
-## adds one of its pages (the largest unless `PAGE` is given) as HTML.
+## A `.html` or `.htm` file is measured as an `XmlNode` tree and as a `DocTree`;
+## any other file is parsed as GitHub Markdown. A DevDocs `db.json` adds one of
+## its pages (the largest unless `PAGE` is given) as HTML.
 ## Memory is read from the system allocator, so build with `-d:useMalloc`
 ## (the project default) on macOS or Linux. Each parse runs once to warm up
 ## before it is measured; times are for the measured run. Held memory is what
@@ -15,7 +15,6 @@
 
 import std/[htmlparser, json, monotimes, os, strformat, strutils, times, xmltree]
 
-import markdown as markdownParser
 import merenda/nimkit/text/doctrees/[htmlparsing, markdowntrees]
 
 when defined(macosx):
@@ -104,35 +103,23 @@ proc measureHtml(html: string, results: var seq[Measurement]) =
     note = tree.treeStats()
   results[^1].note = note
 
-proc parseTokens(source: string, html: var string): markdownParser.Document =
-  ## Parse into tokens, keeping the HTML nim-markdown renders on the way.
-  result = markdownParser.Document()
-  html = markdownParser.markdown(source, markdownParser.initGfmConfig(), result)
-
 proc main() =
   let arguments = commandLineParams()
   if arguments.len == 0:
-    quit("Usage: doctree_memory MARKDOWN_FILE [DEVDOCS_DB_JSON [PAGE]]")
-  let markdownSource = readFile(arguments[0])
-  var
-    html = ""
-    results: seq[Measurement]
-  measure("nim-markdown tokens", results, root, parseTokens(markdownSource, html)):
-    doAssert root != nil
-  results[^1].note = "parse and render to HTML; cycles make held memory a lower bound"
-  var note = ""
-  measure(
-    "DocTree",
-    results,
-    tree,
-    parseMarkdownTree(markdownSource, MarkdownOptions(gfm: true)),
-  ):
-    note = tree.treeStats()
-  results[^1].note = note
-  report(arguments[0].extractFilename & " (Markdown)", markdownSource.len, results)
-  results = @[]
-  measureHtml(html, results)
-  report(arguments[0].extractFilename & " rendered to HTML", html.len, results)
+    quit("Usage: doctree_memory FILE [DEVDOCS_DB_JSON [PAGE]]")
+  let source = readFile(arguments[0])
+  var results: seq[Measurement]
+  if arguments[0].splitFile.ext.toLowerAscii in [".html", ".htm"]:
+    measureHtml(source, results)
+    report(arguments[0].extractFilename & " (HTML)", source.len, results)
+  else:
+    var note = ""
+    measure(
+      "DocTree", results, tree, parseMarkdownTree(source, MarkdownOptions(gfm: true))
+    ):
+      note = tree.treeStats()
+    results[^1].note = note
+    report(arguments[0].extractFilename & " (Markdown)", source.len, results)
   if arguments.len > 1:
     let pages = parseFile(arguments[1])
     var name =

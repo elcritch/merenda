@@ -6,7 +6,15 @@
   queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
   `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available
   to switch the HTTP queue back to the stdlib in a Chronos build.
-
+- `MarkdownView` parses with NimKit's own CommonMark and GitHub Markdown
+  parser into a compact `DocTree` instead of using nim-markdown, which is no
+  longer a dependency. The Nim manual parses in about 2 ms instead of 480 ms
+  (nim-markdown also rendered HTML that the view discarded) and holds 0.5 MB
+  instead of at least 2.3 MB. Output follows CommonMark where nim-markdown did
+  not, for example soft breaks after images and emphasis next to punctuation. `MarkdownParserConfig` is now a plain value
+  naming a `MarkdownDialect`; `initMarkdownParserConfig(dialect)` still builds
+  one, and custom nim-markdown parsers are no longer supported.
+  `markdownTextStorage` also accepts a parsed `DocTree`.
 - Render updates no longer deep-copy text layouts and drawable paths before
   handing them to the renderer thread. FigDraw now shares these payloads
   through atomically refcounted, copy-on-write boxes, so Merenda's isolation

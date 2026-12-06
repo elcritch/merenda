@@ -230,6 +230,17 @@ proc subtreeEnd*(chunk: DocChunk, index: int): int =
   ## The index after the node's subtree.
   chunk.checkedEnd(index, chunk.len)
 
+proc innerText*(chunk: DocChunk, index: int): string =
+  ## The text inside a node, with line breaks as newlines.
+  for descendant in index ..< chunk.subtreeEnd(index):
+    case chunk[descendant].kind
+    of dkText:
+      result.add chunk.text(chunk[descendant])
+    of dkSoftBreak, dkHardBreak:
+      result.add '\n'
+    else:
+      discard
+
 iterator children*(chunk: DocChunk, parent: int): int =
   ## The indexes of the node's direct children. Raises `DocTreeError` when a
   ## span leaves its parent.
@@ -344,6 +355,9 @@ proc taskState*(node: DocNode): DocTaskState =
     DocTaskState(node.extra)
   else:
     dtsNone
+
+proc hash*(position: DocPos): Hash =
+  hash((position.chunk, position.node))
 
 proc len*(tree: DocTree): int {.inline.} =
   ## The number of chunks.

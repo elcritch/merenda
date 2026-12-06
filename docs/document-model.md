@@ -20,18 +20,18 @@ work; it changes as the implementation lands.
 
 The MarkdownView API may change where that helps.
 
-## Today
+## Before the document model
 
-`MarkdownView` parses with nim-markdown on a worker thread, moves the token tree
+`MarkdownView` parsed with nim-markdown on a worker thread, moved the token tree
 to the UI thread, and a `MarkdownBuilder` (about 2,000 lines in
-`nimkit/text/markdownviews.nim`) walks the tokens to build attributed text plus
+`nimkit/text/markdownviews.nim`) walked the tokens to build attributed text plus
 presentations for code blocks, tables, quotes, images and headings. Each
-nim-markdown token is a `ref object` holding its own `doc` string and a linked
+nim-markdown token was a `ref object` holding its own `doc` string and a linked
 list of children: several heap allocations and roughly 100 or more bytes per
-node before text. nim-markdown also renders an HTML string that
-`parseMarkdownRoot` discards. Raw HTML renders only for `<img>` and `<svg>`;
-other HTML is shown as muted code. A change re-renders the whole document,
-incrementally across frames.
+node before text. nim-markdown also rendered an HTML string that the view
+discarded. Raw HTML renders only for `<img>` and `<svg>`; other HTML is shown
+as muted code. A change re-renders the whole document, incrementally across
+frames.
 
 `nimkit/text/htmlmarkdown` converts HTML to Markdown text through
 `std/htmlparser`, whose `XmlNode` tree allocates per element and keeps a string
@@ -256,8 +256,8 @@ Atomic counts make chunks safe to share, but do not publish a document by
 themselves. The worker hands each finished document to the UI thread as a
 `sink` argument of a threaded signal, as `MarkdownView` does today, with the
 same generation numbers and cancellation. The UI thread owns the view's current
-document; the highlighter receives copies of chunks. nim-markdown's parser lock
-stays.
+document; the highlighter receives copies of chunks. The parser keeps no
+global state, so it needs no lock.
 
 ## Building
 
@@ -300,8 +300,8 @@ front end replaces the deprecated `std/htmlparser`.
 
 `markdowntrees.nim` is a native parser for CommonMark 0.29 and, with
 `MarkdownOptions(gfm: true)`, GitHub's tables, strikethrough and task list
-items (`[ ]`, `[x]`, and `[-]` for partial). It will replace nim-markdown
-once `MarkdownView` renders `DocTree`s, and it passes all 649 examples of the CommonMark 0.29 spec, which
+items (`[ ]`, `[x]`, and `[-]` for partial). It replaced nim-markdown in
+`MarkdownView`, and it passes all 649 examples of the CommonMark 0.29 spec, which
 `tests/nimkit/markdowntrees.nim` checks through a test-only HTML writer.
 
 It works in two passes, as CommonMark requires, because a link may use a
@@ -423,9 +423,9 @@ step, after the model has settled.
    Markdown and 271 dependency documents it matches the nim-markdown path
    exactly, except where nim-markdown departs from CommonMark (soft breaks
    after images, empty link text, lazy continuation lines, emphasis before
-   punctuation, pipes in table code spans). Next, switch `MarkdownView`'s
-   worker, render job, highlighting and Mermaid to `DocTree` with no visible
-   change, and drop nim-markdown.
+   punctuation, pipes in table code spans). `MarkdownView`'s worker, render
+   job, highlighting and Mermaid now use `DocTree`, and nim-markdown is gone.
+   `MarkdownParserConfig` is a plain value naming a dialect.
 4. HTML inside Markdown, the shared base view and `HtmlView`. Update the tests
    that expect raw HTML shown as muted code.
 5. Yoggy on `HtmlView` with anchors by id; `htmlmarkdown` rewritten as a

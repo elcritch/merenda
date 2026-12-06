@@ -2,7 +2,7 @@
 
 import std/strutils
 
-from markdownpkg/entities import htmlEntityToUtf8
+from ./doctrees/htmltokenizer import decodeCharRefs
 
 type MarkdownHtmlImage* = object
   url*: string
@@ -23,29 +23,6 @@ func isAttributeName(character: char): bool =
 proc skipHtmlSpace(html: string, index: var int) =
   while index < html.len and html[index].isHtmlSpace():
     inc index
-
-proc decodeHtmlAttribute(value: string): string =
-  var index = 0
-  while index < value.len:
-    if value[index] != '&':
-      result.add value[index]
-      inc index
-      continue
-
-    let entityEnd = value.find(';', index + 1)
-    if entityEnd < 0 or entityEnd - index > 64:
-      result.add value[index]
-      inc index
-      continue
-
-    let
-      encoded = value[index .. entityEnd]
-      decoded = htmlEntityToUtf8(encoded)
-    if decoded.len == 0:
-      result.add encoded
-    else:
-      result.add decoded
-    index = entityEnd + 1
 
 func parseHtmlDimension(value: string): float32 =
   if value.len == 0:
@@ -119,7 +96,7 @@ proc parseMarkdownHtmlImageAt(
         if valueStart == index:
           return
         value = html[valueStart ..< index]
-      value = value.decodeHtmlAttribute()
+      value = value.decodeCharRefs()
 
     case attributeName
     of "src":

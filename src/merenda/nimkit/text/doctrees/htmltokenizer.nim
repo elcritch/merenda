@@ -145,6 +145,10 @@ proc addDecoded(output: var string, source: string, first, last: int, decode: bo
       output.add character
       inc index
 
+proc decodeCharRefs*(text: string): string =
+  ## `text` with its character references decoded, as in an attribute value.
+  result.addDecoded(text, 0, text.len, decode = true)
+
 proc startsMarkup(source: string, pos: int): bool =
   ## Whether the `<` at `pos` starts a tag, comment or declaration.
   pos + 1 < source.len and (

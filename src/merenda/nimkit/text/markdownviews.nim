@@ -1,8 +1,8 @@
 ## Native Markdown rendering for NimKit text views.
 ##
-## CommonMark and GFM parsing runs on a Sigils pool worker, then the complete AST
-## moves back to the view's owning thread for incremental attributed-text
-## construction between application frames. HTML image tags share the native
+## CommonMark and GFM parsing runs on a Sigils pool worker, then the parsed
+## `DocTree` moves back to the view's owning thread for incremental
+## attributed-text construction between application frames. HTML image tags share the native
 ## Markdown image path; other raw HTML stays inert. Local images resolve
 ## explicitly, remote images load through a background worker, and unavailable
 ## images use linked alt text. Mermaid fences can render as native diagram images.
@@ -19,8 +19,6 @@ from pkg/pixie import resize
 from figdraw import FontRef, SystemTypeface, Utf8Runes, arrangedGlyphs, len, pairs, `[]`
 from pkg/vmath import x, y
 
-import markdown as markdownParser
-from markdownpkg/entities import htmlEntityToUtf8
 import sigils/[core, threads]
 from sigils/scheduledselectors import ScheduledSend, cancel, sendAfter
 
@@ -98,11 +96,12 @@ type
     cornerRadius*: float32 ## Panel corner radius in points.
     padding*: EdgeInsets ## Space between the text bounds and panel edges.
 
-  MarkdownDialect* = enum ## Built-in parser configurations supported by the viewer.
+  MarkdownDialect* = enum ## The Markdown syntax a view parses.
+    mddGitHub ## CommonMark plus tables, strikethrough and task lists.
     mddCommonMark ## CommonMark block and inline syntax.
-    mddGitHub ## CommonMark plus tables and strikethrough.
 
-  MarkdownParserConfig* = markdownParser.MarkdownConfig ## Parser extension surface.
+  MarkdownParserConfig* = object ## How a view parses Markdown.
+    dialect*: MarkdownDialect
 
   MarkdownStyle* = object ## Complete value-style presentation for a document.
     backgroundColor*: Color ## Document paper color.
@@ -266,11 +265,8 @@ type
     style: MarkdownStyle
     imageLoader: MarkdownImageAssetLoader
     syntaxHighlighter: SyntaxHighlighter
-    codeIndex: proc(token: markdownParser.Token): int {.closure.}
-    docCodeIndex: proc(position: DocPos): int {.closure.}
-      ## The highlight index of a document's code block, or -1.
-    docMermaidSvg: proc(position: DocPos): string {.closure.}
-      ## The SVG of a document's Mermaid block, or "".
+    tree: MarkdownTree ## Code highlight indexes and Mermaid diagrams.
+    highlightsCode: bool ## Whether code blocks use the tree's highlight indexes.
     cachedCodeSpans: proc(index: int): seq[SyntaxTokenSpan] {.closure.}
     tableColumnLimit: int
     tables: seq[MarkdownTablePresentation]
@@ -305,11 +301,23 @@ type
     cells: seq[MarkdownTableCell]
     header: bool
 
+  DocFragment = object ## One chunk's part of a node.
+    chunk: int ## The chunk's index in the tree.
+    node: int
+
+  DocBlock = object
+    ## A block to render: an element whose fragments join the parts that
+    ## continue in later chunks, or a run of loose inline siblings in one chunk.
+    first: DocFragment
+    rest: seq[DocFragment]
+    inlineStop: int ## For an inline run, the index after its last sibling.
+
   MarkdownRenderJob = object
     generation: uint64
     rootGeneration: uint64
-    root: markdownParser.Token ## Retains the complete AST while its cursor advances.
-    nextBlock: DoublyLinkedNode[markdownParser.Token]
+    root: MarkdownTree ## Retains the document while its cursor advances.
+    blocks: seq[DocBlock]
+    nextBlock: int
     builder: MarkdownBuilder
     attributes: TextAttributes
     wroteBlock: bool
@@ -349,11 +357,9 @@ type
     xId: uint64
     xAstBytes, xGrammarBytes, xHighlightBytes: uint64
     xSource: string
-    xDialect: MarkdownParseDialect
-    xEscape, xKeepHtml: bool
+    xConfig: MarkdownParserConfig
     xGrammarContext: MarkdownGrammarContext
-    xRoot: markdownParser.Document
-    xCodeIndices: Table[pointer, int]
+    xRoot: MarkdownTree
     xHighlights: seq[seq[SyntaxTokenSpan]]
     xWorker: AgentProxy[MarkdownParseWorker]
     xSubscribers: seq[BackRef[MarkdownView]]
@@ -387,7 +393,7 @@ type
     xMarkdownRootHeadingIdentifiers: seq[string]
     xMarkdownStyle: MarkdownStyle
     xMarkdownConfig: MarkdownParserConfig
-    xMarkdownRoot: markdownParser.Document
+    xMarkdownRoot: MarkdownTree
     xMarkdownRootGeneration: uint64
     xMarkdownCommittedGeneration: uint64
     xMarkdownParseWorker: AgentProxy[MarkdownParseWorker]
@@ -405,8 +411,6 @@ type
     xSyntaxHighlighter: SyntaxHighlighter
     xGrammarContext: MarkdownGrammarContext
     xMatterHighlights: seq[seq[SyntaxTokenSpan]]
-    xMatterCodeIndices: Table[pointer, int]
-      ## Non-owning token identities, valid only while xMarkdownRoot is retained.
     xMarkdownCodePresentations: seq[MarkdownCodeBlockPresentation]
     xMarkdownCodePresentationIndices: seq[seq[int]]
     xActiveMarkdownHighlightGeneration: uint64
@@ -683,18 +687,11 @@ proc initMarkdownStyle*(): MarkdownStyle =
   result.syntaxTokenColors[stcPreprocessor] = result.emphasisColor
 
 proc initMarkdownParserConfig*(dialect = mddGitHub): MarkdownParserConfig =
-  ## Creates an independent parser configuration for `dialect`.
-  case dialect
-  of mddCommonMark:
-    markdownParser.initCommonmarkConfig()
-  of mddGitHub:
-    markdownParser.initGfmConfig()
+  ## Creates a parser configuration for `dialect`.
+  MarkdownParserConfig(dialect: dialect)
 
-proc resolvedConfig(config: MarkdownParserConfig): MarkdownParserConfig =
-  if config.isNil:
-    initMarkdownParserConfig()
-  else:
-    config
+func options(config: MarkdownParserConfig): MarkdownOptions =
+  MarkdownOptions(gfm: config.dialect == mddGitHub)
 
 func isMarkdownRetirementPending*(receipt: MarkdownRetirement): bool =
   not receipt.isNil and receipt.xPending
@@ -724,21 +721,14 @@ proc newMarkdownGrammarContext(
 
 proc newMarkdownDocumentOwner*(
     source: sink string,
-    config: MarkdownParserConfig = nil,
+    config = initMarkdownParserConfig(),
     grammarSources: sink seq[MatterGrammarSource] = @[],
 ): MarkdownDocumentOwner =
-  ## Create a UI-thread document identity for built-in Markdown and Matter.
-  ## Raises ValueError for a custom parser configuration.
-  let resolved = config.resolvedConfig()
-  var dialect: MarkdownParseDialect
-  if not resolved.builtInMarkdownDialect(dialect):
-    raise newException(ValueError, "shared Markdown requires a built-in parser")
+  ## Create a UI-thread document identity for Markdown and Matter.
   result = MarkdownDocumentOwner(
     xId: nextMarkdownOwnerId.fetchAdd(1'u64, moRelaxed) + 1'u64,
     xSource: source,
-    xDialect: dialect,
-    xEscape: resolved.escape,
-    xKeepHtml: resolved.keepHtml,
+    xConfig: config,
     xGrammarContext: newMarkdownGrammarContext(grammarSources),
     xWorkerThreadId: -1,
   )
@@ -761,25 +751,6 @@ func retainedMarkdownViewStateCost*(
   for identifier in state.headingIdentifiers:
     result.bytes += uint64(sizeof(string) + identifier.len)
 
-proc markdownAstPayload(token: markdownParser.Token): uint64 =
-  if token.isNil:
-    return
-  result = uint64(sizeof(token[]) + token.doc.len)
-  if token of markdownParser.CodeBlock:
-    result += uint64(markdownParser.CodeBlock(token).info.len)
-  when MarkdownMermaidEnabled:
-    if token of MarkdownMermaidBlock:
-      result += uint64(sizeof(string) + MarkdownMermaidBlock(token).svg.len)
-  if token of markdownParser.Paragraph:
-    result += uint64(markdownParser.Paragraph(token).trailing.len)
-  if token of markdownParser.Blockquote:
-    let quote = markdownParser.Blockquote(token)
-    for chunk in quote.chunks:
-      if not chunk.isNil:
-        result += uint64(sizeof(chunk[]) + chunk.doc.len)
-  for child in token.children:
-    result += uint64(sizeof(pointer) * 3) + markdownAstPayload(child)
-
 proc markdownOwnerRetention*(owner: MarkdownDocumentOwner): MarkdownOwnerRetention =
   ## Estimate currently known logical payload without materializing resources.
   ## Unknown allocator capacity, AST, workers and native assets are incomplete.
@@ -790,7 +761,6 @@ proc markdownOwnerRetention*(owner: MarkdownDocumentOwner): MarkdownOwnerRetenti
   result.incomplete = true
   result.bytes = uint64(sizeof(owner[]) + owner.xSource.len)
   result.bytes += owner.xAstBytes + owner.xGrammarBytes + owner.xHighlightBytes
-  result.bytes += uint64(owner.xCodeIndices.len * (sizeof(pointer) + sizeof(int)))
   result.bytes += uint64(owner.xHighlights.len * sizeof(seq[SyntaxTokenSpan]))
   if owner.xHasBatch:
     result.bytes += uint64(owner.xPendingBatch.spans.len * sizeof(SyntaxTokenSpan))
@@ -1023,9 +993,8 @@ func childBuilder(builder: MarkdownBuilder): MarkdownBuilder =
     style: builder.style,
     imageLoader: builder.imageLoader,
     syntaxHighlighter: builder.syntaxHighlighter,
-    codeIndex: builder.codeIndex,
-    docCodeIndex: builder.docCodeIndex,
-    docMermaidSvg: builder.docMermaidSvg,
+    tree: builder.tree,
+    highlightsCode: builder.highlightsCode,
     cachedCodeSpans: builder.cachedCodeSpans,
     tableColumnLimit: builder.tableColumnLimit,
   )
@@ -1093,35 +1062,6 @@ proc add(builder: var MarkdownBuilder, rendered: sink MarkdownBuilder) =
       initTextRange(offset + int(quote.range.location), int(quote.range.length))
     builder.quotes.add shifted
 
-proc renderInline(
-  builder: var MarkdownBuilder, token: markdownParser.Token, attributes: TextAttributes
-)
-
-proc renderInlineChildren(
-    builder: var MarkdownBuilder,
-    token: markdownParser.Token,
-    attributes: TextAttributes,
-    skipPrefixBytes = 0,
-) =
-  let prefixEnd = token.pos - token.doc.len + skipPrefixBytes
-  var skippingPrefix = skipPrefixBytes > 0
-  for child in token.children:
-    if skippingPrefix:
-      # Inline positions are source byte endpoints. Consume the task marker
-      # without changing the AST, including markers parsed as reference links.
-      if child.pos <= prefixEnd:
-        skippingPrefix = child.pos < prefixEnd
-        continue
-      skippingPrefix = false
-      if child of markdownParser.Text:
-        let skipped = max(prefixEnd - (child.pos - child.doc.len), 0)
-        if skipped > 0:
-          builder.add(
-            child.doc[skipped ..< child.doc.len].replace("\n", " "), attributes
-          )
-          continue
-    builder.renderInline(child, attributes)
-
 proc addImageAttachment(
     builder: var MarkdownBuilder,
     presentation: sink MarkdownImagePresentation,
@@ -1174,10 +1114,9 @@ proc renderImage(
     url, alt, title: string,
     attributes: TextAttributes,
     requestedSize = Size(),
-    description: markdownParser.Token = nil,
 ) =
-  ## Add an image attachment, or a link to the image when it cannot be loaded.
-  ## The link shows `description`'s inlines when given, else `alt`.
+  ## Add an image attachment, or a link to the image showing `alt` when it
+  ## cannot be loaded.
   builder.imageUrls.add(url)
   var asset: MarkdownImageAsset
   if not builder.imageLoader.isNil:
@@ -1199,10 +1138,7 @@ proc renderImage(
     fallbackAttributes.foregroundColor = builder.style.linkColor
     fallbackAttributes.link = url
     builder.add(builder.style.imagePrefix, fallbackAttributes)
-    if description.isNil or description.children.head.isNil:
-      builder.add(alt, fallbackAttributes)
-    else:
-      builder.renderInlineChildren(description, fallbackAttributes)
+    builder.add(alt, fallbackAttributes)
     return
 
   let
@@ -1264,61 +1200,6 @@ proc renderHtmlImages(
     )
   true
 
-proc renderInline(
-    builder: var MarkdownBuilder,
-    token: markdownParser.Token,
-    attributes: TextAttributes,
-) =
-  if token.isNil:
-    return
-  if token of markdownParser.Text:
-    # nim-markdown may leave a soft break in its fallback Text token.
-    builder.add(token.doc.replace("\n", " "), attributes)
-  elif token of markdownParser.Escape:
-    builder.add(token.doc, attributes)
-  elif token of markdownParser.HtmlEntity:
-    let decoded = htmlEntityToUtf8(token.doc)
-    builder.add(if decoded.len > 0: decoded else: token.doc, attributes)
-  elif token of markdownParser.SoftBreak:
-    # A physical source line ending remains part of the surrounding paragraph.
-    # Preserve word separation while leaving wrapping to the text layout engine.
-    builder.add(" ", attributes)
-  elif token of markdownParser.HardBreak:
-    builder.add("\n", attributes)
-  elif token of markdownParser.CodeSpan:
-    builder.add(token.doc, builder.style.codeAttributes(attributes))
-  elif token of markdownParser.Strikethrough:
-    var strikeAttributes = attributes
-    strikeAttributes.strikethroughStyle = tldsSingle
-    builder.add(token.doc, strikeAttributes)
-  elif token of markdownParser.Em:
-    builder.renderInlineChildren(
-      token, builder.style.emphasisAttributes(attributes, strong = false)
-    )
-  elif token of markdownParser.Strong:
-    builder.renderInlineChildren(
-      token, builder.style.emphasisAttributes(attributes, strong = true)
-    )
-  elif token of markdownParser.Link:
-    builder.renderInlineChildren(
-      token, builder.style.linkAttributes(attributes, markdownParser.Link(token).url)
-    )
-  elif token of markdownParser.AutoLink:
-    let link = markdownParser.AutoLink(token)
-    builder.add(link.text, builder.style.linkAttributes(attributes, link.url))
-  elif token of markdownParser.Image:
-    let image = markdownParser.Image(token)
-    builder.renderImage(
-      image.url, image.alt, image.title, attributes, description = image
-    )
-  elif token of markdownParser.InlineHtml:
-    if not builder.renderHtmlImages(token.doc, attributes):
-      builder.add(token.doc, builder.style.mutedCodeAttributes(attributes))
-  elif not token.children.head.isNil:
-    builder.renderInlineChildren(token, attributes)
-  else:
-    builder.add(token.doc, attributes)
-
 func paragraphAttributes(
     style: MarkdownStyle, attributes: TextAttributes
 ): TextAttributes =
@@ -1334,55 +1215,9 @@ proc addParagraphNavigation(builder: var MarkdownBuilder, start: int) =
       sectionIdentifier: builder.sectionIdentifier,
     )
 
-proc renderParagraph(
-    builder: var MarkdownBuilder,
-    token: markdownParser.Token,
-    attributes: TextAttributes,
-    skipPrefixBytes = 0,
-) =
-  let start = builder.runeLength
-  builder.renderInlineChildren(
-    token, builder.style.paragraphAttributes(attributes), skipPrefixBytes
-  )
-  builder.addParagraphNavigation(start)
-
-proc renderBlock(
-  builder: var MarkdownBuilder, token: markdownParser.Token, attributes: TextAttributes
-)
-
-proc renderList(
-  builder: var MarkdownBuilder,
-  token: markdownParser.Token,
-  depth: int,
-  attributes: TextAttributes,
-)
-
 func endsWithCodeBlock(builder: MarkdownBuilder): bool =
   builder.codeBlocks.len > 0 and
     builder.codeBlocks[^1].range.maxIndex == builder.runeLength
-
-func taskListMarker(item: markdownParser.Li): tuple[symbol: string, prefixBytes: int] =
-  if item.children.head.isNil:
-    return
-  let paragraph = item.children.head.value
-  if not (paragraph of markdownParser.Paragraph):
-    return
-  let source = paragraph.doc
-  if source.len < 3 or source[0] != '[' or source[2] != ']' or
-      (source.len > 3 and source[3] notin Whitespace):
-    return
-  case source[1]
-  of ' ':
-    result.symbol = "☐"
-  of 'x', 'X':
-    result.symbol = "☑"
-  of '-':
-    result.symbol = "☒"
-  else:
-    return
-  result.prefixBytes = 3
-  while result.prefixBytes < source.len and source[result.prefixBytes] in Whitespace:
-    inc result.prefixBytes
 
 var listPrefixWidths {.threadvar.}: Table[Hash, float32]
 
@@ -1434,74 +1269,6 @@ proc addListItemSeparator(builder: var MarkdownBuilder, attributes: TextAttribut
     builder.addBlockBreak(attributes)
   else:
     builder.add("\n", attributes)
-
-proc renderListItem(
-    builder: var MarkdownBuilder,
-    item: markdownParser.Li,
-    marker: string,
-    depth: int,
-    attributes: TextAttributes,
-) =
-  let
-    task = item.taskListMarker()
-    (continuation, itemAttributes) =
-      builder.addListItemMarker(marker, task.symbol, depth, attributes)
-
-  var first = true
-  for child in item.children:
-    if child of markdownParser.Ul or child of markdownParser.Ol:
-      builder.addListItemSeparator(attributes)
-      builder.renderList(child, depth + 1, attributes)
-    else:
-      if child of markdownParser.CodeBlock or builder.endsWithCodeBlock():
-        builder.addBlockBreak(attributes)
-        builder.add(continuation, itemAttributes)
-      elif not first:
-        builder.add("\n", attributes)
-        builder.add(continuation, itemAttributes)
-      if first and task.prefixBytes > 0:
-        builder.renderParagraph(child, itemAttributes, task.prefixBytes)
-      else:
-        builder.renderBlock(child, itemAttributes)
-    first = false
-
-proc renderList(
-    builder: var MarkdownBuilder,
-    token: markdownParser.Token,
-    depth: int,
-    attributes: TextAttributes,
-) =
-  var index =
-    if token of markdownParser.Ol:
-      markdownParser.Ol(token).start
-    else:
-      1
-  var first = true
-  for child in token.children:
-    if child of markdownParser.Li:
-      if not first:
-        builder.addListItemSeparator(attributes)
-      let marker =
-        if token of markdownParser.Ol:
-          $index & "."
-        else:
-          "•"
-      builder.renderListItem(markdownParser.Li(child), marker, depth, attributes)
-      inc index
-      first = false
-
-func tableAlignment(cell: markdownParser.Token): MarkdownTableAlignment =
-  let alignment =
-    if cell of markdownParser.THeadCell:
-      markdownParser.THeadCell(cell).align
-    elif cell of markdownParser.TBodyCell:
-      markdownParser.TBodyCell(cell).align
-    else:
-      ""
-  case alignment
-  of "center": mtaCenter
-  of "right": mtaRight
-  else: mtaLeft
 
 func tableAttributes(cell: MarkdownTableCell, index: int): TextAttributes =
   var low = 0
@@ -1743,27 +1510,6 @@ proc layoutTable(
   tableAttributes: TextAttributes,
 )
 
-proc renderTable(
-    builder: var MarkdownBuilder,
-    table: markdownParser.Token,
-    attributes: TextAttributes,
-) =
-  let tableAttributes = builder.tableTextAttributes(attributes)
-  var rows: seq[MarkdownTableRow]
-  for section in table.children:
-    let isHeader = section of markdownParser.THead
-    for row in section.children:
-      let rowAttributes = builder.tableRowAttributes(tableAttributes, isHeader)
-      var renderedRow = MarkdownTableRow(header: isHeader)
-      for cell in row.children:
-        var renderedCell = builder.childBuilder()
-        renderedCell.renderInlineChildren(cell, rowAttributes)
-        builder.addTableCell(
-          renderedRow, renderedCell, cell.tableAlignment(), rowAttributes
-        )
-      rows.add move renderedRow
-  builder.layoutTable(rows, tableAttributes)
-
 proc layoutTable(
     builder: var MarkdownBuilder,
     rows: seq[MarkdownTableRow],
@@ -1903,28 +1649,6 @@ proc addContainerBlock(
     builder.add(rendered)
     wroteBlock = true
 
-proc renderContainerChild(
-    builder: var MarkdownBuilder,
-    child: markdownParser.Token,
-    attributes: TextAttributes,
-    wroteBlock: var bool,
-    headingIdentifier = "",
-) =
-  var rendered = builder.childBuilder()
-  rendered.headingIdentifier = headingIdentifier
-  rendered.sectionIdentifier = builder.sectionIdentifier
-  rendered.renderBlock(child, attributes)
-  builder.addContainerBlock(rendered, attributes, wroteBlock)
-
-proc renderContainer(
-    builder: var MarkdownBuilder,
-    token: markdownParser.Token,
-    attributes: TextAttributes,
-) =
-  var wroteBlock = false
-  for child in token.children:
-    builder.renderContainerChild(child, attributes, wroteBlock)
-
 func quoteAttributes(style: MarkdownStyle, attributes: TextAttributes): TextAttributes =
   ## Quotes indent every wrapped line; the view draws the bar in that margin.
   result = attributes
@@ -1945,17 +1669,6 @@ proc addQuote(
     range: initTextRange(start, builder.runeLength - start),
     contentIndent: quoteAttributes.paragraphStyle.headIndent,
   )
-
-proc renderBlockquote(
-    builder: var MarkdownBuilder,
-    quote: markdownParser.Token,
-    attributes: TextAttributes,
-) =
-  let quoteAttributes = builder.style.quoteAttributes(attributes)
-  var quoted = builder.childBuilder()
-  quoted.sectionIdentifier = builder.sectionIdentifier
-  quoted.renderContainer(quote, quoteAttributes)
-  builder.addQuote(quoted, quoteAttributes)
 
 proc addHighlightedCode(
     builder: var MarkdownBuilder,
@@ -2087,88 +1800,12 @@ proc addThematicBreak(builder: var MarkdownBuilder, attributes: TextAttributes) 
   ruleAttributes.foregroundColor = builder.style.ruleColor
   builder.add(builder.style.thematicBreak, ruleAttributes)
 
-proc renderBlock(
-    builder: var MarkdownBuilder,
-    token: markdownParser.Token,
-    attributes: TextAttributes,
-) =
-  if token.isNil:
-    return
-  if token of markdownParser.Paragraph:
-    if not builder.renderRawSvg(token.doc, attributes):
-      builder.renderParagraph(token, attributes)
-  elif token of markdownParser.Heading:
-    let
-      level = min(max(markdownParser.Heading(token).level, 1), 6)
-      headingStart = builder.runeLength
-      titleStart = builder.text.len
-    builder.renderInlineChildren(
-      token, builder.style.headingAttributes(attributes, level)
-    )
-    builder.addHeadingPresentation(level, headingStart, titleStart)
-  elif token of markdownParser.CodeBlock:
-    let code = markdownParser.CodeBlock(token)
-    when MarkdownMermaidEnabled:
-      if token of MarkdownMermaidBlock and
-          builder.renderSvgBlock(
-            MarkdownMermaidBlock(token).svg,
-            "markdown-mermaid:" & $hash(code.doc),
-            "Mermaid diagram",
-            attributes,
-          ):
-        return
-    if code.info.cmpIgnoreCase("svg") == 0 and
-        builder.renderSvgBlock(
-          code.doc, "markdown-svg:" & $hash(code.doc), "SVG image", attributes
-        ):
-      return
-    builder.renderCodeBlock(
-      code.doc.strip(chars = {'\n'}),
-      code.info,
-      if builder.codeIndex.isNil:
-        -1
-      else:
-        builder.codeIndex(code),
-      attributes,
-    )
-  elif token of markdownParser.ThematicBreak:
-    builder.addThematicBreak(attributes)
-  elif token of markdownParser.Blockquote:
-    builder.renderBlockquote(token, attributes)
-  elif token of markdownParser.Ul or token of markdownParser.Ol:
-    builder.renderList(token, 0, attributes)
-  elif token of markdownParser.HtmlTable:
-    builder.renderTable(token, attributes)
-  elif token of markdownParser.HtmlBlock:
-    let html = token.doc.strip(chars = {'\n'})
-    if not builder.renderHtmlImages(html, attributes):
-      builder.add(html, builder.style.mutedCodeAttributes(attributes))
-  elif $token == "":
-    # Reference-definition nodes intentionally have no rendered representation.
-    discard
-  elif not token.children.head.isNil:
-    builder.renderContainer(token, attributes)
-  else:
-    builder.add(token.doc, attributes)
-
-type
-  DocFragment = object ## One chunk's part of a node.
-    chunk: int ## The chunk's index in the tree.
-    node: int
-
-  DocBlock = object
-    ## A block to render: an element whose fragments join the parts that
-    ## continue in later chunks, or a run of loose inline siblings in one chunk.
-    first: DocFragment
-    rest: seq[DocFragment]
-    inlineStop: int ## For an inline run, the index after its last sibling.
-
 iterator fragments(item: DocBlock): DocFragment =
   yield item.first
   for fragment in item.rest:
     yield fragment
 
-proc addDocChild(
+proc addChildBlock(
     blocks: var seq[DocBlock], chunk: DocChunk, fragment: DocFragment, continues: bool
 ) =
   ## Add a child to the blocks of its parent: joined to the block before when
@@ -2192,22 +1829,22 @@ proc addDocChild(
         0,
   )
 
-proc docRootBlocks(tree: DocTree): seq[DocBlock] =
+proc rootBlocks(tree: DocTree): seq[DocBlock] =
   for chunkIndex in 0 ..< tree.len:
     var first = true
     for root in tree[chunkIndex].roots:
-      result.addDocChild(
+      result.addChildBlock(
         tree[chunkIndex], DocFragment(chunk: chunkIndex, node: root), first
       )
       first = false
 
-proc docChildBlocks(tree: DocTree, item: DocBlock): seq[DocBlock] =
+proc childBlocks(tree: DocTree, item: DocBlock): seq[DocBlock] =
   ## The blocks inside an element, across every chunk it spans.
   var laterFragment = false
   for fragment in item.fragments:
     var first = true
     for child in tree[fragment.chunk].children(fragment.node):
-      result.addDocChild(
+      result.addChildBlock(
         tree[fragment.chunk],
         DocFragment(chunk: fragment.chunk, node: child),
         laterFragment and first,
@@ -2221,18 +1858,7 @@ proc kind(tree: DocTree, item: DocBlock): DocKind =
   else:
     tree[item.first.chunk][item.first.node].kind
 
-proc docText(chunk: DocChunk, index: int): string =
-  ## The text inside a node, with line breaks as newlines.
-  for descendant in index ..< chunk.subtreeEnd(index):
-    case chunk[descendant].kind
-    of dkText:
-      result.add chunk.text(chunk[descendant])
-    of dkSoftBreak, dkHardBreak:
-      result.add '\n'
-    else:
-      discard
-
-proc docImageSize(chunk: DocChunk, index: int): Size =
+proc requestedImageSize(chunk: DocChunk, index: int): Size =
   ## The size an image's `width` and `height` attributes ask for.
   proc dimension(value: string): float32 =
     try:
@@ -2244,11 +1870,11 @@ proc docImageSize(chunk: DocChunk, index: int): Size =
     chunk.attr(index, dakWidth).dimension(), chunk.attr(index, dakHeight).dimension()
   )
 
-proc renderDocInline(
+proc renderInline(
   builder: var MarkdownBuilder, chunk: DocChunk, index: int, attributes: TextAttributes
 )
 
-proc renderDocInlines(
+proc renderInlines(
     builder: var MarkdownBuilder,
     chunk: DocChunk,
     start, stop: int,
@@ -2257,18 +1883,18 @@ proc renderDocInlines(
   ## Render the sibling nodes from `start` up to `stop`.
   var index = start
   while index < stop:
-    builder.renderDocInline(chunk, index, attributes)
+    builder.renderInline(chunk, index, attributes)
     index = chunk.subtreeEnd(index)
 
-proc renderDocInlineChildren(
+proc renderInlineChildren(
     builder: var MarkdownBuilder,
     chunk: DocChunk,
     index: int,
     attributes: TextAttributes,
 ) =
-  builder.renderDocInlines(chunk, index + 1, chunk.subtreeEnd(index), attributes)
+  builder.renderInlines(chunk, index + 1, chunk.subtreeEnd(index), attributes)
 
-proc renderDocInline(
+proc renderInline(
     builder: var MarkdownBuilder,
     chunk: DocChunk,
     index: int,
@@ -2283,23 +1909,23 @@ proc renderDocInline(
   of dkHardBreak:
     builder.add("\n", attributes)
   of dkCode, dkKeyboard:
-    builder.add(chunk.docText(index), builder.style.codeAttributes(attributes))
+    builder.add(chunk.innerText(index), builder.style.codeAttributes(attributes))
   of dkStrike:
     var strikeAttributes = attributes
     strikeAttributes.strikethroughStyle = tldsSingle
-    builder.renderDocInlineChildren(chunk, index, strikeAttributes)
+    builder.renderInlineChildren(chunk, index, strikeAttributes)
   of dkInsert:
     var insertAttributes = attributes
     insertAttributes.underlineStyle = tldsSingle
-    builder.renderDocInlineChildren(chunk, index, insertAttributes)
+    builder.renderInlineChildren(chunk, index, insertAttributes)
   of dkEmphasis, dkStrong:
-    builder.renderDocInlineChildren(
+    builder.renderInlineChildren(
       chunk,
       index,
       builder.style.emphasisAttributes(attributes, strong = node.kind == dkStrong),
     )
   of dkLink:
-    builder.renderDocInlineChildren(
+    builder.renderInlineChildren(
       chunk, index, builder.style.linkAttributes(attributes, chunk.attr(index, dakHref))
     )
   of dkImage:
@@ -2308,21 +1934,21 @@ proc renderDocInline(
       chunk.attr(index, dakAlt),
       chunk.attr(index, dakTitle),
       attributes,
-      chunk.docImageSize(index),
+      chunk.requestedImageSize(index),
     )
   of dkHtml:
-    let html = chunk.docText(index)
+    let html = chunk.innerText(index)
     if not builder.renderHtmlImages(html, attributes):
       builder.add(html, builder.style.mutedCodeAttributes(attributes))
   of dkThematicBreak:
     builder.addThematicBreak(attributes)
   else:
     if node.span > 1:
-      builder.renderDocInlineChildren(chunk, index, attributes)
+      builder.renderInlineChildren(chunk, index, attributes)
     else:
       builder.add(chunk.text(node), attributes)
 
-proc renderDocParagraph(
+proc renderParagraph(
     builder: var MarkdownBuilder,
     chunk: DocChunk,
     start, stop: int,
@@ -2343,32 +1969,32 @@ proc renderDocParagraph(
     if markup.startsWith("<svg") and builder.renderRawSvg(markup, attributes):
       return
   let paragraphStart = builder.runeLength
-  builder.renderDocInlines(
+  builder.renderInlines(
     chunk, start, stop, builder.style.paragraphAttributes(attributes)
   )
   builder.addParagraphNavigation(paragraphStart)
 
-proc renderDocBlock(
+proc renderBlock(
   builder: var MarkdownBuilder,
   tree: DocTree,
   item: DocBlock,
   attributes: TextAttributes,
 )
 
-proc renderDocContainer(
+proc renderContainer(
     builder: var MarkdownBuilder,
     tree: DocTree,
     item: DocBlock,
     attributes: TextAttributes,
 ) =
   var wroteBlock = false
-  for child in tree.docChildBlocks(item):
+  for child in tree.childBlocks(item):
     var rendered = builder.childBuilder()
     rendered.sectionIdentifier = builder.sectionIdentifier
-    rendered.renderDocBlock(tree, child, attributes)
+    rendered.renderBlock(tree, child, attributes)
     builder.addContainerBlock(rendered, attributes, wroteBlock)
 
-proc renderDocList(
+proc renderList(
   builder: var MarkdownBuilder,
   tree: DocTree,
   list: DocBlock,
@@ -2376,7 +2002,7 @@ proc renderDocList(
   attributes: TextAttributes,
 )
 
-proc renderDocListItem(
+proc renderListItem(
     builder: var MarkdownBuilder,
     tree: DocTree,
     item: DocBlock,
@@ -2390,11 +2016,11 @@ proc renderDocListItem(
     (continuation, itemAttributes) =
       builder.addListItemMarker(marker, TaskSymbols[task], depth, attributes)
   var first = true
-  for child in tree.docChildBlocks(item):
+  for child in tree.childBlocks(item):
     let kind = tree.kind(child)
     if kind == dkList:
       builder.addListItemSeparator(attributes)
-      builder.renderDocList(tree, child, depth + 1, attributes)
+      builder.renderList(tree, child, depth + 1, attributes)
     else:
       if kind == dkCodeBlock or builder.endsWithCodeBlock():
         builder.addBlockBreak(attributes)
@@ -2402,10 +2028,10 @@ proc renderDocListItem(
       elif not first:
         builder.add("\n", attributes)
         builder.add(continuation, itemAttributes)
-      builder.renderDocBlock(tree, child, itemAttributes)
+      builder.renderBlock(tree, child, itemAttributes)
     first = false
 
-proc renderDocList(
+proc renderList(
     builder: var MarkdownBuilder,
     tree: DocTree,
     list: DocBlock,
@@ -2422,7 +2048,7 @@ proc renderDocList(
       else:
         1
     first = true
-  for child in tree.docChildBlocks(list):
+  for child in tree.childBlocks(list):
     if tree.kind(child) != dkListItem:
       continue
     if not first:
@@ -2432,17 +2058,17 @@ proc renderDocList(
         $number & "."
       else:
         "•"
-    builder.renderDocListItem(tree, child, marker, depth, attributes)
+    builder.renderListItem(tree, child, marker, depth, attributes)
     inc number
     first = false
 
-func docTableAlignment(node: DocNode): MarkdownTableAlignment =
+func tableAlignment(node: DocNode): MarkdownTableAlignment =
   case node.alignment
   of daCenter: mtaCenter
   of daRight: mtaRight
   else: mtaLeft
 
-proc addDocTableRow(
+proc addTableRow(
     builder: var MarkdownBuilder,
     rows: var seq[MarkdownTableRow],
     chunk: DocChunk,
@@ -2461,13 +2087,13 @@ proc addDocTableRow(
   var renderedRow = MarkdownTableRow(header: header)
   for cell in chunk.children(row):
     var renderedCell = builder.childBuilder()
-    renderedCell.renderDocInlineChildren(chunk, cell, rowAttributes)
+    renderedCell.renderInlineChildren(chunk, cell, rowAttributes)
     builder.addTableCell(
-      renderedRow, renderedCell, chunk[cell].docTableAlignment(), rowAttributes
+      renderedRow, renderedCell, chunk[cell].tableAlignment(), rowAttributes
     )
   rows.add move renderedRow
 
-proc renderDocTable(
+proc renderTable(
     builder: var MarkdownBuilder,
     chunk: DocChunk,
     table: int,
@@ -2480,28 +2106,28 @@ proc renderDocTable(
     of dkTableHead, dkTableBody:
       for row in chunk.children(section):
         if chunk[row].kind == dkRow:
-          builder.addDocTableRow(
+          builder.addTableRow(
             rows, chunk, row, chunk[section].kind == dkTableHead, tableAttributes
           )
     of dkRow:
-      builder.addDocTableRow(rows, chunk, section, false, tableAttributes)
+      builder.addTableRow(rows, chunk, section, false, tableAttributes)
     else:
       discard
   builder.layoutTable(rows, tableAttributes)
 
-proc renderDocCodeBlock(
+proc renderCodeBlockNode(
     builder: var MarkdownBuilder,
     chunk: DocChunk,
     index: int,
     attributes: TextAttributes,
 ) =
   let
-    source = chunk.docText(index)
+    source = chunk.innerText(index)
     language = chunk.attr(index, dakLanguage)
     position = DocPos(chunk: chunk.id, node: uint32(index))
   when MarkdownMermaidEnabled:
-    if not builder.docMermaidSvg.isNil:
-      let svg = builder.docMermaidSvg(position)
+    if not builder.tree.isNil:
+      let svg = builder.tree.mermaidSvgs.getOrDefault(position)
       if svg.len > 0 and
           builder.renderSvgBlock(
             svg, "markdown-mermaid:" & $hash(source), "Mermaid diagram", attributes
@@ -2515,14 +2141,14 @@ proc renderDocCodeBlock(
   builder.renderCodeBlock(
     source.strip(chars = {'\n'}),
     language,
-    if builder.docCodeIndex.isNil:
-      -1
+    if builder.highlightsCode and not builder.tree.isNil:
+      builder.tree.codeIndices.getOrDefault(position, -1)
     else:
-      builder.docCodeIndex(position),
+      -1,
     attributes,
   )
 
-proc renderDocBlock(
+proc renderBlock(
     builder: var MarkdownBuilder,
     tree: DocTree,
     item: DocBlock,
@@ -2532,45 +2158,45 @@ proc renderDocBlock(
     chunk = tree[item.first.chunk]
     index = item.first.node
   if item.inlineStop > 0:
-    builder.renderDocParagraph(chunk, index, item.inlineStop, attributes)
+    builder.renderParagraph(chunk, index, item.inlineStop, attributes)
     return
   let node = chunk[index]
   case node.kind
   of dkParagraph:
-    builder.renderDocParagraph(chunk, index + 1, chunk.subtreeEnd(index), attributes)
+    builder.renderParagraph(chunk, index + 1, chunk.subtreeEnd(index), attributes)
   of dkHeading:
     let
       level = range[1 .. 6](clamp(int(node.extra), 1, 6))
       headingStart = builder.runeLength
       titleStart = builder.text.len
-    builder.renderDocInlineChildren(
+    builder.renderInlineChildren(
       chunk, index, builder.style.headingAttributes(attributes, level)
     )
     builder.addHeadingPresentation(level, headingStart, titleStart)
   of dkCodeBlock:
-    builder.renderDocCodeBlock(chunk, index, attributes)
+    builder.renderCodeBlockNode(chunk, index, attributes)
   of dkThematicBreak:
     builder.addThematicBreak(attributes)
   of dkBlockquote:
     let quoteAttributes = builder.style.quoteAttributes(attributes)
     var quoted = builder.childBuilder()
     quoted.sectionIdentifier = builder.sectionIdentifier
-    quoted.renderDocContainer(tree, item, quoteAttributes)
+    quoted.renderContainer(tree, item, quoteAttributes)
     builder.addQuote(quoted, quoteAttributes)
   of dkList:
-    builder.renderDocList(tree, item, 0, attributes)
+    builder.renderList(tree, item, 0, attributes)
   of dkTable:
-    builder.renderDocTable(chunk, index, attributes)
+    builder.renderTable(chunk, index, attributes)
   of dkHtmlBlock:
-    let html = chunk.docText(index).strip(chars = {'\n'})
+    let html = chunk.innerText(index).strip(chars = {'\n'})
     if not builder.renderHtmlImages(html, attributes):
       builder.add(html, builder.style.mutedCodeAttributes(attributes))
   of dkFrontMatter:
     discard
   else:
-    builder.renderDocContainer(tree, item, attributes)
+    builder.renderContainer(tree, item, attributes)
 
-proc renderDocRootBlock(
+proc renderRootBlock(
     builder: var MarkdownBuilder,
     tree: DocTree,
     item: DocBlock,
@@ -2582,7 +2208,7 @@ proc renderDocRootBlock(
   var rendered = builder.childBuilder()
   rendered.headingIdentifier = headingIdentifier
   rendered.sectionIdentifier = builder.sectionIdentifier
-  rendered.renderDocBlock(tree, item, attributes)
+  rendered.renderBlock(tree, item, attributes)
   builder.addContainerBlock(rendered, attributes, wroteBlock)
 
 proc sharedEmbeddedStorage(
@@ -2652,25 +2278,6 @@ proc toMarkdownDocument(builder: sink MarkdownBuilder): MarkdownDocument =
       table.storage = sharedEmbeddedStorage(parent, table.storage, table.sourceSlices)
     table.sourceSlices.setLen(0)
 
-proc parseMarkdownRoot(
-    source: string, config: MarkdownParserConfig
-): markdownParser.Document =
-  markdownparsing.parseMarkdownRoot(source, config.resolvedConfig())
-
-proc markdownDocument(
-    root: markdownParser.Token,
-    style = initMarkdownStyle(),
-    syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
-): MarkdownDocument =
-  var builder = MarkdownBuilder(
-    style: style,
-    syntaxHighlighter: syntaxHighlighter,
-    tableColumnLimit: MarkdownTableDefaultColumnLimit,
-  )
-  let attributes = style.bodyAttributes()
-  builder.renderContainer(root, attributes)
-  builder.toMarkdownDocument()
-
 proc markdownDocument(
     tree: DocTree,
     style = initMarkdownStyle(),
@@ -2683,17 +2290,17 @@ proc markdownDocument(
   )
   let attributes = style.bodyAttributes()
   var wroteBlock = false
-  for item in tree.docRootBlocks():
-    builder.renderDocRootBlock(tree, item, attributes, wroteBlock)
+  for item in tree.rootBlocks():
+    builder.renderRootBlock(tree, item, attributes, wroteBlock)
   builder.toMarkdownDocument()
 
 proc markdownDocument(
     source: string,
     style = initMarkdownStyle(),
-    config: MarkdownParserConfig = nil,
+    config = initMarkdownParserConfig(),
     syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
 ): MarkdownDocument =
-  source.parseMarkdownRoot(config).markdownDocument(style, syntaxHighlighter)
+  parseMarkdownTree(source, config.options).markdownDocument(style, syntaxHighlighter)
 
 func defaultMarkdownSyntaxHighlighter*(): SyntaxHighlighter =
   ## Return the highlighter that enables the built-in Markdown worker path.
@@ -2702,11 +2309,11 @@ func defaultMarkdownSyntaxHighlighter*(): SyntaxHighlighter =
 proc markdownTextStorage*(
     source: string,
     style = initMarkdownStyle(),
-    config: MarkdownParserConfig = nil,
+    config = initMarkdownParserConfig(),
     syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
 ): TextStorage =
   ## Parses `source` and returns native attributed text without creating a view.
-  ## A nil configuration selects GFM so tables and strikethrough work by default.
+  ## The default configuration parses GitHub Markdown.
   source.markdownDocument(style, config, syntaxHighlighter = syntaxHighlighter).storage
 
 proc markdownTextStorage*(
@@ -3650,14 +3257,15 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
   let chunkStarted = getMonoTime()
   view.configureMarkdownImageLoaders(job.builder)
   var processedBlocks = 0
-  while not job.nextBlock.isNil and processedBlocks < MarkdownRenderBlocksPerChunk:
-    let child = job.nextBlock.value
-    job.nextBlock = job.nextBlock.next
+  let tree {.cursor.} = job.root.document
+  while job.nextBlock < job.blocks.len and processedBlocks < MarkdownRenderBlocksPerChunk:
+    let child = job.blocks[job.nextBlock]
+    inc job.nextBlock
     let
       blockIndex = job.blockIndex
       headingLevel =
-        if child of markdownParser.Heading:
-          min(max(markdownParser.Heading(child).level, 1), 6)
+        if tree.kind(child) == dkHeading:
+          clamp(int(tree[child.first.chunk][child.first.node].extra), 1, 6)
         else:
           0
       headingIdentifier =
@@ -3680,8 +3288,8 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
     if renderBlock:
       if headingIdentifier.len > 0:
         job.builder.sectionIdentifier = headingIdentifier
-      job.builder.renderContainerChild(
-        child, job.attributes, job.wroteBlock, headingIdentifier
+      job.builder.renderRootBlock(
+        tree, child, job.attributes, job.wroteBlock, headingIdentifier
       )
       if headingIdentifier in job.collapsedHeadings:
         job.collapsedHeadingLevel = headingLevel
@@ -3695,7 +3303,7 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
     return
 
   inc job.chunkCount
-  if not job.nextBlock.isNil:
+  if job.nextBlock < job.blocks.len:
     let chunkDuration = getMonoTime() - chunkStarted
     if chunkDuration > job.maximumChunkDuration:
       job.maximumChunkDuration = chunkDuration
@@ -3733,20 +3341,12 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
 proc scheduleMarkdownRendering(view: MarkdownView) =
   var
     highlighter = view.xSyntaxHighlighter
-    codeIndex: proc(token: markdownParser.Token): int {.closure.}
+    highlightsCode = false
     cachedCodeSpans: proc(index: int): seq[SyntaxTokenSpan] {.closure.}
-    dialect: MarkdownParseDialect
-  if highlighter == SyntaxHighlighter(matterSyntaxHighlighter) and
-      view.xMarkdownConfig.builtInMarkdownDialect(dialect):
+  if highlighter == SyntaxHighlighter(matterSyntaxHighlighter):
     let weakView = view.unsafeWeakRef()
     highlighter = nil
-    codeIndex = proc(token: markdownParser.Token): int =
-      if weakView.isNil:
-        return -1
-      if weakView[].xDocumentOwner.isNil:
-        weakView[].xMatterCodeIndices.getOrDefault(cast[pointer](token), -1)
-      else:
-        weakView[].xDocumentOwner.xCodeIndices.getOrDefault(cast[pointer](token), -1)
+    highlightsCode = true
     cachedCodeSpans = proc(index: int): seq[SyntaxTokenSpan] =
       if not weakView.isNil and index >= 0:
         if weakView[].xDocumentOwner.isNil:
@@ -3764,11 +3364,12 @@ proc scheduleMarkdownRendering(view: MarkdownView) =
     generation: generation,
     rootGeneration: view.xMarkdownRootGeneration,
     root: view.xMarkdownRoot,
-    nextBlock: view.xMarkdownRoot.children.head,
+    blocks: view.xMarkdownRoot.document.rootBlocks(),
     builder: MarkdownBuilder(
       style: view.xMarkdownStyle,
       syntaxHighlighter: highlighter,
-      codeIndex: codeIndex,
+      tree: view.xMarkdownRoot,
+      highlightsCode: highlightsCode,
       cachedCodeSpans: cachedCodeSpans,
       tableColumnLimit: tableColumnLimit,
     ),
@@ -3785,19 +3386,6 @@ proc cancelMarkdownRendering(view: MarkdownView) =
   inc view.xMarkdownRenderGeneration
   view.xActiveMarkdownRenderGeneration = 0
   view.xMarkdownRenderJob = default(MarkdownRenderJob)
-
-proc indexMarkdownCodeBlocks(
-    token: markdownParser.Token,
-    indices: openArray[int],
-    ordinal: var int,
-    byToken: var Table[pointer, int],
-) =
-  if token of markdownParser.CodeBlock:
-    if ordinal < indices.len:
-      byToken[cast[pointer](token)] = indices[ordinal]
-    inc ordinal
-  for child in token.children:
-    child.indexMarkdownCodeBlocks(indices, ordinal, byToken)
 
 proc retainMarkdownOwner(owner: MarkdownDocumentOwner) =
   for retained in inFlightMarkdownOwners:
@@ -3888,13 +3476,10 @@ proc ownerMarkdownParseFinished(
   owner.xWorkerThreadId = parsed.workerThreadId
   owner.xError = parsed.errorMessage
   if parsed.errorMessage.len == 0:
-    owner.xRoot = move parsed.root
-    owner.xAstBytes = markdownAstPayload(owner.xRoot)
+    owner.xRoot = move parsed.tree
+    owner.xAstBytes = markdownTreePayload(owner.xRoot)
     owner.xHighlightBytes = 0
-    owner.xCodeIndices.clear()
     owner.xHighlights = newSeq[seq[SyntaxTokenSpan]](parsed.codeCount)
-    var ordinal = 0
-    owner.xRoot.indexMarkdownCodeBlocks(parsed.codeIndices, ordinal, owner.xCodeIndices)
   let subscribers = owner.xSubscribers
   for subscriber in subscribers:
     let view = subscriber.target()
@@ -3964,7 +3549,6 @@ proc ownerMarkdownHighlightCancelled(
   lease.xRoot = nil
   lease.xAstBytes = 0
   lease.xHighlightBytes = 0
-  lease.xCodeIndices.clear()
   lease.xHighlights.setLen(0)
   lease.finishMarkdownOwner()
   if lease.hasMarkdownSubscribers():
@@ -4000,8 +3584,8 @@ proc startMarkdownOwner(owner: MarkdownDocumentOwner) =
   inc owner.xGeneration
   owner.retainMarkdownOwner()
   emit owner.xWorker.requestMarkdownParse(
-    owner.xGeneration, owner.xSource, owner.xDialect, owner.xEscape, owner.xKeepHtml,
-    true, owner.xGrammarContext.sources,
+    owner.xGeneration, owner.xSource, owner.xConfig.options, true,
+    owner.xGrammarContext.sources,
   )
   owner.notifyMarkdownOwnerCost()
 
@@ -4072,17 +3656,12 @@ proc completeMarkdownParse(
     view.xMarkdownParseWorkerThreadId = parseResult.workerThreadId
     view.xMarkdownParseError = parseResult.errorMessage
     if parseResult.errorMessage.len == 0:
-      view.xMarkdownRoot = move parseResult.root
-      view.xStandaloneAstBytes = markdownAstPayload(view.xMarkdownRoot)
+      view.xMarkdownRoot = move parseResult.tree
+      view.xStandaloneAstBytes = markdownTreePayload(view.xMarkdownRoot)
       view.xMarkdownRootHeadingIdentifiers = view.xMarkdownHeadingIdentifiers
-      view.xMatterCodeIndices.clear()
       view.xMatterHighlights.setLen(0)
       if view.xSyntaxHighlighter == SyntaxHighlighter(matterSyntaxHighlighter):
         view.xMatterHighlights = newSeq[seq[SyntaxTokenSpan]](parseResult.codeCount)
-        var codeOrdinal = 0
-        view.xMarkdownRoot.indexMarkdownCodeBlocks(
-          parseResult.codeIndices, codeOrdinal, view.xMatterCodeIndices
-        )
         if parseResult.codeCount > 0:
           view.xActiveMarkdownHighlightGeneration = parseResult.generation
           view.xActiveHighlightBytes = parseBytes
@@ -4130,47 +3709,28 @@ proc startLatestMarkdownParse(view: MarkdownView) =
       view.xActiveMarkdownGeneration != 0:
     return
 
-  var dialect: MarkdownParseDialect
-  if view.xMarkdownConfig.builtInMarkdownDialect(dialect):
-    view.ensureMarkdownParseWorker()
-    view.retainMarkdownViewForParsing()
-    view.xActiveMarkdownGeneration = view.xMarkdownGeneration
-    view.xActiveParseBytes = uint64(view.markdownSource().len)
-    for index in 0 ..< view.xGrammarContext.sources.len:
-      let grammar {.cursor.} = view.xGrammarContext.sources[index]
-      view.xActiveParseBytes +=
-        uint64(
-          grammar.path.len + grammar.content.len + grammar.scopeName.len +
-            grammar.languageId.len
-        )
-      for item in grammar.extensions:
-        view.xActiveParseBytes += uint64(item.len)
-      for item in grammar.fileNames:
-        view.xActiveParseBytes += uint64(item.len)
-    emit view.xMarkdownParseWorker.requestMarkdownParse(
-      view.xActiveMarkdownGeneration,
-      view.markdownSource(),
-      dialect,
-      view.xMarkdownConfig.escape,
-      view.xMarkdownConfig.keepHtml,
-      view.xSyntaxHighlighter == SyntaxHighlighter(matterSyntaxHighlighter),
-      view.xGrammarContext.sources,
-    )
-  else:
-    # Arbitrary parser subclasses are thread-affine reference objects. Preserve
-    # their existing behavior rather than sharing or attempting to clone them.
-    view.xMatterCodeIndices.clear()
-    view.xMatterHighlights.setLen(0)
-    view.xMarkdownRoot = view.markdownSource().parseMarkdownRoot(view.xMarkdownConfig)
-    when MarkdownMermaidEnabled:
-      view.xMarkdownRoot.prepareMermaidDiagrams()
-    view.xStandaloneAstBytes = markdownAstPayload(view.xMarkdownRoot)
-    view.xMarkdownRootHeadingIdentifiers = view.xMarkdownHeadingIdentifiers
-    view.xMarkdownRootGeneration = view.xMarkdownGeneration
-    view.xMarkdownParseWorkerThreadId = -1
-    view.xMarkdownParseError.setLen(0)
-    view.xPendingMarkdownCompletionGeneration = view.xMarkdownGeneration
-    view.scheduleMarkdownRendering()
+  view.ensureMarkdownParseWorker()
+  view.retainMarkdownViewForParsing()
+  view.xActiveMarkdownGeneration = view.xMarkdownGeneration
+  view.xActiveParseBytes = uint64(view.markdownSource().len)
+  for index in 0 ..< view.xGrammarContext.sources.len:
+    let grammar {.cursor.} = view.xGrammarContext.sources[index]
+    view.xActiveParseBytes +=
+      uint64(
+        grammar.path.len + grammar.content.len + grammar.scopeName.len +
+          grammar.languageId.len
+      )
+    for item in grammar.extensions:
+      view.xActiveParseBytes += uint64(item.len)
+    for item in grammar.fileNames:
+      view.xActiveParseBytes += uint64(item.len)
+  emit view.xMarkdownParseWorker.requestMarkdownParse(
+    view.xActiveMarkdownGeneration,
+    view.markdownSource(),
+    view.xMarkdownConfig.options,
+    view.xSyntaxHighlighter == SyntaxHighlighter(matterSyntaxHighlighter),
+    view.xGrammarContext.sources,
+  )
 
 proc cancelMarkdownColors(view: MarkdownView) =
   if view.xActiveMarkdownHighlightGeneration != 0:
@@ -4457,11 +4017,7 @@ proc canAdoptMarkdownDocument*(view: MarkdownView, owner: MarkdownDocumentOwner)
   if view.isNil or owner.isNil or owner.xCancelRequested or
       view.xSyntaxHighlighter != SyntaxHighlighter(matterSyntaxHighlighter):
     return
-  var dialect: MarkdownParseDialect
-  if not view.xMarkdownConfig.builtInMarkdownDialect(dialect):
-    return
-  dialect == owner.xDialect and view.xMarkdownConfig.escape == owner.xEscape and
-    view.xMarkdownConfig.keepHtml == owner.xKeepHtml and
+  view.xMarkdownConfig == owner.xConfig and
     view.xGrammarContext.sources == owner.xGrammarContext.sources
 
 proc attachMarkdownDocument(
@@ -4486,7 +4042,6 @@ proc attachMarkdownDocument(
   inc view.xMarkdownGeneration
   view.xSuspended = false
   view.xMarkdown = ""
-  view.xMatterCodeIndices.clear()
   view.xMatterHighlights.setLen(0)
   view.xMarkdownRoot = nil
   view.xStandaloneAstBytes = 0
@@ -4622,7 +4177,6 @@ proc suspendMarkdownImpl(view: MarkdownView): MarkdownViewState =
   view.xStandaloneAstBytes = 0
   view.xMarkdownHeadingIdentifiers.setLen(0)
   view.xMarkdownRootHeadingIdentifiers.setLen(0)
-  view.xMatterCodeIndices.clear()
   view.xMatterHighlights.setLen(0)
   view.xCollapsedMarkdownHeadings.clear()
   view.xKnownMarkdownHeadings.clear()
@@ -4874,7 +4428,6 @@ proc `syntaxHighlighter=`*(view: MarkdownView, highlighter: SyntaxHighlighter) =
     view.scheduleMarkdownParse()
   else:
     view.cancelMarkdownColors()
-    view.xMatterCodeIndices.clear()
     view.xMatterHighlights.setLen(0)
     view.renderCurrentMarkdownDocument()
     view.finishMarkdownWork()
@@ -4933,12 +4486,11 @@ proc markdownConfig*(view: MarkdownView): MarkdownParserConfig =
 
 proc `markdownConfig=`*(view: MarkdownView, config: MarkdownParserConfig) =
   ## Applies `config` and schedules the current source for reparsing.
-  let resolved = config.resolvedConfig()
-  if view.xMarkdownConfig == resolved:
+  if view.xMarkdownConfig == config:
     return
   view.detachMarkdownOwnerPreservingSource()
   view.xPendingUrlAssets.clear()
-  view.xMarkdownConfig = resolved
+  view.xMarkdownConfig = config
   view.scheduleMarkdownParse()
 
 proc initMarkdownViewFields*(
@@ -4946,7 +4498,7 @@ proc initMarkdownViewFields*(
     source = "",
     frame: Rect = AutoRect,
     style = initMarkdownStyle(),
-    config: MarkdownParserConfig = nil,
+    config = initMarkdownParserConfig(),
     imageBasePath = "",
     imageLoader: MarkdownImageLoader = nil,
     urlAssetLoader: UrlAssetLoader = nil,
@@ -4966,8 +4518,8 @@ proc initMarkdownViewFields*(
   textView.markdownView = view.unsafeWeakRef()
   textView.markdownCostOwner.set(view, view.xOwnerBackRefs)
   view.xMarkdownStyle = style
-  view.xMarkdownConfig = config.resolvedConfig()
-  view.xMarkdownRoot = markdownParser.Document()
+  view.xMarkdownConfig = config
+  view.xMarkdownRoot = MarkdownTree()
   view.xMarkdownRootGeneration = 0
   view.xMarkdownParseWorkerThreadId = -1
   view.xImageBasePath = imageBasePath
@@ -4990,7 +4542,9 @@ proc initMarkdownViewFields*(
   view.accessibilityLabel = "Markdown document"
   view.applyMarkdownStyle()
   view.applyMarkdownDocument(
-    view.xMarkdownRoot.markdownDocument(style, syntaxHighlighter = syntaxHighlighter)
+    view.xMarkdownRoot.document.markdownDocument(
+      style, syntaxHighlighter = syntaxHighlighter
+    )
   )
   view.textView().layoutManager().usesBackgroundLayout = true
   textView.layoutManager().connect(
@@ -5002,7 +4556,7 @@ proc newMarkdownView*(
     source = "",
     frame: Rect = AutoRect,
     style = initMarkdownStyle(),
-    config: MarkdownParserConfig = nil,
+    config = initMarkdownParserConfig(),
     imageBasePath = "",
     imageLoader: MarkdownImageLoader = nil,
     urlAssetLoader: UrlAssetLoader = nil,
