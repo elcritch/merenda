@@ -159,7 +159,8 @@ func controlScrollRows*(popupList: PopupListView): Positive =
 proc `controlScrollRows=`*(popupList: PopupListView, rows: Positive) =
   popupList.xControlScrollRows = rows
 
-proc popupListScrollRows(popupList: PopupListView, event: ScrollEvent): int =
+proc popupListScrollRows*(popupList: PopupListView, event: ScrollEvent): int =
+  ## The rows a wheel event moves the list, faster while Control is held.
   let rows = popupListScrollRows(event)
   if kmControl in event.modifiers:
     return rows * popupList.controlScrollRows()

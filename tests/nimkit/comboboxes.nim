@@ -742,3 +742,10 @@ suite "nimkit comboboxes":
 
     check window.scrollWheelAt(firstRowPoint, deltaY = 1.0'f32)
     check combo.popupFirstItemIndex() == 0
+
+    check combo.controlScrollRows == 1
+    combo.controlScrollRows = 2
+    check window.scrollWheelAt(
+      firstRowPoint, deltaY = -1.0'f32, modifiers = {kmControl}
+    )
+    check combo.popupFirstItemIndex() == 2

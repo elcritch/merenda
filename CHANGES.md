@@ -6,6 +6,9 @@
   queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
   `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available
   to switch the HTTP queue back to the stdlib in a Chronos build.
+- Hold Control while scrolling in Yoggy to scroll three times faster, as in
+  Kosmo. Combo boxes and popup menus gain `controlScrollRows`, the rows a
+  Control-wheel step moves their list; submenus use their menu's setting.
 - `MarkdownView` parses with NimKit's own CommonMark and GitHub Markdown
   parser into a compact `DocTree` instead of using nim-markdown, which is no
   longer a dependency. The Nim manual parses in about 2 ms instead of 480 ms

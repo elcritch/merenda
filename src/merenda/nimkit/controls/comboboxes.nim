@@ -997,10 +997,10 @@ protocol DefaultComboBoxEvents of ResponderEventProtocol:
 
   method wantsForwardedScrollEvents(comboBox: ComboBox, event: ScrollEvent): bool =
     not comboBox.popupOpen() or
-      not comboBox.canScrollPopupRows(popupListScrollRows(event))
+      not comboBox.canScrollPopupRows(comboBox.popupList().popupListScrollRows(event))
 
   method scrollWheel(comboBox: ComboBox, event: ScrollEvent): bool =
-    let delta = popupListScrollRows(event)
+    let delta = comboBox.popupList().popupListScrollRows(event)
     if comboBox.popupOpen() and comboBox.canScrollPopupRows(delta):
       comboBox.scrollPopupRows(delta)
       return true
@@ -1490,6 +1490,13 @@ proc popupList(comboBox: ComboBox): PopupListView =
     discard comboBox.withProtocol(ComboBoxPopupListDelegate)
     comboBox.xPopupList = newPopupListView(dataSource = comboBox, delegate = comboBox)
   comboBox.xPopupList
+
+proc controlScrollRows*(comboBox: ComboBox): Positive =
+  ## The number of popup rows a wheel event moves while Control is held.
+  comboBox.popupList().controlScrollRows()
+
+proc `controlScrollRows=`*(comboBox: ComboBox, rows: Positive) =
+  comboBox.popupList().controlScrollRows = rows
 
 proc setHoveredPopupIndex(comboBox: ComboBox, index: int) =
   if index < 0:

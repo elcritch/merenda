@@ -32,6 +32,8 @@ const
   YoggyAnchorMargin = 36.0'f32
     ## Room above an anchor's text for its code box border and language label.
   YoggyDefaultDocSet* = "nim"
+  YoggyControlScrollMultiplier* = 3.0'f32
+    ## How much faster the wheel scrolls while Control is held, as in Kosmo.
 
 type
   YoggyTarget = object
@@ -400,6 +402,7 @@ proc newSectionBox(browser: YoggyBrowser): YoggySectionBox =
   result.editable = false
   result.dataSource = result.options
   result.maxVisibleItems = YoggySectionRows
+  result.controlScrollRows = int(YoggyControlScrollMultiplier)
   # Inline, the list stays in this window, so typed text reaches the box.
   result.popupPresentation = nimkit.ppInline
   discard nimkit.DynamicAgent(result).pushMethods(YoggySectionTyping.init())
@@ -999,10 +1002,12 @@ proc newYoggyBrowser*(libraryDirectory = defaultYoggyLibraryDirectory()): YoggyB
   result.results.showsRowSeparators = false
   result.results.selectionMode = nimkit.tsmSingle
   result.results.accessibilityLabel = "Search results"
+  result.results.scrollView().controlScrollMultiplier = YoggyControlScrollMultiplier
   result.statusLabel = nimkit.newStatusLabel("")
   result.languageButton = nimkit.newPopupMenuButton("", nimkit.newMenu("Language"))
   result.languageButton.accessibilityLabel = "Documentation language"
   result.languageButton.toolTip = "Documentation language"
+  result.languageButton.controlScrollRows = int(YoggyControlScrollMultiplier)
 
   result.sidebar = YoggySidebar(
     languageButton: result.languageButton,
@@ -1019,6 +1024,7 @@ proc newYoggyBrowser*(libraryDirectory = defaultYoggyLibraryDirectory()): YoggyB
     result.sidebar.addSubview(child)
 
   result.viewer = nimkit.newMarkdownView()
+  result.viewer.scrollView().controlScrollMultiplier = YoggyControlScrollMultiplier
   result.linkHandler = YoggyLinkHandler(browser: result.unsafeWeakRef())
   nimkit.initResponder(result.linkHandler)
   discard result.linkHandler.withProtocol(YoggyLinkDelegate)
@@ -1046,6 +1052,7 @@ proc newYoggyBrowser*(libraryDirectory = defaultYoggyLibraryDirectory()): YoggyB
   result.page.sectionBox.enabled = false
   result.page.themeButton.accessibilityLabel = "Reader theme"
   result.page.themeButton.toolTip = "Reader theme"
+  result.page.themeButton.controlScrollRows = int(YoggyControlScrollMultiplier)
   for child in [
     nimkit.View(result.page.sectionBox), result.page.themeButton,
     result.page.smallerButton, result.page.largerButton, result.viewer, spinner,

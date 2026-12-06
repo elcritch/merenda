@@ -1627,6 +1627,14 @@ proc popupList(button: PopupMenuButton): PopupListView =
     button.xPopupList = newPopupListView(dataSource = button, delegate = button)
   button.xPopupList
 
+proc controlScrollRows*(button: PopupMenuButton): Positive =
+  ## The number of menu rows a wheel event moves while Control is held.
+  ## Submenus opened from this menu use the same number.
+  button.popupList().controlScrollRows()
+
+proc `controlScrollRows=`*(button: PopupMenuButton, rows: Positive) =
+  button.popupList().controlScrollRows = rows
+
 proc resolvedPopupPresentation(button: PopupMenuButton): PopupPresentation =
   if not button.xParentPopup.isNil:
     return ppInline
@@ -2077,6 +2085,7 @@ proc openSubmenuPopup(button: PopupMenuButton, index: int) =
   child.xPopupPresentation = ppInline
   child.xMaxVisibleItems = button.xMaxVisibleItems
   child.xItemHeight = button.xItemHeight
+  child.controlScrollRows = button.controlScrollRows
   child.setInheritedAppearance(button.effectiveAppearance())
   button.xChildPopup = child
   button.xChildPopupOwnerIndex = index
