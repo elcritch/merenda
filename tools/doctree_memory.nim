@@ -3,8 +3,8 @@
 ##
 ## Usage: doctree_memory MARKDOWN_FILE [DEVDOCS_DB_JSON [PAGE]]
 ##
-## The Markdown file is measured as nim-markdown tokens, then rendered to HTML
-## and measured as an `XmlNode` tree and as a `DocTree`. A DevDocs `db.json`
+## The Markdown file is measured as nim-markdown tokens and as a `DocTree`, then
+## rendered to HTML and measured as an `XmlNode` tree and as a `DocTree`. A DevDocs `db.json`
 ## adds one of its pages (the largest unless `PAGE` is given) as HTML.
 ## Memory is read from the system allocator, so build with `-d:useMalloc`
 ## (the project default) on macOS or Linux. Each parse runs once to warm up
@@ -16,7 +16,7 @@
 import std/[htmlparser, json, monotimes, os, strformat, strutils, times, xmltree]
 
 import markdown as markdownParser
-import merenda/nimkit/text/doctrees/htmlparsing
+import merenda/nimkit/text/doctrees/[htmlparsing, markdowntrees]
 
 when defined(macosx):
   type MallocStatistics {.importc: "malloc_statistics_t", header: "<malloc/malloc.h>".} = object
@@ -119,6 +119,16 @@ proc main() =
     results: seq[Measurement]
   measure("nim-markdown tokens", results, root, parseTokens(markdownSource, html)):
     doAssert root != nil
+  results[^1].note = "parse and render to HTML; cycles make held memory a lower bound"
+  var note = ""
+  measure(
+    "DocTree",
+    results,
+    tree,
+    parseMarkdownTree(markdownSource, MarkdownOptions(gfm: true)),
+  ):
+    note = tree.treeStats()
+  results[^1].note = note
   report(arguments[0].extractFilename & " (Markdown)", markdownSource.len, results)
   results = @[]
   measureHtml(html, results)

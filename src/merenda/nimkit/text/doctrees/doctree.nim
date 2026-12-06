@@ -10,7 +10,7 @@
 ## next node, and each child's next sibling follows that child's subtree.
 ## See `docs/document-model.md` for the design.
 
-import std/[hashes, options, strutils]
+import std/[hashes, options, strutils, unicode]
 
 import thetos/[box, immstr, measuredvec, triemap]
 
@@ -39,6 +39,7 @@ type
     dkDetails
     dkSummary
     dkDivision
+    dkHtmlBlock ## Raw HTML from Markdown, kept as its text child.
     dkFrontMatter
     # Inlines
     dkText
@@ -55,6 +56,7 @@ type
     dkSuperscript
     dkKeyboard
     dkImage
+    dkHtml ## Inline raw HTML from Markdown, kept as its text child.
     dkSpan
     # Elements kept by name, rendered as their contents.
     dkUnknown
@@ -376,16 +378,30 @@ proc chunkAtSource*(tree: DocTree, offset: int): tuple[index, start: int] =
 
 proc normalizeLinkLabel*(label: openArray[char]): string =
   ## CommonMark's label matching form: trimmed, inner whitespace collapsed,
-  ## lower case.
-  var space = false
-  for character in label:
+  ## case folded. `ß` folds to `ss`, so `ẞ` matches `SS`.
+  var
+    space = false
+    index = 0
+  while index < label.len:
+    let character = label[index]
     if character in Whitespace:
       space = result.len > 0
-    else:
-      if space:
-        result.add ' '
-        space = false
+      inc index
+      continue
+    if space:
+      result.add ' '
+      space = false
+    if ord(character) < 0x80:
       result.add toLowerAscii(character)
+      inc index
+    else:
+      var rune: Rune
+      fastRuneAt(label, index, rune, true)
+      let lower = unicode.toLower(rune)
+      if lower == Rune(0xDF):
+        result.add "ss"
+      else:
+        result.add lower
 
 proc outlineNode(chunk: DocChunk, index: int, output: var string) =
   let node = chunk[index]

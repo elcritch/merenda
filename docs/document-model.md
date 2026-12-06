@@ -52,11 +52,11 @@ type
     dkParagraph, dkHeading, dkBlockquote, dkList, dkListItem,
     dkDefinitionList, dkTerm, dkDefinition, dkCodeBlock, dkThematicBreak,
     dkTable, dkTableHead, dkTableBody, dkRow, dkCell, dkFigure, dkCaption,
-    dkDetails, dkSummary, dkDivision, dkFrontMatter,
+    dkDetails, dkSummary, dkDivision, dkHtmlBlock, dkFrontMatter,
     # Inlines
     dkText, dkSoftBreak, dkHardBreak, dkLink, dkEmphasis, dkStrong, dkCode,
     dkStrike, dkInsert, dkMark, dkSubscript, dkSuperscript, dkKeyboard,
-    dkImage, dkSpan,
+    dkImage, dkHtml, dkSpan,
     # Elements kept by name and rendered as their contents
     dkUnknown
 
@@ -84,6 +84,8 @@ type
   in a `dakStart` attribute.
 - `dfPreformatted` marks elements whose whitespace the renderer keeps as
   written: `pre` and code blocks. CSS `white-space` is not interpreted.
+- `dkHtmlBlock` and `dkHtml` hold raw HTML from Markdown as a text child,
+  until the Markdown front end sends HTML through the HTML tokenizer.
 
 ### Attributes
 
@@ -234,17 +236,19 @@ the memory and allocations it returns to the allocator when destroyed
 
 | Input | Structure | Held | × source | Allocations |
 |---|---|---|---|---|
-| Nim manual, 279 KB Markdown | nim-markdown tokens | ≥ 2.1 MB | ≥ 7.7 | ≥ 29,642 |
+| Nim manual, 279 KB Markdown | nim-markdown tokens | ≥ 2.3 MB | ≥ 8.2 | ≥ 29,642 |
+| | `DocTree` | 0.50 MB | 1.8 | 220 |
 | Nim manual as HTML, 322 KB | `std/htmlparser` tree | 4.3 MB | 13.2 | 37,304 |
 | | `DocTree` | 0.47 MB | 1.5 | 484 |
 | DevDocs `compiler/theindex`, 1.3 MB HTML | `std/htmlparser` tree | 52 MB | 38.9 | 218,211 |
 | | `DocTree` | 1.95 MB | 1.5 | 6,293 |
 
 The token figures are lower bounds: nim-markdown's children are doubly
-linked lists, whose cycles ARC does not free. Building a `DocTree` takes
-about as long as building an `std/htmlparser` tree (2.4 ms and 13.6 ms for
-these inputs), and both are far faster than parsing Markdown with
-nim-markdown (514 ms for the manual).
+linked lists, whose cycles ARC does not free. Building a `DocTree` from HTML
+takes less time than building an `std/htmlparser` tree (2.4 ms and 13.6 ms for
+the manual's HTML). Parsing the manual's Markdown into a `DocTree` takes
+1.8 ms in a release build; nim-markdown takes about 480 ms to parse it and
+render HTML.
 
 ### Threads
 
@@ -294,27 +298,48 @@ front end replaces the deprecated `std/htmlparser`.
 
 ### Markdown front end
 
-nim-markdown keeps parsing. The converter walks the token tree and drives the
-builder, then drops the tokens, so the stored document does not hold them,
-although peak memory during a parse still does. A coverage table in the
-converter's tests maps each nim-markdown token type to its node, including task
-states (`[ ]`, `[x]`, `[-]`), list looseness and large list starts.
-nim-markdown has no footnotes, so the model has no footnote nodes yet.
+`markdowntrees.nim` is a native parser for CommonMark 0.29 and, with
+`MarkdownOptions(gfm: true)`, GitHub's tables, strikethrough and task list
+items (`[ ]`, `[x]`, and `[-]` for partial). It will replace nim-markdown
+once `MarkdownView` renders `DocTree`s, and it passes all 649 examples of the CommonMark 0.29 spec, which
+`tests/nimkit/markdowntrees.nim` checks through a test-only HTML writer.
 
-Raw HTML goes through the HTML tokenizer into the same builder, with scope
-rules for where HTML elements may stay open:
+It works in two passes, as CommonMark requires, because a link may use a
+reference definition that comes later in the document:
+
+1. The block pass follows the structure of the CommonMark reference parser
+   (commonmark.js): each line continues or closes the open containers, then
+   may start new blocks. It records a small temporary list of blocks, with
+   each leaf's lines as byte ranges in the source, and collects reference
+   definitions. GitHub tables start when a delimiter row follows a
+   paragraph's last line.
+2. The emission pass walks the blocks in order. It parses each leaf's inlines
+   with CommonMark's delimiter and bracket algorithms into a flat item list,
+   records emphasis as open and close marks on delimiter items so no node
+   ever moves, and writes the nodes into the builder.
+
+Character references use the full HTML5 table in `htmlentities.nim`, shared
+with the HTML tokenizer. The parser records, per chunk, the link labels it
+looked up, resolved or not, and marks chunks that start between top-level
+blocks as restartable. nim-markdown has no footnotes, and neither does this
+parser yet, so the model has no footnote nodes.
+
+For now raw HTML stays text: an HTML block becomes a `dkHtmlBlock` node and
+inline HTML a `dkHtml` node, each holding its source as a text child, which is
+how `MarkdownView` shows raw HTML today. Phase 4 sends it through the HTML
+tokenizer into the same builder, with scope rules for where HTML elements may
+stay open:
 
 - HTML opened inside a paragraph or other inline content closes when that
   content ends.
 - HTML opened in a block-level HTML token stays open across the following
   Markdown blocks in the same container until its end tag or until the
   container closes. This covers the common `<details>`, blank line, Markdown,
-  blank line, `</details>` pattern, which nim-markdown parses as three sibling
+  blank line, `</details>` pattern, which CommonMark parses as three sibling
   blocks.
 
-Front matter becomes a `dkFrontMatter` node, and Mermaid fences stay code blocks
-with their language. A native Markdown parser can replace nim-markdown later if
-parsing ever dominates.
+Mermaid fences stay code blocks with their language. Front matter is not
+parsed yet; it will become a `dkFrontMatter` node.
 
 ## Rendering
 
@@ -373,14 +398,14 @@ The model records what incremental parsing will need:
 An edit then re-parses from the nearest restartable chunk at or before it,
 continues until a new chunk boundary lands on an old one (at the shifted source
 offset, with the same state), and splices the new chunks into the
-`FlexVec`. The editor's own source buffer would be a thetos `FlexStr`, separate
+`MeasuredVec`. The editor's own source buffer would be a thetos `FlexStr`, separate
 from the read-only document, and chunks built for editing would carry their
 source map.
 
-nim-markdown parses only whole strings. Re-parsing the slice between two
-restart points works with it, provided the document's link definitions are
-passed in too; a native Markdown parser would do this more cleanly. This is the
-last step, after the model has settled.
+Re-parsing the slice between two restart points needs the parser to take the
+document's existing link definitions and a starting source offset; the native
+parser keeps both in one object, so this is a small change. This is the last
+step, after the model has settled.
 
 ## Order of work
 
@@ -391,10 +416,12 @@ last step, after the model has settled.
    cross-block HTML. Add memory benchmarks of the whole pipeline: retained
    capacity, atoms, token trees and rendered storage, compared with nim-markdown
    and `std/htmlparser` on the Nim manual and a DevDocs page.
-3. Markdown converter, with its coverage table. Port a slice of the renderer
-   (paragraphs, headings, emphasis, code, lists, links) and compare its output
-   with `MarkdownBuilder` on the existing test documents. Then port the rest and
-   switch `MarkdownView` with no visible change.
+3. Done: a native CommonMark and GitHub Markdown parser that writes into the
+   builder, passing the CommonMark 0.29 examples. Next, port a slice of the
+   renderer (paragraphs, headings, emphasis, code, lists, links) and compare
+   its output with `MarkdownBuilder` on the existing test documents. Then port
+   the rest, switch `MarkdownView` with no visible change, and drop
+   nim-markdown.
 4. HTML inside Markdown, the shared base view and `HtmlView`. Update the tests
    that expect raw HTML shown as muted code.
 5. Yoggy on `HtmlView` with anchors by id; `htmlmarkdown` rewritten as a
