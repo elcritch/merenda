@@ -1,7 +1,8 @@
-import std/[importutils, os, strutils, tables, unittest]
+import std/[importutils, os, strutils, tables, tempfiles, unittest]
 import sigils/core
 import figdraw
 
+import merenda/config
 import merenda/nimkit
 import ./fixtures/[rendergeometry, widgetflows]
 
@@ -55,6 +56,37 @@ suite "nimkit theme":
           check themeNameFromEnv() == ""
         else:
           check themeNameFromEnv() == "banner"
+    )
+
+  test "global Merenda config sets the default appearance":
+    let
+      directory = createTempDir("merenda-config-", "")
+      path = directory / "config.json"
+      previousPath = getEnv(MerendaConfigEnv)
+      hadPreviousPath = existsEnv(MerendaConfigEnv)
+    defer:
+      if hadPreviousPath:
+        putEnv(MerendaConfigEnv, previousPath)
+      else:
+        delEnv(MerendaConfigEnv)
+      removeDir(directory)
+
+    check loadMerendaConfig(path).theme == ""
+    writeFile(path, "{\"theme\":false}")
+    check loadMerendaConfig(path).theme == ""
+    writeFile(path, "{\"theme\":\"banner\"}")
+    putEnv(MerendaConfigEnv, path)
+    withCleanThemeEnv(
+      proc() =
+        let context = controlStyle(srButton)
+        check configuredThemeName() == "banner"
+        check initAppearance().resolveButtonStyle(context) ==
+          initAppearance(initBannerTheme()).resolveButtonStyle(context)
+        putEnv(NimKitThemeEnv, "aqua")
+        when defined(nimkitIgnoreEnvOverrides):
+          check configuredThemeName() == "banner"
+        else:
+          check configuredThemeName() == "aqua"
     )
 
   test "edge insets shrink rectangles without negative sizes":

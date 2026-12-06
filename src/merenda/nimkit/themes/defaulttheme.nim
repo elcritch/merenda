@@ -1,6 +1,7 @@
 ## Built-in themes are embedded CSS; font resources and chrome delegates stay native.
 
 import std/[os, strutils, tables]
+from ../../config import merendaConfig, MerendaConfig
 import ./themecore
 import ./private/bundledthemes
 import ../core/types
@@ -123,8 +124,16 @@ proc themeNameFromEnv*(): string =
 proc initThemeFromEnv*(): Theme =
   initThemeByName(themeNameFromEnv())
 
+proc configuredThemeName*(): string =
+  ## Return the theme from `NIMKIT_THEME` or the global Merenda config.
+  let name = themeNameFromEnv()
+  if name.strip().len > 0:
+    name
+  else:
+    merendaConfig().theme
+
 proc initAppearance*(theme: Theme): Appearance =
   Appearance(theme: theme)
 
 proc initAppearance*(): Appearance =
-  initAppearance(initThemeFromEnv())
+  initAppearance(initThemeByName(configuredThemeName()))

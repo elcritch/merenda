@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Set a default theme shared by Merenda apps in `merenda/config.json`.
+  See [Merenda configuration](docs/configuration.md).
 - Render updates no longer deep-copy text layouts and drawable paths before
   handing them to the renderer thread. FigDraw now shares these payloads
   through atomically refcounted, copy-on-write boxes, so Merenda's isolation

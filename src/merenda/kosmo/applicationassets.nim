@@ -320,7 +320,7 @@ proc configureKosmoApplicationAssets*(
     if config.merendaTheme.len > 0:
       config.merendaTheme
     else:
-      nimkit.themeNameFromEnv()
+      nimkit.configuredThemeName()
   let normalizedTheme =
     case configuredTheme.strip().toLowerAscii()
     of "aqua":
