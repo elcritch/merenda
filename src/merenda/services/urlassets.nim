@@ -1,6 +1,6 @@
 ## Asynchronous URL-backed assets cached in the platform application cache.
 
-import std/[appdirs, monotimes, os, paths, strutils, tables, tempfiles, times]
+import std/[appdirs, locks, monotimes, os, paths, strutils, tables, tempfiles, times]
 import crunchy/[common, sha256]
 import sigils/[core, threads]
 
@@ -97,28 +97,26 @@ type
 
   UrlAssetDownloadLifetime = object
 
-var urlAssetDownloadThread {.threadvar.}: DownloadThreadPtr
+var
+  urlAssetDownloadLock: Lock
+  urlAssetDownloadThread: DownloadThreadPtr
+  urlAssetPartialFiles: Table[string, File]
 
-proc `=destroy`(lifetime: UrlAssetDownloadLifetime) {.raises: [].} =
-  # The scheduler is shared by loaders on this thread. Join it before Nim starts
-  # tearing down the networking and signal modules it uses.
-  if not urlAssetDownloadThread.isNil:
-    try:
-      urlAssetDownloadThread.stop()
-      urlAssetDownloadThread.join()
-    except Exception:
-      discard
+# The scheduler owns the open files until the module guard joins it.
+let workerPartialFiles = addr urlAssetPartialFiles
+initLock(urlAssetDownloadLock)
 
 proc sharedDownloadThread(): DownloadThreadPtr =
-  if urlAssetDownloadThread.isNil:
-    let thread =
-      when merendaUrlAssetBackend == "chronos":
-        newSigilChronosThread()
-      else:
-        newSigilAsyncThread()
-    thread.start()
-    urlAssetDownloadThread = thread
-  urlAssetDownloadThread
+  withLock urlAssetDownloadLock:
+    if urlAssetDownloadThread.isNil:
+      let thread =
+        when merendaUrlAssetBackend == "chronos":
+          newSigilChronosThread()
+        else:
+          newSigilAsyncThread()
+      thread.start()
+      urlAssetDownloadThread = thread
+    result = urlAssetDownloadThread
 
 proc validateUrlAssetUrl(url: string): urls.Url =
   if url.len == 0:
@@ -367,6 +365,7 @@ proc receiveHeaders(
         createDir(directory)
         (download.file, download.temporaryPath) =
           createTempFile(path.extractFilename() & ".part-", "", directory)
+        workerPartialFiles[][download.temporaryPath] = download.file
       except CatchableError as error:
         download.loadResult.errorMessage = error.msg
         abort = true
@@ -419,7 +418,9 @@ proc finishDownload(
     # std/os.moveFile exposes Exception in its effect contract.
     download.loadResult.errorMessage = error.msg
   finally:
-    removePartialAsset(download.temporaryPath)
+    if download.temporaryPath.len > 0:
+      removePartialAsset(download.temporaryPath)
+      workerPartialFiles[].del(download.temporaryPath)
   if download.loadResult.state != ualsReady:
     download.loadResult.byteLength = 0
   worker.notifyLoadFinished(identifier, download.loadResult)
@@ -437,18 +438,25 @@ when merendaUrlAssetBackend == "async":
       var
         active = 0
         expired: seq[uint64]
-      # Sigils starts work in order. Queued requests get their own read deadline
-      # once an active slot becomes available.
+      # Sigils starts work in order. Queued requests get their own deadline once
+      # an active slot becomes available.
       for identifier, download in worker.requests.mpairs:
         if active == worker.maximumConcurrentLoads:
           break
         inc active
         if download.lastProgress == default(MonoTime):
           download.lastProgress = now
-        elif download.loadResult.errorMessage.len == 0 and
-            now - download.lastProgress >= initDuration(seconds = 3):
-          download.loadResult.errorMessage = "URL asset download timed out"
-          expired.add(identifier)
+        elif download.loadResult.errorMessage.len == 0:
+          # Sigils reports progress only for the final response. Allow a full
+          # read interval per hop before applying the body idle deadline.
+          let seconds =
+            if download.loadResult.statusCode == 0:
+              (MaxDownloadRedirects + 1) * 3
+            else:
+              3
+          if now - download.lastProgress >= initDuration(seconds = seconds):
+            download.loadResult.errorMessage = "URL asset download timed out"
+            expired.add(identifier)
       for identifier in expired:
         worker.queue.cancelDownload(identifier)
       await sleepAsync(250)
@@ -656,5 +664,18 @@ proc close*(loader: UrlAssetLoader) =
       if not loader.xWorkerClosed:
         sleep(1)
     loader.xWorker = nil
+
+proc `=destroy`(lifetime: UrlAssetDownloadLifetime) {.raises: [].} =
+  withLock urlAssetDownloadLock:
+    if not urlAssetDownloadThread.isNil:
+      try:
+        urlAssetDownloadThread.stop()
+        urlAssetDownloadThread.join()
+        for path, file in urlAssetPartialFiles.pairs:
+          file.close()
+          removePartialAsset(path)
+        urlAssetPartialFiles.clear()
+      except Exception:
+        discard
 
 var urlAssetDownloadLifetime {.used.}: UrlAssetDownloadLifetime
