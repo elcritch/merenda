@@ -82,6 +82,19 @@
 - Require Sigils 0.39.4 and Thetos 0.10.1 or later.
 - Import NimKit by area, for example `merenda/nimkit/[controls, text, view]`.
   The full toolkit remains available from `merenda/nimkit`.
+- New app: **Yoggy**, a native API documentation browser (`--features:yoggy`).
+  It installs DevDocs sets (`yoggy --install nim`; Nim's stdlib downloads on
+  first launch), fuzzy-searches their entries as you type, and renders pages
+  with NimKit's Markdown view. Results tell overloads apart by their parameter
+  types, `module.symbol` narrows a search, and opening an entry scrolls to it.
+  Pages are converted from the small HTML subset documentation uses (about
+  thirty tags), so no HTML engine is involved.
+  A language menu switches between Nim and Nimony (built from the Markdown
+  guides in nimony's `doc/` folder) and downloads a language on first use. The
+  results show each entry's module in a second column. A toolbar above the page
+  offers a searchable section list, reader themes and text size.
+- Kosmo's quick-open fuzzy scorer moved to `services/fuzzymatch` as
+  `fuzzyMatchScore`, with configurable word boundaries, so other pickers share it.
 - The experimental NimKit shared library supports the button, checkbox, radio,
   counter, matrix, split-view, and text-field demos. Install dependencies with
   Atlas, then run `nim buildDynlib` using Nim 2.4.2 with `nifler`, `nifmake`,
