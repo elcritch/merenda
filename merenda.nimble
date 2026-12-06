@@ -14,7 +14,8 @@ requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
 requires "gh:elcritch/figdraw == 0.51.0 [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
-requires "sigils >= 0.39.4 [sigNameAsString, closures, siwin]"
+# Pin the Sigils 0.40.1 TLS fix until the release is tagged.
+requires "sigils#b092436e36a441a4516d721853620eccbb015245 [sigNameAsString, closures, siwin]"
 requires "gh:elcritch/thetos >= 0.15.0"
 requires "gh:elcritch/variant#fix/ic-type-ids"
 requires "kiwiberry ^= 0.6.1"
@@ -40,7 +41,7 @@ feature "uirelays":
   requires "gh:nim-lang/uirelays#688dd44"
 
 feature "chronos":
-  requires "gh:status-im/nim-chronos >= 4.2.0"
+  requires "gh:status-im/nim-chronos >= 4.4.0"
 
 feature "terminal":
   # Terminex's threaded sessions use Chronos.

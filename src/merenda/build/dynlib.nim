@@ -5,6 +5,15 @@ const
   merendaSourceDir* = currentSourcePath.parentDir.parentDir
   merendaRoot = merendaSourceDir.parentDir.parentDir
   nimkitDynlibDir* = merendaRoot / "build"
+  urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
+
+proc addDownloadFlags(args: var seq[string]) =
+  when defined(features.merenda.chronos):
+    args.add "-d:features.merenda.chronos"
+  when defined(ssl):
+    args.add "-d:ssl"
+  when urlAssetBackend.len > 0:
+    args.add "-d:merendaUrlAssetBackend=" & urlAssetBackend
 
 proc buildNimkitDynlib*() =
   ## Run Binny with the compiler and package paths of the calling project.
@@ -15,6 +24,7 @@ proc buildNimkitDynlib*() =
     args.add "-d:merenda.devControl"
   when defined(merenda.bindingsOnly):
     args.add "-d:merenda.bindingsOnly"
+  args.addDownloadFlags()
   args.add currentSourcePath
   exec quoteShellCommand(args)
 
@@ -48,6 +58,7 @@ when isMainModule:
     config.nimArgs.add "--path:" & path
   when defined(merenda.devControl):
     config.nimArgs.add "-d:merenda.devControl"
+  config.nimArgs.addDownloadFlags()
   when defined(macosx):
     config.linkerArgs = @[
       "-framework", "Cocoa", "-framework", "CoreFoundation", "-framework",
