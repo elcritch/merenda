@@ -1,12 +1,19 @@
-## Convert the HTML subset used by documentation pages into Markdown.
+## Convert document-style HTML into CommonMark with GFM tables.
 ##
-## DevDocs and Nim's documentation use about thirty tags: headings,
-## paragraphs, lists, definition lists, tables, code and links. Converting
-## them to Markdown lets NimKit's Markdown view handle layout, links and code
-## highlighting, without an HTML engine. Scripts, styles and form controls are
-## dropped; other unknown elements render their contents and are reported.
+## Documentation, help pages and articles use about thirty tags: headings,
+## paragraphs, lists, definition lists, tables, code and links. Converting them
+## lets `MarkdownView` handle layout, links and code highlighting without an
+## HTML engine. Scripts, styles and form controls are dropped; other unknown
+## elements render their contents and are reported in `unknownTags`.
+##
+## Element ids become `anchors` that name the first rendered line they label,
+## so a viewer can scroll to `page#id` links.
+##
+## This module is not part of the `merenda/nimkit` umbrella, so only programs
+## that convert HTML compile the HTML parser. Import it as
+## `merenda/nimkit/text/htmlmarkdown`.
 
-import std/[htmlparser, sets, strutils, streams, xmltree]
+import std/[htmlparser, sequtils, sets, strutils, streams, xmltree]
 
 type
   MarkdownAnchor* = object
@@ -49,6 +56,9 @@ const
     "summary", "tbody", "tfoot", "thead",
   ]
   MarkdownSpecials = {'\\', '`', '*', '_', '[', ']', '<', '>', '|', '~', '!'}
+  CalloutClasses =
+    ["admonition", "callout", "caution", "important", "note", "tip", "warning"]
+    ## Classes of boxed notes, which read naturally as block quotes.
 
 func isBlock(node: XmlNode): bool =
   node.kind == xnElement and (node.tag in BlockTags or node.tag in HeadingTags)
@@ -283,13 +293,45 @@ proc addNestedBlock(state: var Converter, nested: var Converter, text: string) =
   state.mergeAnchors(nested, text)
   state.addBlock(text)
 
+func classes(node: XmlNode): seq[string] =
+  node.attr("class").splitWhitespace()
+
+func declaredLanguage(node: XmlNode): string =
+  ## Read a code element's language from the conventions documentation sites
+  ## use: `data-language="nim"` (DevDocs), `class="language-nim"` or
+  ## `class="lang-nim"` (highlight.js, Prism, GitHub) and
+  ## `class="sourceCode nim"` (Pandoc).
+  result = node.attr("data-language").strip()
+  if result.len > 0:
+    return
+  let names = node.classes()
+  for name in names:
+    for prefix in ["language-", "lang-"]:
+      if name.startsWith(prefix) and name.len > prefix.len:
+        return name[prefix.len .. ^1]
+  if "sourceCode" in names:
+    for name in names:
+      if name != "sourceCode":
+        return name
+
+func codeLanguage(node: XmlNode): string =
+  ## Check a `<pre>` and then the `<code>` elements inside it.
+  result = node.declaredLanguage()
+  if result.len > 0:
+    return
+  for child in node:
+    if child.kind == xnElement and child.tag == "code":
+      result = child.declaredLanguage()
+      if result.len > 0:
+        return
+
 proc renderCode(state: var Converter, node: XmlNode) =
   var code = node.plainText()
   code.removeSuffix('\n')
   if code.strip().len == 0:
     return
   let
-    language = node.attr("data-language").strip()
+    language = node.codeLanguage()
     resolved = if language.len > 0: language else: state.codeLanguage
     fence = fenceFor(code, '`', 3)
   state.addBlock(fence & resolved & "\n" & code & "\n" & fence)
@@ -418,8 +460,7 @@ proc renderElement(state: var Converter, node: XmlNode) =
   of "hr":
     state.addBlock("---")
   of "div":
-    # Admonitions ("Note:", "Warning:") read naturally as block quotes.
-    if "admonition" in node.attr("class").split(' '):
+    if node.classes().anyIt(it in CalloutClasses):
       state.renderQuote(node)
     else:
       state.renderBlocks(node)
@@ -438,8 +479,8 @@ proc renderBlocks(state: var Converter, node: XmlNode) =
       discard
 
 proc htmlToMarkdown*(html: string, codeLanguage = ""): MarkdownPage =
-  ## Convert a documentation page. `codeLanguage` labels code blocks that do
-  ## not name their own language with `data-language`.
+  ## Convert an HTML document or fragment. `codeLanguage` labels code blocks
+  ## whose markup does not declare a language.
   var state = Converter(codeLanguage: codeLanguage)
   let root = parseHtml(newStringStream(html))
   if root.kind == xnElement and root.tag notin ContainerTags:

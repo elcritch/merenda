@@ -9,7 +9,8 @@ import ../foundation/[backgroundworkers, urls]
 import ../services/assetcache
 import ../nimkit as nimkit
 from ../nimkit/view/viewgeometry import setFrameFromLayout
-import ./[devdocs, htmlmarkdown, markdowndocs]
+import ../nimkit/text/htmlmarkdown
+import ./[devdocs, markdowndocs]
 
 const
   YoggyControlInset = 8.0'f32
