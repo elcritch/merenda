@@ -141,11 +141,14 @@ type
     ## Tree-building state, kept between calls to `addHtml` so that HTML split
     ## across several fragments nests as one document.
     open: seq[HtmlOpen]
+    openCounts: array[HtmlTag, int32] ## How many of each tag are open.
     dropTag: HtmlTag
     dropDepth: int
+    rawTag: string ## The element whose raw text a fragment ended inside.
     preformatted: int
-    lineStart: bool
-    pendingSpace: bool
+    lineStart: bool ## No visible content since the last block boundary.
+    pendingSpace: bool ## Collapsed whitespace not yet added.
+    trailingSpace: bool ## The last text added ends with a collapsed space.
     skipNewline: bool
     scratch: string
 
@@ -289,15 +292,23 @@ func cellAlignment(tokenizer: HtmlTokenizer): uint16 =
 proc blockBoundary(state: var HtmlTreeState) =
   state.lineStart = true
   state.pendingSpace = false
+  state.trailingSpace = false
 
 proc flushSpace(state: var HtmlTreeState, builder: var DocBuilder) =
+  ## Add pending whitespace before an inline element. Opening the element is
+  ## not visible content, so whitespace after it still collapses.
   if state.pendingSpace:
     builder.addText(" ")
     state.pendingSpace = false
-  state.lineStart = false
+    state.trailingSpace = true
+
+proc pushOpen(state: var HtmlTreeState, open: sink HtmlOpen) =
+  inc state.openCounts[open.tag]
+  state.open.add open
 
 proc closeTop(state: var HtmlTreeState, builder: var DocBuilder) =
   let open = state.open.pop()
+  dec state.openCounts[open.tag]
   if open.hasNode:
     let kind = builder.topKind()
     builder.close()
@@ -317,6 +328,13 @@ proc findOpen(
   ## The open element matching `targets`, searching outward until one of
   ## `stops`, or -1. With `outermost`, the last match before the stop.
   result = -1
+  var anyOpen = false
+  for tag in targets:
+    if state.openCounts[tag] > 0:
+      anyOpen = true
+      break
+  if not anyOpen:
+    return # Skips the scan of a deep stack for the common absent target.
   for level in countdown(state.open.high, 0):
     let open = state.open[level]
     if open.tag in targets and (open.tag != htUnknown or open.name == name):
@@ -375,12 +393,15 @@ proc startTag(
     state: var HtmlTreeState, builder: var DocBuilder, tokenizer: HtmlTokenizer
 ) =
   let tag = htmlTag(tokenizer.name)
+  # Only foreign elements such as `svg` close themselves with `/>`; HTML
+  # ignores the slash, so `<script/>` still starts a script.
+  let closesItself = tag in VoidTags or (tokenizer.selfClosing and tag == htSvg)
   if state.dropDepth > 0:
-    if tag == state.dropTag:
+    if tag == state.dropTag and not closesItself:
       inc state.dropDepth
     return
   if tag in DroppedTags:
-    if tag notin VoidTags and not tokenizer.selfClosing:
+    if not closesItself:
       state.dropTag = tag
       state.dropDepth = 1
     return
@@ -416,7 +437,7 @@ proc startTag(
     let language = tokenizer.codeLanguage()
     if language.len > 0 and not builder.hasAttr(builder.topNode, dakLanguage):
       builder.addAttr(builder.topNode, dakLanguage, language)
-    state.open.add HtmlOpen(tag: tag)
+    state.pushOpen HtmlOpen(tag: tag)
     return
   let kind = elementKind(tag)
   var
@@ -462,8 +483,11 @@ proc startTag(
     builder.close()
     if kind in BlockKinds or tag == htBr:
       state.blockBoundary()
+    elif kind == dkImage:
+      state.lineStart = false
+      state.trailingSpace = false
     return
-  state.open.add HtmlOpen(
+  state.pushOpen HtmlOpen(
     tag: tag, name: (if tag == htUnknown: tokenizer.name else: ""), hasNode: true
   )
   if tag in PreformattedTags:
@@ -512,7 +536,7 @@ proc addText(state: var HtmlTreeState, builder: var DocBuilder, text: string) =
   state.scratch.setLen(0)
   for character in text:
     if character in {' ', '\t', '\n', '\f', '\r'}:
-      if not state.lineStart:
+      if not state.lineStart and not state.trailingSpace:
         state.pendingSpace = true
     else:
       if state.pendingSpace:
@@ -520,6 +544,7 @@ proc addText(state: var HtmlTreeState, builder: var DocBuilder, text: string) =
         state.pendingSpace = false
       state.scratch.add character
       state.lineStart = false
+      state.trailingSpace = false
   builder.addText(state.scratch)
 
 proc addHtml*(builder: var DocBuilder, state: var HtmlTreeState, html: string) =
@@ -527,6 +552,8 @@ proc addHtml*(builder: var DocBuilder, state: var HtmlTreeState, html: string) =
   ## until `closeHtml`.
   let base = builder.sourceOffset
   var tokenizer = initHtmlTokenizer(html)
+  if state.rawTag.len > 0:
+    tokenizer.startRawText(state.rawTag)
   while tokenizer.next():
     builder.sourceOffset = base + tokenizer.start
     case tokenizer.kind
@@ -534,7 +561,11 @@ proc addHtml*(builder: var DocBuilder, state: var HtmlTreeState, html: string) =
       state.addText(builder, tokenizer.text)
     of htkStartTag:
       state.startTag(builder, tokenizer)
+      if tokenizer.inRawText:
+        state.rawTag = tokenizer.name
     of htkEndTag:
+      if tokenizer.name == state.rawTag:
+        state.rawTag.setLen(0)
       state.endTag(builder, tokenizer.name)
     of htkComment:
       discard
@@ -544,6 +575,7 @@ proc closeHtml*(builder: var DocBuilder, state: var HtmlTreeState) =
   ## Close the elements that HTML fragments left open.
   state.closeTo(builder, 0)
   state.dropDepth = 0
+  state.rawTag.setLen(0)
 
 proc parseHtmlTree*(
     html: string, textBudget = DefaultTextBudget, blockBudget = DefaultBlockBudget

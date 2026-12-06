@@ -40,6 +40,9 @@ type
     chunkSourceStart: int
     chunkBlocks: int
     chunkRestartable: bool
+    inheritedText: int
+      ## Text bytes of the attributes a continuation chunk repeated; they do not
+      ## count toward the text budget.
     mergeableText: int ## The text node new text may extend, or -1.
 
 const
@@ -50,6 +53,10 @@ const
     dkDivision, dkUnknown,
   } ## Containers a chunk cut may fall inside.
   AtomKeys = {dakClass, dakLanguage, dakTagName}
+  ContinuedKeys = {dakClass, dakLanguage, dakStart, dakTagName}
+    ## Attributes a continuation repeats: those that change how its contents
+    ## render. An id stays with the element's first chunk.
+  MaxContinuedValue = 1024 ## Longer values are not repeated.
 
 proc resetChunk(builder: var DocBuilder) =
   builder.nodes = @[]
@@ -60,6 +67,7 @@ proc resetChunk(builder: var DocBuilder) =
   builder.labels.clear()
   builder.chunkBlocks = 0
   builder.chunkSourceStart = builder.sourceOffset
+  builder.inheritedText = 0
   builder.mergeableText = -1
 
 proc initDocBuilder*(
@@ -102,18 +110,19 @@ proc appendText(builder: var DocBuilder, bytes: openArray[char]): uint32 =
     builder.text.setLen(builder.text.len + bytes.len)
     copyMem(addr builder.text[int(result)], unsafeAddr bytes[0], bytes.len)
 
-proc intern(builder: var DocBuilder, value: openArray[char]): uint16 =
+proc intern(builder: var DocBuilder, value: openArray[char]): int =
+  ## The atom for `value`, or -1 when the chunk's atom table is full.
   if value.len == 0:
     return 0
   var key = newString(value.len)
   copyMem(addr key[0], unsafeAddr value[0], value.len)
-  result = builder.atomIndex.getOrDefault(key)
+  result = int(builder.atomIndex.getOrDefault(key))
   if result == 0:
     if builder.atoms.len > int(high(uint16)):
-      raise newException(ValueError, "too many atoms in one chunk")
-    result = uint16(builder.atoms.len)
+      return -1
+    result = builder.atoms.len
     builder.atoms.add toImmStr(key)
-    builder.atomIndex[key] = result
+    builder.atomIndex[key] = uint16(result)
 
 proc shrink[T](items: var seq[T]) =
   if items.capacity - items.len > items.len div 4:
@@ -152,13 +161,23 @@ proc addAttrValue(
     key: DocAttrKey,
     value: openArray[char],
     name: openArray[char],
-) =
+): bool =
+  ## Returns false, adding nothing, when a `dakOther` name cannot be interned.
+  ## A value that cannot be interned is kept as text instead.
   var attr = DocAttr(node: uint32(node), key: key)
   if key == dakOther:
-    attr.name = builder.intern(name)
-  if key in AtomKeys:
+    let atom = builder.intern(name)
+    if atom < 0:
+      return false
+    attr.name = uint16(atom)
+  let atom =
+    if key in AtomKeys:
+      builder.intern(value)
+    else:
+      -1
+  if atom >= 0:
     attr.value = davAtom
-    attr.valueStart = builder.intern(value)
+    attr.valueStart = uint32(atom)
   else:
     attr.value = davText
     attr.valueStart = builder.appendText(value)
@@ -166,6 +185,7 @@ proc addAttrValue(
   builder.attrs.add attr
   builder.nodes[node].flags.incl dfHasAttrs
   builder.mergeableText = -1
+  true
 
 proc addAttr*(
     builder: var DocBuilder,
@@ -176,12 +196,14 @@ proc addAttr*(
 ): bool {.discardable.} =
   ## Give `node` an attribute; `name` names a `dakOther` attribute. Attributes
   ## are kept in node order, so this returns false, adding nothing, when a later
-  ## node already has attributes. An `id` becomes an anchor unless an earlier
-  ## element took it.
+  ## node already has attributes, or when the chunk has run out of atoms for
+  ## attribute names. An `id` becomes an anchor unless an earlier element took
+  ## it.
   if node notin 0 ..< builder.nodes.len or
       (builder.attrs.len > 0 and int(builder.attrs[^1].node) > node):
     return false
-  builder.addAttrValue(node, key, value, name)
+  if not builder.addAttrValue(node, key, value, name):
+    return false
   if key == dakId and dfContinued notin builder.nodes[node].flags and value.len > 0:
     let id = toImmStr(value)
     if id notin builder.anchors:
@@ -212,7 +234,8 @@ proc attrValue(builder: DocBuilder, attr: DocAttr): string =
 
 proc full(builder: DocBuilder): bool =
   builder.nodes.len > builder.stack.len and (
-    builder.text.len >= builder.textBudget or builder.chunkBlocks >= builder.blockBudget
+    builder.text.len - builder.inheritedText >= builder.textBudget or
+    builder.chunkBlocks >= builder.blockBudget
   )
 
 proc cut(builder: var DocBuilder) =
@@ -220,25 +243,25 @@ proc cut(builder: var DocBuilder) =
   type Ancestor = object
     node: DocNode
     items: uint32
-    attrs: seq[(DocAttrKey, string, string)]
+    attrs: seq[(DocAttrKey, string)]
 
   var ancestors = newSeq[Ancestor](builder.stack.len)
   for level, open in builder.stack:
     ancestors[level].node = builder.nodes[int(open.node)]
     ancestors[level].items = open.items
   for attr in builder.attrs:
-    if attr.key == dakId or dfHasAttrs notin builder.nodes[int(attr.node)].flags:
+    let valueLen =
+      case attr.value
+      of davText:
+        int(attr.valueLen)
+      of davAtom:
+        builder.atoms[int(attr.valueStart)].len
+    if attr.key notin ContinuedKeys or valueLen > MaxContinuedValue or
+        dfHasAttrs notin builder.nodes[int(attr.node)].flags:
       continue
     for level, open in builder.stack:
       if open.node == attr.node:
-        ancestors[level].attrs.add (
-          attr.key,
-          builder.attrValue(attr),
-          if attr.key == dakOther:
-            $builder.atoms[int(attr.name)]
-          else:
-            "",
-        )
+        ancestors[level].attrs.add (attr.key, builder.attrValue(attr))
   for open in builder.stack:
     let index = int(open.node)
     builder.nodes[index].span = uint32(builder.nodes.len - index)
@@ -250,28 +273,37 @@ proc cut(builder: var DocBuilder) =
     node.span = 1
     node.textStart = 0
     node.textLen = 0
-    var start = -1
-    if node.kind == dkList and dfOrdered in node.flags:
-      start = int(node.extra) + int(ancestor.items)
-      for (key, value, _) in ancestor.attrs:
+    let numbered = node.kind == dkList and dfOrdered in node.flags
+    var start = 0
+    if numbered:
+      start = int(node.extra)
+      for (key, value) in ancestor.attrs:
         if key == dakStart:
           try:
-            start = parseInt(value) + int(ancestor.items)
+            start = parseInt(value)
           except ValueError:
             discard
+      start =
+        if start > high(int) - int(ancestor.items):
+          high(int)
+        else:
+          start + int(ancestor.items)
+    let startInExtra = start in 0 .. int(high(uint16))
+    if numbered:
       node.extra =
-        if start <= int(high(uint16)):
+        if startInExtra:
           uint16(start)
         else:
           0
     let index = builder.nodes.len
     builder.nodes.add node
     builder.stack[level] = OpenNode(node: uint32(index))
-    for (key, value, name) in ancestor.attrs:
+    for (key, value) in ancestor.attrs:
       if key != dakStart:
-        builder.addAttrValue(index, key, value, name)
-    if start > int(high(uint16)):
-      builder.addAttrValue(index, dakStart, $start, "")
+        discard builder.addAttrValue(index, key, value, "")
+    if numbered and not startInExtra:
+      discard builder.addAttrValue(index, dakStart, $start, "")
+  builder.inheritedText = builder.text.len
 
 proc open*(
     builder: var DocBuilder, kind: DocKind, flags: set[DocFlag] = {}, extra = 0'u16

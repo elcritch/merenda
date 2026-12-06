@@ -37,6 +37,8 @@ suite "HTML tokenizer":
   test "comments, declarations and a lone angle bracket":
     check tokens("<!DOCTYPE html><!-- note --><p>1 < 2</p>") ==
       @["comment:DOCTYPE html", "comment: note ", "p", "text:1 < 2", "/p"]
+    check tokens("<!-->abc<!--->def") ==
+      @["comment:", "text:abc", "comment:", "text:def"]
 
   test "raw text ends only at its own end tag":
     check tokens("<script>if (a<b) x = '</p>'</script ><textarea>&lt;b&gt;</textarea>") ==
@@ -81,6 +83,24 @@ suite "HTML documents":
   test "whitespace collapses outside preformatted text":
     check outline("<p>  a \n <em>b</em>  c  </p>\n<pre>\n  x\n  y</pre>") ==
       """(paragraph "a " (emphasis "b") " c") (codeblock "  x\n  y")"""
+    # Opening an inline element is not content: spaces around an empty one
+    # still collapse, and a line can still start inside one.
+    check outline("<p>a <span></span> b</p><p><em> x</em><img src=i> y</p>") ==
+      """(paragraph "a " (span) "b") (paragraph (emphasis "x") (image src="i") " y")"""
+
+  test "only foreign elements close themselves with a slash":
+    check outline("<svg><svg/></svg><p>a</p><script/>x()</script><p>b</p>") ==
+      """(paragraph "a") (paragraph "b")"""
+
+  test "raw text continues into the next fragment":
+    var
+      builder = initDocBuilder()
+      state = initHtmlTreeState()
+    builder.addHtml(state, "<p>a<xmp>")
+    builder.addHtml(state, "<b>x</b></xmp><p>b</p>")
+    builder.closeHtml(state)
+    check builder.finish().outline ==
+      """(paragraph "a") (codeblock "<b>x</b>") (paragraph "b")"""
 
   test "code inside pre gives the block its language":
     let tree = parseHtmlTree("""<pre><code class="language-nim">echo 1</code></pre>""")
@@ -102,3 +122,13 @@ suite "HTML documents":
       """ | (+division class="page" (+list#9 (listitem (paragraph "item 2"))))"""
     check tree[1].data.restartable
     check tree.sourceOffset(1) == html.find("<li><p>item 2")
+
+  test "continued lists number on from starts outside the extra field":
+    for (start, continued) in [
+      ("-2", -1), ("70000", 70001), ("9223372036854775807", high(int))
+    ]:
+      let tree = parseHtmlTree(
+        "<ol start=" & start & "><li><p>a</p><li><p>b</p></ol>", blockBudget = 1
+      )
+      check tree.len == 2
+      check tree[1].listStart(0) == continued

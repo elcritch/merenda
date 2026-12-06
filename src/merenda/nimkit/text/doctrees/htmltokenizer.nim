@@ -34,9 +34,24 @@ const
   RawTextTags = ["script", "style", "xmp", "iframe", "noembed", "noframes"]
   EscapableRawTextTags = ["textarea", "title"]
   HtmlSpace = {' ', '\t', '\n', '\f', '\r'}
+  MaxAttributes = 256 ## Later attributes of one tag are ignored.
 
 proc initHtmlTokenizer*(source: sink string): HtmlTokenizer =
   HtmlTokenizer(source: source)
+
+proc startRawText*(tokenizer: var HtmlTokenizer, tag: string) =
+  ## Read raw text up to `</tag>` next, as after `tag`'s start tag. For HTML
+  ## split into fragments, when an earlier fragment ended inside raw text.
+  if tag in RawTextTags:
+    tokenizer.rawTag = tag
+    tokenizer.rawEscapable = false
+  elif tag in EscapableRawTextTags:
+    tokenizer.rawTag = tag
+    tokenizer.rawEscapable = true
+
+proc inRawText*(tokenizer: HtmlTokenizer): bool {.inline.} =
+  ## Whether raw text comes next, after a start tag such as `script`.
+  tokenizer.rawTag.len > 0
 
 proc attrCount*(tokenizer: HtmlTokenizer): int {.inline.} =
   tokenizer.attrCount
@@ -58,7 +73,7 @@ proc hasAttr*(tokenizer: HtmlTokenizer, name: string): bool =
     if tokenizer.attrNames[index] == name:
       return true
 
-func namedCharRef(name: string): string =
+func namedCharRef*(name: string): string =
   ## The text of a named character reference, or "" for an unknown name.
   case name
   of "amp": "&"
@@ -380,6 +395,8 @@ proc skipSpace(tokenizer: var HtmlTokenizer) =
     inc tokenizer.pos
 
 proc addAttribute(tokenizer: var HtmlTokenizer, name: string, first, last: int) =
+  if tokenizer.attrCount == MaxAttributes:
+    return
   for index in 0 ..< tokenizer.attrCount:
     if tokenizer.attrNames[index] == name:
       return # The first of duplicate attributes wins.
@@ -493,19 +510,19 @@ proc next*(tokenizer: var HtmlTokenizer): bool =
     let marker = tokenizer.source[tokenizer.pos + 1]
     if marker == '!' and tokenizer.source.continuesWith("<!--", tokenizer.pos):
       let first = tokenizer.pos + 4
-      var last = tokenizer.source.find("-->", first)
+      var stop, after: int
       if tokenizer.source.continuesWith("<!-->", tokenizer.pos):
-        last = first
+        (stop, after) = (first, first + 1)
       elif tokenizer.source.continuesWith("<!--->", tokenizer.pos):
-        last = first + 1
-      let stop = if last < 0: source else: last
+        (stop, after) = (first, first + 2)
+      else:
+        stop = tokenizer.source.find("-->", first)
+        after = stop + 3
+        if stop < 0:
+          (stop, after) = (source, source)
       tokenizer.kind = htkComment
-      tokenizer.text.add tokenizer.source[first ..< max(first, stop)]
-      tokenizer.pos =
-        if last < 0:
-          source
-        else:
-          last + 3
+      tokenizer.text.add tokenizer.source[first ..< stop]
+      tokenizer.pos = after
       return true
     if marker in {'!', '?'}:
       let last = tokenizer.source.find('>', tokenizer.pos)
@@ -530,10 +547,5 @@ proc next*(tokenizer: var HtmlTokenizer): bool =
       tokenizer.pos = source
       return false
     tokenizer.kind = htkStartTag
-    if tokenizer.name in RawTextTags:
-      tokenizer.rawTag = tokenizer.name
-      tokenizer.rawEscapable = false
-    elif tokenizer.name in EscapableRawTextTags:
-      tokenizer.rawTag = tokenizer.name
-      tokenizer.rawEscapable = true
+    tokenizer.startRawText(tokenizer.name)
     return true

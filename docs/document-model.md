@@ -180,8 +180,12 @@ cut can fall at any depth, so a page wrapped in `<html><body><main>`, one large
 
 1. The builder closes every open node, which keeps each chunk's spans local to
    that chunk.
-2. The next chunk starts by reopening the same ancestors, with their
-   attributes, flagged `dfContinued`.
+2. The next chunk starts by reopening the same ancestors, flagged
+   `dfContinued`. They repeat only the attributes that change how their
+   contents render (class, language, list start and tag name), and only values
+   up to 1 KB. An id stays with the element's first chunk. Repeated attribute
+   bytes do not count toward the next chunk's text budget, so a large attribute
+   cannot force a cut at every block.
 3. The renderer treats a continued node as the same element: it adds no new
    margin, quote bar or bullet, and a continued ordered list resumes numbering
    from the start stored in `extra`.

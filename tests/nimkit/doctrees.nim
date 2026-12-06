@@ -1,4 +1,4 @@
-import std/[options, unittest]
+import std/[options, strutils, unittest]
 
 import merenda/nimkit/text/doctrees/docbuilder
 
@@ -97,6 +97,37 @@ suite "Document trees":
     check tree.anchor("main") == some(DocPos(chunk: 0, node: 0))
     for chunk in tree.chunks:
       chunk.validate()
+
+  test "continuations repeat only short rendering attributes":
+    var builder = initDocBuilder(blockBudget = 1)
+    let division = builder.open(dkDivision)
+    builder.addAttr(division, dakId, "main")
+    builder.addAttr(division, dakClass, "page")
+    builder.addAttr(division, dakTitle, "tip")
+    let quote = builder.open(dkBlockquote)
+    builder.addAttr(quote, dakClass, "x".repeat(2000))
+    for index in 0 ..< 2:
+      builder.paragraph("p" & $index)
+    builder.close()
+    builder.close()
+    let tree = builder.finish()
+    check tree.len == 2
+    check tree[1].outline ==
+      """(+division class="page" (+blockquote (paragraph "p1")))"""
+
+  test "a full atom table keeps values as text and refuses new names":
+    var builder = initDocBuilder()
+    builder.open(dkParagraph)
+    var last = 0
+    for index in 0 ..< 65540:
+      last = builder.open(dkSpan)
+      check builder.addAttr(last, dakClass, "c" & $index)
+      builder.close()
+    check not builder.addAttr(last, dakOther, "v", name = "fresh")
+    builder.close()
+    let tree = builder.finish()
+    check tree[0].attr(last, dakClass) == "c65539"
+    check tree[0].attr(1, dakClass) == "c0"
 
   test "paragraphs and other leaves of the cut are never split":
     var builder = initDocBuilder(textBudget = 4)
