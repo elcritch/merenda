@@ -1,4 +1,3 @@
-## Yoggy's documentation conversion, library and browser.
-import yoggy/htmlmarkdown
+## Yoggy's documentation library and browser.
 import yoggy/devdocs
 import yoggy/browser

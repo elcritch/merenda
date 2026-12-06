@@ -1,8 +1,8 @@
-import std/[strutils, unittest]
+import std/unittest
 
-import merenda/yoggy/htmlmarkdown
+import merenda/nimkit/text/htmlmarkdown
 
-suite "Yoggy HTML to Markdown":
+suite "HTML to Markdown":
   test "documentation entries become highlighted signatures with anchors":
     let page = htmlToMarkdown(
       """<h2 id="procs">Procs</h2> <dl> <div id="!$,Hash">
@@ -58,3 +58,14 @@ let x = 1
 <p>Path C:\<br></p>"""
     )
     check page.markdown == "- [Manual](manual)\\\n  The manual.\n\nPath C:\\\\\n"
+
+  test "code blocks take their language from common markup conventions":
+    let page = htmlToMarkdown(
+      """<pre><code class="language-python">print(1)</code></pre>
+<pre class="sourceCode nim"><code>echo 1</code></pre>
+<pre><code class="hljs">plain</code></pre>
+<div class="note"><p>Boxed.</p></div>""",
+      codeLanguage = "text",
+    )
+    check page.markdown ==
+      "```python\nprint(1)\n```\n\n```nim\necho 1\n```\n\n```text\nplain\n```\n\n> Boxed.\n"

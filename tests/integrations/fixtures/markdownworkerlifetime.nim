@@ -1,10 +1,7 @@
 ## Imported before markdownparsing so this exit check runs after its guard,
-## but before nim-markdown's parser globals are destroyed.
+## but before the globals of modules imported earlier are destroyed.
 import std/atomics
-import markdown
 import sigils/threads
-
-export markdown
 
 var
   workerStarted*: Atomic[bool]
@@ -20,6 +17,6 @@ proc `=destroy`(check: var CheckWorkerExit) =
     doAssert not workerPool.isNil and workerPool[].stopping,
       "Markdown module guard must stop the shared worker pool"
     doAssert workerFinished.load(moAcquire),
-      "background worker must finish before imported parser globals are destroyed"
+      "background worker must finish before imported globals are destroyed"
 
 var checkWorkerExit {.used.}: CheckWorkerExit

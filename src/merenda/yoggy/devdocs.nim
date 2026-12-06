@@ -10,7 +10,8 @@
 import std/[algorithm, json, os, strutils, tables, uri]
 
 import ../services/[backgroundprocesses, downloads, fuzzymatch]
-import ./[htmlmarkdown, markdowndocs]
+import ../nimkit/text/htmlmarkdown
+import ./markdowndocs
 
 const
   DevDocsDocumentsUrl* = "https://documents.devdocs.io"

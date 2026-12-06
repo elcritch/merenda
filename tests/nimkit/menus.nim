@@ -1315,6 +1315,7 @@ suite "nimkit menus":
     discard menu.add(newMenuItem("main"))
     discard menu.add(repository)
     button.popupPresentation = ppInline
+    button.controlScrollRows = 2
     root.addSubview(button)
     window.setContentView(root)
 
@@ -1345,6 +1346,9 @@ suite "nimkit menus":
     check remoteList.firstIndex() == 1
     # The window redraws only when the change reaches its content view.
     check root.needsDisplay
+    # Submenus move as many rows under Control as the menu they open from.
+    check window.scrollWheelAt(point, deltaY = -3.0'f32, modifiers = {kmControl})
+    check remoteList.firstIndex() == 3
     button.closePopup()
 
   test "window popup preference falls back to an inline menu without a native host":

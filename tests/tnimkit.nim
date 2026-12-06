@@ -66,6 +66,10 @@ else:
   import nimkit/gitstatus
   import nimkit/gridviews
   import nimkit/htmlresources
+  import nimkit/doctrees
+  import nimkit/htmlmarkdown
+  import nimkit/htmlparsing
+  import nimkit/markdowntrees
   when defined(features.merenda.nifDemo):
     import nimkit/nifresources
   import nimkit/iconlabels

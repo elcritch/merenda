@@ -426,34 +426,6 @@ suite "Kosmo Markdown activation":
     check "New content" in reopened.textStorage().stringValue()
     check "Old content" notin reopened.textStorage().stringValue()
 
-  test "custom Markdown parser falls back when the document changes":
-    let
-      root = createTempDir("kosmo-markdown-custom-parser-", "")
-      path = root / "custom.md"
-      frontend = newKosmoApplication(
-        newApplication("Custom Markdown parser"), monitorsGitStatus = false
-      )
-    writeFile(path, "# Original\n")
-    defer:
-      frontend.close()
-      removeFile(path)
-      removeDir(root)
-    frontend.window.setContentView(frontend.contentView)
-    frontend.contentView.frame = rect(0, 0, 800, 500)
-    frontend.contentView.layoutSubtreeIfNeeded()
-    require frontend.openPath(path)
-    let preview = frontend.editorPane.markdownView
-    require preview.waitForMarkdownParsing()
-    let config = initMarkdownParserConfig()
-    swap(config.blockParsers[1], config.blockParsers[2])
-    preview.markdownConfig = config
-    writeFile(path, "# Updated\n")
-    frontend.editorView.editor.reloadUnmodifiedFile(path)
-    frontend.editorView.refresh()
-    require preview.waitForMarkdownParsing()
-    check preview.markdownDocumentOwner().isNil
-    check "Updated" in preview.textStorage().stringValue()
-
   test "preview edit commands cannot modify hidden Markdown source":
     let
       root = createTempDir("kosmo-markdown-editing-", "")

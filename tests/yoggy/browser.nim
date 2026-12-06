@@ -35,6 +35,9 @@ suite "Yoggy browser":
     require window.makeFirstResponder(browser.searchField)
     check browser.language() == "nim"
     check browser.resultTitles() == @["strutils", "tables"]
+    check browser.viewer.scrollView().controlScrollMultiplier ==
+      YoggyControlScrollMultiplier
+    check browser.sectionBox.controlScrollRows == int(YoggyControlScrollMultiplier)
     check browser.currentLocation() == DocLocation(page: "index")
 
     browser.search("toupper")

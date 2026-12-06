@@ -11,6 +11,7 @@ import pkg/pixie
 
 import merenda/nimkit
 import merenda/foundation/mainthreadwork
+import merenda/nimkit/text/doctrees/[htmlparsing, markdowntrees]
 import ../fixtures/nimbindings
 
 type
@@ -3218,3 +3219,34 @@ Press <kbd>Enter</kbd>.
     check view.markdownDocumentOwner() == secondOwner
     check "New content" in view.textStorage().stringValue()
     check view.textView().selectedRange() == state.selection
+
+suite "nimkit document tree rendering":
+  test "documents render the same however their chunks split containers":
+    let
+      source =
+        "> 1. one\n>    - a\n>    - *b*\n> 2. two\n>\n>    more\n\n" &
+        "- [x] done\n- [ ] open\n\n| a | b |\n|:-|-:|\n| 1 | 2 |\n"
+      whole = parseMarkdownTree(source, MarkdownOptions(gfm: true))
+      split = parseMarkdownTree(source, MarkdownOptions(gfm: true), blockBudget = 1)
+    require whole.len == 1 and split.len > 4
+    let
+      expected = markdownTextStorage(whole)
+      actual = markdownTextStorage(split)
+    check actual.stringValue() == expected.stringValue()
+    check actual.attributeRuns() == expected.attributeRuns()
+    check expected.stringValue().startsWith(
+      "1. one\n  • a\n  • b\n2. two\n   more\n\n☑ done\n☐ open"
+    )
+
+  test "loose inline HTML content renders as paragraphs":
+    let storage = markdownTextStorage(
+      parseHtmlTree(
+        "<ul><li>foo <b>bar</b><p>x</p>tail</li></ul>loose <i>t</i>" &
+          "<table><tr><th>Head</th></tr><tr><td>1</td></tr></table>"
+      )
+    )
+    check storage.stringValue().startsWith(
+      "• foo bar\n  x\n  tail\n\nloose t\n\nHead"
+    )
+    check storage.attributesFor("Head").foregroundColor ==
+      initMarkdownStyle().headingColor

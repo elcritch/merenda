@@ -4,12 +4,9 @@ const MarkdownMermaidEnabled* =
   defined(features.merenda.mermaid) or defined(features.merenda.kosmo)
 
 when MarkdownMermaidEnabled:
-  import std/[lists, locks, strutils]
-  import markdown as markdownParser
+  import std/[locks, strutils, tables]
+  import ./doctrees/doctree
   from nimaid/svg import buildMermaidSceneLoaded, initTextMetricsData, stText, toSvg
-
-  type MarkdownMermaidBlock* = ref object of markdownParser.CodeBlock
-    svg*: string
 
   const
     DiagramFontData = staticRead("../../../../data/Ubuntu.ttf")
@@ -38,23 +35,13 @@ when MarkdownMermaidEnabled:
         except CatchableError:
           discard
 
-  proc prepareMermaidDiagrams*(token: markdownParser.Token) =
-    ## Attach diagram SVG to the AST before handing it to the view.
-    if token.isNil:
-      return
-    for node in token.children.nodes:
-      let child = node.value
-      if child of markdownParser.CodeBlock:
-        let code = markdownParser.CodeBlock(child)
-        if code.info.cmpIgnoreCase("mermaid") == 0:
-          var svg = renderDiagramSvg(code.doc)
+  proc renderMermaidDiagrams*(tree: DocTree): Table[DocPos, string] =
+    ## The SVG of each `mermaid` code block that renders, by position.
+    for chunkIndex in 0 ..< tree.len:
+      let chunk = tree[chunkIndex]
+      for index in 0 ..< chunk.len:
+        if chunk[index].kind == dkCodeBlock and
+            chunk.attr(index, dakLanguage).cmpIgnoreCase("mermaid") == 0:
+          var svg = renderDiagramSvg(chunk.innerText(index))
           if svg.len > 0:
-            node.value = MarkdownMermaidBlock(
-              doc: code.doc,
-              pos: code.pos,
-              children: code.children,
-              info: code.info,
-              svg: move svg,
-            )
-      else:
-        child.prepareMermaidDiagrams()
+            result[DocPos(chunk: chunk.id, node: uint32(index))] = move svg

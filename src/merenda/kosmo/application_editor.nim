@@ -739,9 +739,6 @@ proc sharedMarkdownOwner(
       view.syntaxHighlighter() !=
       nimkit.SyntaxHighlighter(nimkit.matterSyntaxHighlighter):
     return
-  var dialect: MarkdownParseDialect
-  if not view.markdownConfig().builtInMarkdownDialect(dialect):
-    return
   let revision = controller.editor.viewerGrammarRevision()
   for item in controller.markdownOwners:
     if item.bufferId == id and item.contentVersion == version and
