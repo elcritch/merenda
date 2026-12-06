@@ -95,22 +95,34 @@ independent image, Markdown, and Git-diff caches remain separate follow-up work.
 
 ### Download backends
 
-The default Atlas install uses Sigils' `std/asyncdispatch` HTTP queue and
-`std/selectors` for NimKit timers. Build with `-d:ssl` for HTTPS. On macOS,
-make OpenSSL available to the process if the system LibreSSL fails TLS
-handshakes. A plain build without `-d:ssl` supports HTTP. The stdlib queue
-uses a three-second idle deadline while waiting for response headers or body
-data.
+The default Atlas install uses Sigils' `std/asyncdispatch` HTTP queue.
+Build with `-d:ssl` for HTTPS. On macOS, make OpenSSL available to the
+process if the system LibreSSL fails TLS handshakes. A plain build without
+`-d:ssl` supports HTTP. The stdlib queue uses a three-second idle deadline
+while waiting for response headers or body data.
 
-In this checkout, `atlas install -tuk --feature:chronos` enables the Chronos
-HTTP queue and timer scheduler. HTTPS uses BearSSL. In a consuming package,
-request the feature with `requires "merenda [chronos]"`. Kosmo's documented
-`--features:kosmo,chronos` build uses this configuration.
+In this checkout, `atlas install -tuk --feature:chronos` selects the Chronos
+HTTP queue and NimKit timer scheduler. HTTPS uses BearSSL. In a consuming package,
+request the feature with `requires "merenda [chronos]"`.
 
-When Chronos is enabled, `-d:merendaUrlAssetBackend=async -d:ssl` switches downloads
-back to the stdlib HTTP queue, while Chronos continues to drive NimKit timers.
+When the `chronos` feature is active, `-d:merendaUrlAssetBackend=async -d:ssl`
+selects the stdlib HTTP queue and keeps the Chronos timer scheduler.
 For the shared library, pass these flags when building the library, for
 example `nim -d:ssl buildDynlib`.
+
+### Timers and terminal sessions
+
+Without Merenda's `chronos` feature, NimKit's background timers use Sigils'
+`std/selectors` scheduler. Applications can use this scheduler alongside
+Terminex's Chronos worker. Enable `--feature:terminal` for the interactive
+`TerminalView`, or `--feature:kosmo` for Kosmo's terminal and editor. Both
+features install Chronos for terminal I/O and keep the default selectors timer
+scheduler and stdlib downloads. Kosmo also uses Chronos through its embedded
+Moe editor. The documented `--features:kosmo,chronos` build selects Chronos for
+downloads, timers, and terminal I/O.
+
+The base package exposes Terminex's terminal parser, screen buffer, and
+synchronous sessions through `merenda/nimkit/terminal`.
 
 ## Ownership sanitizers
 
