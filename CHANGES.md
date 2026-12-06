@@ -29,6 +29,13 @@
   instead of bisecting with a full typeset per step. Text fields no longer
   lay out their whole string on every draw when not editing; the new
   `TextLayoutManager.containerBounds` gives the text rect without layout.
+- Kosmo has floating sticky notes. **File > New Sticky Note** adds one over the
+  workspace: translucent yellow paper over a blurred backdrop, with its top-left
+  corner folded over. Drag the header to move a note, the bottom-right grip to
+  resize it, and the × to delete it. Notes draw on their own FigDraw layer,
+  above editors and below popups, and clicks in the folded-away corner reach
+  whatever is underneath. Each project folder keeps its own notes, saved in
+  `stickies/` beside Kosmo's `config.json` rather than in the project.
 - Kosmo's **Show Claude Sessions** tab (`primary-Shift-K`) lists the prompts in
   a project's Claude Code sessions, newest first, with the files each prompt
   edited. Select an edit to see its diff in a separate Claude Diff tab, or

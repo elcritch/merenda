@@ -35,6 +35,7 @@ import kosmo/settings_layout
 import kosmo/shortcutinput
 import kosmo/shortcutprofiles
 import kosmo/splits
+import kosmo/stickies
 import kosmo/tabnavigation
 import kosmo/tabs
 import kosmo/messages

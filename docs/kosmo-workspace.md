@@ -39,6 +39,18 @@ When the file tree has keyboard focus, `j` and `k` move down and up, and `h` and
 unmodified keys remain ordinary text in the file filter. Shifted browser shortcuts
 such as `Shift-H` keep their existing behavior.
 
+## Sticky notes
+
+Choose **File > New Sticky Note** to put a note over the workspace. Drag its
+header to move it, drag the bottom-right grip to resize it, and click × to
+delete it. Notes stay inside the window when it shrinks, and return to their
+saved place when it grows again.
+
+Notes belong to the window's first project folder. Kosmo saves them in the
+`stickies` folder beside its `config.json`, such as
+`~/.config/kosmo/stickies/`, so the project itself stays untouched. Opening
+the folder again, in any window, restores its notes.
+
 ## Open a tmux session
 
 On a POSIX client, supply a session name to attach to that session, or to create

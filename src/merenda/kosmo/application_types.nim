@@ -226,6 +226,7 @@ type
     onFocusPanel: proc(panelNumber: int) {.closure.}
     onFocusToolbar: proc(): bool {.closure.}
     quickOpenPanel: QuickOpenPanel
+    stickyBoard: KosmoStickyBoard
 
   KosmoDetachedContentView = ref object of nimkit.View
     workspace: nimkit.DockView
