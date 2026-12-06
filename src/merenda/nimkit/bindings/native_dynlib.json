@@ -212,7 +212,6 @@
     {"name": "SysCond", "module": "std/private/syslocks", "export": false},
     {"name": "AgentDelivery", "module": "sigils/agents", "source": "$pkg/sigils/agents.nim", "export": false},
     {"name": "Url", "module": "merenda/foundation/urls", "source": "$pkg/merenda/foundation/urls.nim"},
-    {"name": "MarkdownConfig", "module": "markdown", "source": "$pkg/markdown.nim", "export": false},
     {"name": "Agent", "module": "sigils/agents", "source": "$pkg/sigils/agents.nim", "export": false},
     {"name": "Rect", "module": "bumpy", "source": "$pkg/bumpy.nim"},
     {"name": "Color", "module": "chroma", "source": "$pkg/chroma/colortypes.nim"},

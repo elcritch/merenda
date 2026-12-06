@@ -1491,7 +1491,7 @@ proc popupList(comboBox: ComboBox): PopupListView =
     comboBox.xPopupList = newPopupListView(dataSource = comboBox, delegate = comboBox)
   comboBox.xPopupList
 
-proc controlScrollRows*(comboBox: ComboBox): Positive =
+proc controlScrollRows*(comboBox: ComboBox): int =
   ## The number of popup rows a wheel event moves while Control is held.
   comboBox.popupList().controlScrollRows()
 

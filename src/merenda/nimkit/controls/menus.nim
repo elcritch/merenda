@@ -1627,7 +1627,7 @@ proc popupList(button: PopupMenuButton): PopupListView =
     button.xPopupList = newPopupListView(dataSource = button, delegate = button)
   button.xPopupList
 
-proc controlScrollRows*(button: PopupMenuButton): Positive =
+proc controlScrollRows*(button: PopupMenuButton): int =
   ## The number of menu rows a wheel event moves while Control is held.
   ## Submenus opened from this menu use the same number.
   button.popupList().controlScrollRows()
