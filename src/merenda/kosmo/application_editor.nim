@@ -61,6 +61,13 @@ proc applyInterfaceAppearance(frontend: KosmoApplication, window: nimkit.Window)
 proc openPath*(frontend: KosmoApplication, path: string): bool {.discardable.}
 proc show*(frontend: KosmoApplication)
 proc close*(frontend: KosmoApplication)
+proc requestQuit*(frontend: KosmoApplication)
+proc reviewWindowClose(
+  controller: KosmoDockController,
+  window: nimkit.Window,
+  savePanel: nimkit.SavePanel = nil,
+): bool
+
 proc setEditorInputPolicy*(frontend: KosmoApplication, policy: KosmoEditorInputPolicy)
 proc setForceInputMode*(frontend: KosmoApplication, enabled: bool)
 proc syncKeyModeChoices(controller: KosmoDockController)
@@ -1955,6 +1962,21 @@ proc hasUnsavedData(controller: KosmoDockController, window: nimkit.Window): boo
       if document.modified:
         return true
 
+proc hasUnsavedData(controller: KosmoDockController): bool =
+  ## Return whether any editor pane of the controller reports unsaved changes.
+  if controller.isNil:
+    return
+  let tabs = controller.editor.tabs()
+  for group in controller.groups:
+    for tab in tabs:
+      if tab.modified and (
+        not group.editorView.usesBufferSubset or tab.id in group.editorView.bufferIds
+      ):
+        return true
+    for document in group.documents:
+      if document.modified:
+        return true
+
 proc bufferHasUnsavedData(controller: KosmoDockController, id: KosmoBufferId): bool =
   if controller.isNil:
     return
@@ -2001,16 +2023,10 @@ proc presentUnsavedChangesConfirmation(
 proc closeWindow(
     controller: KosmoDockController, window: nimkit.Window
 ): bool {.discardable.} =
+  ## Close `window`; unsaved editors are reviewed through the window's
+  ## delegate, the same review the window-manager close button runs.
   if controller.isNil or window.isNil:
     return
-  if controller.hasUnsavedData(window):
-    return controller.presentUnsavedChangesConfirmation(
-      window,
-      proc() =
-        if not window.isClosed:
-          window.close()
-      ,
-    )
   window.close()
   true
 
@@ -2582,7 +2598,7 @@ protocol KosmoEditorCommandDispatch of nimkit.ResponderCommandDispatchProtocol:
         discard controller.closeWindow(group.window)
     of KosmoQuitAction:
       if not controller.frontend.isNil:
-        discard controller.frontend[].application.terminate()
+        controller.frontend[].requestQuit()
     of KosmoPreviousTabAction:
       controller.selectRelativeTab(view, -1)
     of KosmoNextTabAction:
@@ -4230,7 +4246,7 @@ protocol KosmoEditorPaneCommandDispatch of nimkit.ResponderCommandDispatchProtoc
       discard controller.closeWindow(group.window)
     of KosmoQuitAction:
       if not controller.frontend.isNil:
-        discard controller.frontend[].application.terminate()
+        controller.frontend[].requestQuit()
     of KosmoPreviousTabAction:
       controller.selectRelativePaneTab(group, -1)
     of KosmoNextTabAction:
