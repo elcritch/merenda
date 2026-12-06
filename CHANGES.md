@@ -47,6 +47,8 @@
   trigger a window redraw at any depth.
 - Set a default theme shared by Merenda apps in `merenda/config.json`.
   See [Merenda configuration](docs/configuration.md).
+- Choose inline or native popup presentation at runtime in the global
+  [Merenda configuration](docs/configuration.md#popup-presentation).
 - New Kosmo windows and editor panes use the tab colors selected in Kosmo Settings.
 - Kosmo keeps the branch checkout menu stable during Git updates and measures it
   once when opening.
