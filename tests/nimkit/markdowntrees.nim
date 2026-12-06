@@ -1,7 +1,7 @@
 import std/[json, os, strutils, unittest]
 
 import merenda/nimkit/text/doctrees/markdowntrees
-import ./dochtmlwriter
+import ../fixtures/dochtmlwriter
 
 const SpecPath =
   currentSourcePath().parentDir / ".." / "fixtures" / "commonmark" / "spec-0.29.json"
