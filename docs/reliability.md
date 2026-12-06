@@ -109,6 +109,8 @@ request the feature with `requires "merenda [chronos]"`. Kosmo's documented
 
 When Chronos is enabled, `-d:merendaUrlAssetBackend=async -d:ssl` switches downloads
 back to the stdlib HTTP queue, while Chronos continues to drive NimKit timers.
+For the shared library, pass these flags when building the library, for
+example `nim -d:ssl buildDynlib`.
 
 ## Ownership sanitizers
 
