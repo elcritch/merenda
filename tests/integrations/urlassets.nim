@@ -392,6 +392,64 @@ suite "URL asset loader":
     check loader.pendingCount() == 0
     check partialFileCount(cache) == 0
 
+  when not defined(features.merenda.chronos):
+    test "a stalled stdlib download times out and releases its queue slot":
+      let cache = createTempDir("merenda-url-timeout-", "")
+      defer:
+        removeDir(cache)
+      let stalled = newTestServer(streaming = 1)
+      defer:
+        stalled.close()
+      let next = newTestServer()
+      defer:
+        next.close()
+      let loader = newUrlAssetLoader(
+        "org.example.merenda-tests", cache, maximumConcurrentLoads = 1
+      )
+      defer:
+        loader.close()
+      let blocked = loader.load(stalled.url("/stalled"))
+      require loader.waitForFlag(stalled.state.bodyStarted)
+      let queued = loader.load(next.url("/queued"))
+      require loader.waitFor(blocked, 5_000)
+      check blocked.state == ualsFailed
+      check "timed out" in blocked.result().errorMessage
+      check loader.waitForFlag(stalled.state.peerClosed)
+      require loader.waitFor(queued, 5_000)
+      require queued.succeeded()
+      check readFile(queued.result().path) == TestBody
+      check partialFileCount(cache) == 0
+
+  test "closing one loader leaves other downloads running":
+    let cache = createTempDir("merenda-url-independent-loaders-", "")
+    defer:
+      removeDir(cache)
+    let first = newTestServer(streaming = 1)
+    defer:
+      first.close()
+    let second = newTestServer(streaming = 1)
+    defer:
+      second.close()
+    let firstLoader = newUrlAssetLoader("org.example.merenda-tests", cache / "first")
+    defer:
+      firstLoader.close()
+    let secondLoader = newUrlAssetLoader("org.example.merenda-tests", cache / "second")
+    defer:
+      secondLoader.close()
+
+    let cancelled = firstLoader.load(first.url("/cancel"))
+    let completed = secondLoader.load(second.url("/finish"))
+    require firstLoader.waitForFlag(first.state.bodyStarted)
+    require secondLoader.waitForFlag(second.state.bodyStarted)
+    firstLoader.close()
+    check cancelled.state == ualsCancelled
+    check firstLoader.waitForFlag(first.state.peerClosed)
+    check completed.state == ualsPending
+    second.state.allowFinish.store(true, moRelease)
+    require secondLoader.waitFor(completed, 5_000)
+    require completed.succeeded()
+    check readFile(completed.result().path) == "12345678"
+
   test "Markdown views rerender remote images after asynchronous loading":
     let
       cache = createTempDir("merenda-markdown-url-assets-", "")

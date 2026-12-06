@@ -84,15 +84,31 @@ reuse, and edit notifications.
 admission happens on the caller thread, bounding queued worker messages as well
 as downloads. A full queue returns a finished failed handle.
 
-Bodies stream to temporary files through a 32 KiB application buffer per active
-transfer. The byte limit applies during reading, including chunked responses and
-cached files. A one-byte probe detects overflow at the exact boundary. HTTP
-errors, cancellation, and overflow remove partial files; successful downloads
-replace the cache entry only after the response is complete. Chronos connection
-buffers and decoded image memory are additional costs.
+The downloader follows up to five redirects and checks the byte limit as it
+reads each response, including chunked bodies. A shared background scheduler
+streams the final body to a temporary file. HTTP errors, cancellation, and
+overflow remove partial files. A successful download is published to the cache
+only after the response is complete. Cached files also respect the byte limit.
 
 These are per-loader limits. Disk-cache capacity and aggregate budgets across
 independent image, Markdown, and Git-diff caches remain separate follow-up work.
+
+### Download backends
+
+The default Atlas install uses Sigils' `std/asyncdispatch` HTTP queue and
+`std/selectors` for NimKit timers. Build with `-d:ssl` for HTTPS. On macOS,
+make OpenSSL available to the process if the system LibreSSL fails TLS
+handshakes. A plain build without `-d:ssl` supports HTTP. The stdlib queue
+uses a three-second idle deadline while waiting for response headers or body
+data.
+
+In this checkout, `atlas install -tuk --feature:chronos` enables the Chronos
+HTTP queue and timer scheduler. HTTPS uses BearSSL. In a consuming package,
+request the feature with `requires "merenda [chronos]"`. Kosmo's documented
+`--features:kosmo,chronos` build uses this configuration.
+
+When Chronos is enabled, `-d:merendaUrlAssetBackend=async -d:ssl` switches downloads
+back to the stdlib HTTP queue, while Chronos continues to drive NimKit timers.
 
 ## Ownership sanitizers
 

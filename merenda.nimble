@@ -14,7 +14,8 @@ requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
 requires "gh:elcritch/figdraw == 0.51.0 [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
-requires "sigils >= 0.39.4 [sigNameAsString, closures, siwin]"
+# Sigils 0.40.0 adds the shared download queues. Pin until it is tagged.
+requires "sigils#30b33d3cb7bdaecc792a93b8e50fa26bea708af7 [sigNameAsString, closures, siwin]"
 requires "gh:elcritch/thetos >= 0.15.0"
 requires "gh:elcritch/variant#fix/ic-type-ids"
 requires "kiwiberry ^= 0.6.1"
@@ -40,7 +41,7 @@ feature "uirelays":
   requires "gh:nim-lang/uirelays#688dd44"
 
 feature "chronos":
-  requires "gh:status-im/nim-chronos >= 4.2.0"
+  requires "gh:status-im/nim-chronos >= 4.4.0"
 
 feature "terminal":
   # Terminex's threaded sessions use Chronos.

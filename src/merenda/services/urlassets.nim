@@ -6,20 +6,38 @@ import sigils/[core, threads]
 
 import ../foundation/urls
 
-when defined(features.merenda.chronos):
-  from std/uri import Uri, parseUri
+const merendaUrlAssetBackend {.strdefine.} =
+  when defined(features.merenda.chronos): "chronos" else: "async"
 
-  import chronos
-  import chronos/apps/http/httpclient
-  import chronos/streams/asyncstream
+when merendaUrlAssetBackend == "chronos":
+  when not defined(features.merenda.chronos):
+    {.
+      error: "the Chronos URL asset backend requires Merenda's Atlas 'chronos' feature"
+    .}
   import sigils/threadChronos
-else:
-  import std/atomics
-  from std/uri import parseUri
+  import sigils/http/chronosDownloads
 
-  import ../foundation/backgroundworkers
-  from ./urlassethttp import
-    UrlAssetCancellation, UrlAssetHttpResponse, checkCancelled, fetchUrlAsset
+  type
+    DownloadQueue = ChronosDownloadQueue
+    DownloadThreadPtr = SigilChronosThreadPtr
+
+  template newDownloadQueue(maxActive, maxPending, maxBody: int): DownloadQueue =
+    newChronosDownloadQueue(maxActive, maxPending, maxBody)
+
+elif merendaUrlAssetBackend == "async":
+  import std/asyncdispatch
+  import sigils/threadAsyncs
+  import sigils/http/asyncDownloads
+
+  type
+    DownloadQueue = AsyncDownloadQueue
+    DownloadThreadPtr = AsyncSigilThreadPtr
+
+  template newDownloadQueue(maxActive, maxPending, maxBody: int): DownloadQueue =
+    newAsyncDownloadQueue(maxActive, maxPending, maxBody)
+
+else:
+  {.error: "merendaUrlAssetBackend must be 'async' or 'chronos'".}
 
 const
   DefaultUrlAssetMaximumBytes* = 64 * 1024 * 1024 ## Default per-asset size limit.
@@ -52,51 +70,55 @@ type
     xIdentifier: uint64
     xResult: UrlAssetResult
 
-  UrlAssetRequest = object
-    identifier: uint64
-    url, path: string
-    maximumAssetBytes: int
+  UrlAssetDownload = object
+    targetPath, temporaryPath: string
+    file: File
+    loadResult: UrlAssetResult
+    when merendaUrlAssetBackend == "async":
+      lastProgress: MonoTime
 
   UrlAssetWorker = ref object of AgentActor
-    when defined(features.merenda.chronos):
-      session: HttpSessionRef
-      tasks: Table[uint64, Future[void]]
-      pending: seq[UrlAssetRequest]
-      maximumConcurrentLoads: int
-      maximumPendingLoads: int
-      closing: bool
-      closeStarted: bool
+    queue: DownloadQueue
+    requests: OrderedTable[uint64, UrlAssetDownload]
+    maximumAssetBytes, maximumConcurrentLoads, maximumPendingLoads: int
+    closing: bool
+    when merendaUrlAssetBackend == "async":
+      watching: bool
 
   UrlAssetLoader* = ref object of Agent ## Reusable URL downloader and disk cache.
-    when defined(features.merenda.chronos):
-      xThread: SigilChronosThreadPtr
-      xWorker: AgentProxy[UrlAssetWorker]
-      xWorkerClosed: bool
-    else:
-      xPool: SigilThreadPoolPtr
-      xMaximumConcurrentLoads: int
-      # Keep each proxy alive until its result is delivered to the owning thread.
-      xRunning: Table[
-        uint64,
-        tuple[worker: AgentProxy[UrlAssetWorker], cancellation: UrlAssetCancellation],
-      ]
-      xPending: seq[UrlAssetRequest]
+    xWorker: AgentProxy[UrlAssetWorker]
+    xWorkerClosed: bool
     xCacheDirectory: string
-    xMaximumAssetBytes: int
-    xMaximumPendingLoads: int
+    xMaximumAssetBytes, xMaximumConcurrentLoads, xMaximumPendingLoads: int
     xActive: Table[uint64, UrlAssetHandle]
     xActiveUrls: Table[string, UrlAssetHandle]
     xNextIdentifier: uint64
     xClosed: bool
 
-when defined(features.merenda.chronos):
-  const UrlAssetReadBufferBytes = 32 * 1024
+  UrlAssetDownloadLifetime = object
 
-  type UrlAssetHttpResponse = object
-    status: int
-    byteLength: int64
-    limitExceeded: bool
-    mediaType: string
+var urlAssetDownloadThread {.threadvar.}: DownloadThreadPtr
+
+proc `=destroy`(lifetime: UrlAssetDownloadLifetime) {.raises: [].} =
+  # The scheduler is shared by loaders on this thread. Join it before Nim starts
+  # tearing down the networking and signal modules it uses.
+  if not urlAssetDownloadThread.isNil:
+    try:
+      urlAssetDownloadThread.stop()
+      urlAssetDownloadThread.join()
+    except Exception:
+      discard
+
+proc sharedDownloadThread(): DownloadThreadPtr =
+  if urlAssetDownloadThread.isNil:
+    let thread =
+      when merendaUrlAssetBackend == "chronos":
+        newSigilChronosThread()
+      else:
+        newSigilAsyncThread()
+    thread.start()
+    urlAssetDownloadThread = thread
+  urlAssetDownloadThread
 
 proc validateUrlAssetUrl(url: string): urls.Url =
   if url.len == 0:
@@ -130,74 +152,6 @@ proc cachedUrlAssetMediaType(url, path: string): string =
       discard
   if result.len == 0:
     result = initUrl(url).mediaType()
-
-when defined(features.merenda.chronos):
-  proc fetchUrlAsset(
-      session: HttpSessionRef, url: Uri, path: string, maximumAssetBytes: int
-  ): Future[UrlAssetHttpResponse] {.async.} =
-    let address = getHttpAddress(url).valueOr:
-      raiseHttpAddressError($error)
-    var
-      request = HttpClientRequestRef.new(session, address)
-      response: HttpClientResponseRef
-      redirect: HttpClientRequestRef
-      reader: HttpBodyReader
-    try:
-      while true:
-        response = await request.send()
-        if response.status in 300 .. 399:
-          if "location" notin response.headers:
-            raiseHttpRedirectError("Location header missing")
-          let location = response.headers.getString("location")
-          if location.len == 0:
-            raiseHttpRedirectError("Location header with an empty value")
-          let redirected = request.redirect(parseUri(location))
-          if redirected.isErr():
-            raiseHttpRedirectError(redirected.error())
-          redirect = redirected.get()
-          # Redirect bodies are irrelevant; close without downloading them.
-          await response.closeWait()
-          response = nil
-          await request.closeWait()
-          request = redirect
-          redirect = nil
-        else:
-          result.status = response.status
-          result.mediaType = response.headers.getString(ContentTypeHeader)
-          if response.status notin 200 .. 299:
-            return
-          reader = response.getBodyReader()
-          var file = open(path, fmWrite)
-          defer:
-            file.close()
-          var buffer: array[UrlAssetReadBufferBytes, byte]
-          while true:
-            let remaining = maximumAssetBytes - result.byteLength.int
-            # Probe one byte at the boundary, including chunked/unknown-size bodies.
-            let count =
-              await reader.readOnce(addr buffer[0], max(1, min(buffer.len, remaining)))
-            if count == 0:
-              break
-            if count > remaining:
-              result.limitExceeded = true
-              return
-            if file.writeBuffer(addr buffer[0], count) != count:
-              raise newException(IOError, "Unable to write URL asset")
-            result.byteLength += count
-          await reader.closeWait()
-          reader = nil
-          await response.finish()
-          return
-    finally:
-      # Cancellation must finish releasing readers, sockets and redirected requests.
-      if not reader.isNil:
-        await noCancel(reader.closeWait())
-      if not response.isNil:
-        await noCancel(response.closeWait())
-      if not request.isNil:
-        await noCancel(request.closeWait())
-      if not redirect.isNil:
-        await noCancel(redirect.closeWait())
 
 proc urlAssetCacheDirectory*(applicationIdentifier: string): string =
   ## Return the platform cache directory used for one application's URL assets.
@@ -332,45 +286,22 @@ proc clearCachedAssets*(loader: UrlAssetLoader): int {.discardable.} =
     if not active and removeCachedAssetFiles(path):
       inc result
 
-proc storeUrlAsset(
-    loadResult: var UrlAssetResult,
-    response: UrlAssetHttpResponse,
-    path, temporaryPath: string,
-    maximumAssetBytes: int,
-) =
-  let url = loadResult.url
-  loadResult.statusCode = response.status
-  loadResult.mediaType = response.mediaType.normalizedMediaType()
-  if loadResult.mediaType.len == 0:
-    loadResult.mediaType = initUrl(url).mediaType()
-  if response.status notin 200 .. 299:
-    loadResult.errorMessage = "HTTP request returned status " & $response.status
-  elif response.limitExceeded:
-    loadResult.errorMessage =
-      "URL asset exceeds the " & $maximumAssetBytes & " byte limit"
+proc storeUrlAsset(download: var UrlAssetDownload) =
+  let path = download.targetPath
+  if fileExists(path):
+    download.loadResult.cacheHit = true
+    download.loadResult.byteLength = getFileSize(path)
   else:
-    if fileExists(path):
-      removeFile(temporaryPath)
-      loadResult.cacheHit = true
-      loadResult.byteLength = getFileSize(path)
-    else:
-      moveFile(temporaryPath, path)
-      loadResult.byteLength = response.byteLength
-    if loadResult.mediaType.len > 0:
-      try:
-        writeFile(path.urlAssetMetadataPath(), loadResult.mediaType)
-      except OSError:
-        discard
-    loadResult.path = path
-    loadResult.state = ualsReady
-
-proc createPartialAsset(path: string): string =
-  let directory = path.parentDir()
-  createDir(directory)
-  let (file, temporaryPath) =
-    createTempFile(path.extractFilename() & ".part-", "", directory)
-  file.close()
-  temporaryPath
+    if getFileSize(download.temporaryPath) != download.loadResult.byteLength:
+      raise newException(IOError, "Unable to finish writing URL asset")
+    moveFile(download.temporaryPath, path)
+  if download.loadResult.mediaType.len > 0:
+    try:
+      writeFile(path.urlAssetMetadataPath(), download.loadResult.mediaType)
+    except OSError:
+      discard
+  download.loadResult.path = path
+  download.loadResult.state = ualsReady
 
 proc removePartialAsset(path: string) =
   if fileExists(path):
@@ -391,207 +322,177 @@ proc notifyLoadFinished(
   except Exception:
     discard
 
-when defined(features.merenda.chronos):
-  proc executeUrlAssetLoad(
-    worker: AgentProxy[UrlAssetWorker],
+proc executeUrlAssetLoad(
+  worker: AgentProxy[UrlAssetWorker], identifier: uint64, url, path: string
+) {.signal.}
+
+proc cancelUrlAssetLoad(
+  worker: AgentProxy[UrlAssetWorker], identifier: uint64
+) {.signal.}
+
+proc closeUrlAssetWorker(worker: AgentProxy[UrlAssetWorker]) {.signal.}
+proc urlAssetWorkerDidClose(worker: UrlAssetWorker) {.signal.}
+
+proc notifyWorkerClosed(worker: UrlAssetWorker) {.raises: [].} =
+  try:
+    emit worker.urlAssetWorkerDidClose()
+  except Exception:
+    discard
+
+proc receiveHeaders(
+    worker: UrlAssetWorker,
     identifier: uint64,
-    url: string,
-    path: string,
-    maximumAssetBytes: int,
-  ) {.signal.}
+    status: int,
+    headers: Table[string, string],
+) {.slot.} =
+  var abort: bool
+  if identifier in worker.requests:
+    template download(): untyped =
+      worker.requests[identifier]
 
-  proc cancelUrlAssetLoad(
-    worker: AgentProxy[UrlAssetWorker], identifier: uint64
-  ) {.signal.}
+    when merendaUrlAssetBackend == "async":
+      download.lastProgress = getMonoTime()
+    download.loadResult.statusCode = status
+    download.loadResult.mediaType =
+      headers.getOrDefault("content-type").normalizedMediaType()
+    if download.loadResult.mediaType.len == 0:
+      download.loadResult.mediaType = initUrl(download.loadResult.url).mediaType()
+    if status notin 200 .. 299:
+      download.loadResult.errorMessage = "HTTP request returned status " & $status
+      abort = true
+    else:
+      try:
+        let path = download.targetPath
+        let directory = path.parentDir()
+        createDir(directory)
+        (download.file, download.temporaryPath) =
+          createTempFile(path.extractFilename() & ".part-", "", directory)
+      except CatchableError as error:
+        download.loadResult.errorMessage = error.msg
+        abort = true
+  if abort:
+    worker.queue.cancelDownload(identifier)
 
-  proc closeUrlAssetWorker(worker: AgentProxy[UrlAssetWorker]) {.signal.}
+proc receiveData(worker: UrlAssetWorker, identifier: uint64, data: string) {.slot.} =
+  var abort: bool
+  if identifier in worker.requests:
+    template download(): untyped =
+      worker.requests[identifier]
 
-  proc urlAssetWorkerDidClose(worker: UrlAssetWorker) {.signal.}
+    if download.loadResult.errorMessage.len == 0 and data.len > 0:
+      try:
+        if download.file.writeBuffer(unsafeAddr data[0], data.len) != data.len:
+          raise newException(IOError, "Unable to write URL asset")
+        download.loadResult.byteLength += data.len
+        when merendaUrlAssetBackend == "async":
+          download.lastProgress = getMonoTime()
+      except IOError as error:
+        download.loadResult.errorMessage = error.msg
+        abort = true
+  if abort:
+    worker.queue.cancelDownload(identifier)
 
-  proc notifyWorkerClosed(worker: UrlAssetWorker) {.raises: [].} =
-    try:
-      emit worker.urlAssetWorkerDidClose()
-    except Exception:
-      discard
-
-  proc finishClosing(worker: UrlAssetWorker): Future[void] {.async: (raises: []).} =
-    if worker.closeStarted:
-      return
-    worker.closeStarted = true
-    if not worker.session.isNil:
-      await worker.session.closeWait()
-      worker.session = nil
+proc finishDownload(
+    worker: UrlAssetWorker, identifier: uint64, error: string
+) {.slot.} =
+  var download: UrlAssetDownload
+  if not worker.requests.pop(identifier, download):
+    return
+  try:
+    if not download.file.isNil:
+      download.file.close()
+    if download.loadResult.errorMessage.len == 0:
+      case error
+      of "":
+        download.storeUrlAsset()
+      of DownloadCancelled:
+        download.loadResult.state = ualsCancelled
+        download.loadResult.errorMessage = "URL asset load was cancelled"
+      of DownloadBodyTooLarge:
+        download.loadResult.errorMessage =
+          "URL asset exceeds the " & $worker.maximumAssetBytes & " byte limit"
+      else:
+        download.loadResult.errorMessage = error
+  except Defect:
+    raise
+  except Exception as error:
+    # std/os.moveFile exposes Exception in its effect contract.
+    download.loadResult.errorMessage = error.msg
+  finally:
+    removePartialAsset(download.temporaryPath)
+  if download.loadResult.state != ualsReady:
+    download.loadResult.byteLength = 0
+  worker.notifyLoadFinished(identifier, download.loadResult)
+  if worker.closing and worker.requests.len == 0:
+    worker.queue = nil
     worker.notifyWorkerClosed()
 
-  proc startQueuedLoads(worker: UrlAssetWorker) {.raises: [], gcsafe.}
+when merendaUrlAssetBackend == "async":
+  proc watchDownloadProgress(worker: UrlAssetWorker) {.async.} =
+    worker.watching = true
+    defer:
+      worker.watching = false
+    while not worker.closing and worker.requests.len > 0:
+      let now = getMonoTime()
+      var
+        active = 0
+        expired: seq[uint64]
+      # Sigils starts work in order. Queued requests get their own read deadline
+      # once an active slot becomes available.
+      for identifier, download in worker.requests.mpairs:
+        if active == worker.maximumConcurrentLoads:
+          break
+        inc active
+        if download.lastProgress == default(MonoTime):
+          download.lastProgress = now
+        elif download.loadResult.errorMessage.len == 0 and
+            now - download.lastProgress >= initDuration(seconds = 3):
+          download.loadResult.errorMessage = "URL asset download timed out"
+          expired.add(identifier)
+      for identifier in expired:
+        worker.queue.cancelDownload(identifier)
+      await sleepAsync(250)
 
-  proc loadUrlAsset(
-      worker: UrlAssetWorker,
-      identifier: uint64,
-      url: string,
-      path: string,
-      maximumAssetBytes: int,
-  ): Future[void] {.async: (raises: []).} =
-    var loadResult =
-      UrlAssetResult(url: url, state: ualsFailed, workerThreadId: getThreadId())
-    var temporaryPath: string
-    try:
-      # Let the launching slot record this task before it can finish or be cancelled.
-      await sleepAsync(ZeroDuration)
-      if worker.session.isNil:
-        worker.session = HttpSessionRef.new()
-      temporaryPath = createPartialAsset(path)
-      let response = await worker.session.fetchUrlAsset(
-        parseUri(url), temporaryPath, maximumAssetBytes
-      )
-      loadResult.storeUrlAsset(response, path, temporaryPath, maximumAssetBytes)
-    except CancelledError:
-      loadResult.state = ualsCancelled
-      loadResult.errorMessage = "URL asset load was cancelled"
-    except Defect:
-      raise
-    except Exception:
-      # std/os.moveFile exposes Exception in its effect contract. Programming
-      # defects still propagate through the preceding branch.
-      loadResult.errorMessage = getCurrentExceptionMsg()
-    finally:
-      removePartialAsset(temporaryPath)
-
-    worker.tasks.del(identifier)
-    worker.notifyLoadFinished(identifier, loadResult)
-    if worker.closing:
-      if worker.tasks.len == 0:
-        await worker.finishClosing()
-    else:
-      worker.startQueuedLoads()
-
-  proc startQueuedLoads(worker: UrlAssetWorker) {.raises: [], gcsafe.} =
-    while not worker.closing and worker.pending.len > 0 and
-        worker.tasks.len < worker.maximumConcurrentLoads:
-      let request = worker.pending[0]
-      worker.pending.delete(0)
-      let task = worker.loadUrlAsset(
-        request.identifier, request.url, request.path, request.maximumAssetBytes
-      )
-      worker.tasks[request.identifier] = task
-      asyncSpawn task
-
-  proc executeUrlAssetLoad(
-      worker: UrlAssetWorker,
-      identifier: uint64,
-      url: string,
-      path: string,
-      maximumAssetBytes: int,
-  ) {.slot.} =
-    if worker.closing:
-      emit worker.urlAssetLoadFinished(
-        identifier,
-        UrlAssetResult(
-          url: url,
-          state: ualsCancelled,
-          errorMessage: "URL asset loader is closing",
-          workerThreadId: getThreadId(),
-        ),
-      )
-      return
-    if worker.tasks.len + worker.pending.len >= worker.maximumPendingLoads:
-      worker.notifyLoadFinished(
-        identifier,
-        UrlAssetResult(
-          url: url,
-          state: ualsFailed,
-          workerThreadId: getThreadId(),
-          errorMessage: "URL asset request queue is full",
-        ),
-      )
-      return
-    worker.pending.add UrlAssetRequest(
-      identifier: identifier, url: url, path: path, maximumAssetBytes: maximumAssetBytes
+proc executeUrlAssetLoad(
+    worker: UrlAssetWorker, identifier: uint64, url, path: string
+) {.slot.} =
+  if worker.queue.isNil:
+    worker.queue = newDownloadQueue(
+      maxActive = worker.maximumConcurrentLoads,
+      maxPending = worker.maximumPendingLoads,
+      maxBody = worker.maximumAssetBytes,
     )
-    worker.startQueuedLoads()
+    # Consume chunks where the queue runs so only terminal results cross to the UI.
+    connect(worker.queue, downloadHeaders, worker, receiveHeaders)
+    connect(worker.queue, downloadData, worker, receiveData)
+    connect(worker.queue, downloadFinished, worker, finishDownload)
+  worker.requests[identifier] = UrlAssetDownload(
+    targetPath: path,
+    loadResult:
+      UrlAssetResult(url: url, state: ualsFailed, workerThreadId: getThreadId()),
+  )
+  worker.queue.enqueueDownload(identifier, url)
+  when merendaUrlAssetBackend == "async":
+    if not worker.watching:
+      asyncCheck worker.watchDownloadProgress()
 
-  proc cancelUrlAssetLoad(worker: UrlAssetWorker, identifier: uint64) {.slot.} =
-    if identifier in worker.tasks:
-      worker.tasks[identifier].cancelSoon()
-    else:
-      for index, request in worker.pending:
-        if request.identifier == identifier:
-          worker.notifyLoadFinished(
-            identifier,
-            UrlAssetResult(
-              url: request.url,
-              state: ualsCancelled,
-              errorMessage: "URL asset load was cancelled",
-            ),
-          )
-          worker.pending.delete(index)
-          return
+proc cancelUrlAssetLoad(worker: UrlAssetWorker, identifier: uint64) {.slot.} =
+  worker.queue.cancelDownload(identifier)
 
-  proc closeUrlAssetWorker(worker: UrlAssetWorker) {.slot.} =
-    if worker.closing:
-      return
-    worker.closing = true
-    for request in worker.pending:
-      worker.notifyLoadFinished(
-        request.identifier,
-        UrlAssetResult(
-          url: request.url,
-          state: ualsCancelled,
-          errorMessage: "URL asset loader is closing",
-        ),
-      )
-    worker.pending.setLen(0)
-    var tasks: seq[Future[void]]
-    for task in worker.tasks.values:
-      tasks.add task
-    for task in tasks:
-      task.cancelSoon()
-    if tasks.len == 0:
-      asyncSpawn worker.finishClosing()
-
-else:
-  proc executeUrlAssetLoad(
-    worker: AgentProxy[UrlAssetWorker],
-    request: UrlAssetRequest,
-    cancellation: UrlAssetCancellation,
-  ) {.signal.}
-
-  proc executeUrlAssetLoad(
-      worker: UrlAssetWorker,
-      request: UrlAssetRequest,
-      cancellation: UrlAssetCancellation,
-  ) {.slot.} =
-    var loadResult =
-      UrlAssetResult(url: request.url, state: ualsFailed, workerThreadId: getThreadId())
-    var temporaryPath: string
-    try:
-      cancellation.checkCancelled()
-      temporaryPath = createPartialAsset(request.path)
-      let response = fetchUrlAsset(
-        parseUri(request.url), temporaryPath, request.maximumAssetBytes, cancellation
-      )
-      cancellation.checkCancelled()
-      loadResult.storeUrlAsset(
-        response, request.path, temporaryPath, request.maximumAssetBytes
-      )
-    except Defect:
-      raise
-    except Exception:
-      if cancellation[].load(moAcquire):
-        loadResult.state = ualsCancelled
-        loadResult.errorMessage = "URL asset load was cancelled"
-      else:
-        loadResult.errorMessage = getCurrentExceptionMsg()
-    finally:
-      removePartialAsset(temporaryPath)
-    worker.notifyLoadFinished(request.identifier, loadResult)
+proc closeUrlAssetWorker(worker: UrlAssetWorker) {.slot.} =
+  worker.closing = true
+  if worker.requests.len == 0:
+    worker.queue = nil
+    worker.notifyWorkerClosed()
+  else:
+    worker.queue.closeDownloads()
 
 proc urlAssetDidFinish*(loader: UrlAssetLoader, handle: UrlAssetHandle) {.signal.}
   ## Emitted on the owning thread for ready, failed, and cancelled loads.
 
-proc finishUrlAssetLoad(
+proc completeUrlAssetLoad(
     loader: UrlAssetLoader, identifier: uint64, loadResult: UrlAssetResult
-) =
+) {.slot.} =
   if identifier notin loader.xActive:
     return
   let handle = loader.xActive[identifier]
@@ -602,52 +503,43 @@ proc finishUrlAssetLoad(
   handle.xResult = loadResult
   emit loader.urlAssetDidFinish(handle)
 
-when not defined(features.merenda.chronos):
-  proc startQueuedLoads(loader: UrlAssetLoader)
+proc completeUrlAssetWorkerClose(loader: UrlAssetLoader) {.slot.} =
+  loader.xWorkerClosed = true
 
-proc completeUrlAssetLoad(
-    loader: UrlAssetLoader, identifier: uint64, loadResult: UrlAssetResult
-) {.slot.} =
-  when not defined(features.merenda.chronos):
-    if identifier in loader.xRunning:
-      loader.xRunning.del(identifier)
-  try:
-    loader.finishUrlAssetLoad(identifier, loadResult)
-  finally:
-    when not defined(features.merenda.chronos):
-      loader.startQueuedLoads()
-
-when defined(features.merenda.chronos):
-  proc completeUrlAssetWorkerClose(loader: UrlAssetLoader) {.slot.} =
-    loader.xWorkerClosed = true
-
-else:
-  proc startQueuedLoads(loader: UrlAssetLoader) =
-    while not loader.xClosed and loader.xPending.len > 0 and
-        loader.xRunning.len < loader.xMaximumConcurrentLoads:
-      let request = loader.xPending[0]
-      loader.xPending.delete(0)
-      var worker = UrlAssetWorker()
-      let proxy = worker.moveToThread(loader.xPool)
-      connectThreaded(
-        proxy, executeUrlAssetLoad, proxy, UrlAssetWorker.executeUrlAssetLoad()
-      )
-      connectThreaded(
-        proxy, urlAssetLoadFinished, loader, UrlAssetLoader.completeUrlAssetLoad()
-      )
-      let cancellation = newSharedPtr(default(Atomic[bool]))
-      loader.xRunning[request.identifier] = (worker: proxy, cancellation: cancellation)
-      emit proxy.executeUrlAssetLoad(request, cancellation)
-
-  proc finishCancelledLoad(loader: UrlAssetLoader, request: UrlAssetRequest) =
-    loader.finishUrlAssetLoad(
-      request.identifier,
-      UrlAssetResult(
-        url: request.url,
-        state: ualsCancelled,
-        errorMessage: "URL asset load was cancelled",
-      ),
-    )
+proc startUrlAssetWorker(loader: UrlAssetLoader) =
+  var worker = UrlAssetWorker(
+    maximumAssetBytes: loader.xMaximumAssetBytes,
+    maximumConcurrentLoads: loader.xMaximumConcurrentLoads,
+    maximumPendingLoads: loader.xMaximumPendingLoads,
+  )
+  loader.xWorker = worker.moveToThread(sharedDownloadThread())
+  connectThreaded(
+    loader.xWorker,
+    executeUrlAssetLoad,
+    loader.xWorker,
+    UrlAssetWorker.executeUrlAssetLoad(),
+  )
+  connectThreaded(
+    loader.xWorker,
+    cancelUrlAssetLoad,
+    loader.xWorker,
+    UrlAssetWorker.cancelUrlAssetLoad(),
+  )
+  connectThreaded(
+    loader.xWorker,
+    closeUrlAssetWorker,
+    loader.xWorker,
+    UrlAssetWorker.closeUrlAssetWorker(),
+  )
+  connectThreaded(
+    loader.xWorker, urlAssetLoadFinished, loader, UrlAssetLoader.completeUrlAssetLoad()
+  )
+  connectThreaded(
+    loader.xWorker,
+    urlAssetWorkerDidClose,
+    loader,
+    UrlAssetLoader.completeUrlAssetWorkerClose(),
+  )
 
 proc newUrlAssetLoader*(
     applicationIdentifier: string,
@@ -657,7 +549,7 @@ proc newUrlAssetLoader*(
     maximumPendingLoads: Positive = DefaultUrlAssetPendingLoads,
 ): UrlAssetLoader =
   ## Start a reusable background loader for one application's URL assets.
-  ## Responses stream to disk with a fixed-size buffer and stop at the byte limit.
+  ## Responses stream to disk in bounded chunks and stop at the byte limit.
   ## `maximumPendingLoads` bounds active plus queued requests; duplicate URLs share
   ## one request. Concurrent network transfers are limited independently.
   ##
@@ -673,53 +565,11 @@ proc newUrlAssetLoader*(
   result = UrlAssetLoader(
     xCacheDirectory: resolvedCacheDirectory,
     xMaximumAssetBytes: maximumAssetBytes,
+    xMaximumConcurrentLoads: maximumConcurrentLoads,
     xMaximumPendingLoads: maximumPendingLoads,
     xActive: initTable[uint64, UrlAssetHandle](),
     xActiveUrls: initTable[string, UrlAssetHandle](),
   )
-  when defined(features.merenda.chronos):
-    result.xThread = newSigilChronosThread()
-    result.xThread.start()
-
-    var worker = UrlAssetWorker(
-      tasks: initTable[uint64, Future[void]](),
-      maximumConcurrentLoads: maximumConcurrentLoads,
-      maximumPendingLoads: maximumPendingLoads,
-    )
-    result.xWorker = worker.moveToThread(result.xThread)
-    connectThreaded(
-      result.xWorker,
-      executeUrlAssetLoad,
-      result.xWorker,
-      UrlAssetWorker.executeUrlAssetLoad(),
-    )
-    connectThreaded(
-      result.xWorker,
-      cancelUrlAssetLoad,
-      result.xWorker,
-      UrlAssetWorker.cancelUrlAssetLoad(),
-    )
-    connectThreaded(
-      result.xWorker,
-      closeUrlAssetWorker,
-      result.xWorker,
-      UrlAssetWorker.closeUrlAssetWorker(),
-    )
-    connectThreaded(
-      result.xWorker,
-      urlAssetLoadFinished,
-      result,
-      UrlAssetLoader.completeUrlAssetLoad(),
-    )
-    connectThreaded(
-      result.xWorker,
-      urlAssetWorkerDidClose,
-      result,
-      UrlAssetLoader.completeUrlAssetWorkerClose(),
-    )
-  else:
-    result.xPool = backgroundWorkerPool()
-    result.xMaximumConcurrentLoads = maximumConcurrentLoads
 
 proc load*(loader: UrlAssetLoader, url: string): UrlAssetHandle {.discardable.} =
   ## Load `url`, reusing an existing cached file or in-flight request.
@@ -757,20 +607,11 @@ proc load*(loader: UrlAssetLoader, url: string): UrlAssetHandle {.discardable.} 
     result.xResult.errorMessage = "URL asset request queue is full"
     emit loader.urlAssetDidFinish(result)
   else:
+    if loader.xWorker.isNil:
+      loader.startUrlAssetWorker()
     loader.xActive[result.xIdentifier] = result
     loader.xActiveUrls[url] = result
-    when defined(features.merenda.chronos):
-      emit loader.xWorker.executeUrlAssetLoad(
-        result.xIdentifier, url, path, loader.xMaximumAssetBytes
-      )
-    else:
-      loader.xPending.add UrlAssetRequest(
-        identifier: result.xIdentifier,
-        url: url,
-        path: path,
-        maximumAssetBytes: loader.xMaximumAssetBytes,
-      )
-      loader.startQueuedLoads()
+    emit loader.xWorker.executeUrlAssetLoad(result.xIdentifier, url, path)
 
 proc load*(loader: UrlAssetLoader, url: urls.Url): UrlAssetHandle {.discardable.} =
   ## Load a parsed HTTP or HTTPS URL.
@@ -782,17 +623,7 @@ proc cancel*(loader: UrlAssetLoader, handle: UrlAssetHandle) =
     return
   if handle.xIdentifier in loader.xActive and
       loader.xActive[handle.xIdentifier] == handle:
-    when defined(features.merenda.chronos):
-      emit loader.xWorker.cancelUrlAssetLoad(handle.xIdentifier)
-    else:
-      if handle.xIdentifier in loader.xRunning:
-        loader.xRunning[handle.xIdentifier].cancellation[].store(true, moRelease)
-      else:
-        for index, request in loader.xPending:
-          if request.identifier == handle.xIdentifier:
-            loader.xPending.delete(index)
-            loader.finishCancelledLoad(request)
-            break
+    emit loader.xWorker.cancelUrlAssetLoad(handle.xIdentifier)
 
 proc poll*(loader: UrlAssetLoader): int {.discardable.} =
   ## Deliver worker results on the loader's owning thread.
@@ -815,32 +646,15 @@ proc waitFor*(
 
 proc close*(loader: UrlAssetLoader) =
   ## Cancel pending loads and wait for active workers to release their files.
-  ## The synchronous HTTP client observes cancellation between blocking reads.
   if loader.isNil or loader.xClosed:
     return
   loader.xClosed = true
-  when defined(features.merenda.chronos):
+  if not loader.xWorker.isNil:
     emit loader.xWorker.closeUrlAssetWorker()
     while not loader.xWorkerClosed:
       discard loader.poll()
       if not loader.xWorkerClosed:
         sleep(1)
     loader.xWorker = nil
-    loader.xThread.stop()
-    loader.xThread.join()
-    discard loader.poll()
-  else:
-    for load in loader.xRunning.values:
-      load.cancellation[].store(true, moRelease)
-    let pending = move(loader.xPending)
-    for request in pending:
-      loader.finishCancelledLoad(request)
-    while loader.xRunning.len > 0:
-      discard loader.poll()
-      if loader.xRunning.len > 0:
-        sleep(1)
-  loader.xActive.clear()
-  loader.xActiveUrls.clear()
 
-when not defined(features.merenda.chronos):
-  var urlAssetWorkerLifetime {.used.}: BackgroundWorkerLifetime
+var urlAssetDownloadLifetime {.used.}: UrlAssetDownloadLifetime
