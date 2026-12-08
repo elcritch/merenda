@@ -95,6 +95,17 @@ suite "Hacker News reader":
     check "<blockquote><p>First</p></blockquote><p>A reply</p>" in html
     check "[deleted]" in html
 
+  test "nests each comment's replies in one definition":
+    var thread: seq[Comment]
+    for (user, depth) in [("a", 0), ("b", 1), ("c", 2), ("d", 1), ("e", 0)]:
+      thread.add Comment(user: user, depth: depth, html: "<p>" & user & "</p>")
+    let html = Story(title: "Thread").commentsHtml(thread)
+    # b and d, both replies to a, share one definition: one unbroken line.
+    check html.count("<dl>") == 2
+    check "<p>c</p></dd></dl><p><strong>d" in html
+    check "<p>d</p></dd></dl><p><strong>e" in html
+    check html.count("<dl>") == html.count("</dl>")
+
   test "keeps short Ask HN posts separate from their comments":
     let page =
       "<div class='toptext'>What are you building?</div>" & "<div class='comment'><p>" &

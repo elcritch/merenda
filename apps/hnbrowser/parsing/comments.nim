@@ -153,18 +153,25 @@ proc parseComments*(html: string): seq[Comment] =
         break
 
 proc commentsHtml*(story: Story, comments: openArray[Comment]): string =
-  ## The thread as HTML: each reply indented under its parent as a
-  ## definition (`<dd>`), up to `MaximumIndent` levels, so a view can show
-  ## replies apart from the text commenters quote, which is a `blockquote`.
+  ## The thread as HTML: the replies to a comment follow it inside one
+  ## definition (`<dd>`), nested up to `MaximumIndent` levels, so a view can
+  ## draw one unbroken line beside each comment's replies and show them
+  ## apart from the text commenters quote, which is a `blockquote`.
   result.add "<h2>" & xmltree.escape(story.title) & "</h2>"
   result.add "<p><em>" & $story.points & " points by " & xmltree.escape(story.user) & " " &
     xmltree.escape(story.age) & "</em></p>"
   if comments.len == 0:
     result.add "<p>No comments yet.</p>"
+  var open = 0 ## Definitions open around the next comment.
   for comment in comments:
     let depth = min(comment.depth, MaximumIndent)
-    result.add "<dl><dd>".repeat(depth)
+    while open > depth:
+      result.add "</dd></dl>"
+      dec open
+    while open < depth:
+      result.add "<dl><dd>"
+      inc open
     result.add "<p><strong>" & xmltree.escape(comment.user) & "</strong> · " &
       xmltree.escape(comment.age) & "</p>"
     result.add (if comment.html.len > 0: comment.html else: "<p><em>[deleted]</em></p>")
-    result.add "</dd></dl>".repeat(depth)
+  result.add "</dd></dl>".repeat(open)

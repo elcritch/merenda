@@ -127,7 +127,29 @@ suite "HtmlView":
       check reply.foregroundColor == top.foregroundColor
       check storage.attributesFor("Quoted").foregroundColor != reply.foregroundColor
       # The blockquote always has a bar; the definition has one only with guides.
-      check view.markdownQuoteRangesForTest().len == (if guides: 2 else: 1)
+      check view.markdownQuoteBarsForTest().len == (if guides: 2 else: 1)
+
+  test "dims each nested definition guide":
+    var style = initMarkdownStyle()
+    style.definitionGuides = true
+    let view = newHtmlView(
+      "<p>a</p><dl><dd><p>b</p><dl><dd><p>c</p></dd></dl><p>d</p></dd></dl>",
+      frame = rect(0, 0, 320, 200),
+      style = style,
+    )
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownRendering()
+    let bars = view.markdownQuoteBarsForTest()
+    require bars.len == 2
+    var outer, inner = bars[0]
+    if bars[1].range.length > outer.range.length:
+      outer = bars[1]
+    else:
+      inner = bars[1]
+    # The outer guide runs past the nested one, through "d".
+    check outer.range.length > inner.range.length
+    check outer.opacity == 1.0'f32
+    check inner.opacity < outer.opacity
 
   test "sets bold text in a bold face of the system font":
     # The macOS system font keeps every weight in one variable font file.
