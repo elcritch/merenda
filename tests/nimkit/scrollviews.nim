@@ -898,6 +898,45 @@ suite "nimkit scroll views":
     check not scrollView.horizontalScrollerRect().isEmpty
     check not scrollView.verticalScrollerRect().isEmpty
 
+  test "scrollers follow document resizes in the next layout pass":
+    let
+      document = newView(frame = rect(0, 0, 80, 60))
+      scrollView = newScrollView(frame = rect(0, 0, 100, 80), documentView = document)
+      vertical = scrollView.verticalScroller()
+
+    scrollView.hasVerticalScroller = true
+    scrollView.autohidesScrollers = true
+    scrollView.layoutSubtreeIfNeeded()
+    check vertical.isHidden()
+
+    # Frames set directly, as text views size themselves to their text. The
+    # resize asks only for layout; the scroll view retiles once, then.
+    document.frame = rect(0, 0, 80, 300)
+    document.frame = rect(0, 0, 80, 400)
+    check scrollView.needsLayout()
+    scrollView.layoutSubtreeIfNeeded()
+    check not vertical.isHidden()
+    check scrollView.clipView().frame().size.width < 100.0'f32
+
+    # A visible scroller redraws, so its knob shrinks with the longer document.
+    vertical.clearNeedsDisplayTree()
+    document.frame = rect(0, 0, 80, 800)
+    scrollView.layoutSubtreeIfNeeded()
+    check vertical.needsDisplay()
+
+    # Constraint layout resizes the document too.
+    activate(document[atWidth].equalTo(80), document[atHeight].equalTo(40))
+    scrollView.layoutSubtreeIfNeeded()
+    scrollView.layoutSubtreeIfNeeded()
+    check document.frame().size.height == 40.0'f32
+    check vertical.isHidden()
+
+    # A replaced document no longer drives the scrollers.
+    scrollView.documentView = newView(frame = rect(0, 0, 80, 60))
+    scrollView.layoutSubtreeIfNeeded()
+    document.frame = rect(0, 0, 80, 900)
+    check not scrollView.needsLayout()
+
   test "direct frame resize retiles viewport and scroller geometry":
     let
       document = newView(frame = rect(0, 0, 620, 620))

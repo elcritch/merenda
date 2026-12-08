@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Scrollers follow their document's size as it changes, such as text that
+  lays out to a new height, instead of keeping their old knob until the next
+  scroll. A scroll view retiles once in the next layout pass after its
+  document resizes, and only its visible scrollers redraw.
 - Markdown and URL asset downloads use Sigils 0.40.0's bounded async HTTP
   queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
   `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available
