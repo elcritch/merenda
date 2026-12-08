@@ -2,15 +2,17 @@
 
 ## Unreleased
 
-- Combo boxes, popup menus and the color picker no longer crash on GNOME
-  Wayland with "Wayland popup parent must expose an xdg_surface" (#289). When
-  the platform cannot parent a native popup to a window, Merenda logs a warning
-  and draws that window's popups inline. Native popups on GNOME need siwin's
-  libdecor fix (levovix0/siwin#67).
 - Markdown and URL asset downloads use Sigils 0.40.0's bounded async HTTP
   queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
   `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available
   to switch the HTTP queue back to the stdlib in a Chronos build.
+- Combo boxes, popup menus and the color picker no longer crash on GNOME
+  Wayland with "Wayland popup parent must expose an xdg_surface" (#289). When
+  the platform cannot parent a native popup to a window, Merenda logs a warning
+  and draws that window's popups inline, closing any partly created popup
+  surface. A popup the compositor dismisses while it is being created also
+  falls back inline instead of crashing. Native popups on GNOME need siwin's
+  libdecor fix (levovix0/siwin#67).
 - Hold Control while scrolling in Yoggy to scroll three times faster, as in
   Kosmo. Combo boxes and popup menus gain `controlScrollRows`, the rows a
   Control-wheel step moves their list; submenus use their menu's setting.
