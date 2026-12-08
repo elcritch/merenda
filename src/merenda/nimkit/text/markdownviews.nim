@@ -79,6 +79,8 @@ const
   MarkdownHeadingDisclosureSize = 16.0'f32
   MarkdownQuoteIndent = 16.0'f32 ## Margin added to each nested quote level.
   MarkdownDefinitionIndent = 20.0'f32 ## Margin added to each definition level.
+  MarkdownDefinitionGuideFade = 0.7'f32
+    ## Opacity of each definition guide relative to the one it is nested in.
   MarkdownQuoteBarWidth = 3.0'f32
 
 type
@@ -163,6 +165,7 @@ type
   MarkdownQuotePresentation = object
     range: TextRange
     contentIndent: float32 ## Paragraph indent of the quoted text.
+    opacity: float32 ## Applied to the bar color; 1 for quotes.
     rangeLayout: MarkdownRangeLayout
 
   MarkdownCodeSlice = object
@@ -279,6 +282,7 @@ type
     highlightsCode: bool ## Whether code blocks use the tree's highlight indexes.
     cachedCodeSpans: proc(index: int): seq[SyntaxTokenSpan] {.closure.}
     tableColumnLimit: int
+    definitionDepth: int ## Definitions the builder's text is nested in.
     tables: seq[MarkdownTablePresentation]
     headings: seq[MarkdownHeadingPresentation]
     navigationItems: seq[MarkdownNavigationItem]
@@ -1042,6 +1046,7 @@ func childBuilder(builder: MarkdownBuilder): MarkdownBuilder =
     highlightsCode: builder.highlightsCode,
     cachedCodeSpans: builder.cachedCodeSpans,
     tableColumnLimit: builder.tableColumnLimit,
+    definitionDepth: builder.definitionDepth,
   )
 
 proc resolvedUrl(builder: MarkdownBuilder, url: string): string =
@@ -1716,6 +1721,7 @@ proc addQuote(
     builder: var MarkdownBuilder,
     quoted: sink MarkdownBuilder,
     quoteAttributes: TextAttributes,
+    opacity = 1.0'f32,
 ) =
   if quoted.runeLength == 0:
     return
@@ -1724,6 +1730,7 @@ proc addQuote(
   builder.quotes.add MarkdownQuotePresentation(
     range: initTextRange(start, builder.runeLength - start),
     contentIndent: quoteAttributes.paragraphStyle.headIndent,
+    opacity: opacity,
   )
 
 proc addHighlightedCode(
@@ -2255,8 +2262,14 @@ proc renderBlock(
     if builder.style.definitionGuides:
       var guided = builder.childBuilder()
       guided.sectionIdentifier = builder.sectionIdentifier
+      inc guided.definitionDepth
       guided.renderContainer(tree, item, indented)
-      builder.addQuote(guided, indented)
+      # Deeper guides are dimmer, so each level stands apart from its parent.
+      builder.addQuote(
+        guided,
+        indented,
+        pow(MarkdownDefinitionGuideFade, float32(builder.definitionDepth)),
+      )
     else:
       builder.renderContainer(tree, item, indented)
   of dkList:
@@ -2899,10 +2912,12 @@ when defined(merendaTests):
     for item in textView.markdownTables:
       result.tables.add item.storage
 
-  proc markdownQuoteRangesForTest*(view: MarkdownView): seq[TextRange] =
-    ## The text ranges drawn with a quote bar.
+  proc markdownQuoteBarsForTest*(
+      view: MarkdownView
+  ): seq[tuple[range: TextRange, opacity: float32]] =
+    ## The text ranges drawn with a quote bar, and the bar's opacity.
     for item in MarkdownTextView(view.textView()).markdownQuotes:
-      result.add item.range
+      result.add (item.range, item.opacity)
 
 proc markdownTextLayoutDidComplete(
     textView: MarkdownTextView, snapshot: TextLayoutSnapshot
@@ -3010,9 +3025,11 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
         for presentation in textView.markdownQuotes.mitems:
           let barRect = presentation.quoteBarRect(snapshot)
           if not barRect.isEmpty and not barRect.intersection(bufferedVisible).isEmpty:
+            var barColor = textView.quoteBarColor
+            barColor.a *= presentation.opacity
             discard context.addRenderRectangle(
               context.renderRectFor(barRect),
-              fill(textView.quoteBarColor),
+              fill(barColor),
               cornerRadius = MarkdownQuoteBarWidth / 2.0'f32,
             )
       for presentation in textView.markdownImages:
