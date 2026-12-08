@@ -37,8 +37,8 @@ suite "nimkit text rendering":
       let automatic = TextRenderingSettings(positioning: gpAutomatic)
       for scale in [1.0'f32, 1.25'f32, 1.49'f32]:
         check not scale.isHighResolution
-        check automatic.resolve(scale).subpixelGlyphVariants
-        check automatic.resolve(scale).summary() == "subpixel glyphs"
+        check automatic.resolve(scale).subpixelGlyphVariants ==
+          AutomaticUsesSubpixelGlyphs
       for scale in [1.5'f32, 2.0'f32, 3.0'f32]:
         check scale.isHighResolution
         check not automatic.resolve(scale).subpixelPositioning

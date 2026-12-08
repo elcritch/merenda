@@ -203,6 +203,8 @@ type
   ThreadRenderSnapshot* = object
     renders*: Renders
     logicalSize*: Size
+    pixelScale*: float32
+      ## The window's device pixels per point when the frame was submitted.
     renderId*: uint64
     targetGeneration*: uint64
     usesFragments*: bool
@@ -291,6 +293,7 @@ type
     lastRenderId: uint64
     targetGeneration: uint64
     logicalSize: Size
+    pixelScale: float32
     transparent: bool
     renderCount: Natural
     lastScene: RenderScene
@@ -514,7 +517,10 @@ proc submitRenders*(
     renders: sink Renders,
     logicalSize: Size,
     resources: sink RenderResourceManifest = nil,
+    pixelScale = figUiScale(),
 ): bool {.discardable.} =
+  ## Queues a frame for the render thread. `pixelScale` defaults to the scale
+  ## of the window whose geometry was synchronized last.
   if host.isNil or renders.isNil:
     return false
   inc host.nextRenderId
@@ -526,6 +532,7 @@ proc submitRenders*(
     ThreadRenderSnapshot(
       renders: ensureMove renders,
       logicalSize: logicalSize,
+      pixelScale: pixelScale,
       renderId: renderId,
       targetGeneration: host.targetGeneration,
     )
@@ -535,9 +542,13 @@ proc submitRenders*(
   true
 
 proc submitRenderScene*(
-    host: ThreadHostClient, scene: RenderScene, logicalSize: Size
+    host: ThreadHostClient,
+    scene: RenderScene,
+    logicalSize: Size,
+    pixelScale = figUiScale(),
 ): bool {.discardable.} =
-  ## Submits a cumulative, independently owned fragment update.
+  ## Submits a cumulative, independently owned fragment update. `pixelScale`
+  ## defaults to the scale of the window whose geometry was synchronized last.
   if host.isNil or scene.isNil:
     return false
 
@@ -562,6 +573,7 @@ proc submitRenderScene*(
   )
   var snapshot = ThreadRenderSnapshot(
     logicalSize: logicalSize,
+    pixelScale: pixelScale,
     renderId: renderId,
     targetGeneration: host.targetGeneration,
     usesFragments: true,
@@ -1545,7 +1557,9 @@ proc displayDiagnostics*(host: HostWindow): DisplayDiagnostics =
       discard
   result.framebufferSize = window.backingSize().sizeTitle()
   result.textRendering = currentTextRendering().resolve(result.uiScale).summary()
-  result.textRenderingSupported = textRenderingSupported()
+  result.textRenderingSupported =
+    not host.xSoftwareRendering and not host.xRenderer.isNil and
+    host.xRenderer.backendKind().supportsTextRendering()
 
 proc logDisplay(host: HostWindow) =
   ## Log the display environment when it differs from the last logged window.
@@ -1744,7 +1758,7 @@ proc render*(host: HostWindow, renders: var Renders, logicalSize: Size) =
     return
   host.xRenderRequested = false
   host.refreshContentScale()
-  host.xRenderer.applyTextRendering()
+  host.xRenderer.applyTextRendering(figUiScale())
   host.xResources.prepare(host.xRenderer)
   var size = vec2(logicalSize.width, logicalSize.height)
   when defined(merenda.softwareRenderer) or defined(windows):
@@ -1790,7 +1804,7 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
   recordTerminalTrace("render-start", cast[uint64](host), host.xRenderCount.uint64 + 1)
   host.xRenderRequested = false
   host.refreshContentScale()
-  host.xRenderer.applyTextRendering()
+  host.xRenderer.applyTextRendering(figUiScale())
   host.xResources.prepare(host.xRenderer, scene.renderResources())
   var size = vec2(logicalSize.width, logicalSize.height)
   when defined(merenda.softwareRenderer) or defined(windows):
@@ -1852,6 +1866,7 @@ proc attachThreadRenderer*(
     channels: result.channels,
     targetGeneration: result.targetGeneration,
     logicalSize: logicalSize,
+    pixelScale: figUiScale(),
     transparent: host.xTransparent,
   )
   renderer.sendCommand(
@@ -2410,6 +2425,7 @@ proc acceptPendingRender(state: ThreadRendererHost): bool =
     state.captureNextFrame = snapshot.captureNextFrame
   state.lastRenderId = snapshot.renderId
   state.logicalSize = snapshot.logicalSize
+  state.pixelScale = snapshot.pixelScale
   true
 
 proc renderLatest(state: ThreadRendererHost) =
@@ -2418,7 +2434,9 @@ proc renderLatest(state: ThreadRendererHost) =
   if state.lastScene.isNil and state.lastRenders.isNil:
     return
   recordTerminalTrace("render-start", state.id, state.lastRenderId)
-  state.renderer.applyTextRendering()
+  # Use the submitting window's scale; FigDraw's process-wide scale may
+  # already belong to another window.
+  state.renderer.applyTextRendering(state.pixelScale)
   if state.lastScene.isNil:
     state.resources.prepare(state.renderer)
   else:

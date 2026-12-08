@@ -39,8 +39,17 @@ const
   TextRenderingLcdBit = 0x4'u32
   TextRenderingPositioningMask = 0x3'u32
   FigDrawSubpixelPositioningEnv = "FIGDRAW_TEXT_SUBPIXEL_POSITIONING"
+  AutomaticUsesSubpixelGlyphs* = declared(transformPoint)
+    ## Whether Automatic picks subpixel glyphs on low-resolution displays.
+    ## FigDraw releases without device-pixel glyph snapping (before
+    ## elcritch/figdraw#127) snap within each text box, which blurs text in
+    ## boxes at fractional positions, so Automatic keeps standard positioning.
 
-var publishedTextRendering: Atomic[uint32]
+var
+  publishedTextRendering: Atomic[uint32]
+  realizedTextRenderingSupport: Atomic[uint32]
+    ## 0 until a renderer draws, then 1 when the last renderer honored the
+    ## options and 2 when it ignored them.
 
 let
   environmentSetsSubpixelPositioning =
@@ -91,7 +100,7 @@ proc resolve*(
     if environmentSetsSubpixelPositioning:
       result.subpixelPositioning = environmentSubpixelPositioning
       result.subpixelGlyphVariants = environmentSubpixelGlyphVariants
-    elif not pixelScale.isHighResolution:
+    elif AutomaticUsesSubpixelGlyphs and not pixelScale.isHighResolution:
       result.subpixelPositioning = true
       result.subpixelGlyphVariants = true
   of gpStandard:
@@ -121,22 +130,40 @@ func summary*(rendering: ResolvedTextRendering): string =
   if rendering.lcdFiltering:
     result.add " with LCD filter"
 
-proc textRenderingSupported*(): bool =
-  ## Whether the active FigDraw backend implements the text rendering options.
-  ##
-  ## OpenGL and Vulkan honor them; Metal and the software renderer ignore them.
-  when defined(merenda.softwareRenderer):
-    false
-  elif PreferredBackendKind == rbMetal:
-    runtimeForceOpenGlRequested()
-  else:
-    true
+func supportsTextRendering*(kind: RendererBackendKind): bool =
+  ## Whether a FigDraw backend honors the text rendering options. OpenGL and
+  ## Vulkan do; Metal and the software renderer ignore them.
+  kind in {rbOpenGL, rbVulkan}
 
-proc applyTextRendering*[BackendState](renderer: FigRenderer[BackendState]) =
-  ## Apply the published settings to `renderer` at the current UI scale.
+proc textRenderingSupported*(): bool =
+  ## Whether the application's renderers honor the text rendering options.
+  ##
+  ## Reflects the backend that last drew a frame, so a runtime fallback such
+  ## as Windows' software renderer counts. Before any frame, it reflects the
+  ## build's preferred backend.
+  case realizedTextRenderingSupport.load(moAcquire)
+  of 1:
+    true
+  of 2:
+    false
+  else:
+    when defined(merenda.softwareRenderer):
+      false
+    elif PreferredBackendKind == rbMetal:
+      runtimeForceOpenGlRequested()
+    else:
+      true
+
+proc applyTextRendering*[BackendState](
+    renderer: FigRenderer[BackendState], pixelScale: float32
+) =
+  ## Apply the published settings to `renderer` for a window drawn at
+  ## `pixelScale` device pixels per point.
   if renderer.isNil:
     return
-  let wanted = currentTextRendering().resolve(figUiScale())
+  let supported = renderer.backendKind().supportsTextRendering()
+  realizedTextRenderingSupport.store(if supported: 1'u32 else: 2'u32, moRelease)
+  let wanted = currentTextRendering().resolve(pixelScale)
   if renderer.textLcdFiltering() != wanted.lcdFiltering:
     renderer.setTextLcdFiltering(wanted.lcdFiltering)
   if renderer.textSubpixelPositioning() != wanted.subpixelPositioning:

@@ -1060,3 +1060,22 @@ suite "nimkit settings":
       check settings.textRendering == standard
       check applied[^1] == standard
       check picker.stringValue == "Standard"
+
+  test "settings constructors keep their positional parameter order":
+    # Text rendering parameters were appended so positional callers still compile.
+    let settingsWindow =
+      newMerendaSettingsWindow(nil, Appearance(), [], false, nil, 1.0'f32, nil, "punch")
+    defer:
+      settingsWindow.window().close()
+    let controller = newMerendaSettingsController(
+      nil, Appearance(), nil, {mstAppearance}, true, "Choose theme"
+    )
+    defer:
+      controller.close()
+    let themeView =
+      settingsWindow.contentView().viewWithIdentifier(SettingsThemePickerIdentifier)
+    require themeView of ComboBox
+    check ComboBox(themeView).stringValue == "Punch"
+    check not controller.tabViewItems()[0]
+      .view()
+      .viewWithIdentifier(SettingsUiScaleIdentifier).isNil

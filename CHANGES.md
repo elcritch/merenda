@@ -6,11 +6,12 @@
   chooses glyph positioning (Automatic, Standard, Subpixel shift or Subpixel
   glyphs) and can soften edges with an LCD filter. Changes apply live to every
   window, including windows drawn on the render thread, and Kosmo saves them
-  in `merendaGlyphPositioning` and `merendaLcdFiltering`. Automatic uses
-  subpixel glyphs below 1.5x scale, where they are sharpest, and standard
-  positioning above it, unless `FIGDRAW_TEXT_SUBPIXEL_POSITIONING` is set.
-  The options apply to the OpenGL and Vulkan renderers. Use them with FigDraw's
-  device-pixel glyph snapping (elcritch/figdraw#127) for the sharpest text.
+  in `merendaGlyphPositioning` and `merendaLcdFiltering`. The options apply
+  to the OpenGL and Vulkan renderers. With a FigDraw that snaps glyphs to
+  device pixels (elcritch/figdraw#127), Automatic uses subpixel glyphs below
+  1.5x scale, where they are sharpest, and standard positioning above it;
+  older FigDraw releases keep standard positioning. Setting
+  `FIGDRAW_TEXT_SUBPIXEL_POSITIONING` overrides Automatic.
 - Each new window logs a "Merenda window display" line with its window system,
   XWayland status, renderer, native and applied scale, resolution, screen and
   framebuffer size, and text rendering, to help diagnose blurry text.

@@ -780,7 +780,10 @@ proc `uiScale=`*(settings: MerendaSettingsController, scale: float32) =
 func detail(positioning: GlyphPositioning): string =
   case positioning
   of gpAutomatic:
-    "Subpixel glyphs below 1.5x scale, standard positioning above."
+    when AutomaticUsesSubpixelGlyphs:
+      "Subpixel glyphs below 1.5x scale, standard positioning above."
+    else:
+      "Standard positioning at every scale."
   of gpStandard:
     "Smooth fractional placement; best on high-resolution displays."
   of gpSubpixelShift:
@@ -1575,21 +1578,21 @@ proc newMerendaSettingsController*(
     inheritedAppearanceProvider: SettingsAppearanceProvider = nil,
     tabs = {mstAppearance, mstTypography},
     includesUiScale = false,
-    includesTextRendering = false,
     appearanceSummary = "Choose the theme for this application.",
     supplementalFonts: openArray[FontCatalogEntry] = [],
     invertScrolling = false,
     invertScrollingHandler: InvertScrollingHandler = nil,
     initialUiScale = SettingsDefaultUiScale,
     uiScaleHandler: UiScaleHandler = nil,
-    initialTextRendering = defaultTextRenderingSettings(),
-    textRenderingHandler: TextRenderingHandler = nil,
     initialTheme = "",
     saveDefaultsHandler: SettingsSaveHandler = nil,
     autoSaveDefaults = false,
     autoSaveDefaultsHandler: SettingsAutoSaveHandler = nil,
     themeHandler: SettingsThemeHandler = nil,
     initialDefaults = MerendaSettings(),
+    includesTextRendering = false,
+    initialTextRendering = defaultTextRenderingSettings(),
+    textRenderingHandler: TextRenderingHandler = nil,
 ): MerendaSettingsController =
   ## Create Merenda settings pages for a host's own tab view.
   ##
@@ -1617,14 +1620,14 @@ proc newMerendaSettingsWindow*(
     invertScrollingHandler: InvertScrollingHandler = nil,
     initialUiScale = SettingsDefaultUiScale,
     uiScaleHandler: UiScaleHandler = nil,
-    initialTextRendering = defaultTextRenderingSettings(),
-    textRenderingHandler: TextRenderingHandler = nil,
     initialTheme = "",
     saveDefaultsHandler: SettingsSaveHandler = nil,
     autoSaveDefaults = false,
     autoSaveDefaultsHandler: SettingsAutoSaveHandler = nil,
     themeHandler: SettingsThemeHandler = nil,
     initialDefaults = MerendaSettings(),
+    initialTextRendering = defaultTextRenderingSettings(),
+    textRenderingHandler: TextRenderingHandler = nil,
 ): MerendaSettingsWindow =
   ## Create a settings panel initialized from an application's appearance.
   result = MerendaSettingsWindow(
