@@ -18,10 +18,6 @@ func commentsUrl*(id: string): string =
   ## The item page that holds the comments on story `id`.
   HnUrl & "item?id=" & id
 
-proc innerHtml(node: XmlNode): string =
-  for child in node:
-    result.add $child
-
 func isReplyLink(node: XmlNode): bool =
   ## The "reply" link under each comment, or an element holding only it.
   if node.kind != xnElement:
@@ -48,6 +44,66 @@ proc removeReplyLinks(node: XmlNode) =
         child.removeReplyLinks()
       inc index
 
+proc firstText(node: XmlNode): XmlNode =
+  ## The first text node with content inside `node`.
+  for child in node:
+    if child.kind == xnText and child.text.strip().len > 0:
+      return child
+    if child.kind == xnElement:
+      result = child.firstText()
+      if not result.isNil:
+        return
+
+proc stripLeadingSpace(node: XmlNode, marks: set[char]): bool =
+  ## Strip `marks` from the start of `node`'s text, across the separate text
+  ## nodes `htmlparser` makes for entities such as `&gt;`. True once text
+  ## other than `marks` is reached.
+  for child in node:
+    if child.kind == xnText:
+      child.text = child.text.strip(trailing = false, chars = marks)
+      if child.text.len > 0:
+        return true
+    elif child.kind == xnElement and child.stripLeadingSpace(marks):
+      return true
+
+proc removeQuoteMark(paragraph: XmlNode): bool =
+  ## Strip the leading `>` with which Hacker News readers quote the comment
+  ## they reply to. True when `paragraph` was such a quote.
+  let text = paragraph.firstText()
+  if not text.isNil and text.text.strip(trailing = false).startsWith('>'):
+    discard paragraph.stripLeadingSpace(Whitespace + {'>'})
+    result = true
+
+proc addParagraph(html: var string, paragraph: XmlNode) =
+  if paragraph.len == 0 or paragraph.innerText().strip().len == 0:
+    return
+  let quoted = paragraph.removeQuoteMark()
+  if quoted:
+    html.add "<blockquote>"
+  html.add $paragraph
+  if quoted:
+    html.add "</blockquote>"
+
+proc paragraphsHtml(text: XmlNode): string =
+  ## The comment's text as paragraphs, with quoted ones in a `blockquote`.
+  ## Hacker News leaves its first paragraph bare and opens each later one
+  ## with an unclosed `<p>`.
+  var paragraph = newElement("p")
+  for child in text:
+    if child.kind == xnElement and child.tag in ["p", "pre"]:
+      result.addParagraph(paragraph)
+      paragraph = newElement("p")
+      if child.tag == "pre":
+        result.add $child
+      else:
+        for inner in child:
+          paragraph.add inner
+        result.addParagraph(paragraph)
+        paragraph = newElement("p")
+    else:
+      paragraph.add child
+  result.addParagraph(paragraph)
+
 proc readDepth(row: XmlNode): int =
   let indent = row.firstWithClass("td", "ind")
   if not indent.isNil:
@@ -72,7 +128,7 @@ proc readComment(row: XmlNode): Comment =
   let text = row.firstWithClass("div", "commtext")
   if not text.isNil:
     text.removeReplyLinks()
-    result.html = text.innerHtml()
+    result.html = text.paragraphsHtml()
 
 iterator commentRows(html: string): string =
   ## Each comment row's markup. The page's nested tables trip up
@@ -97,8 +153,9 @@ proc parseComments*(html: string): seq[Comment] =
         break
 
 proc commentsHtml*(story: Story, comments: openArray[Comment]): string =
-  ## The thread as HTML: each reply indented under its parent by one quote
-  ## level, up to `MaximumIndent`.
+  ## The thread as HTML: each reply indented under its parent as a
+  ## definition (`<dd>`), up to `MaximumIndent` levels, so a view can show
+  ## replies apart from the text commenters quote, which is a `blockquote`.
   result.add "<h2>" & xmltree.escape(story.title) & "</h2>"
   result.add "<p><em>" & $story.points & " points by " & xmltree.escape(story.user) & " " &
     xmltree.escape(story.age) & "</em></p>"
@@ -106,11 +163,8 @@ proc commentsHtml*(story: Story, comments: openArray[Comment]): string =
     result.add "<p>No comments yet.</p>"
   for comment in comments:
     let depth = min(comment.depth, MaximumIndent)
-    result.add "<blockquote>".repeat(depth)
+    result.add "<dl><dd>".repeat(depth)
     result.add "<p><strong>" & xmltree.escape(comment.user) & "</strong> · " &
       xmltree.escape(comment.age) & "</p>"
-    result.add (
-      if comment.html.len > 0: "<p>" & comment.html & "</p>"
-      else: "<p><em>[deleted]</em></p>"
-    )
-    result.add "</blockquote>".repeat(depth)
+    result.add (if comment.html.len > 0: comment.html else: "<p><em>[deleted]</em></p>")
+    result.add "</dd></dl>".repeat(depth)

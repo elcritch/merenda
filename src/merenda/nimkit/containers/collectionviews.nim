@@ -2551,6 +2551,15 @@ protocol DefaultCollectionViewDrawing of ViewDrawingProtocol:
       style.box.shadows,
       clips = true,
     )
+    if collectionView.isFocusVisible() and collectionView.focusRingType() != frtNone:
+      # The ring a scroll view draws around a focused document, drawn here
+      # because the collection view, not its content, holds the focus.
+      let ringStyle = context.appearance.resolveScrollViewStyle(
+        controlStyle(srScrollView, collectionView.widgetStateSet())
+      )
+      context.addFocusRing(
+        context.renderRectFor(collectionView.bounds()), ringStyle.box
+      )
 
 protocol DefaultCollectionViewAccessibility of AccessibilityProtocol:
   method accessibilityRole(collectionView: CollectionView): AccessibilityRole =

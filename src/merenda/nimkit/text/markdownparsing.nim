@@ -45,6 +45,48 @@ type
     highlightJob: MatterHighlightJob
     grammars: MatterGrammarCache
 
+const PreformattedTabWidth = 8 ## Browsers' default `tab-size`.
+
+func normalizedPreformatted*(text: string): string =
+  ## HTML preformatted text as a reader should see it: tabs expanded, blank
+  ## lines at either end and trailing spaces dropped, and the indentation
+  ## every line shares removed. Blank lines and indentation inside are kept.
+  var lines: seq[string]
+  for line in text.splitLines():
+    var expanded = ""
+    for character in line:
+      if character == '\t':
+        expanded.add ' '.repeat(
+          PreformattedTabWidth - expanded.len mod PreformattedTabWidth
+        )
+      else:
+        expanded.add character
+    lines.add expanded.strip(leading = false)
+  var
+    first = 0
+    last = lines.high
+  while first <= last and lines[first].len == 0:
+    inc first
+  while last >= first and lines[last].len == 0:
+    dec last
+  var indent = int.high
+  for index in first .. last:
+    if lines[index].len > 0:
+      indent = min(indent, lines[index].len - lines[index].strip(trailing = false).len)
+  for index in first .. last:
+    if index > first:
+      result.add '\n'
+    result.add lines[index].substr(min(indent, lines[index].len))
+
+proc codeBlockSource*(chunk: DocChunk, index: int): string =
+  ## The text a code block renders and highlights. HTML preformatted text is
+  ## normalized; Markdown code keeps its text apart from edge newlines.
+  result = chunk.innerText(index)
+  result = (
+    if dfWrapPreformatted in chunk[index].flags: result.normalizedPreformatted()
+    else: result.strip(chars = {'\n'})
+  )
+
 proc collectCodeBlocks(tree: MarkdownTree, codes: var seq[MarkdownCodeSource]) =
   ## Number the code blocks for highlighting, sharing one number between
   ## blocks with the same source and language.
@@ -54,10 +96,8 @@ proc collectCodeBlocks(tree: MarkdownTree, codes: var seq[MarkdownCodeSource]) =
     for index in 0 ..< chunk.len:
       if chunk[index].kind != dkCodeBlock:
         continue
-      let key = (
-        source: chunk.innerText(index).strip(chars = {'\n'}),
-        language: chunk.attr(index, dakLanguage),
-      )
+      let key =
+        (source: chunk.codeBlockSource(index), language: chunk.attr(index, dakLanguage))
       var codeIndex = seen.getOrDefault(key, -1)
       if codeIndex < 0:
         codeIndex = codes.len

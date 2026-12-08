@@ -466,7 +466,7 @@ proc startTag(
   of htTd:
     extra = tokenizer.cellAlignment()
   of PreformattedTags:
-    flags.incl dfPreformatted
+    flags = {dfPreformatted, dfWrapPreformatted}
   else:
     discard
   if kind in BlockKinds:
@@ -560,15 +560,17 @@ proc addHtml*(builder: var DocBuilder, state: var HtmlTreeState, html: string) =
     of htkText:
       state.addText(builder, tokenizer.text)
     of htkStartTag:
+      state.skipNewline = false
       state.startTag(builder, tokenizer)
       if tokenizer.inRawText:
         state.rawTag = tokenizer.name
     of htkEndTag:
+      state.skipNewline = false
       if tokenizer.name == state.rawTag:
         state.rawTag.setLen(0)
       state.endTag(builder, tokenizer.name)
     of htkComment:
-      discard
+      state.skipNewline = false
   builder.sourceOffset = base + html.len
 
 proc closeHtml*(builder: var DocBuilder, state: var HtmlTreeState) =

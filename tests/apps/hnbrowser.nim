@@ -1,5 +1,5 @@
 ## The Hacker News reader's page parsing.
-import std/[htmlparser, strutils, unittest, xmltree]
+import std/[strutils, unittest]
 
 import ../../apps/hnbrowser/parsing/[articles, comments, frontpage]
 
@@ -59,7 +59,7 @@ suite "Hacker News reader":
       "<html><body><nav><a href='/'>Home</a></nav><div class='sidebar'><p>Ad</p></div>" &
       "<div class='post'><p>" & "Body text. ".repeat(30) & "</p><p>More.</p>" &
       "<aside>Related</aside></div><footer>Copyright</footer></body></html>"
-    let content = $parseHtml(page).findMainContent()
+    let content = articleHtml(page, "text/html", "https://example.test/")
     check "Body text." in content
     check "Home" notin content
     check "Related" notin content
@@ -75,7 +75,7 @@ suite "Hacker News reader":
       ] &
       CommentRow % [
         "2", "1", "40", "grace", "1 hour ago",
-        "<div class=\"commtext c00\">A reply</div>",
+        "<div class=\"commtext c00\">&gt; First<p>A reply</div>",
       ] & CommentRow % ["3", "0", "0", "", "1 hour ago", "<span>[flagged]</span>"] &
       "</table></body></html>"
     let thread = parseComments(page)
@@ -90,8 +90,26 @@ suite "Hacker News reader":
     check thread[2].html.len == 0
     let html = Story(title: "A <Post>").commentsHtml(thread)
     check "A &lt;Post&gt;" in html
-    check "<blockquote><p><strong>grace</strong>" in html
+    # Replies indent without being set as quotes; only quoted text is.
+    check "<dl><dd><p><strong>grace</strong>" in html
+    check "<blockquote><p>First</p></blockquote><p>A reply</p>" in html
     check "[deleted]" in html
+
+  test "keeps short Ask HN posts separate from their comments":
+    let page =
+      "<div class='toptext'>What are you building?</div>" & "<div class='comment'><p>" &
+      "A long comment. ".repeat(50) & "</p></div>"
+    let content = articleHtml(page, "text/html", HnUrl & "item?id=102")
+    check "What are you building?" in content
+    check "A long comment." notin content
+
+  test "shows short pages that have no article as they are":
+    let content = articleHtml(
+      "<html><body><p>Just a short note.</p></body></html>", "text/html",
+      "https://example.test/note",
+    )
+    check "Just a short note." in content
+    check "Could not load" notin content
 
   test "shows non-HTML downloads without parsing them":
     check articleHtml("a < b", "text/plain", "https://example.com/a.txt") ==

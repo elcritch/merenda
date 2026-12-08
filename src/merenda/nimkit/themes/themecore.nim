@@ -143,7 +143,16 @@ type
     minSize*: Size
     chrome*: string
 
+  TabViewMode* = enum ## How a tab view's tabs meet its panel.
+    tvmInset ## Segmented tabs straddle the panel's edge, as on macOS.
+    tvmTraditional
+      ## Folder tabs rise from the panel's edge, the selected one joined to
+      ## it, as on Windows and in GTK.
+    tvmSeparate ## Segmented tabs sit clear of the panel, beside its edge.
+
   TabViewStyle* = object
+    mode*: TabViewMode
+      ## `-nimkit-tab-mode` on `tab-panel`: inset, traditional or separate.
     tabHeight*: float32
     tabSegmentHeight*: float32
     tabMinWidth*: float32
@@ -1953,6 +1962,12 @@ proc resolveTabViewStyle*(theme: Theme, context: StyleContext): TabViewStyle =
     padding = theme.insetsRule(context, StylePadding, insets(0.0'f32, 12.0'f32))
     tabHeight = max(minSize.height, 0.0'f32)
   TabViewStyle(
+    mode: (
+      case theme.keywordRule(panelContext, StyleTabMode, "inset")
+      of "traditional": tvmTraditional
+      of "separate": tvmSeparate
+      else: tvmInset
+    ),
     tabHeight: tabHeight,
     tabSegmentHeight: max(segmentSize.height, 0.0'f32),
     tabMinWidth: max(minSize.width, 0.0'f32),

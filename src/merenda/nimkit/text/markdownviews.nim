@@ -17,6 +17,7 @@ import std/hashes
 from pkg/pixie import resize
 
 from figdraw import FontRef, SystemTypeface, Utf8Runes, arrangedGlyphs, len, pairs, `[]`
+from figdraw/extras/systemfonts import findSystemFontFile, findSystemTypeface
 from pkg/vmath import x, y
 
 import sigils/[core, threads]
@@ -77,6 +78,7 @@ const
   MarkdownHeadingDisclosureIndent = 24.0'f32
   MarkdownHeadingDisclosureSize = 16.0'f32
   MarkdownQuoteIndent = 16.0'f32 ## Margin added to each nested quote level.
+  MarkdownDefinitionIndent = 20.0'f32 ## Margin added to each definition level.
   MarkdownQuoteBarWidth = 3.0'f32
 
 type
@@ -114,6 +116,9 @@ type
     linkColor*: Color ## Linked text and image descriptions.
     codeColor*: Color ## Inline and fenced code text.
     quoteColor*: Color ## Block quote contents.
+    definitionGuides*: bool
+      ## Draw the quote bar beside each definition (`<dd>`) while keeping its
+      ## text color, as threaded replies are shown.
     mutedColor*: Color ## Raw HTML and code-language labels.
     ruleColor*: Color ## Quotes, table separators, and thematic breaks.
     syntaxTokenColors*: array[SyntaxTokenClass, Color]
@@ -171,9 +176,11 @@ type
     codeStart: int
     codeIndex: int
     codeAttributes: TextAttributes
+    wraps: bool
     slices: seq[MarkdownCodeSlice]
 
   MarkdownCodeBlockScrollPresentation = object
+    wraps: bool
     range: TextRange
     storage: TextStorage
     scrollView: ScrollView
@@ -632,6 +639,27 @@ func boldFontVariant(fontName: string): string =
       break
   parts.dir / (stem & "-Bold" & parts.ext)
 
+var styledFaces {.threadvar.}: Table[string, SystemTypeface]
+
+proc styledSystemFace(fontName, styledName, styleName: string): SystemTypeface =
+  ## The installed `styleName` face, such as "Bold", of `fontName`'s family
+  ## when no `styledName` file exists. A variable font such as the macOS
+  ## system font keeps every weight in one file, so there is no
+  ## `SFNS-Bold.ttf` to name and text set in it would stay regular.
+  if styledName.len == 0:
+    return
+  if styledName in styledFaces:
+    return styledFaces[styledName]
+  if findSystemFontFile([styledName]).len == 0:
+    let
+      stem = fontName.splitFile().name
+      # The font service names the macOS system font's faces "System Font".
+      family = (if stem == "SFNS": "System Font" else: stem)
+      face = findSystemTypeface([family & " " & styleName])
+    if face.isSome:
+      result = face.get()
+  styledFaces[styledName] = result
+
 func italicFontVariant(fontName: string): string =
   if fontName.len == 0:
     return
@@ -666,6 +694,8 @@ proc initMarkdownStyle*(): MarkdownStyle =
     bodyFontName: bodyFontName,
     emphasisFontName: bodyFontName.italicFontVariant(),
     strongFontName: bodyFontName.boldFontVariant(),
+    strongFontFace:
+      bodyFontName.styledSystemFace(bodyFontName.boldFontVariant(), "Bold"),
     codeFontName: codeFontName,
     emphasisCodeFontName: codeFontName.italicFontVariant(),
     strongCodeFontName: codeFontName.boldFontVariant(),
@@ -1028,10 +1058,16 @@ proc add(builder: var MarkdownBuilder, value: string, attributes: TextAttributes
   builder.runs.add(initTextRange(start, length), attributes)
 
 proc addBlockBreak(builder: var MarkdownBuilder, attributes: TextAttributes) =
-  if builder.text.len == 0 or builder.text.endsWith("\n\n"):
+  if builder.text.len == 0:
     return
   if builder.text.endsWith("\n"):
-    builder.add("\n", attributes)
+    # Trailing source newlines are inside a wrapped preformatted panel.
+    # Leave a layout line outside it before drawing the next block.
+    let afterPreformatted =
+      builder.codeBlocks.len > 0 and builder.codeBlocks[^1].wraps and
+      builder.codeBlocks[^1].range.maxIndex == builder.runeLength
+    if afterPreformatted or not builder.text.endsWith("\n\n"):
+      builder.add("\n", attributes)
   else:
     builder.add("\n\n", attributes)
 
@@ -1750,14 +1786,16 @@ proc renderCodeBlock(
     source, info: string,
     codeIndex: int,
     attributes: TextAttributes,
+    wraps: bool,
 ) =
-  ## A code block's `[info]` label and highlighted source, kept as an
-  ## embedded presentation the view can scroll sideways.
+  ## Wrapped HTML blocks use the document layout. Markdown blocks can scroll
+  ## sideways in their own view.
   var renderedCode = builder.childBuilder()
   var codeAttributes = renderedCode.style.codeAttributes(attributes)
   codeAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
-  codeAttributes.paragraphStyle.lineBreakMode = tlbmClipping
-  if info.len > 0:
+  codeAttributes.paragraphStyle.lineBreakMode =
+    (if wraps: tlbmCharWrapping else: tlbmClipping)
+  if info.len > 0 and not wraps:
     var infoAttributes = renderedCode.style.mutedCodeAttributes(attributes)
     infoAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
     infoAttributes.paragraphStyle.lineBreakMode = tlbmClipping
@@ -1776,6 +1814,7 @@ proc renderCodeBlock(
       codeStart: codeStart,
       codeIndex: codeIndex,
       codeAttributes: codeAttributes,
+      wraps: wraps,
     )
     let codeLength = renderedCode.runeLength - codeStart
     if codeLength > 0:
@@ -1929,7 +1968,7 @@ proc renderInline(
   of dkHardBreak:
     builder.add("\n", attributes)
   of dkCode, dkKeyboard:
-    builder.add(chunk.innerText(index), builder.style.codeAttributes(attributes))
+    builder.renderInlineChildren(chunk, index, builder.style.codeAttributes(attributes))
   of dkStrike:
     var strikeAttributes = attributes
     strikeAttributes.strikethroughStyle = tldsSingle
@@ -2146,8 +2185,9 @@ proc renderCodeBlockNode(
     attributes: TextAttributes,
 ) =
   let
-    source = chunk.innerText(index)
+    source = chunk.codeBlockSource(index)
     language = chunk.attr(index, dakLanguage)
+    wraps = dfWrapPreformatted in chunk[index].flags
     position = DocPos(chunk: chunk.id, node: uint32(index))
   when MarkdownMermaidEnabled:
     if not builder.tree.isNil:
@@ -2163,13 +2203,14 @@ proc renderCodeBlockNode(
       ):
     return
   builder.renderCodeBlock(
-    source.strip(chars = {'\n'}),
+    source,
     language,
     if builder.highlightsCode and not builder.tree.isNil:
       builder.tree.codeIndices.getOrDefault(position, -1)
     else:
       -1,
     attributes,
+    wraps,
   )
 
 proc renderBlock(
@@ -2207,6 +2248,17 @@ proc renderBlock(
     quoted.sectionIdentifier = builder.sectionIdentifier
     quoted.renderContainer(tree, item, quoteAttributes)
     builder.addQuote(quoted, quoteAttributes)
+  of dkDefinition:
+    var indented = attributes
+    indented.paragraphStyle.firstLineHeadIndent += MarkdownDefinitionIndent
+    indented.paragraphStyle.headIndent += MarkdownDefinitionIndent
+    if builder.style.definitionGuides:
+      var guided = builder.childBuilder()
+      guided.sectionIdentifier = builder.sectionIdentifier
+      guided.renderContainer(tree, item, indented)
+      builder.addQuote(guided, indented)
+    else:
+      builder.renderContainer(tree, item, indented)
   of dkList:
     builder.renderList(tree, item, 0, attributes)
   of dkTable:
@@ -2428,6 +2480,7 @@ proc resolveMarkdownRangeLayout(
     presentation: var MarkdownRangeLayout,
     range: TextRange,
     snapshot: TextLayoutSnapshot,
+    fillsLine = false,
 ) =
   let layoutHash = int(snapshot.layoutHash)
   if presentation.resolved and presentation.layoutHash == layoutHash:
@@ -2436,8 +2489,16 @@ proc resolveMarkdownRangeLayout(
   presentation = MarkdownRangeLayout(layoutHash: layoutHash, resolved: true)
   for fragment in snapshot.lineFragments:
     if fragment.textRange.textRangesIntersect(range):
-      let fragmentRect =
+      var fragmentRect =
         if fragment.usedRect.isEmpty: fragment.fragmentRect else: fragment.usedRect
+      if fillsLine:
+        fragmentRect = rect(
+          fragmentRect.origin,
+          initSize(
+            max(fragment.fragmentRect.maxX - fragmentRect.minX, 0),
+            fragmentRect.size.height,
+          ),
+        )
       if presentation.rect.isEmpty:
         presentation.rect = fragmentRect
         presentation.firstLineRect = fragmentRect
@@ -2664,11 +2725,14 @@ proc layoutMarkdownCodeBlocks(
   if viewportRight <= 0.0'f32:
     return
   for presentation in textView.markdownCodeBlocks.mitems:
-    presentation.rangeLayout.resolveMarkdownRangeLayout(presentation.range, snapshot)
-    if presentation.rangeLayout.rect.intersection(bufferedVisible).isEmpty:
-      textView.evictMarkdownEmbedded(presentation)
-    else:
-      textView.layoutMarkdownCodeBlock(presentation, viewportRight, style.padding.right)
+    if not presentation.wraps:
+      presentation.rangeLayout.resolveMarkdownRangeLayout(presentation.range, snapshot)
+      if presentation.rangeLayout.rect.intersection(bufferedVisible).isEmpty:
+        textView.evictMarkdownEmbedded(presentation)
+      else:
+        textView.layoutMarkdownCodeBlock(
+          presentation, viewportRight, style.padding.right
+        )
 
 proc layoutMarkdownTables(
     textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
@@ -2807,7 +2871,7 @@ proc installMarkdownCodeBlocks(
   textView.clearMarkdownCodeBlocks()
   for codeBlock in codeBlocks:
     textView.markdownCodeBlocks.add MarkdownCodeBlockScrollPresentation(
-      range: codeBlock.range, storage: codeBlock.storage
+      range: codeBlock.range, storage: codeBlock.storage, wraps: codeBlock.wraps
     )
   textView.hasMarkdownEmbeddedViewport = false
   textView.setNeedsLayout()
@@ -2834,6 +2898,11 @@ when defined(merendaTests):
     let textView = MarkdownTextView(view.textView())
     for item in textView.markdownTables:
       result.tables.add item.storage
+
+  proc markdownQuoteRangesForTest*(view: MarkdownView): seq[TextRange] =
+    ## The text ranges drawn with a quote bar.
+    for item in MarkdownTextView(view.textView()).markdownQuotes:
+      result.add item.range
 
 proc markdownTextLayoutDidComplete(
     textView: MarkdownTextView, snapshot: TextLayoutSnapshot
@@ -2920,7 +2989,7 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
         var blockRects: seq[Rect]
         for presentation in textView.markdownCodeBlocks.mitems:
           presentation.rangeLayout.resolveMarkdownRangeLayout(
-            presentation.range, snapshot
+            presentation.range, snapshot, fillsLine = presentation.wraps
           )
           let blockRect = textView.codeBlockRect(presentation.rangeLayout.rect, style)
           if not blockRect.intersection(bufferedVisible).isEmpty:
