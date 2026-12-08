@@ -118,7 +118,7 @@ type
     invertScrollingHandler: InvertScrollingHandler
     uiScaleHandler: UiScaleHandler
     textRenderingHandler: TextRenderingHandler
-    textRendering: TextRenderingSettings
+    appliedTextRendering: TextRenderingSettings
     themeHandler: SettingsThemeHandler
     saveDefaultsHandler: SettingsSaveHandler
     autoSaveDefaultsHandler: SettingsAutoSaveHandler
@@ -788,25 +788,31 @@ func detail(positioning: GlyphPositioning): string =
   of gpSubpixelGlyphs:
     "Aligns glyphs to pixels; sharpest on low-resolution displays."
 
+proc textRenderingStatus*(
+    rendering: TextRenderingSettings, scale: float32, supported: bool
+): string =
+  ## Describe the glyph rendering in effect at `scale` for the settings panel.
+  if not supported:
+    return "Text rendering options apply only to the OpenGL and Vulkan renderers."
+  "Using " & rendering.resolve(scale).summary() & " at " & uiScaleTitle(scale) &
+    " scale (" & scale.resolutionTitle() & ")."
+
 proc updateTextRenderingDisplay(settings: MerendaSettingsController) =
   ## Show the selected mode's effect and what it resolves to on this display.
   if not settings.glyphPositioningDetail.isNil:
-    settings.glyphPositioningDetail.text = settings.textRendering.positioning.detail()
+    settings.glyphPositioningDetail.text =
+      settings.appliedTextRendering.positioning.detail()
   if settings.textRenderingDisplay.isNil:
     return
-  let scale = settings.appliedUiScale
-  var text =
-    uiScaleTitle(scale) & " scale, " & scale.resolutionTitle() & ": " &
-    settings.textRendering.resolve(scale).summary() & "."
-  if not textRenderingSupported():
-    text = "This renderer ignores these options. " & text
-  settings.textRenderingDisplay.text = text
+  settings.textRenderingDisplay.text = settings.appliedTextRendering.textRenderingStatus(
+    settings.appliedUiScale, textRenderingSupported()
+  )
 
 proc textRendering*(settings: MerendaSettingsController): TextRenderingSettings =
   ## Return the glyph rendering options selected in the settings panel.
   if settings.isNil:
     return defaultTextRenderingSettings()
-  settings.textRendering
+  settings.appliedTextRendering
 
 proc `textRendering=`*(
     settings: MerendaSettingsController, rendering: TextRenderingSettings
@@ -814,7 +820,7 @@ proc `textRendering=`*(
   ## Synchronize the glyph rendering options without invoking their action.
   if settings.isNil:
     return
-  settings.textRendering = rendering
+  settings.appliedTextRendering = rendering
   if not settings.glyphPositioningPicker.isNil:
     settings.glyphPositioningPicker.selectedIndex = rendering.positioning.ord
   if not settings.lcdFilteringButton.isNil:
@@ -865,7 +871,7 @@ proc committedSettings(settings: MerendaSettingsController): MerendaSettings =
   )
   result.invertScrolling = settings.invertScrolling()
   result.uiScale = settings.appliedUiScale
-  result.textRendering = settings.textRendering
+  result.textRendering = settings.appliedTextRendering
   result.autoSaveDefaults = settings.autoSaveDefaults
 
 proc currentSettings*(settings: MerendaSettingsController): MerendaSettings =
@@ -983,7 +989,7 @@ proc uiScaleDidChange(settings: MerendaSettingsController, sender: DynamicAgent)
 proc commitTextRendering(
     settings: MerendaSettingsController, rendering: TextRenderingSettings
 ) =
-  settings.textRendering = rendering
+  settings.appliedTextRendering = rendering
   settings.updateTextRenderingDisplay()
   if not settings.textRenderingHandler.isNil:
     settings.textRenderingHandler(rendering)
@@ -995,13 +1001,13 @@ proc glyphPositioningDidChange(
   if sender of ComboBox:
     let index = ComboBox(sender).selectedIndex()
     if index in GlyphPositioning.low.ord .. GlyphPositioning.high.ord:
-      var rendering = settings.textRendering
+      var rendering = settings.appliedTextRendering
       rendering.positioning = GlyphPositioning(index)
       settings.commitTextRendering(rendering)
 
 proc lcdFilteringDidChange(settings: MerendaSettingsController, sender: DynamicAgent) =
   if sender of Button:
-    var rendering = settings.textRendering
+    var rendering = settings.appliedTextRendering
     rendering.lcdFiltering = Button(sender).state == bsOn
     settings.commitTextRendering(rendering)
 
@@ -1180,7 +1186,7 @@ proc initMerendaSettingsController(
   settings.invertScrollingHandler = invertScrollingHandler
   settings.uiScaleHandler = uiScaleHandler
   settings.textRenderingHandler = textRenderingHandler
-  settings.textRendering = initialTextRendering
+  settings.appliedTextRendering = initialTextRendering
   settings.themeHandler = themeHandler
   settings.saveDefaultsHandler = saveDefaultsHandler
   settings.autoSaveDefaultsHandler = autoSaveDefaultsHandler
@@ -1250,9 +1256,8 @@ proc initMerendaSettingsController(
       increment = 0.1,
     )
     invertScrollingButton = newCheckBox("Invert scrolling direction")
-    textRenderingForm = newFormView()
-    glyphPositioningLabel = newFormLabel("Glyph Positioning")
-    glyphPositioningControl = newStackView(laVertical)
+    textRenderingLabel = newFormLabel("Text Rendering")
+    textRenderingOptions = newStackView(laVertical)
     glyphPositioningTitles = block:
       var titles: seq[string]
       for positioning in GlyphPositioning:
@@ -1260,9 +1265,7 @@ proc initMerendaSettingsController(
       titles
     glyphPositioningPicker = newComboBox(glyphPositioningTitles)
     glyphPositioningDetail = newStatusLabel()
-    lcdFilteringLabel = newFormLabel("Edge Filter")
     lcdFilteringButton = newCheckBox("Soften edges with LCD filter")
-    textRenderingDisplayLabel = newFormLabel("This Display")
     textRenderingDisplay = newStatusLabel()
     autoSaveDefaultsButton = newCheckBox("Remember changes for future launches")
     themeChanged = actionSelector(sig"themeChanged")
@@ -1301,7 +1304,7 @@ proc initMerendaSettingsController(
   result.autoSaveDefaultsButton = autoSaveDefaultsButton
   result.xFirstResponder = themePicker
 
-  for form in [appearanceForm, textRenderingForm, typographyForm, behaviorForm]:
+  for form in [appearanceForm, typographyForm, behaviorForm]:
     form.edgeInsets = insets(0.0)
     form.spacing[dcol] = 12.0
     form.spacing[drow] = 10.0
@@ -1429,21 +1432,17 @@ proc initMerendaSettingsController(
 
   glyphPositioningPicker.identifier = SettingsGlyphPositioningIdentifier
   glyphPositioningPicker.accessibilityLabel = "Glyph positioning"
-  glyphPositioningPicker.selectedIndex = result.textRendering.positioning.ord
+  glyphPositioningPicker.selectedIndex = result.appliedTextRendering.positioning.ord
   glyphPositioningPicker.target = newActionTarget(
     glyphPositioningChanged,
     proc(sender: DynamicAgent) =
       settings.glyphPositioningDidChange(sender),
   )
   glyphPositioningPicker.action = glyphPositioningChanged
-  glyphPositioningControl.spacing = 4.0
-  glyphPositioningControl.alignment = svaLeading
-  glyphPositioningControl.addArrangedSubview(
-    glyphPositioningPicker, glyphPositioningDetail
-  )
   lcdFilteringButton.identifier = SettingsLcdFilteringIdentifier
   lcdFilteringButton.accessibilityLabel = "Soften edges with LCD filter"
-  lcdFilteringButton.state = if result.textRendering.lcdFiltering: bsOn else: bsOff
+  lcdFilteringButton.state =
+    if result.appliedTextRendering.lcdFiltering: bsOn else: bsOff
   lcdFilteringButton.target = newActionTarget(
     lcdFilteringChanged,
     proc(sender: DynamicAgent) =
@@ -1451,6 +1450,14 @@ proc initMerendaSettingsController(
   )
   lcdFilteringButton.action = lcdFilteringChanged
   textRenderingDisplay.identifier = SettingsTextRenderingDisplayIdentifier
+  if not textRenderingSupported():
+    glyphPositioningPicker.enabled = false
+    lcdFilteringButton.enabled = false
+  textRenderingOptions.spacing = 6.0
+  textRenderingOptions.alignment = svaLeading
+  textRenderingOptions.addArrangedSubview(
+    glyphPositioningDetail, lcdFilteringButton, textRenderingDisplay
+  )
 
   autoSaveDefaultsButton.identifier = SettingsAutoSaveDefaultsIdentifier
   autoSaveDefaultsButton.accessibilityLabel = "Remember changes for future launches"
@@ -1466,18 +1473,14 @@ proc initMerendaSettingsController(
   appearanceForm.addRow(themeLabel, themePicker)
   if includesUiScale:
     appearanceForm.addRow(uiScaleLabel, uiScaleControl)
+  if includesTextRendering:
+    # The options sit in a label-less row so the form label stays centered on
+    # the picker, like the Theme row.
+    appearanceForm.addRow(textRenderingLabel, glyphPositioningPicker)
+    appearanceForm.addRow(nil, textRenderingOptions)
   appearancePage.stack.addArrangedSubview(
     newHeadingLabel("Appearance"), newLabel(appearanceSummary), appearanceForm
   )
-  if includesTextRendering:
-    textRenderingForm.addRow(glyphPositioningLabel, glyphPositioningControl)
-    textRenderingForm.addRow(lcdFilteringLabel, lcdFilteringButton)
-    textRenderingForm.addRow(textRenderingDisplayLabel, textRenderingDisplay)
-    appearancePage.stack.addArrangedSubview(
-      newHeadingLabel("Text Rendering"),
-      newLabel("Tune glyph rendering for sharper text on low-resolution displays."),
-      textRenderingForm,
-    )
   appearancePage.stack.addFlexibleSpacer()
 
   typographyForm.addRow(interfaceFontLabel, interfaceFontButton)

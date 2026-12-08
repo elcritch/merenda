@@ -136,6 +136,13 @@ suite "nimkit backend":
         sleep(5)
       check rendered
 
+  test "display diagnostics detect X11 windows presented by XWayland":
+    check nimkitBackend.runsUnderXWayland("x11", "wayland-0", "")
+    check nimkitBackend.runsUnderXWayland("x11", "", "Wayland")
+    check not nimkitBackend.runsUnderXWayland("x11", "", "x11")
+    check not nimkitBackend.runsUnderXWayland("x11", "", "")
+    check not nimkitBackend.runsUnderXWayland("wayland", "wayland-0", "wayland")
+
   test "layer surface APIs are limited to Wayland platforms":
     when defined(linux) or defined(bsd):
       check declared(nimkitBackend.LayerSurfaceConfig)

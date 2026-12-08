@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Merenda Settings' Appearance tab adds a Text Rendering option (#290). It
+  chooses glyph positioning (Automatic, Standard, Subpixel shift or Subpixel
+  glyphs) and can soften edges with an LCD filter. Changes apply live to every
+  window, including windows drawn on the render thread, and Kosmo saves them
+  in `merendaGlyphPositioning` and `merendaLcdFiltering`. Automatic uses
+  subpixel glyphs below 1.5x scale, where they are sharpest, and standard
+  positioning above it, unless `FIGDRAW_TEXT_SUBPIXEL_POSITIONING` is set.
+  The options apply to the OpenGL and Vulkan renderers. Use them with FigDraw's
+  device-pixel glyph snapping (elcritch/figdraw#127) for the sharpest text.
+- Each new window logs a "Merenda window display" line with its window system,
+  XWayland status, renderer, native and applied scale, resolution, screen and
+  framebuffer size, and text rendering, to help diagnose blurry text.
 - Markdown and URL asset downloads use Sigils 0.40.0's bounded async HTTP
   queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
   `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available
