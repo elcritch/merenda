@@ -29,9 +29,10 @@
 - The Hacker News app wraps long titles in cards that grow to fit, rounds
   the cards and shows each story's comment thread in a Comments tab.
 - The Hacker News app extracts articles with a Nim port of Mozilla
-  Readability and shows short pages without an article as they are. Comment
-  replies are indented rather than set as quotes, so only the text a
-  commenter quotes with `>` is greyed.
+  Readability and shows short pages without an article as they are.
+  Embedded figures and players, which the reader cannot run, become links
+  to their pages beside their captions. Comment replies are indented rather
+  than set as quotes, so only the text a commenter quotes with `>` is greyed.
 - `HtmlView` wraps `<pre>` blocks to the reader width and normalizes their
   spacing: tabs expand, edge blank lines, trailing spaces and the shared
   indentation are removed. `<dd>` definitions are indented.

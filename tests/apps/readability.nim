@@ -98,6 +98,22 @@ suite "Reader article extraction":
     require lazy.isSome
     check "src=\"https://example.test/blog/images/sample.png\"" in lazy.get().content
 
+  test "links to embedded figures, which the reader cannot run":
+    let extracted = readArticle(
+      "<article><p>" & Body.repeat(6) & "</p><figure><iframe src='/figures/one.html'>" &
+        "</iframe><figcaption>Figure 1. An animation.</figcaption></figure>" &
+        "<iframe src='javascript:alert(1)'></iframe><p>" & Body.repeat(6) &
+        "</p></article>",
+      "https://example.test/blog/post.html",
+    )
+    require extracted.isSome
+    let content = extracted.get().content
+    check "<a href=\"https://example.test/figures/one.html\">Open the interactive figure</a>" in
+      content
+    check "Figure 1. An animation." in content
+    check "<iframe" notin content
+    check "alert(1)" notin content
+
   test "retries with relaxed cleanup, and returns none when no text survives":
     let html = "<div class='comment'><p>A short standalone article.</p></div>"
     let extracted = readArticle(html)

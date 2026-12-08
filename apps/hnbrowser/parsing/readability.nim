@@ -7,8 +7,8 @@
 ## Upstream revision: ab4027a8b37669745016869a37a504727992b2ba. This port uses XmlNode
 ## trees, so malformed HTML is subject to std/htmlparser's recovery rules.
 ## It uses the default Readability options and inline visibility attributes.
-## Noscript image recovery is omitted. Embedded players and inline SVG
-## are dropped because HtmlView cannot render them.
+## Noscript image recovery is omitted. HtmlView cannot run embedded pages
+## and players, so each becomes a link to its source; inline SVG is dropped.
 
 import std/[math, options, strtabs, strutils, tables, unicode, uri, xmltree]
 
@@ -418,6 +418,31 @@ proc shareElement(node: XmlNode): bool =
     if word in ["share", "sharedaddy"]:
       return node.innerText().textLength() < CharacterThreshold
 
+proc unsafeLink(value: string): bool =
+  let schemeEnd = value.find(':')
+  if schemeEnd >= 0:
+    let scheme = value[0 ..< schemeEnd]
+      .strip()
+      .toLowerAscii()
+      .replace("\t")
+      .replace("\n")
+      .replace("\r")
+    result = scheme == "javascript"
+
+proc embedLink(node: XmlNode, inFigure: bool): XmlNode =
+  ## A link to what an `iframe`, `embed` or `object` shows, such as an
+  ## interactive figure, since HtmlView cannot run it. Nil without a source.
+  let source = node.attr(if node.tag == "object": "data" else: "src").strip()
+  if source.len == 0 or source.unsafeLink():
+    return
+  let link = newElement("a")
+  link.attrs = {"href": source}.toXmlAttributes()
+  link.add newText(
+    if inFigure: "Open the interactive figure" else: "Open the embedded content"
+  )
+  result = newElement("p")
+  result.add link
+
 proc cleanPass(
     parent: XmlNode,
     tags: openArray[string],
@@ -435,8 +460,12 @@ proc cleanPass(
     if node.kind == xnElement:
       let tag = node.tag
       if tags.len == 0:
-        if tag in VideoTags or
-            tag in
+        if tag in VideoTags:
+          let link = node.embedLink(inFigure or parent.tag == "figure")
+          if not link.isNil:
+            children.add link
+          continue
+        if tag in
             ["footer", "link", "aside", "nav", "input", "textarea", "select", "button"] or
             (depth > 0 and node.shareElement()) or
             (tag in ["h1", "h2"] and node.classWeight(flags) < 0):
@@ -497,17 +526,6 @@ proc cleanArticle(root: XmlNode, flags: set[ReaderFlag]) =
     for tag in ["table", "ul", "div"]:
       root.cleanPass([tag], flags)
   root.tidyArticle()
-
-proc unsafeLink(value: string): bool =
-  let schemeEnd = value.find(':')
-  if schemeEnd >= 0:
-    let scheme = value[0 ..< schemeEnd]
-      .strip()
-      .toLowerAscii()
-      .replace("\t")
-      .replace("\n")
-      .replace("\r")
-    result = scheme == "javascript"
 
 proc absoluteUrl(value, base, url: string): string =
   if base != url and value.startsWith('#'):
