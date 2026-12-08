@@ -11,3 +11,10 @@ proc firstWithClass*(node: XmlNode, tag, name: string): XmlNode =
   for item in node.findAll(tag):
     if item.hasClass(name):
       return item
+
+proc userName*(node: XmlNode): string =
+  ## The name in the first link to a user profile under `node`. Hacker News
+  ## dropped the `hnuser` class from these links, so match on the address.
+  for link in node.findAll("a"):
+    if link.hasClass("hnuser") or link.attr("href").startsWith("user?id="):
+      return link.innerText()

@@ -15,6 +15,7 @@ type
     collection: BackRef[CollectionView]
     scope: BindingScope
     build: CollectionRowBuilder
+    sizingRow: DirectView ## Builds rows off screen to measure their heights.
     closed: bool
     applyingSelection: bool
 
@@ -114,6 +115,24 @@ protocol DirectCollectionRowsDelegate of CollectionViewDelegate:
     discard objectValue
     if not rows.closed and view of DirectView:
       rows.build(DirectView(view), rows.controller, identifier)
+
+  method heightForCollectionItem(
+      rows: CollectionRows,
+      collectionView: CollectionView,
+      index: int,
+      identifier: string,
+      width: float32,
+  ): float32 =
+    discard index
+    if rows.closed:
+      return
+    if rows.sizingRow.isNil:
+      rows.sizingRow = newDirectView(detached = true)
+    # Off screen the row has no superview, so give it the collection's
+    # appearance to measure with the fonts and spacing it will have there.
+    rows.sizingRow.appearance = collectionView.effectiveAppearance()
+    rows.build(rows.sizingRow, rows.controller, identifier)
+    rows.sizingRow.sizeThatFits(initFittingSize(width = width)).height
 
   method retainCollectionItemView(
       rows: CollectionRows,
@@ -224,6 +243,10 @@ proc close*(rows: CollectionRows) =
     else:
       controller.disconnect(arrayControllerDidChange, rows, retireMissingRows)
     rows.scope.dispose()
+    if not rows.sizingRow.isNil:
+      rows.sizingRow.retireEffects()
+      rows.sizingRow.clear()
+      rows.sizingRow = nil
     let collection = rows.collection{}
     if not collection.isNil:
       if sourceDispatchActive(Agent(collection)):

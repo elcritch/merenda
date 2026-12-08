@@ -22,9 +22,7 @@ proc readSubtext(story: var Story, row: XmlNode) =
   let score = row.firstWithClass("span", "score")
   if not score.isNil:
     story.points = score.innerText().leadingInt()
-  let user = row.firstWithClass("a", "hnuser")
-  if not user.isNil:
-    story.user = user.innerText()
+  story.user = row.userName()
   let age = row.firstWithClass("span", "age")
   if not age.isNil:
     story.age = age.innerText()

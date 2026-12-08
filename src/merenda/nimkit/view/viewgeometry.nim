@@ -499,15 +499,29 @@ proc resolvedLayoutStyleContext*(view: View): StyleContext =
     )
   )
 
+proc intrinsicSizeThatFits*(view: View, proposedSize: FittingSize): Size =
+  ## Fits the view's intrinsic content size to `proposedSize`, falling back to
+  ## its bounds where it has no intrinsic metric. This is `sizeThatFits` for
+  ## views without a `layoutSizeThatFits` measurement.
+  let
+    intrinsicSize = view.resolvedIntrinsicContentSize()
+    fallbackSize = initSize(
+      if proposedSize.hasWidth: proposedSize.width else: view.xBounds.size.width,
+      if proposedSize.hasHeight: proposedSize.height else: view.xBounds.size.height,
+    )
+  intrinsicSize.resolveIntrinsicSize(fallbackSize).constrainSize(proposedSize)
+
+proc measuresSizeThatFits*(view: View): bool =
+  ## Whether the view's fitting size depends on the size it is offered.
+  not view.isNil and view.respondsTo(layoutSizeThatFits())
+
 proc sizeThatFits*(view: View, proposedSize: FittingSize): Size =
   withLayoutResolutionGuard(view, lroSizeThatFits):
-    let
-      intrinsicSize = view.resolvedIntrinsicContentSize()
-      fallbackSize = initSize(
-        if proposedSize.hasWidth: proposedSize.width else: view.xBounds.size.width,
-        if proposedSize.hasHeight: proposedSize.height else: view.xBounds.size.height,
-      )
-    intrinsicSize.resolveIntrinsicSize(fallbackSize).constrainSize(proposedSize)
+    let measured = view.trySendLocal(layoutSizeThatFits(), proposedSize)
+    result = (
+      if measured.isSome: measured.get()
+      else: view.intrinsicSizeThatFits(proposedSize)
+    )
 
 proc sizeThatFits*(view: View): Size =
   view.sizeThatFits(UnconstrainedFittingSize)

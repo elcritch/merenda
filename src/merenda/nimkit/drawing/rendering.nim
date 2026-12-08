@@ -224,6 +224,7 @@ proc captureViewFrame(
     (-1).FigIdx,
     localFrame,
     view.viewBackgroundFill(appearance[], cacheKey.isRoot),
+    cornerRadius = view.cornerRadius,
     shadows = view.shadow,
     clips = view.clipsToBounds,
   )

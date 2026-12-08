@@ -1,4 +1,4 @@
-import std/unittest
+import std/[strutils, unittest]
 import sigils/core
 import sigils/reactive
 import merenda/foundation/backrefs
@@ -1059,6 +1059,48 @@ suite "direct collection rows":
     discard buildRenders(collection)
     check collection.itemViewAtIndex(14) == buffered
     check collection.visibleItemViews.len == collection.materializationItemIndexes.len
+
+  test "list rows size to their wrapped content and remeasure at a new width":
+    let controller = newArrayController(
+      @[
+        modelItem("short", title = "Short"),
+        modelItem("long", title = "a long title that wraps ".repeat(6)),
+        modelItem("after", title = "After"),
+      ]
+    )
+    let collection = newCollectionView(frame = rect(0, 0, 200, 400))
+    collection.collectionLayout = newCollectionViewLayout(
+      clkList,
+      itemSize = initSize(200, 30),
+      minimumLineSpacing = 4,
+      edgeInsets = insets(0),
+      usesAutomaticItemHeights = true,
+    )
+    let rows = newCollectionRows(
+      collection,
+      controller,
+      proc(row: DirectView, controller: ArrayController, id: string) =
+        row.viewBody:
+          Label(wraps = true):
+            this.stringValue = controller.itemWithIdentifier(id).title,
+    )
+    defer:
+      rows.close()
+    discard buildRenders(collection)
+    let
+      short = collection.itemRect(0)
+      long = collection.itemRect(1)
+      after = collection.itemRect(2)
+    check short.size.height < 30.0
+    check long.size.height > short.size.height * 3.0
+    check long.origin.y == short.maxY + 4.0
+    check after.origin.y == long.maxY + 4.0
+    check collection.indexAtPoint(initPoint(10, long.origin.y + 1)) == 1
+
+    collection.frame = rect(0, 0, 600, 400)
+    discard buildRenders(collection)
+    check collection.itemRect(1).size.height < long.size.height
+    check collection.itemRect(1).size.width > long.size.width
 
   test "editing rows survive viewport eviction and model reorder, then retire on deletion":
     var items: seq[ModelItem]
