@@ -6,6 +6,7 @@ import
 
 import threading/smartptrs
 import sigils/rchannels
+import pkg/chronicles
 import pkg/vmath
 
 when not compileOption("threads") and not defined(nimdoc):
@@ -19,7 +20,6 @@ when defined(merenda.softwareRenderer) or defined(windows):
 when defined(windows):
   from std/widestrs import newWideCString
   from std/winlean import shellExecuteW, SW_SHOWNORMAL
-  import pkg/chronicles
   import siwin/platforms/winapi/window as siwinWinapi
 
 type
@@ -273,6 +273,8 @@ type
     xRenderRequested: bool
     xRenderCount: Natural
     xHasUiScaleOverride: bool
+    xPopupWindowsUnavailable: bool
+      ## Set when the platform refused a native popup parented to this window.
     xUiScaleOverride: float32
     xTransparent: bool
     xSoftwareRendering: bool
@@ -1444,7 +1446,7 @@ proc supportsPopupWindows*(host: HostWindow): bool =
   when defined(android) or defined(emscripten) or defined(js) or defined(wasm):
     false
   else:
-    not host.xNativeWindow.isNil
+    not host.xNativeWindow.isNil and not host.xPopupWindowsUnavailable
 
 proc nativeWindowOrNil*(host: HostWindow): SiwinWindow =
   host.xNativeWindow
@@ -2219,9 +2221,17 @@ proc createPopupHostWindow*(
   result = HostWindow(
     xCallbacks: callbacks, xTransparent: true, xResources: newRenderResourceManager()
   )
-  result.xNativeWindow = siwinshim.sharedSiwinGlobals().newPopupWindow(
-      owner.xNativeWindow, placement, transparent = true, grab = focusContent
-    )
+  try:
+    result.xNativeWindow = siwinshim.sharedSiwinGlobals().newPopupWindow(
+        owner.xNativeWindow, placement, transparent = true, grab = focusContent
+      )
+  except CatchableError as error:
+    # Some Wayland setups cannot parent a popup to this window, such as older
+    # siwin releases with libdecor decorations on GNOME. Popups then draw
+    # inside the owner window instead.
+    warn "Native popup windows unavailable; presenting popups inline", error = error.msg
+    owner.xPopupWindowsUnavailable = true
+    return nil
   result.xNativeWindow.canBecomeKeyWindow = focusContent
   result.configureHostUiScale(scaleOverride)
   when defined(merenda.softwareRenderer):

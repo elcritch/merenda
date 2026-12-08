@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Combo boxes, popup menus and the color picker no longer crash on GNOME
+  Wayland with "Wayland popup parent must expose an xdg_surface" (#289). When
+  the platform cannot parent a native popup to a window, Merenda logs a warning
+  and draws that window's popups inline. Native popups on GNOME need siwin's
+  libdecor fix (levovix0/siwin#67).
 - Markdown and URL asset downloads use Sigils 0.40.0's bounded async HTTP
   queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
   `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available
