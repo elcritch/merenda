@@ -26,5 +26,5 @@ else:
     capturedViewCount, generation, fullSnapshot, newRenderSceneReplica,
     newRenderSceneUpdate, reconcile, renderFrame, renderRoot, sceneIdentity,
     takeResources, traversalNodeCount, viewCount
-  export textrendering except applyTextRendering
+  export textrendering except applyTextRendering, recordTextRenderingSupport
   export chrome, aquachrome, flattransparentchrome

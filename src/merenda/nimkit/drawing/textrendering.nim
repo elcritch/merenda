@@ -135,6 +135,10 @@ func supportsTextRendering*(kind: RendererBackendKind): bool =
   ## Vulkan do; Metal and the software renderer ignore them.
   kind in {rbOpenGL, rbVulkan}
 
+proc recordTextRenderingSupport*(supported: bool) =
+  ## Record whether the renderer that just drew honors the options.
+  realizedTextRenderingSupport.store(if supported: 1'u32 else: 2'u32, moRelease)
+
 proc textRenderingSupported*(): bool =
   ## Whether the application's renderers honor the text rendering options.
   ##
@@ -161,8 +165,7 @@ proc applyTextRendering*[BackendState](
   ## `pixelScale` device pixels per point.
   if renderer.isNil:
     return
-  let supported = renderer.backendKind().supportsTextRendering()
-  realizedTextRenderingSupport.store(if supported: 1'u32 else: 2'u32, moRelease)
+  recordTextRenderingSupport(renderer.backendKind().supportsTextRendering())
   let wanted = currentTextRendering().resolve(pixelScale)
   if renderer.textLcdFiltering() != wanted.lcdFiltering:
     renderer.setTextLcdFiltering(wanted.lcdFiltering)

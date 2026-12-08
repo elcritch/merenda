@@ -4,6 +4,7 @@ import merenda/nimkit
 from figdraw import parseHtmlColor
 import ./fixtures/widgetflows
 import merenda/nimkit/app/settings
+import merenda/nimkit/drawing/textrendering
 from figdraw/extras/systemfonttypes import initSystemTypeface
 
 privateAccess(MerendaSettingsController)
@@ -1079,3 +1080,41 @@ suite "nimkit settings":
     check not controller.tabViewItems()[0]
       .view()
       .viewWithIdentifier(SettingsUiScaleIdentifier).isNil
+
+  test "text rendering controls follow the drawing renderer's support":
+    let originallySupported = textRenderingSupported()
+    defer:
+      recordTextRenderingSupport(originallySupported)
+    let settings = newMerendaSettingsWindow()
+    defer:
+      settings.window().close()
+    settings.window().setContentView(settings.contentView())
+    let
+      pickerView =
+        settings.contentView().viewWithIdentifier(SettingsGlyphPositioningIdentifier)
+      lcdView =
+        settings.contentView().viewWithIdentifier(SettingsLcdFilteringIdentifier)
+      displayView = settings.contentView().viewWithIdentifier(
+          SettingsTextRenderingDisplayIdentifier
+        )
+    require pickerView of ComboBox
+    require lcdView of Button
+    require displayView of Label
+    let
+      picker = ComboBox(pickerView)
+      lcdButton = Button(lcdView)
+      display = Label(displayView)
+
+    # A renderer can fall back to software after the panel was created.
+    recordTextRenderingSupport(false)
+    settings.resetSelections()
+    check not picker.enabled
+    check not lcdButton.enabled
+    check display.stringValue ==
+      "Text rendering options apply only to the OpenGL and Vulkan renderers."
+
+    recordTextRenderingSupport(true)
+    settings.resetSelections()
+    check picker.enabled
+    check lcdButton.enabled
+    check display.stringValue.startsWith("Using ")

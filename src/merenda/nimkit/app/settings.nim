@@ -801,14 +801,20 @@ proc textRenderingStatus*(
     " scale (" & scale.resolutionTitle() & ")."
 
 proc updateTextRenderingDisplay(settings: MerendaSettingsController) =
-  ## Show the selected mode's effect and what it resolves to on this display.
+  ## Show the selected mode's effect and what it resolves to on this display,
+  ## and enable the controls only while the renderer honors them.
+  let supported = textRenderingSupported()
+  if not settings.glyphPositioningPicker.isNil:
+    settings.glyphPositioningPicker.enabled = supported
+  if not settings.lcdFilteringButton.isNil:
+    settings.lcdFilteringButton.enabled = supported
   if not settings.glyphPositioningDetail.isNil:
     settings.glyphPositioningDetail.text =
       settings.appliedTextRendering.positioning.detail()
   if settings.textRenderingDisplay.isNil:
     return
   settings.textRenderingDisplay.text = settings.appliedTextRendering.textRenderingStatus(
-    settings.appliedUiScale, textRenderingSupported()
+    settings.appliedUiScale, supported
   )
 
 proc textRendering*(settings: MerendaSettingsController): TextRenderingSettings =
@@ -1453,9 +1459,6 @@ proc initMerendaSettingsController(
   )
   lcdFilteringButton.action = lcdFilteringChanged
   textRenderingDisplay.identifier = SettingsTextRenderingDisplayIdentifier
-  if not textRenderingSupported():
-    glyphPositioningPicker.enabled = false
-    lcdFilteringButton.enabled = false
   textRenderingOptions.spacing = 6.0
   textRenderingOptions.alignment = svaLeading
   textRenderingOptions.addArrangedSubview(
