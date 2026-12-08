@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- `HtmlView` shows HTML pages natively, sharing `MarkdownView`'s rendering:
+  the page parses into a `DocTree` on the background worker, scripts and
+  styles are dropped, and relative links and images resolve against
+  `baseUrl`. `MarkdownParserConfig` gains `syntax` (`dsMarkdown` or `dsHtml`),
+  `MarkdownView` gains `baseUrl`, and `resolvedAgainst` resolves a URL
+  reference against a page address.
+- A new `apps/` folder holds complete applications. The first,
+  `apps/hnbrowser`, reads Hacker News in the layout of Figuro's HN browser:
+  DirectView story cards in a `CollectionView`, with the selected article
+  shown in a dark `HtmlView`.
+- Table, outline, collection and cascading views in the macOS Dark and
+  DarkBSD themes no longer show a bright ring: they had inherited Aqua's
+  white inner highlight, which only suits light backgrounds.
 - Markdown and URL asset downloads use Sigils 0.40.0's bounded async HTTP
   queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
   `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available

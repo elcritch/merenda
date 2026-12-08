@@ -38,7 +38,7 @@ import ../../foundation/urls
 import ../themes
 from ../view/viewgeometry import setFrameFromLayout
 import ./textruneutils
-import ./doctrees/doctree
+import ./doctrees/[doctree, htmlparsing]
 import ../view/views
 import ./markdownhtmlimages
 import ./markdownmermaid
@@ -52,6 +52,7 @@ import ./textlayout
 import ./textsnapshots
 import ./texttypes
 
+export markdownparsing.DocumentSyntax
 export texteditors
 export textstorage
 export matterhighlighting
@@ -100,8 +101,9 @@ type
     mddGitHub ## CommonMark plus tables, strikethrough and task lists.
     mddCommonMark ## CommonMark block and inline syntax.
 
-  MarkdownParserConfig* = object ## How a view parses Markdown.
-    dialect*: MarkdownDialect
+  MarkdownParserConfig* = object ## How a view parses its source.
+    dialect*: MarkdownDialect ## The Markdown syntax, when `syntax` is Markdown.
+    syntax*: DocumentSyntax ## Markdown or HTML; Markdown is the zero value.
 
   MarkdownStyle* = object ## Complete value-style presentation for a document.
     backgroundColor*: Color ## Document paper color.
@@ -264,6 +266,7 @@ type
     imageUrls: seq[string]
     style: MarkdownStyle
     imageLoader: MarkdownImageAssetLoader
+    baseUrl: string ## Resolves relative link and image destinations.
     syntaxHighlighter: SyntaxHighlighter
     tree: MarkdownTree ## Code highlight indexes and Mermaid diagrams.
     highlightsCode: bool ## Whether code blocks use the tree's highlight indexes.
@@ -416,6 +419,7 @@ type
     xActiveMarkdownHighlightGeneration: uint64
     xMarkdownHighlightStarted: bool
     xImageBasePath: string
+    xBaseUrl: string
     xImageLoader: MarkdownImageLoader
     xUrlAssetLoader: UrlAssetLoader
     xImageCache: Table[string, MarkdownImageAsset]
@@ -686,12 +690,22 @@ proc initMarkdownStyle*(): MarkdownStyle =
   result.syntaxTokenColors[stcPunctuation] = result.ruleColor
   result.syntaxTokenColors[stcPreprocessor] = result.emphasisColor
 
-proc initMarkdownParserConfig*(dialect = mddGitHub): MarkdownParserConfig =
-  ## Creates a parser configuration for `dialect`.
-  MarkdownParserConfig(dialect: dialect)
+proc initMarkdownParserConfig*(
+    dialect = mddGitHub, syntax = dsMarkdown
+): MarkdownParserConfig =
+  ## Creates a parser configuration for `dialect`, or for HTML when `syntax`
+  ## is `dsHtml`.
+  MarkdownParserConfig(dialect: dialect, syntax: syntax)
 
 func options(config: MarkdownParserConfig): MarkdownOptions =
   MarkdownOptions(gfm: config.dialect == mddGitHub)
+
+proc parseDocumentTree(source: string, config: MarkdownParserConfig): DocTree =
+  case config.syntax
+  of dsMarkdown:
+    parseMarkdownTree(source, config.options)
+  of dsHtml:
+    parseHtmlTree(source)
 
 func isMarkdownRetirementPending*(receipt: MarkdownRetirement): bool =
   not receipt.isNil and receipt.xPending
@@ -992,12 +1006,17 @@ func childBuilder(builder: MarkdownBuilder): MarkdownBuilder =
   MarkdownBuilder(
     style: builder.style,
     imageLoader: builder.imageLoader,
+    baseUrl: builder.baseUrl,
     syntaxHighlighter: builder.syntaxHighlighter,
     tree: builder.tree,
     highlightsCode: builder.highlightsCode,
     cachedCodeSpans: builder.cachedCodeSpans,
     tableColumnLimit: builder.tableColumnLimit,
   )
+
+proc resolvedUrl(builder: MarkdownBuilder, url: string): string =
+  (if builder.baseUrl.len == 0: url
+  else: url.resolvedAgainst(builder.baseUrl))
 
 proc add(builder: var MarkdownBuilder, value: string, attributes: TextAttributes) =
   let length = value.runeLen
@@ -1117,6 +1136,7 @@ proc renderImage(
 ) =
   ## Add an image attachment, or a link to the image showing `alt` when it
   ## cannot be loaded.
+  let url = builder.resolvedUrl(url)
   builder.imageUrls.add(url)
   var asset: MarkdownImageAsset
   if not builder.imageLoader.isNil:
@@ -1926,7 +1946,11 @@ proc renderInline(
     )
   of dkLink:
     builder.renderInlineChildren(
-      chunk, index, builder.style.linkAttributes(attributes, chunk.attr(index, dakHref))
+      chunk,
+      index,
+      builder.style.linkAttributes(
+        attributes, builder.resolvedUrl(chunk.attr(index, dakHref))
+      ),
     )
   of dkImage:
     builder.renderImage(
@@ -2300,7 +2324,7 @@ proc markdownDocument(
     config = initMarkdownParserConfig(),
     syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
 ): MarkdownDocument =
-  parseMarkdownTree(source, config.options).markdownDocument(style, syntaxHighlighter)
+  parseDocumentTree(source, config).markdownDocument(style, syntaxHighlighter)
 
 func defaultMarkdownSyntaxHighlighter*(): SyntaxHighlighter =
   ## Return the highlighter that enables the built-in Markdown worker path.
@@ -2313,7 +2337,8 @@ proc markdownTextStorage*(
     syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
 ): TextStorage =
   ## Parses `source` and returns native attributed text without creating a view.
-  ## The default configuration parses GitHub Markdown.
+  ## The default configuration parses GitHub Markdown; a configuration with
+  ## `syntax = dsHtml` parses HTML.
   source.markdownDocument(style, config, syntaxHighlighter = syntaxHighlighter).storage
 
 proc markdownTextStorage*(
@@ -3367,6 +3392,7 @@ proc scheduleMarkdownRendering(view: MarkdownView) =
     blocks: view.xMarkdownRoot.document.rootBlocks(),
     builder: MarkdownBuilder(
       style: view.xMarkdownStyle,
+      baseUrl: view.xBaseUrl,
       syntaxHighlighter: highlighter,
       tree: view.xMarkdownRoot,
       highlightsCode: highlightsCode,
@@ -3584,7 +3610,7 @@ proc startMarkdownOwner(owner: MarkdownDocumentOwner) =
   inc owner.xGeneration
   owner.retainMarkdownOwner()
   emit owner.xWorker.requestMarkdownParse(
-    owner.xGeneration, owner.xSource, owner.xConfig.options, true,
+    owner.xGeneration, owner.xSource, owner.xConfig.syntax, owner.xConfig.options, true,
     owner.xGrammarContext.sources,
   )
   owner.notifyMarkdownOwnerCost()
@@ -3727,6 +3753,7 @@ proc startLatestMarkdownParse(view: MarkdownView) =
   emit view.xMarkdownParseWorker.requestMarkdownParse(
     view.xActiveMarkdownGeneration,
     view.markdownSource(),
+    view.xMarkdownConfig.syntax,
     view.xMarkdownConfig.options,
     view.xSyntaxHighlighter == SyntaxHighlighter(matterSyntaxHighlighter),
     view.xGrammarContext.sources,
@@ -4373,6 +4400,21 @@ proc `imageBasePath=`*(view: MarkdownView, basePath: string) =
   view.xPendingUrlAssets.clear()
   view.renderCurrentMarkdownDocument()
 
+proc baseUrl*(view: MarkdownView): string =
+  ## Returns the URL that relative link and image destinations resolve
+  ## against. Empty leaves them unchanged.
+  view.xBaseUrl
+
+proc `baseUrl=`*(view: MarkdownView, url: string) =
+  ## Changes the base URL for relative links and images and rerenders the
+  ## current document.
+  if view.xBaseUrl == url:
+    return
+  view.xBaseUrl = url
+  view.xImageCache.clear()
+  view.xPendingUrlAssets.clear()
+  view.renderCurrentMarkdownDocument()
+
 proc imageLoader*(view: MarkdownView): MarkdownImageLoader =
   ## Returns the optional application-provided image resolver.
   view.xImageLoader
@@ -4503,6 +4545,7 @@ proc initMarkdownViewFields*(
     imageLoader: MarkdownImageLoader = nil,
     urlAssetLoader: UrlAssetLoader = nil,
     syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
+    baseUrl = "",
 ) =
   ## Initializes a custom `MarkdownView` subtype.
   ##
@@ -4523,6 +4566,7 @@ proc initMarkdownViewFields*(
   view.xMarkdownRootGeneration = 0
   view.xMarkdownParseWorkerThreadId = -1
   view.xImageBasePath = imageBasePath
+  view.xBaseUrl = baseUrl
   view.xImageLoader = imageLoader
   view.xUrlAssetLoader = urlAssetLoader
   view.xSyntaxHighlighter = syntaxHighlighter

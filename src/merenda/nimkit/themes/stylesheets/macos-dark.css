@@ -61,6 +61,13 @@ combo-box {
   box-shadow: 0px 1px 3px 0px rgba(0, 0, 0, 0.38);
 }
 
+/* Aqua's white inner highlight reads as a bright ring on dark lists. */
+table-view,
+cascading-view,
+cascading-column {
+  box-shadow: inset 0px 1px 3px 0px rgba(0, 0, 0, 0.35);
+}
+
 table-header-cell {
   border-color: rgba(255, 255, 255, 0.1);
   -nimkit-mark-color: rgba(65%, 65%, 68%, 1);

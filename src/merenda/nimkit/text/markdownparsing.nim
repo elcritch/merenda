@@ -1,15 +1,19 @@
-## Parse Markdown structure first, then stream bounded code-color batches.
+## Parse Markdown or HTML structure first, then stream bounded code-color batches.
 
 import std/[strutils, tables]
 
 import sigils/[core, threads]
 import ../../foundation/backgroundworkers
-import ./doctrees/[doctree, markdowntrees]
+import ./doctrees/[doctree, htmlparsing, markdowntrees]
 import ./[markdownmermaid, matterhighlighting, syntaxhighlighting, texttypes]
 
 export doctree, markdowntrees
 
 type
+  DocumentSyntax* = enum ## The source language a document view parses.
+    dsMarkdown ## CommonMark, optionally with GitHub extensions.
+    dsHtml ## HTML pages and fragments.
+
   MarkdownCodeSource* = tuple[source, language: string]
 
   MarkdownTree* = ref object
@@ -85,6 +89,7 @@ proc requestMarkdownParse*(
   worker: AgentProxy[MarkdownParseWorker],
   generation: uint64,
   source: string,
+  syntax: DocumentSyntax,
   options: MarkdownOptions,
   highlightMatter: bool,
   grammarSources: seq[MatterGrammarSource],
@@ -154,6 +159,7 @@ proc requestMarkdownParse(
     worker: MarkdownParseWorker,
     generation: uint64,
     source: string,
+    syntax: DocumentSyntax,
     options: MarkdownOptions,
     highlightMatter: bool,
     grammarSources: seq[MatterGrammarSource],
@@ -165,7 +171,13 @@ proc requestMarkdownParse(
   var parseResult =
     MarkdownParseResult(generation: generation, workerThreadId: getThreadId())
   try:
-    let tree = MarkdownTree(document: parseMarkdownTree(source, options))
+    let document =
+      case syntax
+      of dsMarkdown:
+        parseMarkdownTree(source, options)
+      of dsHtml:
+        parseHtmlTree(source)
+    let tree = MarkdownTree(document: document)
     when MarkdownMermaidEnabled:
       tree.mermaidSvgs = tree.document.renderMermaidDiagrams()
     if highlightMatter:
