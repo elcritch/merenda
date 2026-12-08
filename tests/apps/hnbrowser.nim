@@ -1,7 +1,7 @@
 ## The Hacker News reader's page parsing.
 import std/[htmlparser, strutils, unittest, xmltree]
 
-import ../../apps/hnbrowser/parsing/[articles, frontpage]
+import ../../apps/hnbrowser/parsing/[articles, comments, frontpage]
 
 const FrontPage = """
 <html><body><table><tr><td><table>
@@ -11,7 +11,7 @@ const FrontPage = """
   <span class="sitebit comhead"> (<a href="from?site=example.com"><span class="sitestr">example.com</span></a>)</span></span></td>
 </tr>
 <tr><td colspan="2"></td><td class="subtext"><span class="subline">
-  <span class="score" id="score_101">42 points</span> by <a href="user?id=ada" class="hnuser">ada</a>
+  <span class="score" id="score_101">42 points</span> by <a href="user?id=ada">ada</a>
   <span class="age" title="2026-12-08"><a href="item?id=101">3 hours ago</a></span> |
   <a href="item?id=101">17&nbsp;comments</a>
 </span></td></tr>
@@ -24,6 +24,17 @@ const FrontPage = """
   <span class="score" id="score_102">7 points</span> <a href="item?id=102">discuss</a>
 </span></td></tr>
 </table></td></tr></table></body></html>
+"""
+
+# Rows as an item page nests them, including the reply links' unclosed `<p>`
+# that made `htmlparser` drop every row after the first.
+const CommentRow = """
+<tr class="athing comtr" id="$1"><td><table border="0"><tr>
+<td class="ind" indent="$2"><img src="s.gif" height="1" width="$3"></td>
+<td class="default"><div><span class="comhead"><a href="user?id=$4">$4</a>
+<span class="age" title="2026-12-08"><a href="item?id=$1">$5</a></span></span></div><br>
+<div class="comment">$6<div class="reply"><p><font size="1"><u>
+<a href="reply?id=$1">reply</a></u></font></div></div></td></tr></table></td></tr>
 """
 
 suite "Hacker News reader":
@@ -54,6 +65,33 @@ suite "Hacker News reader":
     check "Related" notin content
     check "Copyright" notin content
     check "Ad" notin content
+
+  test "reads every comment in a thread with its depth":
+    let page =
+      "<html><body><table class=\"comment-tree\">" &
+      CommentRow % [
+        "1", "0", "0", "ada", "2 hours ago",
+        "<div class=\"commtext c00\">First<p>Second <a href=\"item?id=9\">link</a></div>",
+      ] &
+      CommentRow % [
+        "2", "1", "40", "grace", "1 hour ago",
+        "<div class=\"commtext c00\">A reply</div>",
+      ] & CommentRow % ["3", "0", "0", "", "1 hour ago", "<span>[flagged]</span>"] &
+      "</table></body></html>"
+    let thread = parseComments(page)
+    require thread.len == 3
+    check thread[0].user == "ada"
+    check thread[0].age == "2 hours ago"
+    check thread[0].depth == 0
+    check "Second" in thread[0].html
+    check "reply" notin thread[0].html
+    check thread[1].user == "grace"
+    check thread[1].depth == 1
+    check thread[2].html.len == 0
+    let html = Story(title: "A <Post>").commentsHtml(thread)
+    check "A &lt;Post&gt;" in html
+    check "<blockquote><p><strong>grace</strong>" in html
+    check "[deleted]" in html
 
   test "shows non-HTML downloads without parsing them":
     check articleHtml("a < b", "text/plain", "https://example.com/a.txt") ==

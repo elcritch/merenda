@@ -1,12 +1,14 @@
 ## A Hacker News reader in the layout of Figuro's `hnbrowser` example: a Load
-## button across the top, story cards on the left and the selected article,
-## rendered natively by `HtmlView`, on the right.
+## button across the top, story cards on the left and, on the right, tabs for
+## the selected article and its comment thread, both rendered natively by
+## `HtmlView`.
 ##
 ## The toolbar and the story cards are DirectViews. The cards are virtualized
 ## rows of a `CollectionView` backed by an `ArrayController`, so selecting a
-## card goes through the controller's selection. Pages download in the
-## background through `UrlAssetLoader`; `parsing/` reads the front page and
-## picks each article's readable content. `HtmlView` drops scripts and styles
+## card goes through the controller's selection. The list sizes each card to
+## its wrapped title. Pages download in the background through
+## `UrlAssetLoader`; `parsing/` reads the front page and the comment threads
+## and picks each article's readable content. `HtmlView` drops scripts and styles
 ## and resolves relative links and images against the article's address.
 ## Links open in the system browser.
 ##
@@ -21,11 +23,10 @@ import merenda/nimkit/directviews
 import merenda/foundation/urls
 import merenda/services/urlassets
 
-import ./parsing/[articles, frontpage]
+import ./parsing/[articles, comments, frontpage]
 
 const
   SidebarFraction = 0.37'f32 ## The story list's share of the window, as in Figuro's.
-  CardHeight = 62.0
   SelectedCardColor = color(0.80, 0.52, 0.16, 0.42)
   CardColor = color(0.55, 0.55, 0.50, 0.12)
   ReaderBackground = ContentThemeColor(red: 30, green: 30, blue: 33)
@@ -45,10 +46,15 @@ type
     articleStates: Table[string, ArticleState]
     collection: CollectionView
     viewer: HtmlView
+    comments: HtmlView
+    tabs: TabView
+    commentsTab: TabViewItem
     loading: Sigil[bool]
     status: Sigil[string]
     articleUrl: string
     article: UrlAssetHandle
+    commentsUrl: string
+    commentsPage: UrlAssetHandle
 
   HnLinkHandler = ref object of Responder
 
@@ -63,8 +69,23 @@ proc setArticleState(browser: HnBrowser, id: string, state: ArticleState) =
     browser.articleStates[id] = state
     browser.collection.reloadData()
 
+proc showComments(browser: HnBrowser, story: Story) =
+  ## Download the story's comment thread fresh, since it keeps growing.
+  if not browser.commentsPage.isNil:
+    browser.loader.cancel(browser.commentsPage)
+  browser.commentsUrl = story.id.commentsUrl()
+  browser.comments.baseUrl = browser.commentsUrl
+  browser.commentsTab.label = "Comments (" & $story.comments & ")"
+  browser.comments.html = "<p>Loading comments…</p>"
+  discard browser.loader.removeCachedAsset(browser.commentsUrl)
+  try:
+    browser.commentsPage = browser.loader.load(browser.commentsUrl)
+  except CatchableError as error:
+    browser.comments.html = errorHtml(error.msg, browser.commentsUrl)
+
 proc showStory(browser: HnBrowser, id: string) =
   let story = browser.storyData[id]
+  browser.showComments(story)
   if not browser.article.isNil:
     browser.loader.cancel(browser.article)
   browser.articleUrl = story.url
@@ -125,12 +146,33 @@ proc articleDidLoad(browser: HnBrowser, handle: UrlAssetHandle) =
     browser.setArticleState(id, asFailed)
     browser.viewer.html = errorHtml(error.msg, story.url)
 
+proc commentsDidLoad(browser: HnBrowser, handle: UrlAssetHandle) =
+  let id = browser.selectedId()
+  if id notin browser.storyData:
+    return
+  let loaded = handle.result()
+  browser.commentsPage = nil
+  if not handle.succeeded():
+    if loaded.state != ualsCancelled:
+      browser.comments.html = errorHtml(loaded.errorMessage, browser.commentsUrl)
+    return
+  try:
+    let thread = readFile(loaded.path).parseComments()
+    browser.commentsTab.label = "Comments (" & $thread.len & ")"
+    browser.comments.html = browser.storyData[id].commentsHtml(thread)
+  except CatchableError as error:
+    browser.comments.html = errorHtml(error.msg, browser.commentsUrl)
+
 proc assetDidFinish(browser: HnBrowser, handle: UrlAssetHandle) {.slot.} =
   let url = handle.result().url
   if url == HnUrl:
     browser.frontPageDidLoad(handle)
-  elif url == browser.articleUrl:
+    return
+  # An Ask HN story's article is its comments page, so both may match.
+  if url == browser.articleUrl:
     browser.articleDidLoad(handle)
+  if url == browser.commentsUrl:
+    browser.commentsDidLoad(handle)
 
 proc storySelectionDidChange(browser: HnBrowser, sender: DynamicAgent) {.slot.} =
   discard sender
@@ -151,6 +193,10 @@ protocol HnLinks of TextViewDelegateProtocol:
 
 # Views
 
+func rankText(story: Story): string =
+  ## Pad one-digit ranks so every title starts in the same column.
+  (if story.rank.len < 2: FigureSpace else: "") & story.rank & "."
+
 func stateMark(state: ArticleState): string =
   case state
   of asNone: ""
@@ -166,23 +212,24 @@ proc storyCard(row: DirectView, browser: HnBrowser, id: string) =
     selected = browser.stories.selectionController.isSelected(id)
     state = browser.articleStates.getOrDefault(id)
   row.backgroundColor = (if selected: SelectedCardColor else: CardColor)
+  row.cornerRadius = 6
   row.viewBody:
     HStack:
       this.identifier = "story-" & id
       this.distribution = svdNatural
-      this.alignment = svaCenter
+      # Keep the rank on the title's first line when the title wraps.
+      this.alignment = svaLeading
       this.spacing = 8
       this.edgeInsets = insets(6, 10)
       Label(identifier = "rank"):
-        # Pad one-digit ranks so every title starts in the same column.
-        let padding = (if story.rank.len < 2: FigureSpace else: "")
-        this.stringValue = padding & story.rank & "."
+        this.stringValue = story.rankText()
       VStack:
         this.arrangedSizing = svspFillAvailableWidth
         this.distribution = svdNatural
-        this.alignment = svaLeading
+        this.alignment = svaFill
         this.spacing = 3
-        Label(identifier = "title"):
+        # Long titles wrap, and the list grows their card to fit.
+        Label(identifier = "title", wraps = true):
           this.stringValue = story.title
         HStack:
           this.distribution = svdNatural
@@ -193,6 +240,8 @@ proc storyCard(row: DirectView, browser: HnBrowser, id: string) =
             this.stringValue = $story.comments & " comments"
           if story.site.len > 0:
             Label(identifier = "site", labelStyle = lsStatus):
+              # In a narrow list only the site gives up its width.
+              this.arrangedSizing = svspFillAvailableWidth
               this.stringValue = story.site
           Label(identifier = "state", labelStyle = lsStatus):
             this.stringValue = state.stateMark()
@@ -233,15 +282,21 @@ proc newHnBrowser(): HnBrowser =
     stories: newArrayController(),
     collection: newCollectionView(),
     viewer: newHtmlView(style = readerStyle()),
+    comments: newHtmlView(style = readerStyle()),
+    tabs: newTabView(),
     loading: newSigil(false),
     status: newSigil(""),
   )
   initResponder(result)
+  result.tabs.add(newTabViewItem("Article", result.viewer, "article"))
+  result.commentsTab =
+    result.tabs.add(newTabViewItem("Comments", result.comments, "comments"))
   result.collection.collectionLayout = newCollectionViewLayout(
     clkList,
-    itemSize = initSize(320, CardHeight),
+    itemSize = initSize(240, 56),
     minimumLineSpacing = 4,
     edgeInsets = insets(6),
+    usesAutomaticItemHeights = true,
   )
   result.loader.connect(urlAssetDidFinish, result, assetDidFinish)
   result.stories.selectionController.connect(
@@ -266,10 +321,12 @@ let
 initResponder(linkHandler)
 discard linkHandler.withProtocol(HnLinks)
 browser.viewer.textView().delegate = linkHandler
+browser.comments.textView().delegate = linkHandler
 browser.viewer.html = "<p>Select a story to read it here.</p>"
+browser.comments.html = "<p>Select a story to read its comments here.</p>"
 
 split.addPane(browser.collection, minSize = 320.0)
-split.addPane(browser.viewer, minSize = 360.0)
+split.addPane(browser.tabs, minSize = 360.0)
 split.restoreState(SplitViewState(fractions: @[SidebarFraction, 1 - SidebarFraction]))
 root.alignment = svaFill
 root.addArrangedSubview(browser.toolbar())

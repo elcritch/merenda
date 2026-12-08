@@ -12,6 +12,22 @@
   `apps/hnbrowser`, reads Hacker News in the layout of Figuro's HN browser:
   DirectView story cards in a `CollectionView`, with the selected article
   shown in a dark `HtmlView`.
+- Labels can wrap: set `wraps` and the text wraps onto as many lines as the
+  label's height holds, ending in an ellipsis when it runs out of room.
+- Views can measure height-for-width through an optional `layoutSizeThatFits`
+  hook, which `sizeThatFits` now consults. Wrapping labels and stack views
+  implement it, and stack views lay out such children at the width they
+  get, so a wrapping label in a stack takes the height its lines need.
+- List collection layouts can size rows to their content: set
+  `usesAutomaticItemHeights` and implement the delegate's
+  `heightForCollectionItem`. DirectView `CollectionRows` implement it by
+  measuring each row off screen.
+- Views gain `cornerRadius`, which rounds their background and shadow.
+- Collection views scroll by the standard 16 point line instead of the
+  default layout's 64 point item height, which made them scroll several
+  times faster than other views.
+- The Hacker News app wraps long titles in cards that grow to fit, rounds
+  the cards and shows each story's comment thread in a Comments tab.
 - Table, outline, collection and cascading views in the macOS Dark and
   DarkBSD themes no longer show a bright ring: they had inherited Aqua's
   white inner highlight, which only suits light backgrounds.
