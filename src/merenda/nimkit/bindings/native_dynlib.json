@@ -95,6 +95,7 @@
     {"source": "$pkg/merenda/nimkit/drawing/drawing.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/drawing/images.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/drawing/rendering.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/drawing/textrendering.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/interaction/dragbehaviors.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/interaction/dragcontrollers.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/resources/resrccbor.nim", "name": "*"},

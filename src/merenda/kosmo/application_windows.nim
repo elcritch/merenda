@@ -2023,6 +2023,8 @@ proc saveMerendaSettings(
   )
   config.merendaInvertScrolling = settings.invertScrolling
   config.merendaUiScale = settings.uiScale
+  config.merendaGlyphPositioning = $settings.textRendering.positioning
+  config.merendaLcdFiltering = settings.textRendering.lcdFiltering
   config.merendaAutoSaveDefaults = settings.autoSaveDefaults
   if not config.saveKosmoConfig(manager.configPath):
     return

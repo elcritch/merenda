@@ -6,6 +6,7 @@ import
 
 import threading/smartptrs
 import sigils/rchannels
+import pkg/chronicles
 import pkg/vmath
 
 when not compileOption("threads") and not defined(nimdoc):
@@ -19,7 +20,6 @@ when defined(merenda.softwareRenderer) or defined(windows):
 when defined(windows):
   from std/widestrs import newWideCString
   from std/winlean import shellExecuteW, SW_SHOWNORMAL
-  import pkg/chronicles
   import siwin/platforms/winapi/window as siwinWinapi
 
 type
@@ -42,6 +42,7 @@ when defined(macosx):
 import ../drawing/images
 import ../drawing/renderresources
 import ../drawing/renderscenes
+import ../drawing/textrendering
 import ../core/types
 import ../core/events
 import ../terminal/terminaltrace
@@ -1482,6 +1483,89 @@ proc contentScale*(host: HostWindow): float32 =
     return 1.0'f32
   max(host.xNativeWindow.contentScale(), 1.0'f32)
 
+type DisplayDiagnostics* = object
+  ## A window's display environment as reported in Merenda's log.
+  windowSystem*: string
+  xwayland*: bool
+  renderer*: string
+  nativeScale*: float32
+  uiScale*: float32
+  uiScaleOverridden*: bool
+  resolution*: string
+  screenSize*: string
+  framebufferSize*: string
+  textRendering*: string
+  textRenderingSupported*: bool
+
+var lastLoggedDisplay {.threadvar.}: DisplayDiagnostics
+
+func sizeTitle(size: IVec2): string =
+  if size.x <= 0 or size.y <= 0:
+    "unknown"
+  else:
+    $size.x & "x" & $size.y
+
+proc windowSystemName(window: SiwinWindow): string =
+  when defined(linux) or defined(bsd):
+    window.siwinDisplayServerName()
+  elif defined(macosx):
+    "cocoa"
+  elif defined(windows):
+    "win32"
+  else:
+    hostOS
+
+func runsUnderXWayland*(windowSystem, waylandDisplay, xdgSessionType: string): bool =
+  ## Whether an X11 window belongs to a Wayland session, so XWayland presents it.
+  windowSystem == "x11" and
+    (waylandDisplay.len > 0 or xdgSessionType.toLowerAscii() == "wayland")
+
+proc displayDiagnostics*(host: HostWindow): DisplayDiagnostics =
+  ## Describe the display, scale and renderer used by `host`.
+  if host.isNil or host.xNativeWindow.isNil:
+    return
+  let window = host.xNativeWindow
+  result.windowSystem = window.windowSystemName()
+  result.xwayland = runsUnderXWayland(
+    result.windowSystem, getEnv("WAYLAND_DISPLAY"), getEnv("XDG_SESSION_TYPE")
+  )
+  if not host.xRenderer.isNil:
+    result.renderer = host.xRenderer.backendName()
+  result.nativeScale = window.contentScale()
+  result.uiScale = currentUiScale()
+  result.uiScaleOverridden = host.xHasUiScaleOverride
+  result.resolution = result.uiScale.resolutionTitle()
+  result.screenSize = "unknown"
+  if result.windowSystem != "wayland":
+    # Siwin reports a placeholder size for Wayland outputs.
+    try:
+      result.screenSize =
+        siwinshim.sharedSiwinGlobals().defaultScreen().size.sizeTitle()
+    except CatchableError:
+      discard
+  result.framebufferSize = window.backingSize().sizeTitle()
+  result.textRendering = currentTextRendering().resolve(result.uiScale).summary()
+  result.textRenderingSupported = textRenderingSupported()
+
+proc logDisplay(host: HostWindow) =
+  ## Log the display environment when it differs from the last logged window.
+  let display = host.displayDiagnostics()
+  if display == lastLoggedDisplay:
+    return
+  lastLoggedDisplay = display
+  info "Merenda window display",
+    windowSystem = display.windowSystem,
+    xwayland = display.xwayland,
+    renderer = display.renderer,
+    resolution = display.resolution,
+    uiScale = display.uiScale,
+    nativeScale = display.nativeScale,
+    uiScaleOverridden = display.uiScaleOverridden,
+    screenSize = display.screenSize,
+    framebufferSize = display.framebufferSize,
+    textRendering = display.textRendering,
+    textRenderingSupported = display.textRenderingSupported
+
 proc setUiScaleOverride*(host: HostWindow, scale: float32) =
   if host.isNil:
     return
@@ -1660,6 +1744,7 @@ proc render*(host: HostWindow, renders: var Renders, logicalSize: Size) =
     return
   host.xRenderRequested = false
   host.refreshContentScale()
+  host.xRenderer.applyTextRendering()
   host.xResources.prepare(host.xRenderer)
   var size = vec2(logicalSize.width, logicalSize.height)
   when defined(merenda.softwareRenderer) or defined(windows):
@@ -1705,6 +1790,7 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
   recordTerminalTrace("render-start", cast[uint64](host), host.xRenderCount.uint64 + 1)
   host.xRenderRequested = false
   host.refreshContentScale()
+  host.xRenderer.applyTextRendering()
   host.xResources.prepare(host.xRenderer, scene.renderResources())
   var size = vec2(logicalSize.width, logicalSize.height)
   when defined(merenda.softwareRenderer) or defined(windows):
@@ -2136,6 +2222,7 @@ proc createHostWindow*(
   when defined(windows) and figrender.UseVulkanBackend and
       not defined(merenda.softwareRenderer):
     result.probeWindowsRenderer(frame.size)
+  result.logDisplay()
 
 when defined(linux) or defined(bsd):
   proc createLayerSurfaceHostWindow*(
@@ -2200,6 +2287,7 @@ when defined(linux) or defined(bsd):
     result.xNativeWindow.firstStep()
     result.xNativeWindow.refreshUiScale(result.xAutoScale)
     result.xReady = true
+    result.logDisplay()
 
 proc createPopupHostWindow*(
     owner: HostWindow,
@@ -2330,6 +2418,7 @@ proc renderLatest(state: ThreadRendererHost) =
   if state.lastScene.isNil and state.lastRenders.isNil:
     return
   recordTerminalTrace("render-start", state.id, state.lastRenderId)
+  state.renderer.applyTextRendering()
   if state.lastScene.isNil:
     state.resources.prepare(state.renderer)
   else:

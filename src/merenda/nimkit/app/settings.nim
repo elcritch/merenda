@@ -16,6 +16,7 @@ import ../controls/steppers
 import ../core/objectvalues
 import ../core/selectors
 import ../core/types
+import ../drawing/textrendering
 import ../responder/responders
 import ../text/textfields
 import ../themes
@@ -37,6 +38,7 @@ type
   AppearanceHandler* = proc(appearance: Appearance) {.closure.}
   InvertScrollingHandler* = proc(inverted: bool) {.closure.}
   UiScaleHandler* = proc(scale: float32) {.closure.}
+  TextRenderingHandler* = proc(settings: TextRenderingSettings) {.closure.}
   SettingsThemeHandler* = proc(theme: string) {.closure.}
   SettingsAutoSaveHandler* = proc(enabled: bool) {.closure.}
 
@@ -46,6 +48,7 @@ type
     appearance*: Appearance
     invertScrolling*: bool
     uiScale*: float32
+    textRendering*: TextRenderingSettings
     autoSaveDefaults*: bool
 
   SettingsSaveHandler* = proc(settings: MerendaSettings): bool {.closure.}
@@ -114,6 +117,8 @@ type
     fontLoadingStatus: string
     invertScrollingHandler: InvertScrollingHandler
     uiScaleHandler: UiScaleHandler
+    textRenderingHandler: TextRenderingHandler
+    textRendering: TextRenderingSettings
     themeHandler: SettingsThemeHandler
     saveDefaultsHandler: SettingsSaveHandler
     autoSaveDefaultsHandler: SettingsAutoSaveHandler
@@ -128,6 +133,10 @@ type
     fontSizeStepper: Stepper
     uiScaleValue: Label
     uiScaleStepper: Stepper
+    glyphPositioningPicker: ComboBox
+    lcdFilteringButton: Button
+    glyphPositioningDetail: Label
+    textRenderingDisplay: Label
     fontRoleButtons: array[FontRole, Button]
     onlyMonospaceFontsCheckbox: Button
     onlyDisplayableFontsCheckbox: Button
@@ -166,6 +175,9 @@ const
   SettingsInheritedThemeTitle = "Use Merenda Settings"
   SettingsInvertScrollingIdentifier* = "settings-invert-scrolling"
   SettingsUiScaleIdentifier* = "settings-ui-scale-stepper"
+  SettingsGlyphPositioningIdentifier* = "settings-glyph-positioning"
+  SettingsLcdFilteringIdentifier* = "settings-lcd-filtering"
+  SettingsTextRenderingDisplayIdentifier* = "settings-text-rendering-display"
 
 proc fontCatalogLoadRequested(controller: FontPickerController) {.signal.}
 proc fontCatalogBatchLoaded(
@@ -722,6 +734,8 @@ proc newSettingsPage(): tuple[view: View, stack: StackView] =
   result.stack.edgeInsets = insets(18.0, 20.0)
   result.view = result.stack
 
+proc updateTextRenderingDisplay(settings: MerendaSettingsController)
+
 proc invertScrolling*(settings: MerendaSettingsController): bool =
   ## Return whether wheel scrolling is inverted in the settings panel.
   not settings.isNil and not settings.invertScrollingButton.isNil and
@@ -761,6 +775,51 @@ proc `uiScale=`*(settings: MerendaSettingsController, scale: float32) =
     settings.uiScaleStepper.value = boundedScale
   if not settings.uiScaleValue.isNil:
     settings.uiScaleValue.text = boundedScale.uiScaleTitle()
+  settings.updateTextRenderingDisplay()
+
+func detail(positioning: GlyphPositioning): string =
+  case positioning
+  of gpAutomatic:
+    "Subpixel glyphs below 1.5x scale, standard positioning above."
+  of gpStandard:
+    "Smooth fractional placement; best on high-resolution displays."
+  of gpSubpixelShift:
+    "Aligns glyphs to pixels and shifts the remainder on the GPU."
+  of gpSubpixelGlyphs:
+    "Aligns glyphs to pixels; sharpest on low-resolution displays."
+
+proc updateTextRenderingDisplay(settings: MerendaSettingsController) =
+  ## Show the selected mode's effect and what it resolves to on this display.
+  if not settings.glyphPositioningDetail.isNil:
+    settings.glyphPositioningDetail.text = settings.textRendering.positioning.detail()
+  if settings.textRenderingDisplay.isNil:
+    return
+  let scale = settings.appliedUiScale
+  var text =
+    uiScaleTitle(scale) & " scale, " & scale.resolutionTitle() & ": " &
+    settings.textRendering.resolve(scale).summary() & "."
+  if not textRenderingSupported():
+    text = "This renderer ignores these options. " & text
+  settings.textRenderingDisplay.text = text
+
+proc textRendering*(settings: MerendaSettingsController): TextRenderingSettings =
+  ## Return the glyph rendering options selected in the settings panel.
+  if settings.isNil:
+    return defaultTextRenderingSettings()
+  settings.textRendering
+
+proc `textRendering=`*(
+    settings: MerendaSettingsController, rendering: TextRenderingSettings
+) =
+  ## Synchronize the glyph rendering options without invoking their action.
+  if settings.isNil:
+    return
+  settings.textRendering = rendering
+  if not settings.glyphPositioningPicker.isNil:
+    settings.glyphPositioningPicker.selectedIndex = rendering.positioning.ord
+  if not settings.lcdFilteringButton.isNil:
+    settings.lcdFilteringButton.state = if rendering.lcdFiltering: bsOn else: bsOff
+  settings.updateTextRenderingDisplay()
 
 proc updateStatus(settings: MerendaSettingsController) =
   var statusText =
@@ -806,6 +865,7 @@ proc committedSettings(settings: MerendaSettingsController): MerendaSettings =
   )
   result.invertScrolling = settings.invertScrolling()
   result.uiScale = settings.appliedUiScale
+  result.textRendering = settings.textRendering
   result.autoSaveDefaults = settings.autoSaveDefaults
 
 proc currentSettings*(settings: MerendaSettingsController): MerendaSettings =
@@ -851,6 +911,7 @@ proc updatePreview(settings: MerendaSettingsController) =
     settings.fontSizeValue.text = settings.previewFontSize.fontSizeTitle()
   if not settings.uiScaleValue.isNil:
     settings.uiScaleValue.text = settings.previewUiScale.uiScaleTitle()
+  settings.updateTextRenderingDisplay()
   settings.updateFontRoleButtons()
   settings.preview.appearance = settings.baseAppearance.appearanceFor(
     settings.previewFonts, settings.previewFontSize, settings.activeFontRole
@@ -918,6 +979,31 @@ proc uiScaleDidChange(settings: MerendaSettingsController, sender: DynamicAgent)
     if not settings.uiScaleHandler.isNil:
       settings.uiScaleHandler(settings.previewUiScale)
     settings.noteSessionChange()
+
+proc commitTextRendering(
+    settings: MerendaSettingsController, rendering: TextRenderingSettings
+) =
+  settings.textRendering = rendering
+  settings.updateTextRenderingDisplay()
+  if not settings.textRenderingHandler.isNil:
+    settings.textRenderingHandler(rendering)
+  settings.noteSessionChange()
+
+proc glyphPositioningDidChange(
+    settings: MerendaSettingsController, sender: DynamicAgent
+) =
+  if sender of ComboBox:
+    let index = ComboBox(sender).selectedIndex()
+    if index in GlyphPositioning.low.ord .. GlyphPositioning.high.ord:
+      var rendering = settings.textRendering
+      rendering.positioning = GlyphPositioning(index)
+      settings.commitTextRendering(rendering)
+
+proc lcdFilteringDidChange(settings: MerendaSettingsController, sender: DynamicAgent) =
+  if sender of Button:
+    var rendering = settings.textRendering
+    rendering.lcdFiltering = Button(sender).state == bsOn
+    settings.commitTextRendering(rendering)
 
 proc selectFontRole(settings: MerendaSettingsController, role: FontRole) =
   settings.activeFontRole = role
@@ -997,6 +1083,7 @@ proc resetToDefaults*(settings: MerendaSettingsController) =
   settings.invertScrolling = defaults.invertScrolling
   settings.uiScale =
     if defaults.uiScale > 0.0'f32: defaults.uiScale else: SettingsDefaultUiScale
+  settings.textRendering = defaults.textRendering
   settings.autoSaveDefaults = defaults.autoSaveDefaults
   if not settings.themePicker.isNil:
     settings.themePicker.selectedIndex = settings.themePickerIndex()
@@ -1015,6 +1102,8 @@ proc resetToDefaults*(settings: MerendaSettingsController) =
     settings.invertScrollingHandler(settings.invertScrolling)
   if not settings.uiScaleHandler.isNil:
     settings.uiScaleHandler(settings.appliedUiScale)
+  if not settings.textRenderingHandler.isNil:
+    settings.textRenderingHandler(settings.textRendering)
   if not settings.autoSaveDefaultsHandler.isNil:
     settings.autoSaveDefaultsHandler(settings.autoSaveDefaults)
   settings.settingsMessage = "Restored saved defaults."
@@ -1065,6 +1154,7 @@ proc initMerendaSettingsController(
     settings: MerendaSettingsController,
     tabs: set[MerendaSettingsTab],
     includesUiScale: bool,
+    includesTextRendering: bool,
     showsStatusInPages: bool,
     appearanceSummary: string,
     appearanceHandler: AppearanceHandler,
@@ -1075,6 +1165,8 @@ proc initMerendaSettingsController(
     invertScrollingHandler: InvertScrollingHandler,
     initialUiScale: float32,
     uiScaleHandler: UiScaleHandler,
+    initialTextRendering: TextRenderingSettings,
+    textRenderingHandler: TextRenderingHandler,
     initialTheme: string,
     saveDefaultsHandler: SettingsSaveHandler,
     autoSaveDefaults: bool,
@@ -1087,6 +1179,8 @@ proc initMerendaSettingsController(
   settings.inheritedAppearanceProvider = inheritedAppearanceProvider
   settings.invertScrollingHandler = invertScrollingHandler
   settings.uiScaleHandler = uiScaleHandler
+  settings.textRenderingHandler = textRenderingHandler
+  settings.textRendering = initialTextRendering
   settings.themeHandler = themeHandler
   settings.saveDefaultsHandler = saveDefaultsHandler
   settings.autoSaveDefaultsHandler = autoSaveDefaultsHandler
@@ -1156,6 +1250,20 @@ proc initMerendaSettingsController(
       increment = 0.1,
     )
     invertScrollingButton = newCheckBox("Invert scrolling direction")
+    textRenderingForm = newFormView()
+    glyphPositioningLabel = newFormLabel("Glyph Positioning")
+    glyphPositioningControl = newStackView(laVertical)
+    glyphPositioningTitles = block:
+      var titles: seq[string]
+      for positioning in GlyphPositioning:
+        titles.add positioning.title()
+      titles
+    glyphPositioningPicker = newComboBox(glyphPositioningTitles)
+    glyphPositioningDetail = newStatusLabel()
+    lcdFilteringLabel = newFormLabel("Edge Filter")
+    lcdFilteringButton = newCheckBox("Soften edges with LCD filter")
+    textRenderingDisplayLabel = newFormLabel("This Display")
+    textRenderingDisplay = newStatusLabel()
     autoSaveDefaultsButton = newCheckBox("Remember changes for future launches")
     themeChanged = actionSelector(sig"themeChanged")
     interfaceFontSelected = actionSelector(sig"interfaceFontSelected")
@@ -1167,6 +1275,8 @@ proc initMerendaSettingsController(
     refreshTheme = actionSelector(sig"refreshTheme")
     uiScaleChanged = actionSelector(sig"uiScaleChanged")
     invertScrollingChanged = actionSelector(sig"invertScrollingChanged")
+    glyphPositioningChanged = actionSelector(sig"glyphPositioningChanged")
+    lcdFilteringChanged = actionSelector(sig"lcdFilteringChanged")
     autoSaveDefaultsChanged = actionSelector(sig"autoSaveDefaultsChanged")
 
   result.preview = newLabel(FontCatalogPreviewText)
@@ -1182,11 +1292,16 @@ proc initMerendaSettingsController(
   result.onlyMonospaceFontsCheckbox = onlyMonospaceFontsCheckbox
   result.onlyDisplayableFontsCheckbox = onlyDisplayableFontsCheckbox
   result.invertScrollingButton = invertScrollingButton
+  if includesTextRendering:
+    result.glyphPositioningPicker = glyphPositioningPicker
+    result.lcdFilteringButton = lcdFilteringButton
+    result.glyphPositioningDetail = glyphPositioningDetail
+    result.textRenderingDisplay = textRenderingDisplay
   result.themePicker = themePicker
   result.autoSaveDefaultsButton = autoSaveDefaultsButton
   result.xFirstResponder = themePicker
 
-  for form in [appearanceForm, typographyForm, behaviorForm]:
+  for form in [appearanceForm, textRenderingForm, typographyForm, behaviorForm]:
     form.edgeInsets = insets(0.0)
     form.spacing[dcol] = 12.0
     form.spacing[drow] = 10.0
@@ -1312,6 +1427,31 @@ proc initMerendaSettingsController(
   )
   invertScrollingButton.action = invertScrollingChanged
 
+  glyphPositioningPicker.identifier = SettingsGlyphPositioningIdentifier
+  glyphPositioningPicker.accessibilityLabel = "Glyph positioning"
+  glyphPositioningPicker.selectedIndex = result.textRendering.positioning.ord
+  glyphPositioningPicker.target = newActionTarget(
+    glyphPositioningChanged,
+    proc(sender: DynamicAgent) =
+      settings.glyphPositioningDidChange(sender),
+  )
+  glyphPositioningPicker.action = glyphPositioningChanged
+  glyphPositioningControl.spacing = 4.0
+  glyphPositioningControl.alignment = svaLeading
+  glyphPositioningControl.addArrangedSubview(
+    glyphPositioningPicker, glyphPositioningDetail
+  )
+  lcdFilteringButton.identifier = SettingsLcdFilteringIdentifier
+  lcdFilteringButton.accessibilityLabel = "Soften edges with LCD filter"
+  lcdFilteringButton.state = if result.textRendering.lcdFiltering: bsOn else: bsOff
+  lcdFilteringButton.target = newActionTarget(
+    lcdFilteringChanged,
+    proc(sender: DynamicAgent) =
+      settings.lcdFilteringDidChange(sender),
+  )
+  lcdFilteringButton.action = lcdFilteringChanged
+  textRenderingDisplay.identifier = SettingsTextRenderingDisplayIdentifier
+
   autoSaveDefaultsButton.identifier = SettingsAutoSaveDefaultsIdentifier
   autoSaveDefaultsButton.accessibilityLabel = "Remember changes for future launches"
   autoSaveDefaultsButton.state = if result.autoSaveDefaults: bsOn else: bsOff
@@ -1329,6 +1469,15 @@ proc initMerendaSettingsController(
   appearancePage.stack.addArrangedSubview(
     newHeadingLabel("Appearance"), newLabel(appearanceSummary), appearanceForm
   )
+  if includesTextRendering:
+    textRenderingForm.addRow(glyphPositioningLabel, glyphPositioningControl)
+    textRenderingForm.addRow(lcdFilteringLabel, lcdFilteringButton)
+    textRenderingForm.addRow(textRenderingDisplayLabel, textRenderingDisplay)
+    appearancePage.stack.addArrangedSubview(
+      newHeadingLabel("Text Rendering"),
+      newLabel("Tune glyph rendering for sharper text on low-resolution displays."),
+      textRenderingForm,
+    )
   appearancePage.stack.addFlexibleSpacer()
 
   typographyForm.addRow(interfaceFontLabel, interfaceFontButton)
@@ -1423,12 +1572,15 @@ proc newMerendaSettingsController*(
     inheritedAppearanceProvider: SettingsAppearanceProvider = nil,
     tabs = {mstAppearance, mstTypography},
     includesUiScale = false,
+    includesTextRendering = false,
     appearanceSummary = "Choose the theme for this application.",
     supplementalFonts: openArray[FontCatalogEntry] = [],
     invertScrolling = false,
     invertScrollingHandler: InvertScrollingHandler = nil,
     initialUiScale = SettingsDefaultUiScale,
     uiScaleHandler: UiScaleHandler = nil,
+    initialTextRendering = defaultTextRenderingSettings(),
+    textRenderingHandler: TextRenderingHandler = nil,
     initialTheme = "",
     saveDefaultsHandler: SettingsSaveHandler = nil,
     autoSaveDefaults = false,
@@ -1446,9 +1598,10 @@ proc newMerendaSettingsController*(
   ## the controller.
   result = MerendaSettingsController()
   result.initMerendaSettingsController(
-    tabs, includesUiScale, true, appearanceSummary, appearanceHandler,
-    initialAppearance, inheritedAppearanceProvider, supplementalFonts, invertScrolling,
-    invertScrollingHandler, initialUiScale, uiScaleHandler, initialTheme,
+    tabs, includesUiScale, includesTextRendering, true, appearanceSummary,
+    appearanceHandler, initialAppearance, inheritedAppearanceProvider,
+    supplementalFonts, invertScrolling, invertScrollingHandler, initialUiScale,
+    uiScaleHandler, initialTextRendering, textRenderingHandler, initialTheme,
     saveDefaultsHandler, autoSaveDefaults, autoSaveDefaultsHandler, themeHandler,
     initialDefaults,
   )
@@ -1461,6 +1614,8 @@ proc newMerendaSettingsWindow*(
     invertScrollingHandler: InvertScrollingHandler = nil,
     initialUiScale = SettingsDefaultUiScale,
     uiScaleHandler: UiScaleHandler = nil,
+    initialTextRendering = defaultTextRenderingSettings(),
+    textRenderingHandler: TextRenderingHandler = nil,
     initialTheme = "",
     saveDefaultsHandler: SettingsSaveHandler = nil,
     autoSaveDefaults = false,
@@ -1476,6 +1631,7 @@ proc newMerendaSettingsWindow*(
   result.initMerendaSettingsController(
     {mstAppearance, mstTypography, mstBehavior},
     true,
+    true,
     false,
     "Choose the theme and UI scale for this application.",
     appearanceHandler,
@@ -1486,6 +1642,8 @@ proc newMerendaSettingsWindow*(
     invertScrollingHandler,
     initialUiScale,
     uiScaleHandler,
+    initialTextRendering,
+    textRenderingHandler,
     initialTheme,
     saveDefaultsHandler,
     autoSaveDefaults,
