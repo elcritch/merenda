@@ -3838,6 +3838,8 @@ proc ensureNativeWindow*(window: Window) =
       callbacks,
       focusContent = window.xPopupFocusContent,
     )
+    if window.xHostWindow.isNil:
+      return
   else:
     when defined(linux) or defined(bsd):
       if window.xLayerSurface.isSome:

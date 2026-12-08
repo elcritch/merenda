@@ -6,6 +6,7 @@ import
 
 import threading/smartptrs
 import sigils/rchannels
+import pkg/chronicles
 import pkg/vmath
 
 when not compileOption("threads") and not defined(nimdoc):
@@ -19,8 +20,9 @@ when defined(merenda.softwareRenderer) or defined(windows):
 when defined(windows):
   from std/widestrs import newWideCString
   from std/winlean import shellExecuteW, SW_SHOWNORMAL
-  import pkg/chronicles
   import siwin/platforms/winapi/window as siwinWinapi
+when defined(linux) or defined(bsd):
+  import siwin/platforms/wayland/siwinGlobals as siwinWaylandGlobals
 
 type
   SiwinWindow = siwinshim.Window
@@ -273,6 +275,8 @@ type
     xRenderRequested: bool
     xRenderCount: Natural
     xHasUiScaleOverride: bool
+    xPopupWindowsUnavailable: bool
+      ## Set when the platform refused a native popup parented to this window.
     xUiScaleOverride: float32
     xTransparent: bool
     xSoftwareRendering: bool
@@ -1444,7 +1448,7 @@ proc supportsPopupWindows*(host: HostWindow): bool =
   when defined(android) or defined(emscripten) or defined(js) or defined(wasm):
     false
   else:
-    not host.xNativeWindow.isNil
+    not host.xNativeWindow.isNil and not host.xPopupWindowsUnavailable
 
 proc nativeWindowOrNil*(host: HostWindow): SiwinWindow =
   host.xNativeWindow
@@ -2201,6 +2205,29 @@ when defined(linux) or defined(bsd):
     result.xNativeWindow.refreshUiScale(result.xAutoScale)
     result.xReady = true
 
+when defined(linux) or defined(bsd):
+  proc waylandSurfaceIds(globals: SiwinGlobalsWayland): seq[uint32] =
+    if not globals.isNil:
+      for id in globals.associatedWindows.keys:
+        result.add id
+
+  proc closeWaylandWindowsAddedSince(
+      globals: SiwinGlobalsWayland, surfaceIds: openArray[uint32]
+  ) =
+    ## Close native windows that a failed constructor registered, so they do not
+    ## outlive the failure.
+    if globals.isNil:
+      return
+    var added: seq[SiwinWindow]
+    for id, window in globals.associatedWindows:
+      if id notin surfaceIds:
+        added.add window
+    for window in added:
+      try:
+        siwinshim.close(window)
+      except CatchableError:
+        discard
+
 proc createPopupHostWindow*(
     owner: HostWindow,
     placement: siwinshim.PopupPlacement,
@@ -2219,9 +2246,29 @@ proc createPopupHostWindow*(
   result = HostWindow(
     xCallbacks: callbacks, xTransparent: true, xResources: newRenderResourceManager()
   )
-  result.xNativeWindow = siwinshim.sharedSiwinGlobals().newPopupWindow(
+  let globals = siwinshim.sharedSiwinGlobals()
+  when defined(linux) or defined(bsd):
+    let
+      waylandGlobals =
+        if globals of SiwinGlobalsWayland:
+          SiwinGlobalsWayland(globals)
+        else:
+          nil
+      surfaceIds = waylandGlobals.waylandSurfaceIds()
+  try:
+    result.xNativeWindow = globals.newPopupWindow(
       owner.xNativeWindow, placement, transparent = true, grab = focusContent
     )
+  except CatchableError as error:
+    # Some Wayland setups cannot parent a popup to this window, such as older
+    # siwin releases with libdecor decorations on GNOME. Popups then draw
+    # inside the owner window instead.
+    warn "Native popup windows unavailable; presenting popups inline", error = error.msg
+    when defined(linux) or defined(bsd):
+      # Older siwin registers the popup's surface before rejecting its parent.
+      waylandGlobals.closeWaylandWindowsAddedSince(surfaceIds)
+    owner.xPopupWindowsUnavailable = true
+    return nil
   result.xNativeWindow.canBecomeKeyWindow = focusContent
   result.configureHostUiScale(scaleOverride)
   when defined(merenda.softwareRenderer):
@@ -2247,6 +2294,11 @@ proc createPopupHostWindow*(
     result.xNativeWindow.visible = true
   else:
     result.xNativeWindow.firstStep(makeVisible = true)
+  if result.xNativeWindow.closed():
+    # The compositor dismissed the popup before showing it, for example after
+    # rejecting its grab. popup_done already marked this host closed.
+    siwinshim.close(result.xNativeWindow)
+    return nil
   result.xNativeWindow.reposition(placement)
   result.xNativeWindow.refreshUiScale(result.xAutoScale)
   result.xReady = true
