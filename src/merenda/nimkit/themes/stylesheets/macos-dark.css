@@ -45,6 +45,9 @@
   --tab-fill-selected: rgba(25%, 25%, 27%, 0.98);
   --tab-panel-border-color: rgba(255, 255, 255, 0.12);
   --tab-panel-fill: rgba(16%, 16%, 18%, 0.96);
+  --tab-segment-border-color: rgba(255, 255, 255, 0.08);
+  --tab-segment-fill: rgba(19%, 19%, 21%, 1);
+  --tab-segment-fill-highlighted: rgba(22%, 22%, 24%, 1);
   --tab-text-color: rgba(72%, 72%, 74%, 1);
   --tab-text-color-selected: rgba(96%, 96%, 97%, 1);
   --table-view-border-color: rgba(255, 255, 255, 0.14);

@@ -28,6 +28,28 @@
   times faster than other views.
 - The Hacker News app wraps long titles in cards that grow to fit, rounds
   the cards and shows each story's comment thread in a Comments tab.
+- The Hacker News app extracts articles with a Nim port of Mozilla
+  Readability and shows short pages without an article as they are. Comment
+  replies are indented rather than set as quotes, so only the text a
+  commenter quotes with `>` is greyed.
+- `HtmlView` wraps `<pre>` blocks to the reader width and normalizes their
+  spacing: tabs expand, edge blank lines, trailing spaces and the shared
+  indentation are removed. `<dd>` definitions are indented.
+- Markdown and HTML views set bold text and headings in a bold face of the
+  macOS system font, which keeps every weight in one variable font file.
+- `MarkdownStyle.definitionGuides` draws the quote bar beside `<dd>`
+  definitions without the quote color, as threaded replies are shown.
+- Themes choose how tabs meet their panel with `-nimkit-tab-mode` on
+  `tab-panel`: `inset`, `traditional`, or the new `separate`, which keeps
+  the tabs clear of the panel. `tabMode=` still overrides the theme. Punch
+  uses traditional tabs; macOS tab segments have an opaque fill and border.
+- Views maintain `:focus-within` on the ancestors of the first responder.
+  Scroll views ring the visible keyboard focus of the view they scroll, and
+  collection views ring their own.
+- The Hacker News app steps between the story list, the article and the
+  comments like Miller columns with the arrow keys or `h`, `j`, `k` and `l`,
+  showing a focus ring, scrolls at Cocoa's line height, and keeps an even
+  window margin.
 - Table, outline, collection and cascading views in the macOS Dark and
   DarkBSD themes no longer show a bright ring: they had inherited Aqua's
   white inner highlight, which only suits light backgrounds.

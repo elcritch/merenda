@@ -1,60 +1,10 @@
 ## Pick the readable part of an article page for display in an `HtmlView`.
 
-import std/[htmlparser, xmltree]
+import std/[options, uri, xmltree]
 
 import merenda/foundation/urls
 
-import ./htmlnodes
-
-const
-  PageChromeTags = ["nav", "footer", "aside", "form"]
-  MinimumArticleText = 200
-
-proc removePageChrome(node: XmlNode) =
-  ## Drop navigation, footers, sidebars and forms.
-  var index = 0
-  while index < node.len:
-    let child = node[index]
-    if child.kind == xnElement and child.tag in PageChromeTags:
-      node.delete(index)
-    else:
-      if child.kind == xnElement:
-        child.removePageChrome()
-      inc index
-
-proc paragraphText(node: XmlNode): int =
-  for child in node:
-    if child.kind == xnElement and child.tag == "p":
-      result += child.innerText().len
-
-proc findDensestBlock(node: XmlNode, best: var XmlNode, bestText: var int) =
-  ## The element whose own paragraphs hold the most text.
-  let text = node.paragraphText()
-  if text > bestText:
-    best = node
-    bestText = text
-  for child in node:
-    if child.kind == xnElement:
-      child.findDensestBlock(best, bestText)
-
-proc findMainContent*(document: XmlNode): XmlNode =
-  ## The element most likely to hold a page's text: its first `article` or
-  ## `main`, the Hacker News post text, the block with the most paragraph
-  ## text, or else the body. Navigation and other page chrome is removed.
-  for tag in ["article", "main"]:
-    let found = document.findAll(tag)
-    if found.len > 0:
-      result = found[0]
-      break
-  if result.isNil:
-    result = document.firstWithClass("div", "toptext")
-  if result.isNil:
-    var bestText = 0
-    document.findDensestBlock(result, bestText)
-    if bestText < MinimumArticleText:
-      let bodies = document.findAll("body")
-      result = (if bodies.len > 0: bodies[0] else: document)
-  result.removePageChrome()
+import ./[htmlnodes, readability, readabilitydom]
 
 proc errorHtml*(message, url: string): string =
   ## A page explaining that `url` could not be shown, with a link to it.
@@ -72,4 +22,27 @@ proc articleHtml*(source, mediaType, url: string): string =
     if kind.isImageMediaType():
       return "<p><img src=\"" & xmltree.escape(url) & "\"></p>"
     return errorHtml("The reader cannot show " & kind & " files.", url)
-  $parseHtml(source).findMainContent()
+  let address = parseUri(url)
+  if address.hostname == "news.ycombinator.com" and address.path == "/item":
+    # An Ask HN post can be a single line above a long comment thread.
+    let post = source.parseReaderHtml().firstWithClass("div", "toptext")
+    if not post.isNil:
+      result.addHtml(post)
+      return
+  else:
+    let article = source.readArticle(url)
+    if article.isSome:
+      let reader = article.get()
+      if reader.title.len > 0:
+        result.add "<h1>" & xmltree.escape(reader.title) & "</h1>"
+      if reader.byline.len > 0:
+        result.add "<p><em>" & xmltree.escape(reader.byline) & "</em></p>"
+      result.add reader.content
+      return
+  # Readability finds no article on short pages, such as a personal page
+  # under 500 characters. Show the page as it is rather than nothing.
+  let document = source.parseReaderHtml()
+  let body = document.firstElement("body")
+  result.addHtml(if body.isNil: document else: body)
+  if document.plainText().trimmed().len == 0:
+    result = errorHtml("The page has no text to show.", url)

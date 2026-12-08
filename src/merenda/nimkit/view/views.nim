@@ -180,6 +180,16 @@ proc focusVisible*(view: View): bool =
 proc `focusVisible=`*(view: View, focusVisible: bool) =
   view.setWidgetState(ssFocusVisible, focusVisible)
 
+proc updateFocusWithin(view: View, focused: bool) =
+  ## Mark the ancestors of the first responder `view` as holding focus
+  ## (`:focus-within`) and redraw them, so one that rings a descendant's
+  ## focus, as a scroll view does, can.
+  var ancestor = view.superview()
+  while not ancestor.isNil:
+    ancestor.setWidgetState(ssFocusWithin, focused)
+    ancestor.needsDisplay = true
+    ancestor = ancestor.superview()
+
 protocol DefaultViewResponder of ResponderProtocol:
   method setFirstResponderFocusState(view: View, focused, focusVisible: bool) =
     var states = view.xWidgetStates
@@ -198,6 +208,7 @@ protocol DefaultViewResponder of ResponderProtocol:
     if view.effectiveAppearance().theme.metricsChange(changed):
       view.invalidateIntrinsicContentSize()
     view.needsDisplay = true
+    view.updateFocusWithin(focused)
 
 proc needsUpdateConstraints*(view: View): bool =
   vipNeedsUpdateConstraints in view.xPrivProps
