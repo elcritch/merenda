@@ -137,8 +137,50 @@ perform these steps automatically within one overall timeout.
 
 Import `merenda/nimkit/devcontrol` for the request and response types, selector
 descriptors, JSON hooks, and client calls such as `devSocketPath` and
-`sendDevRequest`. This client can run without a GUI. A future MCP server can call the
-registered selectors through JSON-RPC, or reuse the synchronous client wrapper and
-return PNG payloads directly.
-Discovery, view selectors, accessibility trees, OS-level input, native-menu
-automation and an MCP server itself are deferred.
+`sendDevRequest`. This client can run without a GUI.
+View selectors, accessibility trees, OS-level input and native-menu automation
+are deferred.
+
+## MCP server
+
+`tools/merenda_mcp.nim` serves the same commands to MCP clients such as Claude
+Code. It speaks MCP over stdio, one JSON-RPC message per line, and calls the app
+through `sendDevRequest`; the app needs no changes beyond `-d:merenda.devControl`.
+
+```sh
+nim ic -o:deps/merenda-mcp tools/merenda_mcp.nim
+claude mcp add merenda -- "$PWD/deps/merenda-mcp"
+# Or pin one app as the default target:
+claude mcp add merenda -- "$PWD/deps/merenda-mcp" --pid "$app_pid"
+```
+
+The server accepts `--pid`, `--socket` and `--timeout MS` with the CLI's meanings.
+A target is optional at startup: each tool also takes `pid` or `socket`, which
+override the default. Without either, a call fails with a message naming them.
+
+| Tool | Command | Notes |
+| --- | --- | --- |
+| `merenda_apps` | none | Lists `<pid>.sock` files in `/tmp/merenda-dev-<uid>/` and whether each process is alive |
+| `merenda_info` | `info` | |
+| `merenda_windows` | `windows` | |
+| `merenda_screenshot` | `screenshot` | Returns an `image/png` content block plus metadata; `output` writes the file instead |
+| `merenda_pointer` | `pointer` | Same actions, coordinates and modifiers as the CLI |
+| `merenda_key` | `key` | `action` defaults to `press`, which sends `down` then `up` |
+| `merenda_text` | `text` | |
+| `merenda_theme_load` | `theme-load` | Relative paths resolve in the MCP server's directory |
+| `merenda_theme_reload` | `theme-reload` | |
+
+`merenda_apps` only reads the default socket directory; it does not contact the
+apps, and apps started with `MERENDA_DEV_SOCKET` are not listed. A socket whose
+process is gone stays listed with `"running": false` until removed.
+
+The adapter validates arguments with `parseDevRequest` before sending, so invalid
+input never reaches the app. App errors, transport failures and invalid arguments
+return a tool result with `isError: true` and a message such as
+`window_not_found: Window is unavailable: w9`. Unknown tools and malformed
+JSON-RPC use standard JSON-RPC errors. The server sends each input once; as with
+the CLI, a timeout or a connection closed by an exiting app may follow delivery.
+
+Embedders can call `newMcpServer` and `handleMcpMessage` from
+`merenda/nimkit/devcontrol/mcp` to serve the tools over another transport. Pass a
+`send` procedure to replace the socket client, for example in tests.

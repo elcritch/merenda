@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add `tools/merenda_mcp.nim`, an MCP stdio server over development control,
+  so agents such as Claude Code can list an app's windows, take screenshots as
+  images, send pointer, key and text input, and load CSS themes. Each tool
+  takes `pid` or `socket`, or uses the server's `--pid`/`--socket` default;
+  `merenda_apps` lists the default per-user sockets. The adapter lives in
+  `merenda/nimkit/devcontrol/mcp` and uses the existing socket protocol
+  unchanged. See [docs/dev-control.md](docs/dev-control.md).
 - Markdown and URL asset downloads use Sigils 0.40.0's bounded async HTTP
   queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
   `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available
