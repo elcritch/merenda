@@ -5,16 +5,17 @@ when defined(merendaNimkitDynlib):
 else:
   import
     ./text/[
-      fieldeditors, gaptextbuffers, iconlabels, markdownviews, matterhighlighting,
-      monotextviews, searchcontrollers, syneditviews, syntaxhighlighting, texteditors,
-      textfields, textlayout, textsnapshots, textstorage, texttypes,
-      textviewintegrations, textviews,
+      fieldeditors, gaptextbuffers, htmlviews, iconlabels, markdownviews,
+      matterhighlighting, monotextviews, searchcontrollers, syneditviews,
+      syntaxhighlighting, texteditors, textfields, textlayout, textsnapshots,
+      textstorage, texttypes, textviewintegrations, textviews,
     ]
 
   export
-    fieldeditors, gaptextbuffers, iconlabels, markdownviews, matterhighlighting,
-    monotextviews, searchcontrollers, syneditviews, syntaxhighlighting, texteditors,
-    textfields, textlayout, textsnapshots, textstorage, texttypes, textviews
+    fieldeditors, gaptextbuffers, htmlviews, iconlabels, markdownviews,
+    matterhighlighting, monotextviews, searchcontrollers, syneditviews,
+    syntaxhighlighting, texteditors, textfields, textlayout, textsnapshots, textstorage,
+    texttypes, textviews
 
   export
     textviewintegrations.TextContextMenuRequest,

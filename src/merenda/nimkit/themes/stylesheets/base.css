@@ -171,6 +171,14 @@ text-field.label-form {
   -nimkit-text-insets: 0px 2px;
 }
 
+scroll-view {
+  /* A slight ring around the frame while the scrolled view has keyboard
+     focus. Drawn outside, it stays above the scrolled content. */
+  -nimkit-focus-ring-color: var(--focus-ring-color);
+  -nimkit-focus-ring-inset: -2px;
+  -nimkit-focus-ring-width: 2px;
+}
+
 table-view,
 cascading-view,
 cascading-column {

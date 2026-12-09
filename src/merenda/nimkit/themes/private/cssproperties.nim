@@ -166,6 +166,7 @@ const
     property("-nimkit-edge-inset", "edge.inset", cpkLength, metric = true),
     property("-nimkit-item-gap", "item.gap", cpkLength, metric = true),
     property("-nimkit-overlap", "overlap", cpkLength, metric = true),
+    property("-nimkit-tab-mode", "tab.mode", cpkKeyword, metric = true),
     property("-nimkit-row-height", "row.height", cpkLength, metric = true),
     property("-nimkit-header-height", "header.height", cpkLength, metric = true),
     property(

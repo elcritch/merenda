@@ -558,6 +558,17 @@ proc background*(view: View): Color =
 proc `background=`*(view: View, color: Color) =
   view.backgroundColor = color
 
+proc cornerRadius*(view: View): float32 =
+  ## The radius that rounds the corners of the view's background and shadow.
+  view.xCornerRadius
+
+proc `cornerRadius=`*(view: View, radius: float32) =
+  let radius = max(radius, 0.0'f32)
+  if view.xCornerRadius == radius:
+    return
+  view.xCornerRadius = radius
+  view.needsDisplay = true
+
 proc setNeedsDisplaySubtree*(view: View) =
   view.needsDisplay = true
   for child in view.xSubviews:

@@ -17,6 +17,7 @@ import std/hashes
 from pkg/pixie import resize
 
 from figdraw import FontRef, SystemTypeface, Utf8Runes, arrangedGlyphs, len, pairs, `[]`
+from figdraw/extras/systemfonts import findSystemFontFile, findSystemTypeface
 from pkg/vmath import x, y
 
 import sigils/[core, threads]
@@ -38,7 +39,7 @@ import ../../foundation/urls
 import ../themes
 from ../view/viewgeometry import setFrameFromLayout
 import ./textruneutils
-import ./doctrees/doctree
+import ./doctrees/[doctree, htmlparsing]
 import ../view/views
 import ./markdownhtmlimages
 import ./markdownmermaid
@@ -52,6 +53,7 @@ import ./textlayout
 import ./textsnapshots
 import ./texttypes
 
+export markdownparsing.DocumentSyntax
 export texteditors
 export textstorage
 export matterhighlighting
@@ -76,6 +78,9 @@ const
   MarkdownHeadingDisclosureIndent = 24.0'f32
   MarkdownHeadingDisclosureSize = 16.0'f32
   MarkdownQuoteIndent = 16.0'f32 ## Margin added to each nested quote level.
+  MarkdownDefinitionIndent = 20.0'f32 ## Margin added to each definition level.
+  MarkdownDefinitionGuideFade = 0.7'f32
+    ## Opacity of each definition guide relative to the one it is nested in.
   MarkdownQuoteBarWidth = 3.0'f32
 
 type
@@ -100,8 +105,9 @@ type
     mddGitHub ## CommonMark plus tables, strikethrough and task lists.
     mddCommonMark ## CommonMark block and inline syntax.
 
-  MarkdownParserConfig* = object ## How a view parses Markdown.
-    dialect*: MarkdownDialect
+  MarkdownParserConfig* = object ## How a view parses its source.
+    dialect*: MarkdownDialect ## The Markdown syntax, when `syntax` is Markdown.
+    syntax*: DocumentSyntax ## Markdown or HTML; Markdown is the zero value.
 
   MarkdownStyle* = object ## Complete value-style presentation for a document.
     backgroundColor*: Color ## Document paper color.
@@ -112,6 +118,9 @@ type
     linkColor*: Color ## Linked text and image descriptions.
     codeColor*: Color ## Inline and fenced code text.
     quoteColor*: Color ## Block quote contents.
+    definitionGuides*: bool
+      ## Draw the quote bar beside each definition (`<dd>`) while keeping its
+      ## text color, as threaded replies are shown.
     mutedColor*: Color ## Raw HTML and code-language labels.
     ruleColor*: Color ## Quotes, table separators, and thematic breaks.
     syntaxTokenColors*: array[SyntaxTokenClass, Color]
@@ -156,6 +165,7 @@ type
   MarkdownQuotePresentation = object
     range: TextRange
     contentIndent: float32 ## Paragraph indent of the quoted text.
+    opacity: float32 ## Applied to the bar color; 1 for quotes.
     rangeLayout: MarkdownRangeLayout
 
   MarkdownCodeSlice = object
@@ -169,9 +179,11 @@ type
     codeStart: int
     codeIndex: int
     codeAttributes: TextAttributes
+    wraps: bool
     slices: seq[MarkdownCodeSlice]
 
   MarkdownCodeBlockScrollPresentation = object
+    wraps: bool
     range: TextRange
     storage: TextStorage
     scrollView: ScrollView
@@ -264,11 +276,13 @@ type
     imageUrls: seq[string]
     style: MarkdownStyle
     imageLoader: MarkdownImageAssetLoader
+    baseUrl: string ## Resolves relative link and image destinations.
     syntaxHighlighter: SyntaxHighlighter
     tree: MarkdownTree ## Code highlight indexes and Mermaid diagrams.
     highlightsCode: bool ## Whether code blocks use the tree's highlight indexes.
     cachedCodeSpans: proc(index: int): seq[SyntaxTokenSpan] {.closure.}
     tableColumnLimit: int
+    definitionDepth: int ## Definitions the builder's text is nested in.
     tables: seq[MarkdownTablePresentation]
     headings: seq[MarkdownHeadingPresentation]
     navigationItems: seq[MarkdownNavigationItem]
@@ -416,6 +430,7 @@ type
     xActiveMarkdownHighlightGeneration: uint64
     xMarkdownHighlightStarted: bool
     xImageBasePath: string
+    xBaseUrl: string
     xImageLoader: MarkdownImageLoader
     xUrlAssetLoader: UrlAssetLoader
     xImageCache: Table[string, MarkdownImageAsset]
@@ -628,6 +643,27 @@ func boldFontVariant(fontName: string): string =
       break
   parts.dir / (stem & "-Bold" & parts.ext)
 
+var styledFaces {.threadvar.}: Table[string, SystemTypeface]
+
+proc styledSystemFace(fontName, styledName, styleName: string): SystemTypeface =
+  ## The installed `styleName` face, such as "Bold", of `fontName`'s family
+  ## when no `styledName` file exists. A variable font such as the macOS
+  ## system font keeps every weight in one file, so there is no
+  ## `SFNS-Bold.ttf` to name and text set in it would stay regular.
+  if styledName.len == 0:
+    return
+  if styledName in styledFaces:
+    return styledFaces[styledName]
+  if findSystemFontFile([styledName]).len == 0:
+    let
+      stem = fontName.splitFile().name
+      # The font service names the macOS system font's faces "System Font".
+      family = (if stem == "SFNS": "System Font" else: stem)
+      face = findSystemTypeface([family & " " & styleName])
+    if face.isSome:
+      result = face.get()
+  styledFaces[styledName] = result
+
 func italicFontVariant(fontName: string): string =
   if fontName.len == 0:
     return
@@ -662,6 +698,8 @@ proc initMarkdownStyle*(): MarkdownStyle =
     bodyFontName: bodyFontName,
     emphasisFontName: bodyFontName.italicFontVariant(),
     strongFontName: bodyFontName.boldFontVariant(),
+    strongFontFace:
+      bodyFontName.styledSystemFace(bodyFontName.boldFontVariant(), "Bold"),
     codeFontName: codeFontName,
     emphasisCodeFontName: codeFontName.italicFontVariant(),
     strongCodeFontName: codeFontName.boldFontVariant(),
@@ -686,12 +724,22 @@ proc initMarkdownStyle*(): MarkdownStyle =
   result.syntaxTokenColors[stcPunctuation] = result.ruleColor
   result.syntaxTokenColors[stcPreprocessor] = result.emphasisColor
 
-proc initMarkdownParserConfig*(dialect = mddGitHub): MarkdownParserConfig =
-  ## Creates a parser configuration for `dialect`.
-  MarkdownParserConfig(dialect: dialect)
+proc initMarkdownParserConfig*(
+    dialect = mddGitHub, syntax = dsMarkdown
+): MarkdownParserConfig =
+  ## Creates a parser configuration for `dialect`, or for HTML when `syntax`
+  ## is `dsHtml`.
+  MarkdownParserConfig(dialect: dialect, syntax: syntax)
 
 func options(config: MarkdownParserConfig): MarkdownOptions =
   MarkdownOptions(gfm: config.dialect == mddGitHub)
+
+proc parseDocumentTree(source: string, config: MarkdownParserConfig): DocTree =
+  case config.syntax
+  of dsMarkdown:
+    parseMarkdownTree(source, config.options)
+  of dsHtml:
+    parseHtmlTree(source)
 
 func isMarkdownRetirementPending*(receipt: MarkdownRetirement): bool =
   not receipt.isNil and receipt.xPending
@@ -992,12 +1040,18 @@ func childBuilder(builder: MarkdownBuilder): MarkdownBuilder =
   MarkdownBuilder(
     style: builder.style,
     imageLoader: builder.imageLoader,
+    baseUrl: builder.baseUrl,
     syntaxHighlighter: builder.syntaxHighlighter,
     tree: builder.tree,
     highlightsCode: builder.highlightsCode,
     cachedCodeSpans: builder.cachedCodeSpans,
     tableColumnLimit: builder.tableColumnLimit,
+    definitionDepth: builder.definitionDepth,
   )
+
+proc resolvedUrl(builder: MarkdownBuilder, url: string): string =
+  (if builder.baseUrl.len == 0: url
+  else: url.resolvedAgainst(builder.baseUrl))
 
 proc add(builder: var MarkdownBuilder, value: string, attributes: TextAttributes) =
   let length = value.runeLen
@@ -1009,10 +1063,16 @@ proc add(builder: var MarkdownBuilder, value: string, attributes: TextAttributes
   builder.runs.add(initTextRange(start, length), attributes)
 
 proc addBlockBreak(builder: var MarkdownBuilder, attributes: TextAttributes) =
-  if builder.text.len == 0 or builder.text.endsWith("\n\n"):
+  if builder.text.len == 0:
     return
   if builder.text.endsWith("\n"):
-    builder.add("\n", attributes)
+    # Trailing source newlines are inside a wrapped preformatted panel.
+    # Leave a layout line outside it before drawing the next block.
+    let afterPreformatted =
+      builder.codeBlocks.len > 0 and builder.codeBlocks[^1].wraps and
+      builder.codeBlocks[^1].range.maxIndex == builder.runeLength
+    if afterPreformatted or not builder.text.endsWith("\n\n"):
+      builder.add("\n", attributes)
   else:
     builder.add("\n\n", attributes)
 
@@ -1117,6 +1177,7 @@ proc renderImage(
 ) =
   ## Add an image attachment, or a link to the image showing `alt` when it
   ## cannot be loaded.
+  let url = builder.resolvedUrl(url)
   builder.imageUrls.add(url)
   var asset: MarkdownImageAsset
   if not builder.imageLoader.isNil:
@@ -1660,6 +1721,7 @@ proc addQuote(
     builder: var MarkdownBuilder,
     quoted: sink MarkdownBuilder,
     quoteAttributes: TextAttributes,
+    opacity = 1.0'f32,
 ) =
   if quoted.runeLength == 0:
     return
@@ -1668,6 +1730,7 @@ proc addQuote(
   builder.quotes.add MarkdownQuotePresentation(
     range: initTextRange(start, builder.runeLength - start),
     contentIndent: quoteAttributes.paragraphStyle.headIndent,
+    opacity: opacity,
   )
 
 proc addHighlightedCode(
@@ -1730,14 +1793,16 @@ proc renderCodeBlock(
     source, info: string,
     codeIndex: int,
     attributes: TextAttributes,
+    wraps: bool,
 ) =
-  ## A code block's `[info]` label and highlighted source, kept as an
-  ## embedded presentation the view can scroll sideways.
+  ## Wrapped HTML blocks use the document layout. Markdown blocks can scroll
+  ## sideways in their own view.
   var renderedCode = builder.childBuilder()
   var codeAttributes = renderedCode.style.codeAttributes(attributes)
   codeAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
-  codeAttributes.paragraphStyle.lineBreakMode = tlbmClipping
-  if info.len > 0:
+  codeAttributes.paragraphStyle.lineBreakMode =
+    (if wraps: tlbmCharWrapping else: tlbmClipping)
+  if info.len > 0 and not wraps:
     var infoAttributes = renderedCode.style.mutedCodeAttributes(attributes)
     infoAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
     infoAttributes.paragraphStyle.lineBreakMode = tlbmClipping
@@ -1756,6 +1821,7 @@ proc renderCodeBlock(
       codeStart: codeStart,
       codeIndex: codeIndex,
       codeAttributes: codeAttributes,
+      wraps: wraps,
     )
     let codeLength = renderedCode.runeLength - codeStart
     if codeLength > 0:
@@ -1909,7 +1975,7 @@ proc renderInline(
   of dkHardBreak:
     builder.add("\n", attributes)
   of dkCode, dkKeyboard:
-    builder.add(chunk.innerText(index), builder.style.codeAttributes(attributes))
+    builder.renderInlineChildren(chunk, index, builder.style.codeAttributes(attributes))
   of dkStrike:
     var strikeAttributes = attributes
     strikeAttributes.strikethroughStyle = tldsSingle
@@ -1926,7 +1992,11 @@ proc renderInline(
     )
   of dkLink:
     builder.renderInlineChildren(
-      chunk, index, builder.style.linkAttributes(attributes, chunk.attr(index, dakHref))
+      chunk,
+      index,
+      builder.style.linkAttributes(
+        attributes, builder.resolvedUrl(chunk.attr(index, dakHref))
+      ),
     )
   of dkImage:
     builder.renderImage(
@@ -2122,8 +2192,9 @@ proc renderCodeBlockNode(
     attributes: TextAttributes,
 ) =
   let
-    source = chunk.innerText(index)
+    source = chunk.codeBlockSource(index)
     language = chunk.attr(index, dakLanguage)
+    wraps = dfWrapPreformatted in chunk[index].flags
     position = DocPos(chunk: chunk.id, node: uint32(index))
   when MarkdownMermaidEnabled:
     if not builder.tree.isNil:
@@ -2139,13 +2210,14 @@ proc renderCodeBlockNode(
       ):
     return
   builder.renderCodeBlock(
-    source.strip(chars = {'\n'}),
+    source,
     language,
     if builder.highlightsCode and not builder.tree.isNil:
       builder.tree.codeIndices.getOrDefault(position, -1)
     else:
       -1,
     attributes,
+    wraps,
   )
 
 proc renderBlock(
@@ -2183,6 +2255,23 @@ proc renderBlock(
     quoted.sectionIdentifier = builder.sectionIdentifier
     quoted.renderContainer(tree, item, quoteAttributes)
     builder.addQuote(quoted, quoteAttributes)
+  of dkDefinition:
+    var indented = attributes
+    indented.paragraphStyle.firstLineHeadIndent += MarkdownDefinitionIndent
+    indented.paragraphStyle.headIndent += MarkdownDefinitionIndent
+    if builder.style.definitionGuides:
+      var guided = builder.childBuilder()
+      guided.sectionIdentifier = builder.sectionIdentifier
+      inc guided.definitionDepth
+      guided.renderContainer(tree, item, indented)
+      # Deeper guides are dimmer, so each level stands apart from its parent.
+      builder.addQuote(
+        guided,
+        indented,
+        pow(MarkdownDefinitionGuideFade, float32(builder.definitionDepth)),
+      )
+    else:
+      builder.renderContainer(tree, item, indented)
   of dkList:
     builder.renderList(tree, item, 0, attributes)
   of dkTable:
@@ -2300,7 +2389,7 @@ proc markdownDocument(
     config = initMarkdownParserConfig(),
     syntaxHighlighter: SyntaxHighlighter = matterSyntaxHighlighter,
 ): MarkdownDocument =
-  parseMarkdownTree(source, config.options).markdownDocument(style, syntaxHighlighter)
+  parseDocumentTree(source, config).markdownDocument(style, syntaxHighlighter)
 
 func defaultMarkdownSyntaxHighlighter*(): SyntaxHighlighter =
   ## Return the highlighter that enables the built-in Markdown worker path.
@@ -2313,7 +2402,8 @@ proc markdownTextStorage*(
     syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
 ): TextStorage =
   ## Parses `source` and returns native attributed text without creating a view.
-  ## The default configuration parses GitHub Markdown.
+  ## The default configuration parses GitHub Markdown; a configuration with
+  ## `syntax = dsHtml` parses HTML.
   source.markdownDocument(style, config, syntaxHighlighter = syntaxHighlighter).storage
 
 proc markdownTextStorage*(
@@ -2403,6 +2493,7 @@ proc resolveMarkdownRangeLayout(
     presentation: var MarkdownRangeLayout,
     range: TextRange,
     snapshot: TextLayoutSnapshot,
+    fillsLine = false,
 ) =
   let layoutHash = int(snapshot.layoutHash)
   if presentation.resolved and presentation.layoutHash == layoutHash:
@@ -2411,8 +2502,16 @@ proc resolveMarkdownRangeLayout(
   presentation = MarkdownRangeLayout(layoutHash: layoutHash, resolved: true)
   for fragment in snapshot.lineFragments:
     if fragment.textRange.textRangesIntersect(range):
-      let fragmentRect =
+      var fragmentRect =
         if fragment.usedRect.isEmpty: fragment.fragmentRect else: fragment.usedRect
+      if fillsLine:
+        fragmentRect = rect(
+          fragmentRect.origin,
+          initSize(
+            max(fragment.fragmentRect.maxX - fragmentRect.minX, 0),
+            fragmentRect.size.height,
+          ),
+        )
       if presentation.rect.isEmpty:
         presentation.rect = fragmentRect
         presentation.firstLineRect = fragmentRect
@@ -2639,11 +2738,14 @@ proc layoutMarkdownCodeBlocks(
   if viewportRight <= 0.0'f32:
     return
   for presentation in textView.markdownCodeBlocks.mitems:
-    presentation.rangeLayout.resolveMarkdownRangeLayout(presentation.range, snapshot)
-    if presentation.rangeLayout.rect.intersection(bufferedVisible).isEmpty:
-      textView.evictMarkdownEmbedded(presentation)
-    else:
-      textView.layoutMarkdownCodeBlock(presentation, viewportRight, style.padding.right)
+    if not presentation.wraps:
+      presentation.rangeLayout.resolveMarkdownRangeLayout(presentation.range, snapshot)
+      if presentation.rangeLayout.rect.intersection(bufferedVisible).isEmpty:
+        textView.evictMarkdownEmbedded(presentation)
+      else:
+        textView.layoutMarkdownCodeBlock(
+          presentation, viewportRight, style.padding.right
+        )
 
 proc layoutMarkdownTables(
     textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
@@ -2782,7 +2884,7 @@ proc installMarkdownCodeBlocks(
   textView.clearMarkdownCodeBlocks()
   for codeBlock in codeBlocks:
     textView.markdownCodeBlocks.add MarkdownCodeBlockScrollPresentation(
-      range: codeBlock.range, storage: codeBlock.storage
+      range: codeBlock.range, storage: codeBlock.storage, wraps: codeBlock.wraps
     )
   textView.hasMarkdownEmbeddedViewport = false
   textView.setNeedsLayout()
@@ -2809,6 +2911,13 @@ when defined(merendaTests):
     let textView = MarkdownTextView(view.textView())
     for item in textView.markdownTables:
       result.tables.add item.storage
+
+  proc markdownQuoteBarsForTest*(
+      view: MarkdownView
+  ): seq[tuple[range: TextRange, opacity: float32]] =
+    ## The text ranges drawn with a quote bar, and the bar's opacity.
+    for item in MarkdownTextView(view.textView()).markdownQuotes:
+      result.add (item.range, item.opacity)
 
 proc markdownTextLayoutDidComplete(
     textView: MarkdownTextView, snapshot: TextLayoutSnapshot
@@ -2895,7 +3004,7 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
         var blockRects: seq[Rect]
         for presentation in textView.markdownCodeBlocks.mitems:
           presentation.rangeLayout.resolveMarkdownRangeLayout(
-            presentation.range, snapshot
+            presentation.range, snapshot, fillsLine = presentation.wraps
           )
           let blockRect = textView.codeBlockRect(presentation.rangeLayout.rect, style)
           if not blockRect.intersection(bufferedVisible).isEmpty:
@@ -2916,9 +3025,11 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
         for presentation in textView.markdownQuotes.mitems:
           let barRect = presentation.quoteBarRect(snapshot)
           if not barRect.isEmpty and not barRect.intersection(bufferedVisible).isEmpty:
+            var barColor = textView.quoteBarColor
+            barColor.a *= presentation.opacity
             discard context.addRenderRectangle(
               context.renderRectFor(barRect),
-              fill(textView.quoteBarColor),
+              fill(barColor),
               cornerRadius = MarkdownQuoteBarWidth / 2.0'f32,
             )
       for presentation in textView.markdownImages:
@@ -3367,6 +3478,7 @@ proc scheduleMarkdownRendering(view: MarkdownView) =
     blocks: view.xMarkdownRoot.document.rootBlocks(),
     builder: MarkdownBuilder(
       style: view.xMarkdownStyle,
+      baseUrl: view.xBaseUrl,
       syntaxHighlighter: highlighter,
       tree: view.xMarkdownRoot,
       highlightsCode: highlightsCode,
@@ -3584,7 +3696,7 @@ proc startMarkdownOwner(owner: MarkdownDocumentOwner) =
   inc owner.xGeneration
   owner.retainMarkdownOwner()
   emit owner.xWorker.requestMarkdownParse(
-    owner.xGeneration, owner.xSource, owner.xConfig.options, true,
+    owner.xGeneration, owner.xSource, owner.xConfig.syntax, owner.xConfig.options, true,
     owner.xGrammarContext.sources,
   )
   owner.notifyMarkdownOwnerCost()
@@ -3727,6 +3839,7 @@ proc startLatestMarkdownParse(view: MarkdownView) =
   emit view.xMarkdownParseWorker.requestMarkdownParse(
     view.xActiveMarkdownGeneration,
     view.markdownSource(),
+    view.xMarkdownConfig.syntax,
     view.xMarkdownConfig.options,
     view.xSyntaxHighlighter == SyntaxHighlighter(matterSyntaxHighlighter),
     view.xGrammarContext.sources,
@@ -4373,6 +4486,21 @@ proc `imageBasePath=`*(view: MarkdownView, basePath: string) =
   view.xPendingUrlAssets.clear()
   view.renderCurrentMarkdownDocument()
 
+proc baseUrl*(view: MarkdownView): string =
+  ## Returns the URL that relative link and image destinations resolve
+  ## against. Empty leaves them unchanged.
+  view.xBaseUrl
+
+proc `baseUrl=`*(view: MarkdownView, url: string) =
+  ## Changes the base URL for relative links and images and rerenders the
+  ## current document.
+  if view.xBaseUrl == url:
+    return
+  view.xBaseUrl = url
+  view.xImageCache.clear()
+  view.xPendingUrlAssets.clear()
+  view.renderCurrentMarkdownDocument()
+
 proc imageLoader*(view: MarkdownView): MarkdownImageLoader =
   ## Returns the optional application-provided image resolver.
   view.xImageLoader
@@ -4503,6 +4631,7 @@ proc initMarkdownViewFields*(
     imageLoader: MarkdownImageLoader = nil,
     urlAssetLoader: UrlAssetLoader = nil,
     syntaxHighlighter: SyntaxHighlighter = defaultMarkdownSyntaxHighlighter(),
+    baseUrl = "",
 ) =
   ## Initializes a custom `MarkdownView` subtype.
   ##
@@ -4523,6 +4652,7 @@ proc initMarkdownViewFields*(
   view.xMarkdownRootGeneration = 0
   view.xMarkdownParseWorkerThreadId = -1
   view.xImageBasePath = imageBasePath
+  view.xBaseUrl = baseUrl
   view.xImageLoader = imageLoader
   view.xUrlAssetLoader = urlAssetLoader
   view.xSyntaxHighlighter = syntaxHighlighter

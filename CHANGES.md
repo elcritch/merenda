@@ -15,10 +15,73 @@
 - Each new window logs a "Merenda window display" line with its window system,
   XWayland status, renderer, native and applied scale, resolution, screen and
   framebuffer size, and text rendering, to help diagnose blurry text.
+- Scrollers follow their document's size as it changes, such as text that
+  lays out to a new height, instead of keeping their old knob until the next
+  scroll. A scroll view retiles once in the next layout pass after its
+  document resizes, and only its visible scrollers redraw.
+- `HtmlView` shows HTML pages natively, sharing `MarkdownView`'s rendering:
+  the page parses into a `DocTree` on the background worker, scripts and
+  styles are dropped, and relative links and images resolve against
+  `baseUrl`. `MarkdownParserConfig` gains `syntax` (`dsMarkdown` or `dsHtml`),
+  `MarkdownView` gains `baseUrl`, and `resolvedAgainst` resolves a URL
+  reference against a page address.
+- A new `apps/` folder holds complete applications. The first,
+  `apps/hnbrowser`, reads Hacker News in the layout of Figuro's HN browser:
+  DirectView story cards in a `CollectionView`, with the selected article
+  shown in a dark `HtmlView`.
+- Labels can wrap: set `wraps` and the text wraps onto as many lines as the
+  label's height holds, ending in an ellipsis when it runs out of room.
+- Views can measure height-for-width through an optional `layoutSizeThatFits`
+  hook, which `sizeThatFits` now consults. Wrapping labels and stack views
+  implement it, and stack views lay out such children at the width they
+  get, so a wrapping label in a stack takes the height its lines need.
+- List collection layouts can size rows to their content: set
+  `usesAutomaticItemHeights` and implement the delegate's
+  `heightForCollectionItem`. DirectView `CollectionRows` implement it by
+  measuring each row off screen.
+- Views gain `cornerRadius`, which rounds their background and shadow.
+- Collection views scroll by the standard 16 point line instead of the
+  default layout's 64 point item height, which made them scroll several
+  times faster than other views.
+- The Hacker News app wraps long titles in cards that grow to fit, rounds
+  the cards and shows each story's comment thread in a Comments tab.
+- The Hacker News app extracts articles with a Nim port of Mozilla
+  Readability and shows short pages without an article as they are.
+  Embedded figures and players, which the reader cannot run, become links
+  to their pages beside their captions. Comment replies are indented rather
+  than set as quotes, so only the text a commenter quotes with `>` is greyed.
+- `HtmlView` wraps `<pre>` blocks to the reader width and normalizes their
+  spacing: tabs expand, edge blank lines, trailing spaces and the shared
+  indentation are removed. `<dd>` definitions are indented.
+- Markdown and HTML views set bold text and headings in a bold face of the
+  macOS system font, which keeps every weight in one variable font file.
+- `MarkdownStyle.definitionGuides` draws the quote bar beside `<dd>`
+  definitions without the quote color, as threaded replies are shown.
+- Themes choose how tabs meet their panel with `-nimkit-tab-mode` on
+  `tab-panel`: `inset`, `traditional`, or the new `separate`, which keeps
+  the tabs clear of the panel. `tabMode=` still overrides the theme. Punch
+  uses traditional tabs; macOS tab segments have an opaque fill and border.
+- Views maintain `:focus-within` on the ancestors of the first responder.
+  Scroll views ring the visible keyboard focus of the view they scroll, and
+  collection views ring their own.
+- The Hacker News app steps between the story list, the article and the
+  comments like Miller columns with the arrow keys or `h`, `j`, `k` and `l`,
+  showing a focus ring, scrolls at Cocoa's line height, and keeps an even
+  window margin.
+- Table, outline, collection and cascading views in the macOS Dark and
+  DarkBSD themes no longer show a bright ring: they had inherited Aqua's
+  white inner highlight, which only suits light backgrounds.
 - Markdown and URL asset downloads use Sigils 0.40.0's bounded async HTTP
   queues. The default uses Nim's stdlib and `-d:ssl` for HTTPS. The Atlas
   `chronos` feature selects Chronos, with `-d:merendaUrlAssetBackend=async` available
   to switch the HTTP queue back to the stdlib in a Chronos build.
+- Combo boxes, popup menus and the color picker no longer crash on GNOME
+  Wayland with "Wayland popup parent must expose an xdg_surface" (#289). When
+  the platform cannot parent a native popup to a window, Merenda logs a warning
+  and draws that window's popups inline, closing any partly created popup
+  surface. A popup the compositor dismisses while it is being created also
+  falls back inline instead of crashing. Native popups on GNOME need siwin's
+  libdecor fix (levovix0/siwin#67).
 - Hold Control while scrolling in Yoggy to scroll three times faster, as in
   Kosmo. Combo boxes and popup menus gain `controlScrollRows`, the rows a
   Control-wheel step moves their list; submenus use their menu's setting.

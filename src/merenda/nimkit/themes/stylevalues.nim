@@ -230,6 +230,7 @@ const
   StyleEdgeInset* = StyleKey[float32]("edge.inset")
   StyleItemGap* = StyleKey[float32]("item.gap")
   StyleOverlap* = StyleKey[float32]("overlap")
+  StyleTabMode* = StyleKey[string]("tab.mode")
   StyleRowHeight* = StyleKey[float32]("row.height")
   StyleHeaderHeight* = StyleKey[float32]("header.height")
   StyleColumnWidth* = StyleKey[float32]("column.width")

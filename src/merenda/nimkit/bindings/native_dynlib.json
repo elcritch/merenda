@@ -118,6 +118,7 @@
     {"source": "$pkg/merenda/nimkit/tables/tablestate.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/tables/tableviews.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/fieldeditors.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/text/htmlviews.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/iconlabels.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/markdownviews.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/monotextviews.nim", "name": "*"},
