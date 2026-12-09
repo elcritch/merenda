@@ -12,7 +12,7 @@ import ../core/selectors
 import ../themes
 import ../core/events
 import ../core/types
-from ../view/viewgeometry import setFrameFromLayout
+from ../view/viewgeometry import setFrameFromLayout, solvedFrameDidChange
 import ../view/views
 
 export views
@@ -64,6 +64,7 @@ type
     xDynamicScrolling: bool
     xKeyboardScrollAnimation: BackRef[KeyboardScrollAnimation]
     xKeyboardScrollTarget: Point
+    xReflectedDocumentSize: Size ## Document size the scrollers last showed.
 
   KeyboardScrollAnimation = ref object of PropertyAnimation[Point]
     backRefs: BackRefSet[KeyboardScrollAnimation]
@@ -507,6 +508,13 @@ proc tile*(scrollView: ScrollView) =
   scrollView.xScroller[laVertical].setHiddenFromLayout(
     laVertical notin layout.visibleAxes
   )
+  let documentSize = scrollView.documentSize()
+  if documentSize != scrollView.xReflectedDocumentSize:
+    # The knobs are sized from the document, so redraw the visible scrollers.
+    scrollView.xReflectedDocumentSize = documentSize
+    for scroller in scrollView.xScroller:
+      if not scroller.isHidden():
+        scroller.needsDisplay = true
 
 proc clipView*(scrollView: ScrollView): ClipView =
   scrollView.xClipView
@@ -523,16 +531,33 @@ proc verticalScroller*(scrollView: ScrollView): Scroller =
 proc documentView*(scrollView: ScrollView): View =
   scrollView.xDocumentView
 
+proc documentFrameDidChange(scrollView: ScrollView) {.slot.} =
+  ## Keep the scrollers in step when the document grows or shrinks on its
+  ## own, such as text that lays out to a new height. A move alone costs
+  ## nothing. A new size only asks for the scroll view's own layout, so
+  ## several resizes retile once, in the next layout pass, rather than inside
+  ## the document's frame change.
+  let document = scrollView.xDocumentView
+  if not document.isNil and document.frame().size != scrollView.xReflectedDocumentSize:
+    scrollView.needsLayout = true
+
 proc `documentView=`*(scrollView: ScrollView, documentView: View) =
   if scrollView.xDocumentView == documentView:
     return
-  if not scrollView.xDocumentView.isNil:
-    scrollView.xDocumentView.removeFromSuperview()
+  let previous = scrollView.xDocumentView
+  if not previous.isNil:
+    previous.disconnect(geometryDidChange, scrollView, documentFrameDidChange)
+    previous.disconnect(solvedFrameDidChange, scrollView, documentFrameDidChange)
+    previous.removeFromSuperview()
   scrollView.xDocumentView = documentView
   scrollView.xClipView.xDocumentView = documentView
   if not documentView.isNil:
     documentView.autoresizingMaskConstraints = false
     scrollView.xClipView.addSubview(documentView)
+    # Frames set directly emit `geometryDidChange`; constraint layout emits
+    # `solvedFrameDidChange`.
+    documentView.connect(geometryDidChange, scrollView, documentFrameDidChange)
+    documentView.connect(solvedFrameDidChange, scrollView, documentFrameDidChange)
   scrollView.tile()
   scrollView.invalidateContainerMetrics()
   scrollView.needsDisplay = true

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Scrollers follow their document's size as it changes, such as text that
+  lays out to a new height, instead of keeping their old knob until the next
+  scroll. A scroll view retiles once in the next layout pass after its
+  document resizes, and only its visible scrollers redraw.
 - `HtmlView` shows HTML pages natively, sharing `MarkdownView`'s rendering:
   the page parses into a `DocTree` on the background worker, scripts and
   styles are dropped, and relative links and images resolve against
