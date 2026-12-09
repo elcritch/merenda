@@ -392,6 +392,15 @@ suite "Kosmo":
     for title in ["</>", "Dark", "A−", "A+"]:
       check title in controlTitles
     check "…" notin controlTitles
+    for button in [
+      controls.modeButton, controls.colorModeButton, controls.decreaseFontButton,
+      controls.increaseFontButton,
+    ]:
+      let standardButton = newButton(button.title)
+      standardButton.appearance = button.effectiveAppearance()
+      standardButton.reservedTitles = button.reservedTitles()
+      check abs(button.frame().size.width - standardButton.sizeThatFits().width) <
+        0.01'f32
 
     let lightBackground = frontend.editorPane.markdownView.markdownStyle.backgroundColor
     frontend.window.setAppearance(initAppearance(initDarkBSDTheme()))

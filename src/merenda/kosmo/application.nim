@@ -54,7 +54,6 @@ const
   KosmoEditorStyleId* = "kosmo.editor"
   KosmoPaneIndicatorStyleId* = "kosmo.pane-indicator"
   KosmoMarkdownControlsStyleId* = "kosmo.markdown-controls"
-  KosmoMarkdownControlButtonStyleClass = "kosmo-markdown-control-button"
   KosmoPreviewTabStyleClass* = "kosmo-preview"
   KosmoMarkdownDefaultFontSize* = 14.0'f32
   KosmoMarkdownPreviewCacheLimit = 3
