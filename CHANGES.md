@@ -7,7 +7,9 @@
   allows it, and take votes back. Only the session cookie is saved, in a file
   only the user can read. `o` and `c` open the selected story's article and
   its Hacker News page in the browser, and each article starts with a link
-  to the original page.
+  to the original page. Each comment's `[–]` folds it and its replies to one
+  line, and `[+N]` unfolds it. Opened stories are remembered between
+  launches; their titles dim and they are marked "read".
 - Add `SecureTextField` for passwords. It shows a bullet per character, edits
   in place instead of in the window's shared field editor, cannot copy or
   cut, and reports only bullets to accessibility. Text fields that edit in

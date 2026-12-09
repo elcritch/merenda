@@ -17,6 +17,10 @@
 ## article in the system browser and `c` opens its Hacker News page; a link
 ## above each article opens it too.
 ##
+## Opened stories are remembered between launches: their titles dim and
+## they are marked "read". Each comment's `[–]` folds it and its replies
+## down to one line, and `[+N]` unfolds it.
+##
 ## Log in to vote: the arrows beside stories and comments, or `u` for the
 ## selected story, upvote, and "unvote" takes a vote back. Signed in, the
 ## Hacker News pages come through `HnAccount` with the session cookie, so
@@ -24,7 +28,7 @@
 ##
 ## Build and run with `nim ic -r apps/hnbrowser/hnbrowser.nim`.
 
-import std/[sugar, tables, times, xmltree]
+import std/[sets, sugar, tables, times, xmltree]
 
 import sigils/[core, reactive]
 
@@ -34,7 +38,7 @@ import merenda/foundation/urls
 import merenda/services/urlassets
 
 import ./hnaccount
-import ./parsing/[account, articles, comments, frontpage]
+import ./parsing/[account, articles, comments, frontpage, readstories]
 
 const
   SidebarFraction = 0.29'f32 ## The story list's share of the window.
@@ -42,6 +46,9 @@ const
   FocusRingRoom = 4.0'f32 ## Room in the list's pane for the focus ring around it.
   SelectedCardColor = color(0.80, 0.52, 0.16, 0.42)
   CardColor = color(0.55, 0.55, 0.50, 0.12)
+  ReadTitleClass = "read"
+  ReadTitleCss = "text-field.label.read { color: rgba(58%, 58%, 56%, 1); }"
+    ## Dims the titles of stories already read.
   ReaderBackground = ContentThemeColor(red: 30, green: 30, blue: 33)
   FigureSpace = "\xE2\x80\x87" ## A space as wide as a digit.
   WheelLine = 10.0'f32
@@ -61,6 +68,7 @@ type
     stories: ArrayController ## Story ids in front-page order, and the selection.
     storyData: Table[string, Story]
     articleStates: Table[string, ArticleState]
+    read: ReadStories ## Stories opened, in this launch or earlier ones.
     votes: Table[string, VoteLinks] ## Votes on offer to the signed-in reader.
     collection: CollectionView
     viewer: HtmlView
@@ -74,8 +82,9 @@ type
     article: UrlAssetHandle
     commentsUrl: string
     commentsPage: UrlAssetHandle
-    thread: seq[Comment] ## The comments shown, to redraw them after a vote.
+    thread: seq[Comment] ## The comments shown, to redraw them after a change.
     threadStoryId: string
+    collapsed: HashSet[string] ## Comments folded down to their first line.
 
   HnLinkHandler = ref object of Responder
     browser: HnBrowser
@@ -119,8 +128,9 @@ proc renderThread(browser: HnBrowser, keepPlace = false) =
   ## Show the comments, keeping the scroll position when redrawing them.
   if browser.threadStoryId notin browser.storyData:
     return
-  let html =
-    browser.storyData[browser.threadStoryId].commentsHtml(browser.thread, browser.votes)
+  let html = browser.storyData[browser.threadStoryId].commentsHtml(
+    browser.thread, browser.votes, browser.collapsed
+  )
   if keepPlace:
     discard
       browser.comments.resumeMarkdown(html, browser.comments.captureMarkdownViewState())
@@ -137,13 +147,29 @@ proc showComments(browser: HnBrowser, story: Story) =
   browser.comments.html = "<p>Loading comments…</p>"
   browser.thread.setLen(0)
   browser.threadStoryId = ""
+  browser.collapsed.clear()
   try:
     browser.commentsPage = browser.loadHnPage(browser.commentsUrl)
   except CatchableError as error:
     browser.comments.html = errorHtml(error.msg, browser.commentsUrl)
 
+proc markRead(browser: HnBrowser, id: string) =
+  ## Remember that the reader opened story `id`, for this and later launches.
+  if browser.read.incl(id):
+    try:
+      browser.read.save()
+    except CatchableError as error:
+      browser.status <- "Could not save the stories read: " & error.msg
+
+proc toggleComment(browser: HnBrowser, id: string) =
+  ## Fold a comment and its replies down to its first line, or unfold it.
+  if browser.collapsed.missingOrExcl(id):
+    browser.collapsed.incl id
+  browser.renderThread(keepPlace = true)
+
 proc showStory(browser: HnBrowser, id: string) =
   let story = browser.storyData[id]
+  browser.markRead(id)
   browser.showComments(story)
   if not browser.article.isNil:
     browser.loader.cancel(browser.article)
@@ -369,6 +395,9 @@ protocol HnLinks of TextViewDelegateProtocol:
     if id.len > 0:
       handler.browser.vote(id, direction)
       result = true
+    elif link.parseFoldHref().len > 0:
+      handler.browser.toggleComment(link.parseFoldHref())
+      result = true
     else:
       result = link.openInBrowser()
 
@@ -471,12 +500,14 @@ func rankText(story: Story): string =
   ## Pad one-digit ranks so every title starts in the same column.
   (if story.rank.len < 2: FigureSpace else: "") & story.rank & "."
 
-func stateMark(state: ArticleState): string =
+func stateMark(state: ArticleState, read: bool): string =
   case state
-  of asNone: ""
-  of asLoading: "loading…"
-  of asReady: "read"
-  of asFailed: "failed"
+  of asLoading:
+    "loading…"
+  of asFailed:
+    "failed"
+  of asNone, asReady:
+    (if read: "read" else: "")
 
 proc storyCard(row: DirectView, browser: HnBrowser, id: string) =
   ## One story: its rank and title, then votes, comments, site and whether
@@ -486,6 +517,7 @@ proc storyCard(row: DirectView, browser: HnBrowser, id: string) =
     story = browser.storyData.getOrDefault(id)
     selected = browser.stories.selectionController.isSelected(id)
     state = browser.articleStates.getOrDefault(id)
+    read = id in browser.read
     links = browser.votes.getOrDefault(id)
     voteDirection = (if links.unvote.len > 0: vdUnvote else: vdUp)
   row.backgroundColor = (if selected: SelectedCardColor else: CardColor)
@@ -508,6 +540,10 @@ proc storyCard(row: DirectView, browser: HnBrowser, id: string) =
         # Long titles wrap, and the list grows their card to fit.
         Label(identifier = "title", wraps = true):
           this.stringValue = story.title
+          if read and not selected:
+            this.addStyleClass(ReadTitleClass)
+          else:
+            this.removeStyleClass(ReadTitleClass)
         HStack:
           this.distribution = svdNatural
           this.spacing = 18
@@ -533,7 +569,7 @@ proc storyCard(row: DirectView, browser: HnBrowser, id: string) =
               this.arrangedSizing = svspFillAvailableWidth
               this.stringValue = story.site
           Label(identifier = "state", labelStyle = lsStatus):
-            this.stringValue = state.stateMark()
+            this.stringValue = state.stateMark(read)
 
 proc toolbar(browser: HnBrowser): DirectView =
   ## A wide Load button centered across the window, with the status and the
@@ -594,6 +630,7 @@ proc newHnBrowser(): HnBrowser =
     tabs: newTabView(),
     loading: newSigil(false),
     status: newSigil(""),
+    read: loadReadStories(),
   )
   result.user = newSigil(result.account.user)
   initResponder(result)
@@ -660,6 +697,12 @@ root.alignment = svaFill
 root.edgeInsets = insets(0, WindowMargin, WindowMargin, WindowMargin)
 root.addArrangedSubview(browser.toolbar())
 root.addArrangedSubview(split, svspFillAvailableSpace)
+
+var appearance = app.effectiveAppearance()
+let readTitles = parseCssTheme(ReadTitleCss, appearance.theme)
+if readTitles.diagnostics.len == 0:
+  appearance.theme = readTitles.theme
+  app.setAppearance(appearance)
 
 window.minSize = initSize(760.0, 480.0)
 browser.reload()

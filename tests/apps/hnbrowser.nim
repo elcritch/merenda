@@ -1,7 +1,8 @@
 ## The Hacker News reader's page parsing.
-import std/[strutils, tables, unittest]
+import std/[os, sets, strutils, tables, tempfiles, unittest]
 
-import ../../apps/hnbrowser/parsing/[account, articles, comments, frontpage]
+import
+  ../../apps/hnbrowser/parsing/[account, articles, comments, frontpage, readstories]
 
 const FrontPage = """
 <html><body><table><tr><td><table>
@@ -106,6 +107,26 @@ suite "Hacker News reader":
     check "<p>d</p></dd></dl><p><strong>e" in html
     check html.count("<dl>") == html.count("</dl>")
 
+  test "folds a comment and its replies down to its first line":
+    var thread: seq[Comment]
+    for (id, depth) in [("a", 0), ("b", 1), ("c", 2), ("d", 1), ("e", 0)]:
+      thread.add Comment(id: id, user: id, depth: depth, html: "<p>text " & id & "</p>")
+    let
+      story = Story(title: "Thread")
+      open = story.commentsHtml(thread)
+      folded = story.commentsHtml(thread, collapsed = ["b"].toHashSet)
+    check "<a href=\"#hn-fold-b\">[–]</a>" in open
+    # b keeps its first line and counts the one reply it hides; its sibling
+    # d and the next thread go on as before.
+    check "<a href=\"#hn-fold-b\">[+1]</a>" in folded
+    check "text b" notin folded
+    check "text c" notin folded
+    check "text d" in folded
+    check "text e" in folded
+    check folded.count("<dl>") == folded.count("</dl>")
+    check parseFoldHref("#hn-fold-b") == "b"
+    check parseFoldHref("#hn-vote-up-b").len == 0
+
   test "keeps short Ask HN posts separate from their comments":
     let page =
       "<div class='toptext'>What are you building?</div>" & "<div class='comment'><p>" &
@@ -192,3 +213,30 @@ suite "Hacker News account":
     check "<p><strong>grace" in html
     check parseVoteHref("#hn-vote-down-2") == (vdDown, "2")
     check parseVoteHref("#notes").id.len == 0
+
+suite "Hacker News stories read":
+  test "remembers stories read across launches, forgetting the oldest":
+    let directory = createTempDir("merenda-hn-read-", "")
+    defer:
+      removeDir(directory)
+    let path = directory / "nested" / "read-stories"
+    var read = loadReadStories(path)
+    check read.len == 0
+    check read.incl("101")
+    check not read.incl("101")
+    read.incl("102")
+    read.save(path)
+    let loaded = loadReadStories(path)
+    check "101" in loaded
+    check "102" in loaded
+    check "103" notin loaded
+    # Lines that are not story ids are ignored.
+    check parseReadStories("7\n\nnot-an-id\n8\n").len == 2
+
+    var many: ReadStories
+    for id in 1 .. MaximumReadStories + 2:
+      many.incl $id
+    check many.len == MaximumReadStories
+    check "1" notin many
+    check "2" notin many
+    check "3" in many
