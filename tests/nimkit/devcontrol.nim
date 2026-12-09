@@ -157,6 +157,53 @@ suite "Development control MCP adapter":
     check failed["result"]["isError"].getBool()
     check failed["result"]["content"][0]["text"].getStr().startsWith("window_not_found")
 
+  test "accessibility trees render as an indented outline":
+    let tree = %*{
+      "window": "w1",
+      "elements": [
+        {
+          "id": "e1",
+          "role": "group",
+          "frame": [0, 0, 320, 240],
+          "children": [
+            {
+              "id": "e2",
+              "role": "button",
+              "label": "Save \"all\"",
+              "traits": ["button", "disabled"],
+              "actions": ["press"],
+              "frame": [20.5, 80, 100, 30],
+            }
+          ],
+        }
+      ],
+    }
+    check tree.accessibilityOutline() ==
+      "window w1\n- e1 group @0,0 320x240\n" &
+      "  - e2 button \"Save \\\"all\\\"\" [press] {button,disabled} @20.5,80 100x30\n"
+    var sent: seq[DevRequest]
+    let server = newMcpServer(
+      "/tmp/default.sock",
+      send = proc(path: string, request: DevRequest, timeoutMs: int): JsonNode =
+        sent.add request
+        %*{"version": 1, "id": request.id, "ok": true, "result": tree},
+    )
+    let outline = server.call("merenda_accessibility", %*{"window": "w1"})
+    check outline["result"]["content"][0]["text"].getStr() == tree.accessibilityOutline()
+    let raw = server.call("merenda_accessibility", %*{"window": "w1", "format": "json"})
+    check parseJson(raw["result"]["content"][0]["text"].getStr()) == tree
+    check server.call(
+      "merenda_accessibility_action", %*{"window": "w1", "element": "e2"}
+    )["result"]["isError"].getBool()
+    discard server.call(
+      "merenda_accessibility_action",
+      %*{"window": "w1", "element": "e2", "action": "press"},
+    )
+    require sent.len == 3
+    check sent[2].command == dcAccessibilityAction
+    check sent[2].element == "e2"
+    check sent[2].action == "press"
+
   test "screenshots return image content or write the PNG locally":
     let server = newMcpServer(
       "/tmp/default.sock",

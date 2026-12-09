@@ -5,7 +5,8 @@ when not defined(merenda.devControl):
       "Compile applications with -d:merenda.devControl to enable development control"
   .}
 
-import std/[base64, json, monotimes, os, strutils, times]
+import std/[base64, json, math, monotimes, os, sets, strutils, tables, times]
+import ../accessibility/accessibility
 import ../devcontrol/[protocol, transport]
 import ../core/[events, types]
 import ../themes
@@ -26,6 +27,16 @@ type
     id: string
     window: Window
 
+  DevElementEntry = object
+    view: View ## Retained until a later tree of its window omits it.
+    window: Window
+
+  DevTreeWalk = object
+    window: Window
+    seen: HashSet[string]
+    count: int
+    truncated: bool
+
   DevCapture = ref object
     window: Window
     complete: DevCompletion
@@ -44,6 +55,13 @@ type
     applyAppearance: DevAppearanceHandler
     cssFile: string
     cssBase: Appearance
+    elements: Table[string, DevElementEntry]
+    elementIds: Table[pointer, string]
+    nextElement: uint64
+
+const
+  DevMaxElements = 2000
+  DevMaxElementText = 1000
 
 proc appendWindows(windows: var seq[Window], window: Window) =
   if window.isNil or window.isClosed or window in windows:
@@ -72,6 +90,159 @@ proc refreshWindows(controller: DevController): seq[Window] =
       controller.entries.delete(index)
     else:
       inc index
+
+proc removeElement(controller: DevController, id: string) =
+  if controller.elements.hasKey(id):
+    controller.elementIds.del(cast[pointer](controller.elements[id].view))
+    controller.elements.del(id)
+
+proc pruneElements(controller: DevController, window: Window, keep: HashSet[string]) =
+  ## Drops elements of `window` absent from `keep`, and elements of closed windows.
+  var stale: seq[string]
+  for id, entry in controller.elements:
+    var listed = false
+    for windowEntry in controller.entries:
+      if windowEntry.window == entry.window:
+        listed = true
+        break
+    if not listed or (entry.window == window and id notin keep):
+      stale.add id
+  for id in stale:
+    controller.removeElement(id)
+
+proc elementId(controller: DevController, window: Window, view: View): string =
+  ## IDs are stable while a view stays in the tree and are never reused.
+  let key = cast[pointer](view)
+  if controller.elementIds.hasKey(key):
+    result = controller.elementIds[key]
+    controller.elements[result].window = window
+    return
+  inc controller.nextElement
+  result = "e" & $controller.nextElement
+  controller.elementIds[key] = result
+  controller.elements[result] = DevElementEntry(view: view, window: window)
+
+proc isAttached(view: View, window: Window): bool =
+  ## Whether `view` is still shown in `window`'s content view hierarchy.
+  if view.isNil or view.isAccessibilityIgnored():
+    return false
+  var current = view
+  while not current.superviewBacklink().isNil:
+    current = current.superviewBacklink()
+  current == window.contentView()
+
+proc clippedText(text: string): string =
+  if text.len <= DevMaxElementText:
+    return text
+  var cut = DevMaxElementText
+  while cut > 0 and (text[cut].uint8 and 0xC0) == 0x80:
+    dec cut # Keep whole UTF-8 sequences.
+  text[0 ..< cut] & "…"
+
+proc roundedJson(value: float32): JsonNode =
+  %(round(value.float64 * 10) / 10)
+
+proc elementJson(controller: DevController, walk: var DevTreeWalk, view: View): JsonNode
+
+proc childrenJson(
+    controller: DevController, walk: var DevTreeWalk, view: View
+): JsonNode =
+  result = newJArray()
+  for child in view.accessibilityChildren():
+    if walk.count >= DevMaxElements:
+      walk.truncated = true
+      return
+    if child.isNil or child.isAccessibilityIgnored():
+      continue
+    if child.isAccessibilityElement():
+      result.add controller.elementJson(walk, child)
+    else:
+      for descendant in controller.childrenJson(walk, child):
+        result.add descendant
+
+proc elementJson(
+    controller: DevController, walk: var DevTreeWalk, view: View
+): JsonNode =
+  inc walk.count
+  let id = controller.elementId(walk.window, view)
+  walk.seen.incl id
+  result = %*{"id": id, "role": $view.accessibilityRole()}
+  let label = view.accessibilityLabel()
+  if label.len > 0:
+    result["label"] = %label.clippedText()
+  let value = view.accessibilityValue()
+  if value.len > 0:
+    result["value"] = %value.clippedText()
+  let identifier = view.accessibilityIdentifier()
+  if identifier.len > 0 and identifier != label:
+    result["identifier"] = %identifier.clippedText()
+  let help = view.accessibilityHelp()
+  if help.len > 0:
+    result["help"] = %help.clippedText()
+  let traits = view.accessibilityTraits()
+  if traits.card > 0:
+    var names = newJArray()
+    for trait in traits:
+      names.add %($trait)
+    result["traits"] = names
+  let frame = view.accessibilityFrame()
+  result["frame"] = %[
+    frame.origin.x.roundedJson(),
+    frame.origin.y.roundedJson(),
+    frame.size.width.roundedJson(),
+    frame.size.height.roundedJson(),
+  ]
+  let actions = view.accessibilityActionNames()
+  if actions.len > 0:
+    result["actions"] = %actions
+  let children = controller.childrenJson(walk, view)
+  if children.len > 0:
+    result["children"] = children
+
+proc accessibilityTree(
+    controller: DevController, request: DevRequest, window: Window, windowId: string
+): DevResponse =
+  var walk = DevTreeWalk(window: window)
+  var elements = newJArray()
+  if request.element.len > 0:
+    let entry = controller.elements.getOrDefault(request.element)
+    if entry.window != window or not entry.view.isAttached(window):
+      return devFailure(
+        request.id, "element_not_found", "Element is unavailable: " & request.element
+      )
+    elements.add controller.elementJson(walk, entry.view)
+  else:
+    let root = window.contentView()
+    if not root.isNil and not root.isAccessibilityIgnored():
+      if root.isAccessibilityElement():
+        elements.add controller.elementJson(walk, root)
+      else:
+        elements = controller.childrenJson(walk, root)
+    if not walk.truncated:
+      controller.pruneElements(window, walk.seen)
+  var payload = %*{"window": windowId, "elements": elements}
+  if walk.truncated:
+    payload["truncated"] = %true
+  devSuccess(request.id, payload)
+
+proc performAccessibilityAction(
+    controller: DevController, request: DevRequest, window: Window
+): DevResponse =
+  let entry = controller.elements.getOrDefault(request.element)
+  if entry.window != window or not entry.view.isAttached(window):
+    return devFailure(
+      request.id, "element_not_found", "Element is unavailable: " & request.element
+    )
+  let actions = entry.view.accessibilityActionNames()
+  if request.action notin actions:
+    return devFailure(
+      request.id,
+      "action_unsupported",
+      "Element " & request.element & " supports: " & actions.join(", "),
+    )
+  devSuccess(
+    request.id, %*{"performed": entry.view.accessibilityPerformAction(request.action)}
+  )
 
 proc keyModifiers(request: DevRequest): set[KeyModifier] =
   for modifier in request.modifiers:
@@ -130,7 +301,7 @@ proc dispatch(controller: DevController, request: DevRequest, complete: DevCompl
           "protocolVersion": DevProtocolVersion,
           "capabilities": [
             "windows", "screenshot", "pointer", "key", "text", "theme-load",
-            "theme-reload",
+            "theme-reload", "accessibility", "accessibility-action",
           ],
         },
       )
@@ -164,6 +335,8 @@ proc dispatch(controller: DevController, request: DevRequest, complete: DevCompl
     if entry.id == request.window:
       window = entry.window
       break
+  if request.command in {dcAccessibility, dcAccessibilityAction}:
+    controller.pruneElements(nil, initHashSet[string]())
   if window.isNil:
     complete(
       devFailure(
@@ -176,10 +349,18 @@ proc dispatch(controller: DevController, request: DevRequest, complete: DevCompl
       devFailure(request.id, "window_not_ready", "Window has no visible render surface")
     )
     return
-  if request.command != dcScreenshot and controller.blocked(window):
+  if request.command notin {dcScreenshot, dcAccessibility} and controller.blocked(
+    window
+  ):
     complete(
       devFailure(request.id, "window_blocked", "Window is blocked by a modal session")
     )
+    return
+  if request.command == dcAccessibility:
+    complete(controller.accessibilityTree(request, window, request.window))
+    return
+  if request.command == dcAccessibilityAction:
+    complete(controller.performAccessibilityAction(request, window))
     return
   if request.command == dcScreenshot:
     let size = window.frame().size
@@ -283,6 +464,8 @@ proc close*(controller: DevController) =
     capture.finished = true
   controller.captures.setLen(0)
   controller.entries.setLen(0)
+  controller.elements.clear()
+  controller.elementIds.clear()
   controller.windows = nil
   controller.blocked = nil
   controller.appearance = nil

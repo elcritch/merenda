@@ -24,7 +24,10 @@ const
 started with MERENDA_DEV_CONTROL=1 (or MERENDA_DEV_SOCKET=/abs/path).
 Pick a target with `pid` or `socket` on each call unless the server was started
 with a default; merenda_apps lists apps on the default per-user sockets.
-Call merenda_windows for window IDs, then merenda_screenshot to see a window.
+Call merenda_windows for window IDs. merenda_accessibility lists a window's
+controls with labels, actions and frames; prefer merenda_accessibility_action
+or a click at a frame's center over guessing positions from a screenshot.
+Use merenda_screenshot to check what the window shows.
 Coordinates are logical content points with a top-left origin; screenshots are
 in backing pixels, so divide pixel positions by the reported scale.
 Input is delivered once and never retried: a timeout may mean it was already
@@ -204,6 +207,40 @@ proc mcpTools*(): JsonNode =
     "merenda_theme_reload", "Reload CSS theme",
     "Rereads the last CSS file loaded with merenda_theme_load.",
   )
+  result.add tool(
+    "merenda_accessibility",
+    "Accessibility tree",
+    "Lists a window's accessibility elements: role, label, value, traits, " &
+      "actions and frame. Frames are [x, y, width, height] in the same logical " &
+      "coordinates as merenda_pointer, so a frame's center can be clicked. " &
+      "Element IDs such as e3 stay stable while the element remains in the " &
+      "window. The default outline shows one element per line; `json` returns " &
+      "the raw tree. Pass `element` to list only that element's subtree. Large " &
+      "trees stop at 2000 elements and report `truncated`.",
+    %*{
+      "window": windowSchema(),
+      "element":
+        {"type": "string", "description": "Optional element ID whose subtree to list"},
+      "format": {"type": "string", "enum": ["outline", "json"], "default": "outline"},
+    },
+    ["window"],
+    readOnly = true,
+  )
+  result.add tool(
+    "merenda_accessibility_action",
+    "Perform accessibility action",
+    "Performs one of an element's accessibility actions, such as press on a " &
+      "button, increment or decrement on a stepper or slider, showMenu on a " &
+      "popup or combo box, or expand and collapse on a disclosure row. Use " &
+      "merenda_accessibility to find element IDs and their actions. Returns " &
+      "whether the control performed the action.",
+    %*{
+      "window": windowSchema(),
+      "element": {"type": "string", "description": "Element ID, such as e3"},
+      "action": {"type": "string", "description": "Action name listed for the element"},
+    },
+    ["window", "element", "action"],
+  )
 
 proc listDevApps*(): JsonNode =
   ## Sockets named `<pid>.sock` in this user's default directory, with liveness.
@@ -251,7 +288,7 @@ proc devRequest(server: McpServer, command: string, arguments: JsonNode): DevReq
   ## Reuses the wire validation the app applies before dispatch.
   var wire = newJObject()
   for key, value in arguments:
-    if key notin ["pid", "socket", "output", "id", "command"]:
+    if key notin ["pid", "socket", "output", "format", "id", "command"]:
       wire[key] = value
   inc server.nextRequest
   wire["id"] = %("mcp-" & $server.nextRequest)
@@ -283,6 +320,50 @@ proc sendRequest(server: McpServer, path: string, request: DevRequest): JsonNode
   if result.isNil or result.kind != JObject or not result.hasKey("ok"):
     raise newException(IOError, "Invalid development-control response")
 
+proc addOutline(text: var string, element: JsonNode, depth: int) =
+  text.add repeat("  ", depth)
+  text.add "- " & element{"id"}.getStr() & " " & element{"role"}.getStr()
+  for (key, prefix) in [("label", " "), ("value", " value="), ("help", " help=")]:
+    if element.hasKey(key):
+      text.add prefix & $element[key] # JSON quoting escapes newlines.
+  if element.hasKey("identifier"):
+    text.add " #" & element["identifier"].getStr()
+  if element.hasKey("actions"):
+    var names: seq[string]
+    for action in element["actions"]:
+      names.add action.getStr()
+    text.add " [" & names.join(",") & "]"
+  if element.hasKey("traits"):
+    var names: seq[string]
+    for trait in element["traits"]:
+      names.add trait.getStr()
+    text.add " {" & names.join(",") & "}"
+  let frame = element{"frame"}
+  if not frame.isNil and frame.len == 4:
+    proc number(node: JsonNode): string =
+      let value = node.getFloat()
+      if value == value.int.float:
+        $value.int
+      else:
+        $value
+
+    text.add " @" & frame[0].number() & "," & frame[1].number() & " " & frame[2].number() &
+      "x" & frame[3].number()
+  text.add "\n"
+  if element.hasKey("children"):
+    for child in element["children"]:
+      text.addOutline(child, depth + 1)
+
+proc accessibilityOutline*(tree: JsonNode): string =
+  ## One line per element: `- id role "label" value=".." #identifier [actions]
+  ## {traits} @x,y widthxheight`, indented by depth.
+  result = "window " & tree{"window"}.getStr()
+  if tree{"truncated"}.getBool():
+    result.add " (truncated at 2000 elements)"
+  result.add "\n"
+  for element in tree{"elements"}:
+    result.addOutline(element, 0)
+
 proc callDevTool(
     server: McpServer, command: string, arguments: JsonNode, press = false
 ): JsonNode =
@@ -304,6 +385,8 @@ proc callDevTool(
   if not response["ok"].getBool():
     return failureResult(response)
   var payload = response["result"]
+  if request.command == dcAccessibility and arguments{"format"}.getStr() != "json":
+    return textResult(payload.accessibilityOutline())
   if request.command != dcScreenshot:
     return textResult($payload)
   let data = payload{"data"}.getStr()
@@ -328,6 +411,8 @@ const DevToolCommands = [
   ("merenda_text", "text"),
   ("merenda_theme_load", "theme-load"),
   ("merenda_theme_reload", "theme-reload"),
+  ("merenda_accessibility", "accessibility"),
+  ("merenda_accessibility_action", "accessibility-action"),
 ]
 
 proc isTool(name: string): bool =

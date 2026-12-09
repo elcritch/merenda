@@ -21,11 +21,14 @@ type
     dcText
     dcThemeLoad
     dcThemeReload
+    dcAccessibility
+    dcAccessibilityAction
 
   DevRequest* = object
     id*: string
     command*: DevCommand
     window*: string
+    element*: string ## Accessibility element ID, such as e3.
     action*: string
     x*, y*, deltaX*, deltaY*: float32
     button*: string
@@ -51,7 +54,7 @@ let
 
 const CommandNames = [
   "info", "windows", "screenshot", "pointer", "key", "text", "theme-load",
-  "theme-reload",
+  "theme-reload", "accessibility", "accessibility-action",
 ]
 
 proc reject(code, message: string) {.noreturn.} =
@@ -106,7 +109,12 @@ proc parseDevRequest*(line: string): DevRequest =
   result.file = params.stringField("file", result.command == dcThemeLoad)
   if result.command == dcThemeLoad and result.file.len == 0:
     reject("invalid_request", "Expected CSS file path")
-  result.action = params.stringField("action")
+  result.action = params.stringField("action", result.command == dcAccessibilityAction)
+  result.element =
+    params.stringField("element", result.command == dcAccessibilityAction)
+  if result.command == dcAccessibilityAction and
+      (result.element.len == 0 or result.action.len == 0):
+    reject("invalid_request", "Expected accessibility element and action")
   result.text = params.stringField("text", result.command == dcText)
   result.key = params.stringField("key", result.command == dcKey)
   result.button = params.stringField("button")
@@ -136,6 +144,7 @@ proc requestJson*(request: DevRequest): JsonNode =
     "id": request.id,
     "command": CommandNames[request.command.ord],
     "window": request.window,
+    "element": request.element,
     "action": request.action,
     "x": request.x,
     "y": request.y,

@@ -3,12 +3,15 @@ import std/[base64, json, os, strutils]
 import merenda/nimkit/devcontrol
 
 const Usage = """Usage: merenda-dev (--pid PID | --socket PATH) COMMAND [options]
-Commands: info, windows, screenshot, pointer, key, text, theme-load, theme-reload
+Commands: info, windows, screenshot, pointer, key, text, theme-load, theme-reload,
+  accessibility, accessibility-action
 Options:
   --window ID       Target ID returned by windows
+  --element ID      Accessibility element ID, such as e3
   --file PATH       CSS file to load; theme-reload rereads the last loaded file
   --output PATH     Write screenshot PNG in this client process
-  --action NAME     pointer: move/down/up/drag/click/scroll; key: down/up
+  --action NAME     pointer: move/down/up/drag/click/scroll; key: down/up;
+                    accessibility-action: an element action such as press
   --x N --y N       Logical content coordinates
   --delta-x N --delta-y N   Scroll deltas
   --button NAME     primary/secondary/other
@@ -49,6 +52,8 @@ proc main() =
       inc targets
     of "--window":
       request.window = value()
+    of "--element":
+      request.element = value()
     of "--file":
       request.file = absolutePath(value())
     of "--output":
@@ -94,6 +99,10 @@ proc main() =
           dcThemeLoad
         of "theme-reload":
           dcThemeReload
+        of "accessibility":
+          dcAccessibility
+        of "accessibility-action":
+          dcAccessibilityAction
         else:
           raise newException(ValueError, "Unknown command: " & argument)
       commandFound = true

@@ -16,6 +16,8 @@ app_pid=$!
 ./deps/merenda-dev --pid "$app_pid" text --window w1 --text 'Hello from automation'
 ./deps/merenda-dev --pid "$app_pid" theme-load --file /absolute/path/theme.css
 ./deps/merenda-dev --pid "$app_pid" theme-reload
+./deps/merenda-dev --pid "$app_pid" accessibility --window w1
+./deps/merenda-dev --pid "$app_pid" accessibility-action --window w1 --element e3 --action press
 kill "$app_pid"
 wait "$app_pid"
 ```
@@ -87,6 +89,34 @@ does not simulate IME composition. Input follows ordinary NimKit dispatch and
 rejects modal-blocked windows. Responses distinguish successful delivery from the
 `handled` boolean returned by the responder.
 
+## Accessibility tree
+
+`accessibility --window ID` returns the window's accessibility elements as a
+tree, using the same NimKit accessibility protocol that controls implement for
+assistive technology. Each element has an `id`, a `role`, and when present a
+`label`, `value`, `identifier`, `help`, `traits`, `actions` and `children`. Its
+`frame` is `[x, y, width, height]` in the logical content coordinates that
+`pointer` uses, so the center of a frame can be clicked. Views that are not
+accessibility elements are skipped and their element descendants are lifted to
+the nearest element ancestor; hidden and ignored views are omitted.
+
+Element IDs such as `e3` belong to one server instance, are never reused, and
+stay the same while a view remains in its window's tree. Requesting a window's
+full tree forgets elements that are no longer in it. `--element ID` returns only
+that element's subtree. Text fields are clipped to 1000 bytes, and a tree stops
+after 2000 elements with `"truncated": true`.
+
+`accessibility-action --window ID --element ID --action NAME` performs one of the
+element's listed actions, such as `press`, `increment`, `decrement`, `showMenu`,
+`expand`, `collapse` or `delete`, and reports `{"performed": bool}`. An element
+that has left its window fails with `element_not_found`; an action the element
+does not list fails with `action_unsupported`. Reading the tree works while a
+modal session blocks the window, but actions are rejected like other input.
+
+The tree only shows what views expose through the accessibility protocol.
+Custom views that draw their own content without implementing it appear as
+groups, or not at all.
+
 ## Live themes
 
 `theme-load --file PATH` reads CSS on the app's host and applies it to the
@@ -138,8 +168,7 @@ perform these steps automatically within one overall timeout.
 Import `merenda/nimkit/devcontrol` for the request and response types, selector
 descriptors, JSON hooks, and client calls such as `devSocketPath` and
 `sendDevRequest`. This client can run without a GUI.
-View selectors, accessibility trees, OS-level input and native-menu automation
-are deferred.
+View selectors, OS-level input and native-menu automation are deferred.
 
 ## MCP server
 
@@ -169,6 +198,19 @@ override the default. Without either, a call fails with a message naming them.
 | `merenda_text` | `text` | |
 | `merenda_theme_load` | `theme-load` | Relative paths resolve in the MCP server's directory |
 | `merenda_theme_reload` | `theme-reload` | |
+| `merenda_accessibility` | `accessibility` | Returns a one-line-per-element outline by default; `format: "json"` returns the tree |
+| `merenda_accessibility_action` | `accessibility-action` | |
+
+The outline puts each element on one line, indented by depth:
+
+```
+window w1
+- e1 textField value="Ready" {focused,editable,selectable} @20,30 240x36
+- e3 button "Change" value="off" [press] {button} @20,80 100x30
+```
+
+Labels and values are JSON-quoted, `#name` is the identifier, actions are in
+brackets, traits in braces, and `@x,y widthxheight` is the frame.
 
 `merenda_apps` only reads the default socket directory; it does not contact the
 apps, and apps started with `MERENDA_DEV_SOCKET` are not listed. A socket whose
