@@ -121,6 +121,26 @@ suite "NimKit modal lifetimes":
     check weakWindow.isNil
     check weakEditor.isNil
 
+  test "alerts grow to keep their buttons below a tall accessory view":
+    let
+      alert = newAlert("Log in", "Details", buttons = ["Log in", "Cancel"])
+      form = newStackView(laVertical)
+      originalHeight = alert.window.frame().size.height
+    defer:
+      alert.window.close()
+    form.alignment = svaFill
+    form.spacing = 8
+    for index in 0 ..< 3:
+      form.addArrangedSubview(newTextField())
+    alert.setAccessoryView(form)
+    discard alert.contentView()
+    alert.window.contentView.layoutSubtreeIfNeeded()
+    let window = alert.window.frame()
+    check window.size.height > originalHeight
+    for button in alert.buttonViews:
+      check button.pointToWindow(initPoint(0, button.frame().size.height)).y <=
+        window.size.height
+
   test "closing a modal aborts its running session and repeated ending is harmless":
     let
       app = newApplication("Modal lifetime test")
