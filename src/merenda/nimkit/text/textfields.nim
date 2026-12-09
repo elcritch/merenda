@@ -1,4 +1,5 @@
 import std/unicode
+from std/strutils import repeat, strip
 
 import sigils/core
 
@@ -8,6 +9,7 @@ import ../core/objectvalues
 import ../core/selectors
 import ../core/events
 import ../core/types
+import ../app/pasteboards
 import ../app/windows
 import ../themes
 import ../drawing
@@ -37,6 +39,7 @@ type
     tfDropdownIndicator
     tfBezelHidden
     tfWraps
+    tfSecure
 
   TextFieldFlags = set[TextFieldFlag]
 
@@ -53,6 +56,11 @@ type
 
   Label* = ref object of TextField
     xLabelStyle: LabelStyle
+
+  SecureTextField* = ref object of TextField
+    ## A text field for passwords. It shows a bullet for each character,
+    ## edits in place rather than in the window's shared field editor, and
+    ## has no copy or cut, so the text stays in the field.
 
 proc setEditedString(
   textField: TextField, value: string, cursor: int, anchor: int, notify = true
@@ -297,7 +305,10 @@ protocol DefaultTextFieldFieldEditorClient of FieldEditorClient:
     if editor.isNil: defaultEditor else: editor
 
   method usesFieldEditor(textField: TextField, editor: FieldEditor): bool =
-    textField.isEnabled and (textField.isEditable() or textField.isSelectable())
+    # The shared field editor holds plain text that it can copy, so a secure
+    # field edits in place instead.
+    tfSecure notin textField.xFlags and textField.isEnabled and
+      (textField.isEditable() or textField.isSelectable())
 
   method stringForFieldEditor(textField: TextField, editor: FieldEditor): string =
     textField.xStringValue
@@ -395,6 +406,26 @@ proc clampIndex(total, index: int): int {.inline.} =
 
 proc runeCount(textField: TextField): int {.inline.} =
   textField.xStringValue.runeLen
+
+const SecureTextBullet = "•"
+
+proc displayedText(textField: TextField, value: string): string =
+  ## `value` as the field shows it: a bullet per character when secure.
+  (if tfSecure in textField.xFlags: SecureTextBullet.repeat(value.runeLen)
+  else: value)
+
+proc previousWordStop(textField: TextField, index: int): int =
+  ## Where moving back a word from `index` stops. A secure field is one word,
+  ## so the move does not reveal where its words begin.
+  if tfSecure notin textField.xFlags:
+    result = textField.xStringValue.previousWordBoundary(index)
+
+proc nextWordStop(textField: TextField, index: int): int =
+  ## Where moving forward a word from `index` stops; the end of a secure field.
+  result = (
+    if tfSecure in textField.xFlags: textField.xStringValue.runeLen
+    else: textField.xStringValue.nextWordBoundary(index)
+  )
 
 proc selectionBounds(total, anchor, cursor: int): tuple[start, stop: int] =
   let
@@ -516,10 +547,11 @@ proc syncLayout(textField: TextField, style: TextFieldStyle) =
   let
     textRect = style.textFieldTextRect(textField.bounds)
     attributes = defaultTextAttributes(style.text.color, style.text.fontSize)
+  let shown = textField.displayedText(textField.xStringValue)
   if textField.xLayoutStorage.isNil:
-    textField.xLayoutStorage = newTextStorage(textField.xStringValue, attributes)
-  elif textField.xLayoutStorage.stringValue() != textField.xStringValue:
-    textField.xLayoutStorage.stringValue = textField.xStringValue
+    textField.xLayoutStorage = newTextStorage(shown, attributes)
+  elif textField.xLayoutStorage.stringValue() != shown:
+    textField.xLayoutStorage.stringValue = shown
   if textField.xLayoutStorage.len > 0 and
       not textField.xLayoutStorage.hasUniformAttributes(attributes):
     textField.xLayoutStorage.setAttributes(
@@ -642,7 +674,7 @@ proc deleteWordBackwardText(textField: TextField) =
   if selected.stop > selected.start:
     textField.replaceSelectedText("")
     return
-  let cursor = current.previousWordBoundary(selected.start)
+  let cursor = textField.previousWordStop(selected.start)
   if cursor == selected.start:
     return
   let value = current.runeSubStr(0, cursor) & current.runeSubStr(selected.start)
@@ -657,7 +689,7 @@ proc deleteWordForwardText(textField: TextField) =
   if selected.stop > selected.start:
     textField.replaceSelectedText("")
     return
-  let cursor = current.nextWordBoundary(selected.start)
+  let cursor = textField.nextWordStop(selected.start)
   if cursor == selected.start:
     return
   let value = current.runeSubStr(0, selected.start) & current.runeSubStr(cursor)
@@ -774,6 +806,27 @@ protocol DefaultTextFieldCommands of TextEditingCommandProtocol:
   method selectAll(textField: TextField, args: ActionArgs) =
     textField.selectAllText()
 
+  method paste(textField: TextField, args: ActionArgs) =
+    ## Paste plain text while the field edits in place, as a secure field
+    ## does, such as a password from a password manager.
+    let pasteboard = generalPasteboard()
+    if pasteboard.isNil or not textField.isEditable():
+      return
+    let text =
+      case pasteboard.availableTypeFromArray(
+        [PasteboardTypeTextStorage, PasteboardTypeString]
+      )
+      of PasteboardTypeTextStorage:
+        let storage = pasteboard.textStorageForType(PasteboardTypeTextStorage)
+        (if storage.isNil: "" else: storage.stringValue())
+      of PasteboardTypeString:
+        pasteboard.stringForType(PasteboardTypeString)
+      else:
+        ""
+    let line = text.strip(leading = false, chars = {'\r', '\n'})
+    if line.len > 0:
+      textField.replaceSelectedText(line)
+
   method deleteBackward(textField: TextField, args: ActionArgs) =
     textField.deleteBackwardText()
 
@@ -817,7 +870,7 @@ protocol DefaultTextFieldCommands of TextEditingCommandProtocol:
     if selected.stop > selected.start:
       textField.setCursor(selected.start)
     else:
-      textField.setCursor(textField.xStringValue.previousWordBoundary(selected.start))
+      textField.setCursor(textField.previousWordStop(selected.start))
 
   method moveWordRight(textField: TextField, args: ActionArgs) =
     if not textField.isEditable() and not textField.isSelectable():
@@ -826,7 +879,7 @@ protocol DefaultTextFieldCommands of TextEditingCommandProtocol:
     if selected.stop > selected.start:
       textField.setCursor(selected.stop)
     else:
-      textField.setCursor(textField.xStringValue.nextWordBoundary(selected.stop))
+      textField.setCursor(textField.nextWordStop(selected.stop))
 
   method moveWordBackward(textField: TextField, args: ActionArgs) =
     textField.moveWordLeft(args)
@@ -859,15 +912,13 @@ protocol DefaultTextFieldCommands of TextEditingCommandProtocol:
   method moveWordLeftAndModifySelection(textField: TextField, args: ActionArgs) =
     if textField.isEditable() or textField.isSelectable():
       textField.setCursor(
-        textField.xStringValue.previousWordBoundary(textField.xInsertionPoint),
-        extending = true,
+        textField.previousWordStop(textField.xInsertionPoint), extending = true
       )
 
   method moveWordRightAndModifySelection(textField: TextField, args: ActionArgs) =
     if textField.isEditable() or textField.isSelectable():
       textField.setCursor(
-        textField.xStringValue.nextWordBoundary(textField.xInsertionPoint),
-        extending = true,
+        textField.nextWordStop(textField.xInsertionPoint), extending = true
       )
 
   method moveWordBackwardAndModifySelection(textField: TextField, args: ActionArgs) =
@@ -977,7 +1028,10 @@ protocol DefaultTextFieldDrawing of ViewDrawingProtocol:
       discard context.addText(
         textRect,
         wrappedTextLayout(
-          textRect, textField.stringValue, style.text, textField.alignment
+          textRect,
+          textField.displayedText(textField.stringValue),
+          style.text,
+          textField.alignment,
         ),
       )
       return
@@ -988,7 +1042,9 @@ protocol DefaultTextFieldDrawing of ViewDrawingProtocol:
       # Drawing clips and lays out its own line; only editing needs the
       # manager's glyph layout, for selection and caret rects.
       textRect = manager.containerBounds()
-      textValue = clippedText(textField.stringValue, textRect.size.width, style.text)
+      textValue = clippedText(
+        textField.displayedText(textField.stringValue), textRect.size.width, style.text
+      )
       layout = textLayout(textRect, textValue, style.text, textField.alignment)
       selectedRange = textField.selectedRange
     if textField.isEditing and selectedRange.length > 0:
@@ -1071,7 +1127,7 @@ protocol DefaultTextFieldAccessibility of AccessibilityProtocol:
     if textField of Label:
       ""
     else:
-      textField.stringValue()
+      textField.displayedText(textField.stringValue())
 
   method accessibilityTraits(textField: TextField): AccessibilityTraits =
     result = textField.xAccessibilityTraits
@@ -1235,6 +1291,19 @@ proc initTextFieldFields*(textField: TextField, value = "", frame: Rect = AutoRe
 proc newTextField*(value = "", frame: Rect = AutoRect): TextField =
   result = TextField()
   initTextFieldFields(result, value, frame)
+
+proc initSecureTextFieldFields*(
+    textField: SecureTextField, value = "", frame: Rect = AutoRect
+) =
+  ## Initializes a custom `SecureTextField` subtype.
+  initTextFieldFields(textField, value, frame)
+  textField.xFlags.incl(tfSecure)
+  textField.syncLayout()
+
+proc newSecureTextField*(value = "", frame: Rect = AutoRect): SecureTextField =
+  ## Creates a field for a password or other secret.
+  result = SecureTextField()
+  initSecureTextFieldFields(result, value, frame)
 
 func labelStyleClass(style: LabelStyle): string =
   case style
