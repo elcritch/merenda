@@ -861,12 +861,12 @@ suite "nimkit text fields":
 
     field.selectedRange = initTextRange(0, 4)
     discard window.dispatchKeyDown(
-      KeyEvent(key: keyC, keyCode: keyC.ord, modifiers: shortcutModifiers())
+      KeyEvent(key: keyC, keyCode: keyC.ord, modifiers: {kmCommand})
     )
     check provider.text == "from manager\n"
 
     check window.dispatchKeyDown(
-      KeyEvent(key: keyV, keyCode: keyV.ord, modifiers: shortcutModifiers())
+      KeyEvent(key: keyV, keyCode: keyV.ord, modifiers: {kmCommand})
     )
     check field.stringValue == "from manager"
     check field.layoutManager().textStorage.stringValue() == "•".repeat(12)
