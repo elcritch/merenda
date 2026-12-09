@@ -46,12 +46,12 @@ feature "terminal":
   requires "gh:status-im/nim-chronos >= 4.2.0"
 
 feature "mermaid":
-  requires "gh:elcritch/nimaid#feat/split-scene-renderers"
+  requires "gh:ghazalialshafi/nimaid#main"
 
 feature "kosmo":
   requires "gh:status-im/nim-chronos >= 4.2.0"
   requires "gh:fox0430/moe#195dcd8946705eb6a7445bebfc3a18b075576aab"
-  requires "gh:elcritch/nimaid#feat/split-scene-renderers"
+  requires "gh:ghazalialshafi/nimaid#main"
 
 feature "yoggy":
   # Yoggy's documentation browser uses only Merenda's core dependencies.

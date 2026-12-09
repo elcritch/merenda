@@ -4,6 +4,9 @@
 
 - The Hacker News reader extracts readable articles on the shared worker pool
   and shows a spinner while the selected article loads.
+- With the Atlas `mermaid` feature, the Hacker News reader renders Mermaid
+  diagrams using the same viewer as Kosmo. Both use the upstream Nimaid SVG
+  renderer.
 
 ## 0.36.2
 

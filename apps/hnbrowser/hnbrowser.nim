@@ -27,6 +27,7 @@
 ## they carry the reader's vote links.
 ##
 ## Build and run with `nim ic -r apps/hnbrowser/hnbrowser.nim`.
+## The Atlas `mermaid` feature enables native diagrams in articles.
 
 import std/[atomics, sets, sugar, tables, times, xmltree]
 import threading/smartptrs

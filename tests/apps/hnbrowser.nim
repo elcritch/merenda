@@ -4,6 +4,9 @@ import std/[os, sets, strutils, tables, tempfiles, unittest]
 import
   ../../apps/hnbrowser/parsing/[account, articles, comments, frontpage, readstories]
 
+when defined(features.merenda.mermaid) or defined(features.merenda.kosmo):
+  import merenda/nimkit/text
+
 const FrontPage = """
 <html><body><table><tr><td><table>
 <tr class="athing submission" id="101">
@@ -66,6 +69,37 @@ suite "Hacker News reader":
     check "Related" notin content
     check "Copyright" notin content
     check "Ad" notin content
+
+  test "preserves and renders Mermaid blocks in articles":
+    let page =
+      "<html><body><article><p>" & "Article text. ".repeat(45) & """</p>
+        <div class="diagram mermaid">
+graph LR
+  A[Plan &amp; build] --> B[Deploy]
+</div>
+        <pre class="mermaid">
+xychart-beta
+  x-axis ["Build", "Deploy"]
+  y-axis "Seconds" 0 --> 10
+  bar [2, 5]
+</pre>
+        <p>After the diagrams.</p></article></body></html>"""
+    let content = articleHtml(page, "text/html", "https://example.test/")
+    check content.count("<pre class=\"language-mermaid\">") == 2
+    check "graph LR\n  A[Plan &amp; build] --&gt; B[Deploy]" in content
+    check "xychart-beta\n  x-axis" in content
+    check "After the diagrams." in content
+
+    when defined(features.merenda.mermaid) or defined(features.merenda.kosmo):
+      let viewer = newHtmlView(content)
+      require viewer.waitForMarkdownParsing()
+      var diagrams = 0
+      for run in viewer.textStorage().runs:
+        if run.attributes.hasAttachment and
+            run.attributes.attachment.identifier.startsWith("markdown-mermaid:"):
+          check run.attributes.attachment.contentType == "image/svg+xml"
+          inc diagrams
+      check diagrams == 2
 
   test "reads every comment in a thread with its depth":
     let page =
