@@ -1,36 +1,59 @@
 ## A Hacker News account: logging in, fetching pages as the signed-in reader
-## and voting. Requests run on a background worker and report back on the
-## owner's thread through `HnAccount`'s signals.
+## and voting. Requests run on a Sigils download queue on its own thread and
+## report back on the owner's thread through `HnAccount`'s signals.
 ##
 ## Only the session cookie is kept between launches, in a file that only
 ## the user can read. The password is never stored.
 
-import std/[os, strutils]
+import std/[monotimes, os, strutils, tables, times]
 
-import sigils/[core, threadProxies, threads]
+import sigils/[core, threads]
 
 # Chronos builds have no OpenSSL, so they speak HTTPS through Chronos'
 # BearSSL client, as Merenda's own downloads do.
 when defined(features.merenda.chronos):
-  import chronos
-  import chronos/apps/http/httpclient
-else:
-  import sigils/http/stdlibClient
+  import sigils/threadChronos
+  import sigils/http/chronosDownloads
 
-import merenda/foundation/backgroundworkers
+  type
+    DownloadQueue = ChronosDownloadQueue
+    DownloadThreadPtr = SigilChronosThreadPtr
+
+else:
+  import sigils/threadAsyncs
+  import sigils/http/asyncDownloads
+
+  type
+    DownloadQueue = AsyncDownloadQueue
+    DownloadThreadPtr = AsyncSigilThreadPtr
 
 import ./parsing/account
 
 const
   UserAgent = "Merenda HN reader"
-  RequestTimeout = 20_000 ## Milliseconds.
+  MaximumPageBytes = 8 * 1024 * 1024
 
 type
-  HnAccountWorker = ref object of AgentActor
+  RequestKind = enum
+    rkLogin
+    rkPage
+    rkVote
+
+  PendingRequest = object
+    kind: RequestKind
+    url, itemId: string
+    direction: VoteDirection
+    session: uint64
+    status: int
+    location, cookies, body: string
 
   HnAccount* = ref object of Agent
-    worker: AgentProxy[HnAccountWorker]
+    thread: DownloadThreadPtr
+    queue: AgentProxy[DownloadQueue]
     cookie: string
+    nextId, session: uint64
+    pending: Table[uint64, PendingRequest]
+    closing: bool
 
 proc sessionPath(): string =
   getConfigDir() / "merenda-hn-browser" / "session"
@@ -51,132 +74,12 @@ proc saveSession(cookie: string) =
   setFilePermissions(path, {fpUserRead, fpUserWrite})
   writeFile(path, cookie)
 
-type HnResponse = object
-  status: int
-  location: string
-  cookies: seq[string] ## Each `Set-Cookie` header.
-  body: string
+proc user*(account: HnAccount): string =
+  ## The signed-in account's name, or empty.
+  account.cookie.sessionUser()
 
-const FormType = "application/x-www-form-urlencoded"
-
-when defined(features.merenda.chronos):
-  proc fetchAsync(url, cookie: string, form: string): Future[HnResponse] {.async.} =
-    var headers = @[("User-Agent", UserAgent)]
-    if cookie.len > 0:
-      headers.add ("Cookie", cookie)
-    if form.len > 0:
-      headers.add ("Content-Type", FormType)
-    let session = HttpSessionRef.new(
-      flags = {HttpClientFlag.NewConnectionAlways},
-      connectTimeout = chronos.milliseconds(RequestTimeout),
-      headersTimeout = chronos.milliseconds(RequestTimeout),
-    )
-    try:
-      let request = HttpClientRequestRef.new(
-        session,
-        url,
-        meth = (if form.len > 0: MethodPost else: MethodGet),
-        headers = headers,
-        body = form.toOpenArrayByte(0, form.high),
-      ).valueOr:
-        raise newException(ValueError, error)
-      try:
-        # `send` reports a redirect instead of following it.
-        let response = await request.send()
-        try:
-          result.status = response.status
-          result.location = response.headers.getString("location")
-          result.cookies = response.headers.getList("set-cookie")
-          result.body = bytesToString(await response.getBodyBytes())
-        finally:
-          await response.closeWait()
-      finally:
-        await request.closeWait()
-    finally:
-      await session.closeWait()
-
-  proc fetch(url, cookie: string, form = ""): HnResponse =
-    ## Requests `url`, posting `form` when given. Hacker News answers a
-    ## login or vote that worked with a redirect, so redirects are reported,
-    ## not followed.
-    waitFor fetchAsync(url, cookie, form)
-
-else:
-  proc fetch(url, cookie: string, form = ""): HnResponse =
-    ## Requests `url`, posting `form` when given. Hacker News answers a
-    ## login or vote that worked with a redirect, so redirects are reported,
-    ## not followed.
-    let http =
-      newHttpClient(userAgent = UserAgent, maxRedirects = 0, timeout = RequestTimeout)
-    defer:
-      http.close()
-    if cookie.len > 0:
-      http.headers["Cookie"] = cookie
-    if form.len > 0:
-      http.headers["Content-Type"] = FormType
-    let response =
-      http.request(url, (if form.len > 0: HttpPost else: HttpGet), body = form)
-    result.status = response.code.int
-    result.location = response.headers.getOrDefault("location")
-    if response.headers.hasKey("set-cookie"):
-      result.cookies = seq[string](response.headers["set-cookie"])
-    result.body = response.body
-
-# Worker requests and results
-
-proc requestLogin(
-  worker: AgentProxy[HnAccountWorker], account, password: string
-) {.signal.}
-
-proc requestPage(worker: AgentProxy[HnAccountWorker], url, cookie: string) {.signal.}
-proc requestVote(
-  worker: AgentProxy[HnAccountWorker], id, url, cookie: string, direction: VoteDirection
-) {.signal.}
-
-proc loginFinished(worker: HnAccountWorker, cookie, error: string) {.signal.}
-proc pageFetched(worker: HnAccountWorker, url, html, error: string) {.signal.}
-proc voteFinished(
-  worker: HnAccountWorker, id: string, direction: VoteDirection, error: string
-) {.signal.}
-
-proc requestLogin(worker: HnAccountWorker, account, password: string) {.slot.} =
-  var cookie, error: string
-  try:
-    let response = fetch(LoginUrl, "", form = loginForm(account, password))
-    cookie = sessionCookie(response.cookies)
-    if cookie.len == 0:
-      error = loginFailure(response.body)
-  except CatchableError as failure:
-    error = "Could not reach Hacker News: " & failure.msg
-  emit worker.loginFinished(cookie, error)
-
-proc requestPage(worker: HnAccountWorker, url, cookie: string) {.slot.} =
-  var html, error: string
-  try:
-    let response = fetch(url, cookie)
-    if response.status div 100 == 2:
-      html = response.body
-    else:
-      error = "Hacker News answered " & $response.status
-  except CatchableError as failure:
-    error = failure.msg
-  emit worker.pageFetched(url, html, error)
-
-proc requestVote(
-    worker: HnAccountWorker, id, url, cookie: string, direction: VoteDirection
-) {.slot.} =
-  var error: string
-  try:
-    let response = fetch(url, cookie)
-    # A vote that counts redirects back to the page; one that does not, such
-    # as with an expired token, answers with a page that explains why.
-    if response.status div 100 != 3 or response.location.startsWith("login"):
-      error = "Hacker News did not take the vote."
-  except CatchableError as failure:
-    error = "Could not reach Hacker News: " & failure.msg
-  emit worker.voteFinished(id, direction, error)
-
-# Account
+proc signedIn*(account: HnAccount): bool =
+  account.cookie.len > 0
 
 proc accountDidLogIn*(account: HnAccount, user, error: string) {.signal.}
   ## A login finished: `user` is signed in, or `error` says why not.
@@ -186,50 +89,131 @@ proc accountDidVote*(
   account: HnAccount, id: string, direction: VoteDirection, error: string
 ) {.signal.}
 
-proc relayLogin(account: HnAccount, cookie, error: string) {.slot.} =
-  var error = error
-  if cookie.len > 0:
-    account.cookie = cookie
-    try:
-      saveSession(cookie)
-    except CatchableError as failure:
-      error = "Logged in, but could not save the session: " & failure.msg
-  emit account.accountDidLogIn(cookie.sessionUser(), error)
+proc submitRequest(
+  account: HnAccount, id: uint64, url: string, options: DownloadOptions
+) {.signal.}
 
-proc relayPage(account: HnAccount, url, html, error: string) {.slot.} =
-  emit account.accountDidFetchPage(url, html, error)
+proc closeQueue(account: HnAccount) {.signal.}
 
-proc relayVote(
-    account: HnAccount, id: string, direction: VoteDirection, error: string
+# Responses arrive in order for each request: headers, body chunks, then the
+# finish.
+
+proc receiveHeaders(
+    account: HnAccount, id: uint64, status: int, headers: Table[string, string]
 ) {.slot.} =
-  emit account.accountDidVote(id, direction, error)
+  account.pending.withValue(id, request):
+    request.status = status
+    request.location = headers.getOrDefault("location")
+    request.cookies = headers.getOrDefault("set-cookie")
+
+proc receiveData(account: HnAccount, id: uint64, data: string) {.slot.} =
+  if not account.closing:
+    account.pending.withValue(id, request):
+      request.body.add data
+
+proc finishLogin(account: HnAccount, request: PendingRequest, error: string) =
+  var error = error
+  if error.len > 0:
+    error = "Could not reach Hacker News: " & error
+  else:
+    let cookie = sessionCookie(request.cookies.split('\n'))
+    if cookie.len == 0:
+      error = loginFailure(request.body)
+    else:
+      account.cookie = cookie
+      inc account.session
+      try:
+        saveSession(cookie)
+      except CatchableError as failure:
+        error = "Logged in, but could not save the session: " & failure.msg
+  emit account.accountDidLogIn(account.user(), error)
+
+proc finishRequest(account: HnAccount, id: uint64, error: string) {.slot.} =
+  var request: PendingRequest
+  if not account.pending.pop(id, request):
+    return
+  if account.closing or request.session != account.session:
+    return
+  case request.kind
+  of rkLogin:
+    account.finishLogin(request, error)
+  of rkPage:
+    var error = error
+    if error.len == 0 and request.status div 100 != 2:
+      error = "Hacker News answered " & $request.status
+    emit account.accountDidFetchPage(
+      request.url, (if error.len == 0: request.body else: ""), error
+    )
+  of rkVote:
+    var error = error
+    if error.len > 0:
+      error = "Could not reach Hacker News: " & error
+    # A vote that counts redirects back to the page; one that does not, such
+    # as with an expired token, answers with a page that explains why.
+    elif request.status div 100 != 3 or request.location.startsWith("login"):
+      error = "Hacker News did not take the vote."
+    emit account.accountDidVote(request.itemId, request.direction, error)
+
+proc send(
+    account: HnAccount,
+    request: sink PendingRequest,
+    cookie: string,
+    form = "",
+    reportRedirects = false,
+) =
+  if account.closing:
+    return
+  var options = DownloadOptions(
+    headers: @[("User-Agent", UserAgent)], reportRedirects: reportRedirects
+  )
+  if cookie.len > 0:
+    options.headers.add ("Cookie", cookie)
+  if form.len > 0:
+    options.httpMethod = dmPost
+    options.body = form
+    options.headers.add ("Content-Type", "application/x-www-form-urlencoded")
+  inc account.nextId
+  request.session = account.session
+  let url = request.url
+  account.pending[account.nextId] = move request
+  emit account.submitRequest(account.nextId, url, options)
 
 proc newHnAccount*(): HnAccount =
   ## An account signed in with the session saved by an earlier launch, if any.
   startLocalThreadDefault()
   result = HnAccount(cookie: loadSession())
-  var worker = HnAccountWorker()
-  result.worker = worker.moveToThread(backgroundWorkerPool())
-  connectThreaded(result.worker, requestLogin, result.worker, requestLogin)
-  connectThreaded(result.worker, requestPage, result.worker, requestPage)
-  connectThreaded(result.worker, requestVote, result.worker, requestVote)
-  connectThreaded(result.worker, loginFinished, result, HnAccount.relayLogin())
-  connectThreaded(result.worker, pageFetched, result, HnAccount.relayPage())
-  connectThreaded(result.worker, voteFinished, result, HnAccount.relayVote())
-
-proc user*(account: HnAccount): string =
-  ## The signed-in account's name, or empty.
-  account.cookie.sessionUser()
-
-proc signedIn*(account: HnAccount): bool =
-  account.cookie.len > 0
+  result.thread =
+    when defined(features.merenda.chronos):
+      newSigilChronosThread()
+    else:
+      newSigilAsyncThread()
+  result.thread.start()
+  var queue =
+    when defined(features.merenda.chronos):
+      newChronosDownloadQueue(maxBody = MaximumPageBytes)
+    else:
+      newAsyncDownloadQueue(maxBody = MaximumPageBytes)
+  result.queue = queue.moveToThread(result.thread)
+  connectThreaded(result, submitRequest, result.queue, enqueueRequest)
+  connectThreaded(result, closeQueue, result.queue, closeDownloads)
+  connectThreaded(result.queue, downloadHeaders, result, HnAccount.receiveHeaders())
+  connectThreaded(result.queue, downloadData, result, HnAccount.receiveData())
+  connectThreaded(result.queue, downloadFinished, result, HnAccount.finishRequest())
 
 proc logIn*(account: HnAccount, name, password: string) =
-  emit account.worker.requestLogin(name, password)
+  ## Hacker News answers a login that worked with a redirect that sets the
+  ## session cookie, so the redirect is reported, not followed.
+  account.send(
+    PendingRequest(kind: rkLogin, url: LoginUrl),
+    cookie = "",
+    form = loginForm(name, password),
+    reportRedirects = true,
+  )
 
 proc logOut*(account: HnAccount) =
   ## Forget the session here. Hacker News ends it when it expires.
   account.cookie = ""
+  inc account.session
   try:
     removeFile(sessionPath())
   except OSError:
@@ -238,15 +222,33 @@ proc logOut*(account: HnAccount) =
 proc fetchPage*(account: HnAccount, url: string) =
   ## Fetch a Hacker News page as the signed-in reader, so it carries the
   ## reader's vote links.
-  emit account.worker.requestPage(url, account.cookie)
+  account.send(PendingRequest(kind: rkPage, url: url), account.cookie)
 
 proc vote*(account: HnAccount, id, url: string, direction: VoteDirection) =
-  emit account.worker.requestVote(id, url, account.cookie, direction)
+  account.send(
+    PendingRequest(kind: rkVote, url: url, itemId: id, direction: direction),
+    account.cookie,
+    reportRedirects = true,
+  )
 
 proc close*(account: HnAccount) =
-  if account.worker.isNil:
+  if account.thread.isNil or account.closing:
     return
-  account.worker.disconnect(loginFinished, account)
-  account.worker.disconnect(pageFetched, account)
-  account.worker.disconnect(voteFinished, account)
-  account.worker = nil
+  account.closing = true
+  emit account.closeQueue()
+  # Let cancellation finish on the worker's dispatcher. Keep the wait bounded
+  # because the stdlib backend cannot interrupt a blocking DNS lookup.
+  let deadline = getMonoTime() + initDuration(milliseconds = 500)
+  while account.pending.len > 0 and getMonoTime() < deadline:
+    discard getCurrentSigilThread().pollAll(NonBlocking)
+    if account.pending.len > 0:
+      sleep(1)
+  account.queue.disconnect(downloadHeaders, account)
+  account.queue.disconnect(downloadData, account)
+  account.queue.disconnect(downloadFinished, account)
+  account.queue = nil
+  # Draining delivers the close and Release even when stop wins the wake race.
+  account.thread.stop(drain = true)
+  account.thread.join()
+  account.thread = nil
+  account.pending.clear()

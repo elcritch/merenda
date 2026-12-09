@@ -119,6 +119,7 @@ proc readVotes(browser: HnBrowser, html: string) =
     browser.account.logOut()
     browser.votes.clear()
     browser.user <- ""
+    browser.loading <- false
     browser.status <- "The Hacker News session ended. Log in again to vote."
     return
   for id, links in html.parseVoteLinks():
@@ -132,8 +133,9 @@ proc renderThread(browser: HnBrowser, keepPlace = false) =
     browser.thread, browser.votes, browser.collapsed
   )
   if keepPlace:
-    discard
-      browser.comments.resumeMarkdown(html, browser.comments.captureMarkdownViewState())
+    discard browser.comments.resumeMarkdown(
+      html, browser.comments.captureMarkdownViewState(), synchronousLayout = true
+    )
   else:
     browser.comments.html = html
 
@@ -186,14 +188,14 @@ proc showStory(browser: HnBrowser, id: string) =
     browser.setArticleState(id, asFailed)
     browser.viewer.html = errorHtml(error.msg, story.url)
 
-proc reload(browser: HnBrowser) =
-  if browser.loading{}:
+proc reload(browser: HnBrowser, sessionChanged = false) =
+  if browser.loading{} and not sessionChanged:
     return
   browser.loading <- true
   browser.status <- "Loading the front page…"
   discard browser.loadHnPage(HnUrl)
 
-proc showFrontPage(browser: HnBrowser, html, error: string) =
+proc showFrontPage(browser: HnBrowser, html, error: string, authenticated = false) =
   browser.loading <- false
   if error.len > 0:
     browser.status <- "Could not load the front page: " & error
@@ -209,10 +211,11 @@ proc showFrontPage(browser: HnBrowser, html, error: string) =
     browser.storyData[story.id] = story
     items.add modelItem(story.id, title = story.title)
   browser.status <- $stories.len & " stories, updated " & now().format("HH:mm")
-  browser.readVotes(html)
+  if authenticated:
+    browser.readVotes(html)
   browser.stories.setItems(items)
 
-proc showThread(browser: HnBrowser, html, error: string) =
+proc showThread(browser: HnBrowser, html, error: string, authenticated = false) =
   let id = browser.selectedId()
   if id notin browser.storyData:
     return
@@ -222,7 +225,8 @@ proc showThread(browser: HnBrowser, html, error: string) =
   try:
     browser.thread = html.parseComments()
     browser.threadStoryId = id
-    browser.readVotes(html)
+    if authenticated:
+      browser.readVotes(html)
     browser.commentsTab.label = "Comments (" & $browser.thread.len & ")"
     browser.renderThread()
   except CatchableError as error:
@@ -263,23 +267,24 @@ proc articleDidLoad(browser: HnBrowser, handle: UrlAssetHandle) =
 proc assetDidFinish(browser: HnBrowser, handle: UrlAssetHandle) {.slot.} =
   let url = handle.result().url
   if url == HnUrl:
-    let (html, error) = handle.loadedHtml()
-    browser.showFrontPage(html, error)
+    if not browser.account.signedIn:
+      let (html, error) = handle.loadedHtml()
+      browser.showFrontPage(html, error)
     return
   # An Ask HN story's article is its comments page, so both may match.
   if url == browser.articleUrl:
     browser.articleDidLoad(handle)
   if url == browser.commentsUrl:
     browser.commentsPage = nil
-    if handle.result().state != ualsCancelled:
+    if not browser.account.signedIn and handle.result().state != ualsCancelled:
       let (html, error) = handle.loadedHtml()
       browser.showThread(html, error)
 
 proc accountPageDidLoad(browser: HnBrowser, url, html, error: string) {.slot.} =
   if url == HnUrl:
-    browser.showFrontPage(html, error)
+    browser.showFrontPage(html, error, authenticated = true)
   elif url == browser.commentsUrl:
-    browser.showThread(html, error)
+    browser.showThread(html, error, authenticated = true)
 
 proc storySelectionDidChange(browser: HnBrowser, sender: DynamicAgent) {.slot.} =
   discard sender
@@ -316,6 +321,8 @@ proc voteDidFinish(
     browser.status <- error
     return
   let before = browser.votes.getOrDefault(id)
+  if before.voteUrl(direction).len == 0:
+    return
   browser.votes[id] = before.afterVote(direction)
   if id in browser.storyData:
     # Only upvotes count toward a story's points.
@@ -340,7 +347,7 @@ proc loginDidFinish(browser: HnBrowser, user, error: string) {.slot.} =
   browser.status <- (if error.len > 0: error
   else: "Logged in as " & user & ".")
   # Fetch the pages again, now with the reader's vote links.
-  browser.reload()
+  browser.reload(sessionChanged = true)
   let id = browser.selectedId()
   if id in browser.storyData:
     browser.showComments(browser.storyData[id])
@@ -377,6 +384,8 @@ proc toggleLogin(browser: HnBrowser) =
     browser.status <- "Logged out."
     browser.collection.reloadData()
     browser.renderThread(keepPlace = true)
+    if browser.loading{}:
+      browser.reload(sessionChanged = true)
   else:
     browser.showLogin()
 
@@ -389,17 +398,17 @@ protocol HnLinks of TextViewDelegateProtocol:
   method tvClickedLink(
       handler: HnLinkHandler, textView: TextView, link: string, range: TextRange
   ): bool =
-    discard textView
     discard range
-    let (direction, id) = link.parseVoteHref()
-    if id.len > 0:
-      handler.browser.vote(id, direction)
-      result = true
-    elif link.parseFoldHref().len > 0:
-      handler.browser.toggleComment(link.parseFoldHref())
-      result = true
-    else:
-      result = link.openInBrowser()
+    if textView == handler.browser.comments.textView():
+      let (direction, id) = link.parseVoteHref()
+      if id.len > 0:
+        handler.browser.vote(id, direction)
+        return true
+      let commentId = link.parseFoldHref()
+      if commentId.len > 0:
+        handler.browser.toggleComment(commentId)
+        return true
+    result = link.openInBrowser()
 
 # Keyboard
 
@@ -658,55 +667,56 @@ proc newHnBrowser(): HnBrowser =
     selectionControllerDidChange, result, storySelectionDidChange
   )
 
-let
-  app = sharedApplication()
-  window = newWindow("Hacker News", frame = rect(120, 80, 1280, 860))
-  browser = newHnBrowser()
-  rows = newCollectionRows(
-    browser.collection,
-    browser.stories,
-    proc(row: DirectView, controller: ArrayController, id: string) =
-      discard controller
-      row.storyCard(browser, id),
-  )
-  linkHandler = HnLinkHandler(browser: browser)
-  split = newSplitView(laHorizontal)
-  root = newStackView(laVertical)
-  listPane = newStackView(laVertical)
+when not defined(merendaTests):
+  let
+    app = sharedApplication()
+    window = newWindow("Hacker News", frame = rect(120, 80, 1280, 860))
+    browser = newHnBrowser()
+    rows = newCollectionRows(
+      browser.collection,
+      browser.stories,
+      proc(row: DirectView, controller: ArrayController, id: string) =
+        discard controller
+        row.storyCard(browser, id),
+    )
+    linkHandler = HnLinkHandler(browser: browser)
+    split = newSplitView(laHorizontal)
+    root = newStackView(laVertical)
+    listPane = newStackView(laVertical)
 
-initResponder(linkHandler)
-discard linkHandler.withProtocol(HnLinks)
-browser.viewer.textView().delegate = linkHandler
-browser.comments.textView().delegate = linkHandler
-browser.viewer.html = "<p>Select a story to read it here.</p>"
-browser.comments.html = "<p>Select a story to read its comments here.</p>"
+  initResponder(linkHandler)
+  discard linkHandler.withProtocol(HnLinks)
+  browser.viewer.textView().delegate = linkHandler
+  browser.comments.textView().delegate = linkHandler
+  browser.viewer.html = "<p>Select a story to read it here.</p>"
+  browser.comments.html = "<p>Select a story to read its comments here.</p>"
 
-for view in [
-  View(browser.collection), browser.viewer.textView(), browser.comments.textView()
-]:
-  browser.handleColumnKeys(view, window)
+  for view in [
+    View(browser.collection), browser.viewer.textView(), browser.comments.textView()
+  ]:
+    browser.handleColumnKeys(view, window)
 
-# The pane clips what lies outside it, as the focus ring around the list does.
-listPane.alignment = svaFill
-listPane.edgeInsets = insets(FocusRingRoom)
-listPane.addArrangedSubview(browser.collection, svspFillAvailableSpace)
-split.addPane(listPane, minSize = 320.0)
-split.addPane(browser.tabs, minSize = 360.0)
-split.restoreState(SplitViewState(fractions: @[SidebarFraction, 1 - SidebarFraction]))
-root.alignment = svaFill
-root.edgeInsets = insets(0, WindowMargin, WindowMargin, WindowMargin)
-root.addArrangedSubview(browser.toolbar())
-root.addArrangedSubview(split, svspFillAvailableSpace)
+  # The pane clips what lies outside it, as the focus ring around the list does.
+  listPane.alignment = svaFill
+  listPane.edgeInsets = insets(FocusRingRoom)
+  listPane.addArrangedSubview(browser.collection, svspFillAvailableSpace)
+  split.addPane(listPane, minSize = 320.0)
+  split.addPane(browser.tabs, minSize = 360.0)
+  split.restoreState(SplitViewState(fractions: @[SidebarFraction, 1 - SidebarFraction]))
+  root.alignment = svaFill
+  root.edgeInsets = insets(0, WindowMargin, WindowMargin, WindowMargin)
+  root.addArrangedSubview(browser.toolbar())
+  root.addArrangedSubview(split, svspFillAvailableSpace)
 
-var appearance = app.effectiveAppearance()
-let readTitles = parseCssTheme(ReadTitleCss, appearance.theme)
-if readTitles.diagnostics.len == 0:
-  appearance.theme = readTitles.theme
-  app.setAppearance(appearance)
+  var appearance = app.effectiveAppearance()
+  let readTitles = parseCssTheme(ReadTitleCss, appearance.theme)
+  if readTitles.diagnostics.len == 0:
+    appearance.theme = readTitles.theme
+    app.setAppearance(appearance)
 
-window.minSize = initSize(760.0, 480.0)
-browser.reload()
-app.runWindow(window, root, browser.collection)
-rows.close()
-browser.account.close()
-browser.loader.close()
+  window.minSize = initSize(760.0, 480.0)
+  browser.reload()
+  app.runWindow(window, root, browser.collection)
+  rows.close()
+  browser.account.close()
+  browser.loader.close()

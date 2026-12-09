@@ -416,6 +416,7 @@ type
     xMarkdownRoot: MarkdownTree
     xMarkdownRootGeneration: uint64
     xMarkdownCommittedGeneration: uint64
+    xSynchronousLayoutGeneration: uint64
     xMarkdownParseWorker: AgentProxy[MarkdownParseWorker]
     xMarkdownGeneration: uint64
     xActiveMarkdownGeneration, xActiveParseBytes, xActiveHighlightBytes: uint64
@@ -3161,7 +3162,9 @@ proc pruneMarkdownImageCache(view: MarkdownView, imageUrls: openArray[string]) =
   for url in obsoleteUrls:
     view.xPendingUrlAssets.del(url)
 
-proc applyMarkdownDocument(view: MarkdownView, document: sink MarkdownDocument) =
+proc applyMarkdownDocument(
+    view: MarkdownView, document: sink MarkdownDocument, synchronousLayout = false
+) =
   let textView = MarkdownTextView(view.textView())
   textView.codeBlockStyle = view.xMarkdownStyle.codeBlockStyle
   for image in textView.markdownImages:
@@ -3173,7 +3176,8 @@ proc applyMarkdownDocument(view: MarkdownView, document: sink MarkdownDocument) 
   textView.quoteBarColor = view.xMarkdownStyle.ruleColor
   view.xHasMarkdownTables = document.hasTables
   view.minimumWrappedDocumentWidth = 0.0'f32
-  if document.storage.len >= MarkdownBackgroundLayoutMinimumLength and
+  if not synchronousLayout and
+      document.storage.len >= MarkdownBackgroundLayoutMinimumLength and
       textView.layoutManager().usesBackgroundLayout():
     textView.textStorage = document.storage
     textView.layoutManager().requestBackgroundLayout(allowUncachedLayout = true)
@@ -3519,8 +3523,12 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
     rootGeneration = job.rootGeneration
     document = toMarkdownDocument(move job.builder)
     ownerId = view.xDocumentOwner.markdownOwnerId()
+    synchronousLayout =
+      rootGeneration != 0 and rootGeneration == view.xSynchronousLayoutGeneration
+  if synchronousLayout:
+    view.xSynchronousLayoutGeneration = 0
   view.xActiveMarkdownRenderGeneration = 0
-  view.applyMarkdownDocument(document)
+  view.applyMarkdownDocument(document, synchronousLayout)
   if generation != view.xMarkdownRenderGeneration or view.xSuspended or
       rootGeneration != view.xMarkdownGeneration or
       view.xDocumentOwner.markdownOwnerId() != ownerId:
@@ -4538,9 +4546,14 @@ proc updateMarkdown*(
   view.scheduleMarkdownParse()
 
 proc resumeMarkdown*(
-    view: MarkdownView, source: sink string, state: MarkdownViewState
+    view: MarkdownView,
+    source: sink string,
+    state: MarkdownViewState,
+    synchronousLayout = false,
 ): bool =
   ## Resume a standalone document, including custom parser/highlighter views.
+  ## `synchronousLayout` commits the replacement glyph layout with the document
+  ## so a visible view never combines the old glyphs with new styling and guides.
   if view.isNil:
     return
   inc view.xRestoreToken
@@ -4555,7 +4568,11 @@ proc resumeMarkdown*(
   let expected = invocation + (if sameSource: 0'u64 else: 1'u64)
   if view.xRestoreToken != expected or not view.xDocumentOwner.isNil or view.xSuspended:
     return
-  if sameSource and (state.hasState or headingIdsChanged):
+  let rerender = sameSource and (state.hasState or headingIdsChanged)
+  if not sameSource or rerender:
+    view.xSynchronousLayoutGeneration =
+      (if synchronousLayout: view.xMarkdownGeneration else: 0'u64)
+  if rerender:
     view.xMarkdownRootHeadingIdentifiers = view.xMarkdownHeadingIdentifiers
     view.renderCurrentMarkdownDocument()
     if view.xRestoreToken != expected or not view.xDocumentOwner.isNil or view.xSuspended:

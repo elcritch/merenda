@@ -14,6 +14,7 @@ type
     up*, down*: string ## Vote addresses; empty when the page offers none.
     unvote*: string ## Takes back the reader's vote; empty when not voted.
     undown*: bool ## True when `unvote` takes back a downvote.
+    hadDown: bool ## The page offered downvoting before the arrows were hidden.
 
   VoteDirection* = enum
     vdUp
@@ -82,11 +83,12 @@ proc parseVoteLinks*(html: string): Table[string, VoteLinks] =
     if kind == "un":
       links.unvote = url
       links.undown = text == "undown"
-    elif not tag.hasClass("nosee"):
-      if kind == "up":
-        links.up = url
-      else:
+    elif kind == "down":
+      links.hadDown = true
+      if not tag.hasClass("nosee"):
         links.down = url
+    elif not tag.hasClass("nosee"):
+      links.up = url
     result[item] = links
 
 func voteUrl*(links: VoteLinks, direction: VoteDirection): string =
@@ -103,12 +105,18 @@ func afterVote*(links: VoteLinks, direction: VoteDirection): VoteLinks =
   case direction
   of vdUp, vdDown:
     let source = links.voteUrl(direction)
+    if source.len == 0:
+      return
     result.unvote = source.replace("how=up", "how=un").replace("how=down", "how=un")
     result.undown = direction == vdDown
+    result.hadDown = links.down.len > 0
     result.up = ""
     result.down = ""
   of vdUnvote:
-    discard
+    if links.unvote.len > 0:
+      result = VoteLinks(up: links.unvote.replace("how=un", "how=up"))
+      if links.hadDown:
+        result.down = links.unvote.replace("how=un", "how=down")
 
 func signedInUser*(html: string): string =
   ## The signed-in reader's name from a page's `me` link, or empty.

@@ -175,11 +175,16 @@ suite "Hacker News account":
     check votes["2"].down.len == 0
     check votes["2"].unvote == HnUrl & "vote?id=2&how=un&auth=t2"
     check votes["2"].undown
+    let restored = votes["2"].afterVote(vdUnvote)
+    check restored.up == HnUrl & "vote?id=2&how=up&auth=t2"
+    check restored.down == HnUrl & "vote?id=2&how=down&auth=t2"
+    check restored.unvote.len == 0
+    check not restored.undown
     # Readers who are not signed in see arrows without a token.
     check "3" notin votes
     check page.signedInUser() == "ada"
 
-  test "offers to take back a vote once it succeeds":
+  test "restores the original vote choices after unvoting":
     let links = VoteLinks(
       up: HnUrl & "vote?id=1&how=up&auth=t", down: HnUrl & "vote?id=1&how=down&auth=t"
     )
@@ -188,6 +193,10 @@ suite "Hacker News account":
     check voted.down.len == 0
     check voted.unvote == HnUrl & "vote?id=1&how=un&auth=t"
     check voted.undown
+    check voted.afterVote(vdUnvote) == links
+
+    let upOnly = VoteLinks(up: links.up)
+    check upOnly.afterVote(vdUp).afterVote(vdUnvote) == upOnly
 
   test "keeps the session cookie and the account it names":
     let cookie =

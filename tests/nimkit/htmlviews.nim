@@ -1,8 +1,10 @@
 ## HTML view behavior shared by the NimKit test runner.
-import std/[os, strutils, unicode, unittest]
+import std/[hashes, monotimes, os, strutils, times, unicode, unittest]
 
 import figdraw
+import sigils/threads
 
+import merenda/foundation/mainthreadwork
 import merenda/nimkit
 
 const TestImagePath =
@@ -128,6 +130,59 @@ suite "HtmlView":
       check storage.attributesFor("Quoted").foregroundColor != reply.foregroundColor
       # The blockquote always has a bar; the definition has one only with guides.
       check view.markdownQuoteBarsForTest().len == (if guides: 2 else: 1)
+
+  test "lays out a loaded inactive tab at the pane width before selection":
+    let
+      tabs = newTabView(frame = rect(0, 0, 860, 760))
+      article = newHtmlView("<p>Article</p>")
+      comments = newHtmlView("<p>Loading comments…</p>")
+    discard tabs.add(newTabViewItem("Article", article))
+    discard tabs.add(newTabViewItem("Comments", comments))
+    tabs.layoutSubtreeIfNeeded()
+    require comments.superview().isNil
+
+    comments.html = "<p>" & repeat("A comment with words to wrap. ", 220) & "</p>"
+    require comments.waitForMarkdownParsing()
+    require comments.waitForMarkdownRendering()
+    require comments.waitForMarkdownLayout()
+    let before = comments.textView().layoutManager().layoutSnapshot()
+    check before.containerRect.size.width > 700
+
+    require tabs.trySelect(1)
+    discard buildRenders(tabs)
+    require comments.waitForMarkdownLayout()
+    let after = comments.textView().layoutManager().layoutSnapshot()
+    check before.containerRect == after.containerRect
+    check before.lineFragments.len == after.lineFragments.len
+
+  test "replaces visible text and its layout together when folding a long thread":
+    let
+      tail = "<p>" & repeat("The next comment continues. ", 220) & "</p>"
+      view = newHtmlView(
+        "<p>Parent</p><dl><dd><p>Reply to hide</p></dd></dl>" & tail,
+        frame = rect(0, 0, 800, 700),
+      )
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    let manager = view.textView().layoutManager()
+    check "Reply to hide" in view.textStorage().stringValue()
+
+    require view.resumeMarkdown(
+      "<p>Parent [+1]</p>" & tail,
+      view.captureMarkdownViewState(),
+      synchronousLayout = true,
+    )
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    while "Parent [+1]" notin view.textStorage().stringValue() and
+        getMonoTime() < deadline:
+      discard getCurrentSigilThread().pollAll(NonBlocking)
+      discard drainMainThreadWork()
+      sleep(1)
+    let folded = view.textStorage().stringValue()
+    require "Parent [+1]" in folded
+    check "Reply to hide" notin folded
+    check manager.layoutSnapshot().textHash == hash(folded)
+    check manager.usesBackgroundLayout()
 
   test "dims each nested definition guide":
     var style = initMarkdownStyle()
