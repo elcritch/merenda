@@ -10,6 +10,8 @@
 - The Hacker News reader lays out article text before loading nearby images
   and diagrams. Comments load when opened, and cached redirects retain the
   destination URL for relative links and images.
+- HarfNim builds use system font fallback for glyphs missing from the selected
+  font.
 
 ## 0.36.2
 
