@@ -154,17 +154,30 @@ when defined(merenda.devControl) and defined(posix):
         let unknown = request(path, dcScreenshot, "missing")
         check unknown["error"]["code"].getStr() == "window_not_found"
 
-        discard sendDevRequest(
+        # Accessibility frames share pointer coordinates; open the second window
+        # through the button's press action instead of a click.
+        let tree = sendDevRequest(
+          path, DevRequest(id: "tree", command: dcAccessibility, window: window)
+        )
+        require tree["ok"].getBool()
+        var secondButton: JsonNode
+        for element in tree["result"]["elements"]:
+          if element{"label"}.getStr() == "Window":
+            secondButton = element
+        require not secondButton.isNil
+        check secondButton["role"].getStr() == "button"
+        check secondButton["frame"] == %*[130.0, 80.0, 80.0, 30.0]
+        let pressed = sendDevRequest(
           path,
           DevRequest(
-            id: "second",
-            command: dcPointer,
+            id: "press",
+            command: dcAccessibilityAction,
             window: window,
-            action: "click",
-            x: 160,
-            y: 95,
+            element: secondButton["id"].getStr(),
+            action: "press",
           ),
         )
+        check pressed["result"]["performed"].getBool()
         let secondDeadline = getMonoTime() + initDuration(seconds = 10)
         var second: string
         while getMonoTime() < secondDeadline:
