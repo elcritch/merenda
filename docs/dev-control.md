@@ -79,6 +79,11 @@ and native backdrop/blur effects. Hidden, minimized, closed or unrealized window
 are unavailable and are never shown implicitly. A fresh frame is a rendering
 barrier, not a guarantee that loaders, jobs or animations have become idle.
 
+A modal can appear in `windows` before its native render surface is ready.
+Wait for `nativeReady` before taking its screenshot. An input command that
+opens a modal can stay pending until it closes. Use a second client to inspect
+and operate the modal while that command is pending.
+
 `pointer` supports `move`, `down`, `up`, `drag`, `click`, and `scroll`. Coordinates
 are logical content coordinates; optional buttons are `primary`, `secondary`, or
 `other`. Scroll uses `--delta-x` and `--delta-y`. `key` supports `down` and `up` with
