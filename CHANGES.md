@@ -12,6 +12,9 @@
   Setting `FIGDRAW_TEXT_SUBPIXEL_POSITIONING` overrides Automatic. Requires
   FigDraw 0.52.0, which snaps glyphs to device pixels so text in boxes at
   fractional positions stays sharp.
+- Popups open as native popup windows on GNOME/Mutter Wayland instead of
+  falling back to inline presentation. FigDraw 0.52.1 brings siwin's support
+  for parenting popups to libdecor-decorated windows.
 - Each new window logs a "Merenda window display" line with its window system,
   XWayland status, renderer, native and applied scale, resolution, screen and
   framebuffer size, and text rendering, to help diagnose blurry text.
