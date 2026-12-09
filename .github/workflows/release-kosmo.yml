@@ -784,32 +784,20 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up software OpenGL for the startup check
-        uses: ssciwr/setup-mesa-dist-win@v3.0.0
+      - name: Cache packages
+        uses: actions/cache@v4
         with:
-          version: '26.0.3'
-          build-type: 'release-mingw'
-          deployment-choice: '1'
+          path: deps/
+          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
 
-      - name: Install Nim
-        uses: jiro4989/setup-nim-action@v2
-        with:
-          nim-version: ${{ env.NIM_VERSION }}
-
-      - name: Install Atlas
+      - name: Install Atlas and set up Nim
         shell: bash
         run: |
           mkdir -p "$HOME/.local/bin"
           cygpath -w "$HOME/.local/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/bin:$PATH"
           bash .github/scripts/install-atlas.sh
-          atlas -v
-
-      - name: Cache packages
-        uses: actions/cache@v4
-        with:
-          path: deps/
-          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
+          "$HOME/.local/bin/atlas" env "$NIM_VERSION" --binary --github-path
 
       - name: Install dependencies
         shell: bash
@@ -817,6 +805,13 @@ jobs:
 
       - name: Set up MinGW and text libraries
         uses: ./.github/actions/setup-mingw
+
+      - name: Set up software OpenGL for the startup check
+        uses: ssciwr/setup-mesa-dist-win@v3.0.0
+        with:
+          version: '26.0.3'
+          build-type: 'release-mingw'
+          deployment-choice: '1'
 
       - name: Build Kosmo
         shell: pwsh
