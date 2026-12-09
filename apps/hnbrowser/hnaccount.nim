@@ -8,7 +8,14 @@
 import std/[os, strutils]
 
 import sigils/[core, threadProxies, threads]
-import sigils/http/stdlibClient
+
+# Chronos builds have no OpenSSL, so they speak HTTPS through Chronos'
+# BearSSL client, as Merenda's own downloads do.
+when defined(features.merenda.chronos):
+  import chronos
+  import chronos/apps/http/httpclient
+else:
+  import sigils/http/stdlibClient
 
 import merenda/foundation/backgroundworkers
 
@@ -44,13 +51,76 @@ proc saveSession(cookie: string) =
   setFilePermissions(path, {fpUserRead, fpUserWrite})
   writeFile(path, cookie)
 
-proc client(cookie: string): HttpClient =
-  ## A client that reports redirects instead of following them: Hacker News
-  ## answers a login or vote that worked with a redirect.
-  result =
-    newHttpClient(userAgent = UserAgent, maxRedirects = 0, timeout = RequestTimeout)
-  if cookie.len > 0:
-    result.headers["Cookie"] = cookie
+type HnResponse = object
+  status: int
+  location: string
+  cookies: seq[string] ## Each `Set-Cookie` header.
+  body: string
+
+const FormType = "application/x-www-form-urlencoded"
+
+when defined(features.merenda.chronos):
+  proc fetchAsync(url, cookie: string, form: string): Future[HnResponse] {.async.} =
+    var headers = @[("User-Agent", UserAgent)]
+    if cookie.len > 0:
+      headers.add ("Cookie", cookie)
+    if form.len > 0:
+      headers.add ("Content-Type", FormType)
+    let session = HttpSessionRef.new(
+      flags = {HttpClientFlag.NewConnectionAlways},
+      connectTimeout = chronos.milliseconds(RequestTimeout),
+      headersTimeout = chronos.milliseconds(RequestTimeout),
+    )
+    try:
+      let request = HttpClientRequestRef.new(
+        session,
+        url,
+        meth = (if form.len > 0: MethodPost else: MethodGet),
+        headers = headers,
+        body = form.toOpenArrayByte(0, form.high),
+      ).valueOr:
+        raise newException(ValueError, error)
+      try:
+        # `send` reports a redirect instead of following it.
+        let response = await request.send()
+        try:
+          result.status = response.status
+          result.location = response.headers.getString("location")
+          result.cookies = response.headers.getList("set-cookie")
+          result.body = bytesToString(await response.getBodyBytes())
+        finally:
+          await response.closeWait()
+      finally:
+        await request.closeWait()
+    finally:
+      await session.closeWait()
+
+  proc fetch(url, cookie: string, form = ""): HnResponse =
+    ## Requests `url`, posting `form` when given. Hacker News answers a
+    ## login or vote that worked with a redirect, so redirects are reported,
+    ## not followed.
+    waitFor fetchAsync(url, cookie, form)
+
+else:
+  proc fetch(url, cookie: string, form = ""): HnResponse =
+    ## Requests `url`, posting `form` when given. Hacker News answers a
+    ## login or vote that worked with a redirect, so redirects are reported,
+    ## not followed.
+    let http =
+      newHttpClient(userAgent = UserAgent, maxRedirects = 0, timeout = RequestTimeout)
+    defer:
+      http.close()
+    if cookie.len > 0:
+      http.headers["Cookie"] = cookie
+    if form.len > 0:
+      http.headers["Content-Type"] = FormType
+    let response =
+      http.request(url, (if form.len > 0: HttpPost else: HttpGet), body = form)
+    result.status = response.code.int
+    result.location = response.headers.getOrDefault("location")
+    if response.headers.hasKey("set-cookie"):
+      result.cookies = seq[string](response.headers["set-cookie"])
+    result.body = response.body
 
 # Worker requests and results
 
@@ -72,13 +142,8 @@ proc voteFinished(
 proc requestLogin(worker: HnAccountWorker, account, password: string) {.slot.} =
   var cookie, error: string
   try:
-    let http = client("")
-    defer:
-      http.close()
-    http.headers["Content-Type"] = "application/x-www-form-urlencoded"
-    let response = http.request(LoginUrl, HttpPost, body = loginForm(account, password))
-    if response.headers.hasKey("set-cookie"):
-      cookie = sessionCookie(seq[string](response.headers["set-cookie"]))
+    let response = fetch(LoginUrl, "", form = loginForm(account, password))
+    cookie = sessionCookie(response.cookies)
     if cookie.len == 0:
       error = loginFailure(response.body)
   except CatchableError as failure:
@@ -88,14 +153,11 @@ proc requestLogin(worker: HnAccountWorker, account, password: string) {.slot.} =
 proc requestPage(worker: HnAccountWorker, url, cookie: string) {.slot.} =
   var html, error: string
   try:
-    let http = client(cookie)
-    defer:
-      http.close()
-    let response = http.request(url)
-    if response.code.is2xx:
+    let response = fetch(url, cookie)
+    if response.status div 100 == 2:
       html = response.body
     else:
-      error = "Hacker News answered " & response.status
+      error = "Hacker News answered " & $response.status
   except CatchableError as failure:
     error = failure.msg
   emit worker.pageFetched(url, html, error)
@@ -105,14 +167,10 @@ proc requestVote(
 ) {.slot.} =
   var error: string
   try:
-    let http = client(cookie)
-    defer:
-      http.close()
-    let response = http.request(url)
+    let response = fetch(url, cookie)
     # A vote that counts redirects back to the page; one that does not, such
     # as with an expired token, answers with a page that explains why.
-    if not response.code.is3xx or
-        response.headers.getOrDefault("location").startsWith("login"):
+    if response.status div 100 != 3 or response.location.startsWith("login"):
       error = "Hacker News did not take the vote."
   except CatchableError as failure:
     error = "Could not reach Hacker News: " & failure.msg
