@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The Hacker News reader extracts readable articles on the shared worker pool
+  and shows a spinner while the selected article loads.
+
 ## 0.36.2
 
 - NimKit adds `CompactButtonStyleClass` for low-emphasis row actions. The Hacker

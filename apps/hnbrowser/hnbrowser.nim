@@ -28,13 +28,15 @@
 ##
 ## Build and run with `nim ic -r apps/hnbrowser/hnbrowser.nim`.
 
-import std/[sets, sugar, tables, times, xmltree]
+import std/[atomics, sets, sugar, tables, times, xmltree]
+import threading/smartptrs
 
-import sigils/[core, reactive]
+import sigils/[core, reactive, threadProxies, threads]
 
 import merenda/nimkit
 import merenda/nimkit/directviews
-import merenda/foundation/urls
+from merenda/nimkit/view/viewgeometry import setFrameFromLayout
+import merenda/foundation/[backgroundworkers, urls]
 import merenda/services/urlassets
 
 import ./hnaccount
@@ -42,6 +44,7 @@ import ./parsing/[account, articles, comments, frontpage, readstories]
 
 const
   SidebarFraction = 0.29'f32 ## The story list's share of the window.
+  ArticleSpinnerSize = 32.0'f32
   WindowMargin = 12.0'f32 ## Space between the window's edges and its content.
   FocusRingRoom = 4.0'f32 ## Room in the list's pane for the focus ring around it.
   SelectedCardColor = color(0.80, 0.52, 0.16, 0.42)
@@ -62,6 +65,14 @@ type
     asReady
     asFailed
 
+  HnArticleWorker = ref object of AgentActor
+    generation: SharedPtr[Atomic[uint64]]
+
+  HnArticlePane = ref object of View
+    viewer: HtmlView
+    spinner: ProgressIndicator
+    spinnerAnimation: Animation
+
   HnBrowser = ref object of Responder
     loader: UrlAssetLoader
     account: HnAccount
@@ -72,14 +83,18 @@ type
     votes: Table[string, VoteLinks] ## Votes on offer to the signed-in reader.
     collection: CollectionView
     viewer: HtmlView
+    articlePane: HnArticlePane
     comments: HtmlView
     tabs: TabView
     commentsTab: TabViewItem
     loading: Sigil[bool]
     status: Sigil[string]
     user: Sigil[string] ## The signed-in account, or empty.
-    articleUrl: string
+    articleId: string
     article: UrlAssetHandle
+    articleWorker: AgentProxy[HnArticleWorker]
+    articleGeneration: SharedPtr[Atomic[uint64]]
+    articlePresentation: ArticleState ## Outcome waiting for the viewer to render.
     commentsUrl: string
     commentsPage: UrlAssetHandle
     thread: seq[Comment] ## The comments shown, to redraw them after a change.
@@ -99,6 +114,117 @@ proc setArticleState(browser: HnBrowser, id: string, state: ArticleState) =
   if browser.articleStates.getOrDefault(id) != state:
     browser.articleStates[id] = state
     browser.collection.reloadData()
+
+proc setArticleLoading(browser: HnBrowser, loading: bool) =
+  let
+    pane = browser.articlePane
+    spinner = pane.spinner
+  if spinner.hidden() == loading:
+    spinner.hidden = not loading
+    let app = sharedApplication()
+    if loading:
+      spinner.startAnimation()
+      let animation = newPropertyAnimation[float32](
+        DynamicAgent(spinner),
+        `animationPhase=`(),
+        0.0'f32,
+        1.0'f32,
+        duration = initDuration(milliseconds = 900),
+      )
+      animation.loopCount = -1
+      animation.cadence = intervalCadence(initDuration(milliseconds = 75))
+      pane.spinnerAnimation = animation
+      discard app.startAnimation(animation)
+    else:
+      spinner.stopAnimation()
+      discard app.stopAnimation(pane.spinnerAnimation)
+      pane.spinnerAnimation = nil
+
+proc extractArticle(
+  worker: AgentProxy[HnArticleWorker], generation: uint64, path, mediaType, url: string
+) {.signal.}
+
+proc articleExtracted(
+  worker: HnArticleWorker, generation: uint64, html, error: string
+) {.signal.}
+
+proc extractArticle(
+    worker: HnArticleWorker, generation: uint64, path, mediaType, url: string
+) {.slot.} =
+  # A newer selection can arrive before this worker starts a queued request.
+  if generation != worker.generation[].load(moRelaxed):
+    return
+  var html, error: string
+  try:
+    html = readFile(path).articleHtml(mediaType, url)
+  except CatchableError as failure:
+    error = failure.msg
+  emit worker.articleExtracted(generation, move html, move error)
+
+proc presentArticle(browser: HnBrowser, html: string, state: ArticleState) =
+  browser.articlePresentation = state
+  browser.viewer.html = html
+
+proc articleExtracted(
+    browser: HnBrowser, generation: uint64, html, error: string
+) {.slot.} =
+  if generation != browser.articleGeneration[].load(moRelaxed):
+    return
+  let story = browser.storyData[browser.articleId]
+  if error.len > 0:
+    browser.presentArticle(errorHtml(error, story.url), asFailed)
+  else:
+    browser.presentArticle(sourceLinkHtml(story.url, story.site) & html, asReady)
+
+proc articleDidRender(browser: HnBrowser, workerThreadId: int) {.slot.} =
+  discard workerThreadId
+  if browser.articlePresentation != asNone:
+    browser.setArticleState(browser.articleId, browser.articlePresentation)
+    browser.articlePresentation = asNone
+    browser.setArticleLoading(false)
+
+proc articleDidLoad(browser: HnBrowser, handle: UrlAssetHandle) =
+  browser.article = nil
+  let loaded = handle.result()
+  if handle.succeeded():
+    emit browser.articleWorker.extractArticle(
+      browser.articleGeneration[].load(moRelaxed),
+      loaded.path,
+      loaded.mediaType,
+      loaded.url,
+    )
+  else:
+    browser.presentArticle(errorHtml(loaded.errorMessage, loaded.url), asFailed)
+
+proc loadArticle(browser: HnBrowser, url: string) =
+  try:
+    let handle = browser.loader.load(url)
+    # Cache hits and immediate failures emit before load returns a handle.
+    if handle.isFinished():
+      browser.articleDidLoad(handle)
+    else:
+      browser.article = handle
+  except CatchableError as error:
+    browser.presentArticle(errorHtml(error.msg, url), asFailed)
+
+proc showArticle(browser: HnBrowser, story: Story) =
+  discard browser.articleGeneration[].fetchAdd(1, moRelaxed)
+  browser.articlePresentation = asNone
+  if browser.articleStates.getOrDefault(browser.articleId) == asLoading:
+    browser.setArticleState(browser.articleId, asNone)
+  if not browser.article.isNil:
+    if browser.viewer.baseUrl != story.url:
+      browser.loader.cancel(browser.article)
+    browser.article = nil
+  browser.articleId = story.id
+  browser.viewer.baseUrl = story.url
+  browser.viewer.html =
+    sourceLinkHtml(story.url, story.site) & "<p>Loading " & xmltree.escape(story.url) &
+    "…</p>"
+  if browser.articleStates.getOrDefault(story.id) != asReady:
+    browser.setArticleState(story.id, asLoading)
+  browser.setArticleLoading(true)
+  browser.loadArticle(story.url)
 
 proc loadHnPage(browser: HnBrowser, url: string): UrlAssetHandle =
   ## Download a Hacker News page fresh. Signed in, it comes through the
@@ -173,20 +299,7 @@ proc showStory(browser: HnBrowser, id: string) =
   let story = browser.storyData[id]
   browser.markRead(id)
   browser.showComments(story)
-  if not browser.article.isNil:
-    browser.loader.cancel(browser.article)
-  browser.articleUrl = story.url
-  browser.viewer.baseUrl = story.url
-  browser.viewer.html =
-    sourceLinkHtml(story.url, story.site) & "<p>Loading " & xmltree.escape(story.url) &
-    "…</p>"
-  if browser.articleStates.getOrDefault(id) != asReady:
-    browser.setArticleState(id, asLoading)
-  try:
-    browser.article = browser.loader.load(story.url)
-  except CatchableError as error:
-    browser.setArticleState(id, asFailed)
-    browser.viewer.html = errorHtml(error.msg, story.url)
+  browser.showArticle(story)
 
 proc reload(browser: HnBrowser, sessionChanged = false) =
   if browser.loading{} and not sessionChanged:
@@ -242,38 +355,20 @@ proc loadedHtml(handle: UrlAssetHandle): tuple[html, error: string] =
   except IOError as error:
     result.error = error.msg
 
-proc articleDidLoad(browser: HnBrowser, handle: UrlAssetHandle) =
-  let id = browser.selectedId()
-  if id notin browser.storyData:
-    return
-  let
-    story = browser.storyData[id]
-    loaded = handle.result()
-  browser.article = nil
-  if not handle.succeeded():
-    if loaded.state != ualsCancelled:
-      browser.setArticleState(id, asFailed)
-      browser.viewer.html = errorHtml(loaded.errorMessage, story.url)
-    return
-  try:
-    browser.viewer.html =
-      sourceLinkHtml(story.url, story.site) &
-      readFile(loaded.path).articleHtml(loaded.mediaType, story.url)
-    browser.setArticleState(id, asReady)
-  except CatchableError as error:
-    browser.setArticleState(id, asFailed)
-    browser.viewer.html = errorHtml(error.msg, story.url)
-
 proc assetDidFinish(browser: HnBrowser, handle: UrlAssetHandle) {.slot.} =
   let url = handle.result().url
+  if handle == browser.article:
+    if handle.state() == ualsCancelled:
+      # Returning to a story can reuse its handle while cancellation is pending.
+      browser.loadArticle(url)
+    else:
+      browser.articleDidLoad(handle)
   if url == HnUrl:
     if not browser.account.signedIn:
       let (html, error) = handle.loadedHtml()
       browser.showFrontPage(html, error)
     return
-  # An Ask HN story's article is its comments page, so both may match.
-  if url == browser.articleUrl:
-    browser.articleDidLoad(handle)
+  # An Ask HN story's article can share the comments page download.
   if url == browser.commentsUrl:
     browser.commentsPage = nil
     if not browser.account.signedIn and handle.result().state != ualsCancelled:
@@ -291,7 +386,7 @@ proc storySelectionDidChange(browser: HnBrowser, sender: DynamicAgent) {.slot.} 
   # Cards draw their own selection.
   browser.collection.reloadData()
   let id = browser.selectedId()
-  if id in browser.storyData and browser.storyData[id].url != browser.articleUrl:
+  if id in browser.storyData and id != browser.articleId:
     browser.showStory(id)
 
 # Account
@@ -632,22 +727,57 @@ proc threadStyle(): MarkdownStyle =
   result = readerStyle()
   result.definitionGuides = true
 
-proc newHnBrowser(): HnBrowser =
+protocol HnArticlePaneLayout of ViewLayoutProtocol:
+  method layoutSubviews(pane: HnArticlePane) =
+    let bounds = pane.bounds()
+    pane.viewer.setFrameFromLayout(bounds)
+    pane.spinner.setFrameFromLayout(
+      rect(
+        bounds.origin.x + (bounds.size.width - ArticleSpinnerSize) / 2,
+        bounds.origin.y + (bounds.size.height - ArticleSpinnerSize) / 2,
+        ArticleSpinnerSize,
+        ArticleSpinnerSize,
+      )
+    )
+
+proc newHnArticlePane(viewer: HtmlView): HnArticlePane =
+  let spinner = newProgressIndicator()
+  spinner.indeterminate = true
+  spinner.progressIndicatorStyle = pisSpinning
+  spinner.accessibilityLabel = "Loading article"
+  spinner.hidden = true
+  result = HnArticlePane(viewer: viewer, spinner: spinner)
+  result.initViewFields()
+  discard result.withProtocol(HnArticlePaneLayout)
+  result.addSubview(viewer)
+  result.addSubview(spinner)
+
+proc stopArticleLoading(browser: HnBrowser) =
+  discard browser.articleGeneration[].fetchAdd(1, moRelaxed)
+  browser.article = nil
+  browser.articlePresentation = asNone
+  browser.setArticleLoading(false)
+  browser.articleWorker.disconnect(articleExtracted, browser)
+  browser.articleWorker = nil
+
+proc newHnBrowser(loader = newUrlAssetLoader("merenda-hn-browser")): HnBrowser =
   result = HnBrowser(
-    loader: newUrlAssetLoader("merenda-hn-browser"),
+    loader: loader,
     account: newHnAccount(),
     stories: newArrayController(),
     collection: newCollectionView(),
     viewer: newHtmlView(style = readerStyle()),
     comments: newHtmlView(style = threadStyle()),
     tabs: newTabView(),
+    articleGeneration: newSharedPtr(Atomic[uint64]()),
     loading: newSigil(false),
     status: newSigil(""),
     read: loadReadStories(),
   )
   result.user = newSigil(result.account.user)
   initResponder(result)
-  result.tabs.add(newTabViewItem("Article", result.viewer, "article"))
+  result.articlePane = newHnArticlePane(result.viewer)
+  result.tabs.add(newTabViewItem("Article", result.articlePane, "article"))
   result.commentsTab =
     result.tabs.add(newTabViewItem("Comments", result.comments, "comments"))
   result.collection.collectionLayout = newCollectionViewLayout(
@@ -664,6 +794,15 @@ proc newHnBrowser(): HnBrowser =
   ]:
     scrollView.lineScroll = WheelLine
   result.loader.connect(urlAssetDidFinish, result, assetDidFinish)
+  var worker = HnArticleWorker(generation: result.articleGeneration)
+  result.articleWorker = worker.moveToThread(backgroundWorkerPool())
+  connectThreaded(
+    result.articleWorker, extractArticle, result.articleWorker, extractArticle
+  )
+  connectThreaded(
+    result.articleWorker, articleExtracted, result, HnBrowser.articleExtracted()
+  )
+  result.viewer.connect(markdownDidFinishParsing, result, articleDidRender)
   result.account.connect(accountDidFetchPage, result, accountPageDidLoad)
   result.account.connect(accountDidVote, result, voteDidFinish)
   result.account.connect(accountDidLogIn, result, loginDidFinish)
@@ -722,5 +861,6 @@ when not defined(merendaTests):
   browser.reload()
   app.runWindow(window, root, browser.collection)
   rows.close()
+  browser.stopArticleLoading()
   browser.account.close()
   browser.loader.close()
