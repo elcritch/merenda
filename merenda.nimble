@@ -12,7 +12,7 @@ requires "parsetoml >= 0.7.2"
 requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
-requires "gh:elcritch/figdraw == 0.52.1 [siwin]"
+requires "gh:elcritch/figdraw == 0.52.2 [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
 # Pin the Sigils 0.40.1 TLS fix until the release is tagged.
 requires "sigils#b092436e36a441a4516d721853620eccbb015245 [sigNameAsString, closures, siwin]"

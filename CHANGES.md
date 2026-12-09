@@ -9,9 +9,11 @@
   in `merendaGlyphPositioning` and `merendaLcdFiltering`. The options apply
   to the OpenGL and Vulkan renderers. Automatic uses subpixel glyphs below
   1.5x scale, where they are sharpest, and standard positioning above it.
-  Setting `FIGDRAW_TEXT_SUBPIXEL_POSITIONING` overrides Automatic. Requires
-  FigDraw 0.52.0, which snaps glyphs to device pixels so text in boxes at
-  fractional positions stays sharp.
+  Setting `FIGDRAW_TEXT_SUBPIXEL_POSITIONING` overrides Automatic.
+- Text in boxes at fractional positions, such as right-aligned labels, stays
+  sharp on every renderer. FigDraw 0.52.2 snaps glyphs to device pixels with
+  both standard and subpixel positioning, including on Metal and the
+  software renderer.
 - Popups open as native popup windows on GNOME/Mutter Wayland instead of
   falling back to inline presentation. FigDraw 0.52.1 brings siwin's support
   for parenting popups to libdecor-decorated windows.
