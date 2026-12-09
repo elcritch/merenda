@@ -10,6 +10,7 @@ else:
   import ./drawing/svgimages
   import ./drawing/renderresources
   import ./drawing/renderscenes
+  import ./drawing/textrendering
   import ./drawing/chrome
   import ./drawing/chromes/aquachrome
   import ./drawing/chromes/flattransparentchrome
@@ -25,4 +26,5 @@ else:
     capturedViewCount, generation, fullSnapshot, newRenderSceneReplica,
     newRenderSceneUpdate, reconcile, renderFrame, renderRoot, sceneIdentity,
     takeResources, traversalNodeCount, viewCount
+  export textrendering except applyTextRendering, recordTextRenderingSupport
   export chrome, aquachrome, flattransparentchrome

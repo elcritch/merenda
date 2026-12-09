@@ -20,6 +20,9 @@ type KosmoConfig* = object ## User choices persisted by the standalone editor.
   merendaFontSize*: float32
   merendaInvertScrolling*: bool
   merendaUiScale*: float32
+  merendaGlyphPositioning*: string
+    ## Merenda Settings glyph positioning; empty keeps the renderer default.
+  merendaLcdFiltering*: bool
   merendaAutoSaveDefaults*: bool
   kosmoTheme*: string
     ## Merenda theme for Kosmo windows only; empty follows the Merenda Settings theme.

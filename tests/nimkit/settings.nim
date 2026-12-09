@@ -4,6 +4,7 @@ import merenda/nimkit
 from figdraw import parseHtmlColor
 import ./fixtures/widgetflows
 import merenda/nimkit/app/settings
+import merenda/nimkit/drawing/textrendering
 from figdraw/extras/systemfonttypes import initSystemTypeface
 
 privateAccess(MerendaSettingsController)
@@ -992,3 +993,128 @@ suite "nimkit settings":
       inherited.theme.resolveFill(
         controlStyle(srView), fill(color(0, 0, 0, 0)), StyleBackgroundFill
       )
+
+  test "text rendering controls apply, sync silently and reset to saved defaults":
+    let standard = TextRenderingSettings(positioning: gpStandard)
+    var applied: seq[TextRenderingSettings]
+    let settings = newMerendaSettingsWindow(
+      initialTextRendering = standard,
+      textRenderingHandler = proc(rendering: TextRenderingSettings) =
+        applied.add(rendering),
+      saveDefaultsHandler = proc(values: MerendaSettings): bool =
+        discard values
+        true,
+    )
+    defer:
+      settings.window().close()
+    let window = settings.window()
+    window.setContentView(settings.contentView())
+    let tabsView = settings.contentView().viewWithIdentifier("settings-tabs")
+    require tabsView of TabView
+    let tabs = TabView(tabsView)
+    require window.clickTab(tabs, "appearance")
+    let
+      pickerView =
+        settings.contentView().viewWithIdentifier(SettingsGlyphPositioningIdentifier)
+      lcdView =
+        settings.contentView().viewWithIdentifier(SettingsLcdFilteringIdentifier)
+      displayView = settings.contentView().viewWithIdentifier(
+          SettingsTextRenderingDisplayIdentifier
+        )
+    require pickerView of ComboBox
+    require lcdView of Button
+    require displayView of Label
+    let
+      picker = ComboBox(pickerView)
+      lcdButton = Button(lcdView)
+      display = Label(displayView)
+    check picker.stringValue == "Standard"
+    check lcdButton.state == bsOff
+
+    if not textRenderingSupported():
+      check not picker.enabled
+      check not lcdButton.enabled
+      check display.stringValue ==
+        "Text rendering options apply only to the OpenGL and Vulkan renderers."
+    else:
+      check display.stringValue ==
+        "Using standard glyph positioning at 1.0x scale (low resolution)."
+      require window.chooseItem(picker, "Subpixel shift")
+      check applied == @[TextRenderingSettings(positioning: gpSubpixelShift)]
+      require window.clickView(lcdButton)
+      let shiftWithLcd =
+        TextRenderingSettings(positioning: gpSubpixelShift, lcdFiltering: true)
+      check applied == @[applied[0], shiftWithLcd]
+      check settings.textRendering == shiftWithLcd
+      check display.stringValue ==
+        "Using subpixel shift with LCD filter at 1.0x scale (low resolution)."
+
+      settings.textRendering = TextRenderingSettings(positioning: gpSubpixelGlyphs)
+      check applied.len == 2
+      check picker.stringValue == "Subpixel glyphs"
+      check lcdButton.state == bsOff
+
+      require window.clickTab(tabs, SettingsBehaviorTabIdentifier)
+      let resetView = settings.contentView().viewWithIdentifier(SettingsResetIdentifier)
+      require resetView of Button
+      require window.clickView(Button(resetView))
+      check settings.textRendering == standard
+      check applied[^1] == standard
+      check picker.stringValue == "Standard"
+
+  test "settings constructors keep their positional parameter order":
+    # Text rendering parameters were appended so positional callers still compile.
+    let settingsWindow =
+      newMerendaSettingsWindow(nil, Appearance(), [], false, nil, 1.0'f32, nil, "punch")
+    defer:
+      settingsWindow.window().close()
+    let controller = newMerendaSettingsController(
+      nil, Appearance(), nil, {mstAppearance}, true, "Choose theme"
+    )
+    defer:
+      controller.close()
+    let themeView =
+      settingsWindow.contentView().viewWithIdentifier(SettingsThemePickerIdentifier)
+    require themeView of ComboBox
+    check ComboBox(themeView).stringValue == "Punch"
+    check not controller.tabViewItems()[0]
+      .view()
+      .viewWithIdentifier(SettingsUiScaleIdentifier).isNil
+
+  test "text rendering controls follow the drawing renderer's support":
+    let originallySupported = textRenderingSupported()
+    defer:
+      recordTextRenderingSupport(originallySupported)
+    let settings = newMerendaSettingsWindow()
+    defer:
+      settings.window().close()
+    settings.window().setContentView(settings.contentView())
+    let
+      pickerView =
+        settings.contentView().viewWithIdentifier(SettingsGlyphPositioningIdentifier)
+      lcdView =
+        settings.contentView().viewWithIdentifier(SettingsLcdFilteringIdentifier)
+      displayView = settings.contentView().viewWithIdentifier(
+          SettingsTextRenderingDisplayIdentifier
+        )
+    require pickerView of ComboBox
+    require lcdView of Button
+    require displayView of Label
+    let
+      picker = ComboBox(pickerView)
+      lcdButton = Button(lcdView)
+      display = Label(displayView)
+
+    # A renderer can fall back to software after the panel was created.
+    recordTextRenderingSupport(false)
+    settings.resetSelections()
+    check not picker.enabled
+    check not lcdButton.enabled
+    check display.stringValue ==
+      "Text rendering options apply only to the OpenGL and Vulkan renderers."
+
+    recordTextRenderingSupport(true)
+    settings.resetSelections()
+    check picker.enabled
+    check lcdButton.enabled
+    check display.stringValue.startsWith("Using ")

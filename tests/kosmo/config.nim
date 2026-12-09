@@ -358,6 +358,8 @@ suite "Kosmo configuration":
         merendaFontSize: 17.0'f32,
         merendaInvertScrolling: true,
         merendaUiScale: 1.25'f32,
+        merendaGlyphPositioning: "subpixel-shift",
+        merendaLcdFiltering: true,
         merendaAutoSaveDefaults: true,
         fileTreeIndentation: 8.0'f32,
         terminalInput: "raw",
@@ -377,6 +379,8 @@ suite "Kosmo configuration":
     check node["merendaFontSize"].getFloat() == float(config.merendaFontSize)
     check node["merendaInvertScrolling"].getBool()
     check node["merendaUiScale"].getFloat() == float(config.merendaUiScale)
+    check node["merendaGlyphPositioning"].getStr() == "subpixel-shift"
+    check node["merendaLcdFiltering"].getBool()
     check node["merendaAutoSaveDefaults"].getBool()
     check node["fileTreeIndentation"].getFloat() == float(config.fileTreeIndentation)
     check node["terminalInput"].getStr() == "raw"
@@ -611,11 +615,15 @@ suite "Kosmo configuration":
         merendaFontSize: 17.0'f32,
         merendaInvertScrolling: true,
         merendaUiScale: 1.25'f32,
+        merendaGlyphPositioning: "subpixel-glyphs",
+        merendaLcdFiltering: true,
         merendaAutoSaveDefaults: true,
         fileTreeIndentation: 8.0'f32,
       )
       app = newApplication("Kosmo Config Test")
+      originalTextRendering = app.textRendering
     defer:
+      app.textRendering = originalTextRendering
       removeDir(root)
     require config.saveKosmoConfig(path)
 
@@ -639,6 +647,8 @@ suite "Kosmo configuration":
     check frontend.fileTree.indentationPerLevel == config.fileTreeIndentation
     check app.invertScrolling == config.merendaInvertScrolling
     check abs(app.uiScale - config.merendaUiScale) < 0.0001'f32
+    check app.textRendering ==
+      TextRenderingSettings(positioning: gpSubpixelGlyphs, lcdFiltering: true)
     check app.merendaSettingsAutoSaveDefaults == config.merendaAutoSaveDefaults
     check app.merendaSettingsThemeIdentifier == config.merendaTheme
 
@@ -651,10 +661,14 @@ suite "Kosmo configuration":
       manager =
         newKosmoWindowManager(app, configPath = path, assetCacheDirectory = assetCache)
       frontend = newKosmoApplication(manager, monitorsGitStatus = false)
+      originalTextRendering = app.textRendering
     defer:
+      app.textRendering = originalTextRendering
       manager.close()
       removeDir(root)
 
+    app.textRendering =
+      TextRenderingSettings(positioning: gpStandard, lcdFiltering: true)
     app.showMerendaSettings()
     let settingsWindow = app.windows[^1]
     let
@@ -693,6 +707,8 @@ suite "Kosmo configuration":
     check saved.merendaTheme == "aqua"
     check abs(saved.merendaUiScale - app.uiScale) < 0.0001'f32
     check saved.merendaInvertScrolling
+    check saved.merendaGlyphPositioning == "standard"
+    check saved.merendaLcdFiltering
     check saved.merendaAutoSaveDefaults == false
     check saved.merendaFont.len == 0
     check saved.merendaMonoFont.len == 0

@@ -44,6 +44,7 @@ when defined(macosx):
 import ../drawing/images
 import ../drawing/renderresources
 import ../drawing/renderscenes
+import ../drawing/textrendering
 import ../core/types
 import ../core/events
 import ../terminal/terminaltrace
@@ -204,6 +205,8 @@ type
   ThreadRenderSnapshot* = object
     renders*: Renders
     logicalSize*: Size
+    pixelScale*: float32
+      ## The window's device pixels per point when the frame was submitted.
     renderId*: uint64
     targetGeneration*: uint64
     usesFragments*: bool
@@ -294,6 +297,7 @@ type
     lastRenderId: uint64
     targetGeneration: uint64
     logicalSize: Size
+    pixelScale: float32
     transparent: bool
     renderCount: Natural
     lastScene: RenderScene
@@ -517,7 +521,10 @@ proc submitRenders*(
     renders: sink Renders,
     logicalSize: Size,
     resources: sink RenderResourceManifest = nil,
+    pixelScale = figUiScale(),
 ): bool {.discardable.} =
+  ## Queues a frame for the render thread. `pixelScale` defaults to the scale
+  ## of the window whose geometry was synchronized last.
   if host.isNil or renders.isNil:
     return false
   inc host.nextRenderId
@@ -529,6 +536,7 @@ proc submitRenders*(
     ThreadRenderSnapshot(
       renders: ensureMove renders,
       logicalSize: logicalSize,
+      pixelScale: pixelScale,
       renderId: renderId,
       targetGeneration: host.targetGeneration,
     )
@@ -538,9 +546,13 @@ proc submitRenders*(
   true
 
 proc submitRenderScene*(
-    host: ThreadHostClient, scene: RenderScene, logicalSize: Size
+    host: ThreadHostClient,
+    scene: RenderScene,
+    logicalSize: Size,
+    pixelScale = figUiScale(),
 ): bool {.discardable.} =
-  ## Submits a cumulative, independently owned fragment update.
+  ## Submits a cumulative, independently owned fragment update. `pixelScale`
+  ## defaults to the scale of the window whose geometry was synchronized last.
   if host.isNil or scene.isNil:
     return false
 
@@ -565,6 +577,7 @@ proc submitRenderScene*(
   )
   var snapshot = ThreadRenderSnapshot(
     logicalSize: logicalSize,
+    pixelScale: pixelScale,
     renderId: renderId,
     targetGeneration: host.targetGeneration,
     usesFragments: true,
@@ -1486,6 +1499,91 @@ proc contentScale*(host: HostWindow): float32 =
     return 1.0'f32
   max(host.xNativeWindow.contentScale(), 1.0'f32)
 
+type DisplayDiagnostics* = object
+  ## A window's display environment as reported in Merenda's log.
+  windowSystem*: string
+  xwayland*: bool
+  renderer*: string
+  nativeScale*: float32
+  uiScale*: float32
+  uiScaleOverridden*: bool
+  resolution*: string
+  screenSize*: string
+  framebufferSize*: string
+  textRendering*: string
+  textRenderingSupported*: bool
+
+var lastLoggedDisplay {.threadvar.}: DisplayDiagnostics
+
+func sizeTitle(size: IVec2): string =
+  if size.x <= 0 or size.y <= 0:
+    "unknown"
+  else:
+    $size.x & "x" & $size.y
+
+proc windowSystemName(window: SiwinWindow): string =
+  when defined(linux) or defined(bsd):
+    window.siwinDisplayServerName()
+  elif defined(macosx):
+    "cocoa"
+  elif defined(windows):
+    "win32"
+  else:
+    hostOS
+
+func runsUnderXWayland*(windowSystem, waylandDisplay, xdgSessionType: string): bool =
+  ## Whether an X11 window belongs to a Wayland session, so XWayland presents it.
+  windowSystem == "x11" and
+    (waylandDisplay.len > 0 or xdgSessionType.toLowerAscii() == "wayland")
+
+proc displayDiagnostics*(host: HostWindow): DisplayDiagnostics =
+  ## Describe the display, scale and renderer used by `host`.
+  if host.isNil or host.xNativeWindow.isNil:
+    return
+  let window = host.xNativeWindow
+  result.windowSystem = window.windowSystemName()
+  result.xwayland = runsUnderXWayland(
+    result.windowSystem, getEnv("WAYLAND_DISPLAY"), getEnv("XDG_SESSION_TYPE")
+  )
+  if not host.xRenderer.isNil:
+    result.renderer = host.xRenderer.backendName()
+  result.nativeScale = window.contentScale()
+  result.uiScale = currentUiScale()
+  result.uiScaleOverridden = host.xHasUiScaleOverride
+  result.resolution = result.uiScale.resolutionTitle()
+  result.screenSize = "unknown"
+  if result.windowSystem != "wayland":
+    # Siwin reports a placeholder size for Wayland outputs.
+    try:
+      result.screenSize =
+        siwinshim.sharedSiwinGlobals().defaultScreen().size.sizeTitle()
+    except CatchableError:
+      discard
+  result.framebufferSize = window.backingSize().sizeTitle()
+  result.textRendering = currentTextRendering().resolve(result.uiScale).summary()
+  result.textRenderingSupported =
+    not host.xSoftwareRendering and not host.xRenderer.isNil and
+    host.xRenderer.backendKind().supportsTextRendering()
+
+proc logDisplay(host: HostWindow) =
+  ## Log the display environment when it differs from the last logged window.
+  let display = host.displayDiagnostics()
+  if display == lastLoggedDisplay:
+    return
+  lastLoggedDisplay = display
+  info "Merenda window display",
+    windowSystem = display.windowSystem,
+    xwayland = display.xwayland,
+    renderer = display.renderer,
+    resolution = display.resolution,
+    uiScale = display.uiScale,
+    nativeScale = display.nativeScale,
+    uiScaleOverridden = display.uiScaleOverridden,
+    screenSize = display.screenSize,
+    framebufferSize = display.framebufferSize,
+    textRendering = display.textRendering,
+    textRenderingSupported = display.textRenderingSupported
+
 proc setUiScaleOverride*(host: HostWindow, scale: float32) =
   if host.isNil:
     return
@@ -1664,6 +1762,7 @@ proc render*(host: HostWindow, renders: var Renders, logicalSize: Size) =
     return
   host.xRenderRequested = false
   host.refreshContentScale()
+  host.xRenderer.applyTextRendering(figUiScale())
   host.xResources.prepare(host.xRenderer)
   var size = vec2(logicalSize.width, logicalSize.height)
   when defined(merenda.softwareRenderer) or defined(windows):
@@ -1709,6 +1808,7 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
   recordTerminalTrace("render-start", cast[uint64](host), host.xRenderCount.uint64 + 1)
   host.xRenderRequested = false
   host.refreshContentScale()
+  host.xRenderer.applyTextRendering(figUiScale())
   host.xResources.prepare(host.xRenderer, scene.renderResources())
   var size = vec2(logicalSize.width, logicalSize.height)
   when defined(merenda.softwareRenderer) or defined(windows):
@@ -1770,6 +1870,7 @@ proc attachThreadRenderer*(
     channels: result.channels,
     targetGeneration: result.targetGeneration,
     logicalSize: logicalSize,
+    pixelScale: figUiScale(),
     transparent: host.xTransparent,
   )
   renderer.sendCommand(
@@ -2140,6 +2241,7 @@ proc createHostWindow*(
   when defined(windows) and figrender.UseVulkanBackend and
       not defined(merenda.softwareRenderer):
     result.probeWindowsRenderer(frame.size)
+  result.logDisplay()
 
 when defined(linux) or defined(bsd):
   proc createLayerSurfaceHostWindow*(
@@ -2204,6 +2306,7 @@ when defined(linux) or defined(bsd):
     result.xNativeWindow.firstStep()
     result.xNativeWindow.refreshUiScale(result.xAutoScale)
     result.xReady = true
+    result.logDisplay()
 
 when defined(linux) or defined(bsd):
   proc waylandSurfaceIds(globals: SiwinGlobalsWayland): seq[uint32] =
@@ -2374,6 +2477,7 @@ proc acceptPendingRender(state: ThreadRendererHost): bool =
     state.captureNextFrame = snapshot.captureNextFrame
   state.lastRenderId = snapshot.renderId
   state.logicalSize = snapshot.logicalSize
+  state.pixelScale = snapshot.pixelScale
   true
 
 proc renderLatest(state: ThreadRendererHost) =
@@ -2382,6 +2486,9 @@ proc renderLatest(state: ThreadRendererHost) =
   if state.lastScene.isNil and state.lastRenders.isNil:
     return
   recordTerminalTrace("render-start", state.id, state.lastRenderId)
+  # Use the submitting window's scale; FigDraw's process-wide scale may
+  # already belong to another window.
+  state.renderer.applyTextRendering(state.pixelScale)
   if state.lastScene.isNil:
     state.resources.prepare(state.renderer)
   else:

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Merenda Settings' Appearance tab adds a Text Rendering option (#290). It
+  chooses glyph positioning (Automatic, Standard, Subpixel shift or Subpixel
+  glyphs) and can soften edges with an LCD filter. Changes apply live to every
+  window, including windows drawn on the render thread, and Kosmo saves them
+  in `merendaGlyphPositioning` and `merendaLcdFiltering`. The options apply
+  to the OpenGL and Vulkan renderers. Automatic uses subpixel glyphs below
+  1.5x scale, where they are sharpest, and standard positioning above it.
+  Setting `FIGDRAW_TEXT_SUBPIXEL_POSITIONING` overrides Automatic.
+- Text in boxes at fractional positions, such as right-aligned labels, stays
+  sharp on every renderer. FigDraw 0.52.2 snaps glyphs to device pixels with
+  both standard and subpixel positioning, including on Metal and the
+  software renderer.
+- Popups open as native popup windows on GNOME/Mutter Wayland instead of
+  falling back to inline presentation. FigDraw 0.52.1 brings siwin's support
+  for parenting popups to libdecor-decorated windows.
+- Each new window logs a "Merenda window display" line with its window system,
+  XWayland status, renderer, native and applied scale, resolution, screen and
+  framebuffer size, and text rendering, to help diagnose blurry text.
 - Add `tools/merenda_mcp.nim`, an MCP stdio server over development control,
   so agents such as Claude Code can list an app's windows, take screenshots as
   images, send pointer, key and text input, and load CSS themes. Each tool

@@ -1857,6 +1857,16 @@ proc `uiScale=`*(window: Window, scale: float32) =
     if not auxiliary.isNil:
       auxiliary.uiScale = normalizedScale
 
+proc refreshTextRendering*(window: Window) =
+  ## Redraw the window and its auxiliary windows with the published text rendering.
+  if window.isNil or window.xClosed:
+    return
+  if not window.xContentView.isNil:
+    window.xContentView.needsDisplay = true
+  window.requestNativeDisplayUpdate()
+  for auxiliary in window.xAuxiliaryWindows:
+    auxiliary.refreshTextRendering()
+
 proc nativeRenderCount*(window: Window): Natural =
   if not window.xThreadHost.isNil:
     return window.xThreadHost.renderCount

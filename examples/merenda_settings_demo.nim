@@ -12,6 +12,9 @@ let settingsWindow = newMerendaSettingsWindow(
   initialUiScale = app.uiScale(),
   uiScaleHandler = proc(scale: float32) =
     app.uiScale = scale,
+  initialTextRendering = app.textRendering(),
+  textRenderingHandler = proc(settings: TextRenderingSettings) =
+    app.textRendering = settings,
 )
 
 app.runWindow(

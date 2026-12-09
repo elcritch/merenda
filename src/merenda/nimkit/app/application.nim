@@ -16,6 +16,7 @@ import ../controls/menus
 import ../controls/fontpickers
 import ../controls/nativemenus as nativeMenus
 import ../drawing/images
+import ../drawing/textrendering
 import ../responder/keybindings
 import ../responder/responders
 import ../core/selectors as nimkitSelectors
@@ -410,6 +411,21 @@ proc `uiScale=`*(app: Application, scale: float32) =
       window.uiScale = normalizedScale
   if not app.xMerendaSettingsWindow.isNil:
     app.xMerendaSettingsWindow.uiScale = normalizedScale
+
+proc textRendering*(app: Application): TextRenderingSettings =
+  ## The glyph rendering options every window uses.
+  discard app
+  currentTextRendering()
+
+proc `textRendering=`*(app: Application, settings: TextRenderingSettings) =
+  ## Set the glyph rendering options and redraw the application's windows.
+  publishTextRendering(settings)
+  if app.isNil:
+    return
+  for window in app.xWindows:
+    window.refreshTextRendering()
+  if not app.xMerendaSettingsWindow.isNil:
+    app.xMerendaSettingsWindow.textRendering = settings
 
 proc workspace*(app: Application): Workspace =
   if app.xWorkspace.isNil:
@@ -1031,6 +1047,9 @@ proc showMerendaSettings*(app: Application) =
       initialUiScale = app.uiScale(),
       uiScaleHandler = proc(scale: float32) =
         app.uiScale = scale,
+      initialTextRendering = app.textRendering(),
+      textRenderingHandler = proc(settings: TextRenderingSettings) =
+        app.textRendering = settings,
       initialTheme = app.merendaSettingsThemeIdentifier(),
       saveDefaultsHandler = panelSaveHandler,
       autoSaveDefaults = app.merendaSettingsAutoSaveDefaults(),

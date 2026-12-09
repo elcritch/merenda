@@ -117,6 +117,7 @@ else:
   import nimkit/texteditors
   import nimkit/textfields
   import nimkit/textlayout
+  import nimkit/textrendering
   import nimkit/textruneutils
   import nimkit/textstorage
   import nimkit/textviews
