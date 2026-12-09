@@ -20,6 +20,13 @@
 - Each new window logs a "Merenda window display" line with its window system,
   XWayland status, renderer, native and applied scale, resolution, screen and
   framebuffer size, and text rendering, to help diagnose blurry text.
+- Add `tools/merenda_mcp.nim`, an MCP stdio server over development control,
+  so agents such as Claude Code can list an app's windows, take screenshots as
+  images, send pointer, key and text input, and load CSS themes. Each tool
+  takes `pid` or `socket`, or uses the server's `--pid`/`--socket` default;
+  `merenda_apps` lists the default per-user sockets. The adapter lives in
+  `merenda/nimkit/devcontrol/mcp` and uses the existing socket protocol
+  unchanged. See [docs/dev-control.md](docs/dev-control.md).
 - Scrollers follow their document's size as it changes, such as text that
   lays out to a new height, instead of keeping their old knob until the next
   scroll. A scroll view retiles once in the next layout pass after its
