@@ -12,9 +12,9 @@ requires "parsetoml >= 0.7.2"
 requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
-requires "gh:elcritch/figdraw == 0.52.2 [siwin]"
+requires "gh:elcritch/figdraw#feat/prepare-svg-resources [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
-requires "sigils == 0.41.1 [sigNameAsString, closures, siwin]"
+requires "gh:elcritch/sigils#feat/download-response-metadata [sigNameAsString, closures, siwin]"
 requires "gh:elcritch/thetos >= 0.17.0"
 requires "gh:elcritch/variant#fix/ic-type-ids"
 requires "kiwiberry ^= 0.6.1"
@@ -46,12 +46,12 @@ feature "terminal":
   requires "gh:status-im/nim-chronos >= 4.2.0"
 
 feature "mermaid":
-  requires "gh:ghazalialshafi/nimaid#main"
+  requires "gh:ghazalialshafi/nimaid#bd5d7cbccae487b2bda3aed7a9095ba609718654"
 
 feature "kosmo":
   requires "gh:status-im/nim-chronos >= 4.2.0"
   requires "gh:fox0430/moe#195dcd8946705eb6a7445bebfc3a18b075576aab"
-  requires "gh:ghazalialshafi/nimaid#main"
+  requires "gh:ghazalialshafi/nimaid#bd5d7cbccae487b2bda3aed7a9095ba609718654"
 
 feature "yoggy":
   # Yoggy's documentation browser uses only Merenda's core dependencies.

@@ -32,6 +32,7 @@ import ./parsing/account
 const
   UserAgent = "Merenda HN reader"
   MaximumPageBytes = 8 * 1024 * 1024
+  HnMaximumResponseHeaderBytes* = 32 * 1024
 
 type
   RequestKind = enum
@@ -84,7 +85,10 @@ proc signedIn*(account: HnAccount): bool =
 proc accountDidLogIn*(account: HnAccount, user, error: string) {.signal.}
   ## A login finished: `user` is signed in, or `error` says why not.
 
-proc accountDidFetchPage*(account: HnAccount, url, html, error: string) {.signal.}
+proc accountDidFetchPage*(
+  account: HnAccount, requestId: uint64, url, html, error: string
+) {.signal.}
+
 proc accountDidVote*(
   account: HnAccount, id: string, direction: VoteDirection, error: string
 ) {.signal.}
@@ -94,6 +98,7 @@ proc submitRequest(
 ) {.signal.}
 
 proc closeQueue(account: HnAccount) {.signal.}
+proc cancelRequest(account: HnAccount, requestId: uint64) {.signal.}
 
 # Responses arrive in order for each request: headers, body chunks, then the
 # finish.
@@ -142,7 +147,7 @@ proc finishRequest(account: HnAccount, id: uint64, error: string) {.slot.} =
     if error.len == 0 and request.status div 100 != 2:
       error = "Hacker News answered " & $request.status
     emit account.accountDidFetchPage(
-      request.url, (if error.len == 0: request.body else: ""), error
+      id, request.url, (if error.len == 0: request.body else: ""), error
     )
   of rkVote:
     var error = error
@@ -160,11 +165,13 @@ proc send(
     cookie: string,
     form = "",
     reportRedirects = false,
-) =
+): uint64 {.discardable.} =
   if account.closing:
     return
   var options = DownloadOptions(
-    headers: @[("User-Agent", UserAgent)], reportRedirects: reportRedirects
+    headers: @[("User-Agent", UserAgent)],
+    reportRedirects: reportRedirects,
+    maxResponseHeadersSize: HnMaximumResponseHeaderBytes,
   )
   if cookie.len > 0:
     options.headers.add ("Cookie", cookie)
@@ -175,8 +182,9 @@ proc send(
   inc account.nextId
   request.session = account.session
   let url = request.url
-  account.pending[account.nextId] = move request
-  emit account.submitRequest(account.nextId, url, options)
+  result = account.nextId
+  account.pending[result] = move request
+  emit account.submitRequest(result, url, options)
 
 proc newHnAccount*(): HnAccount =
   ## An account signed in with the session saved by an earlier launch, if any.
@@ -196,6 +204,7 @@ proc newHnAccount*(): HnAccount =
   result.queue = queue.moveToThread(result.thread)
   connectThreaded(result, submitRequest, result.queue, enqueueRequest)
   connectThreaded(result, closeQueue, result.queue, closeDownloads)
+  connectThreaded(result, cancelRequest, result.queue, cancelDownload)
   connectThreaded(result.queue, downloadHeaders, result, HnAccount.receiveHeaders())
   connectThreaded(result.queue, downloadData, result, HnAccount.receiveData())
   connectThreaded(result.queue, downloadFinished, result, HnAccount.finishRequest())
@@ -219,10 +228,15 @@ proc logOut*(account: HnAccount) =
   except OSError:
     discard
 
-proc fetchPage*(account: HnAccount, url: string) =
+proc fetchPage*(account: HnAccount, url: string): uint64 {.discardable.} =
   ## Fetch a Hacker News page as the signed-in reader, so it carries the
   ## reader's vote links.
   account.send(PendingRequest(kind: rkPage, url: url), account.cookie)
+
+proc cancelPage*(account: HnAccount, requestId: uint64) =
+  if requestId in account.pending and account.pending[requestId].kind == rkPage:
+    account.pending.del(requestId)
+    emit account.cancelRequest(requestId)
 
 proc vote*(account: HnAccount, id, url: string, direction: VoteDirection) =
   account.send(

@@ -3,6 +3,7 @@ import std/[importutils, monotimes, options, os, strutils, tempfiles, unittest]
 include ../../apps/hnbrowser/hnbrowser
 
 privateAccess(HnAccount)
+privateAccess(UrlAssetHandle)
 
 suite "Hacker News reader interaction":
   test "cached articles load asynchronously and superseded results leave the new article loading":
@@ -40,6 +41,7 @@ suite "Hacker News reader interaction":
     let deadline = getMonoTime() + initDuration(seconds = 10)
     while spinner.animating and getMonoTime() < deadline:
       discard browser.viewer.pollMarkdownParsing()
+      discard browser.viewer.textView().layoutManager().layoutSnapshot()
       if spinner.animating:
         sleep(1)
     check not spinner.animating
@@ -56,6 +58,7 @@ suite "Hacker News reader interaction":
     let errorDeadline = getMonoTime() + initDuration(seconds = 10)
     while spinner.animating and getMonoTime() < errorDeadline:
       discard browser.viewer.pollMarkdownParsing()
+      discard browser.viewer.textView().layoutManager().layoutSnapshot()
       if spinner.animating:
         sleep(1)
     check not spinner.animating
@@ -94,6 +97,80 @@ suite "Hacker News reader interaction":
         .get()
     check browser.account.pending.len == 1
     check "101" in browser.collapsed
+
+  test "the Comments tab ignores an old request for the same story":
+    let
+      root = createTempDir("merenda-hn-comment-selection-", "")
+      loader = newUrlAssetLoader("hn-comments-test", cacheDirectory = root)
+      browser = newHnBrowser(loader)
+      first = Story(id: "111", url: "https://example.com/first")
+      second = Story(id: "222", url: "https://example.com/second")
+      selection = browser.stories.selectionController()
+    browser.account.close()
+    browser.account = HnAccount(cookie: "user=ada&session")
+    defer:
+      browser.stopArticleLoading()
+      loader.close()
+      removeDir(root)
+    selection.disconnect(selectionControllerDidChange, browser)
+    browser.stories.setItems([modelItem(first.id), modelItem(second.id)])
+    for story in [first, second]:
+      browser.storyData[story.id] = story
+    selection.selectIdentifier(first.id)
+    browser.showComments(first)
+    check browser.account.pending.len == 0
+    browser.tabs.selectedItem = browser.commentsTab
+    let original = browser.commentsRequest
+    require original != 0
+
+    selection.selectIdentifier(second.id)
+    browser.showComments(second)
+    browser.startComments()
+    selection.selectIdentifier(first.id)
+    browser.showComments(first)
+    browser.startComments()
+    let current = browser.commentsRequest
+    require current > original
+    check original notin browser.account.pending
+
+    let page = "<a id='me' href='user?id=ada'>ada</a>"
+    browser.accountPageDidLoad(original, first.id.commentsUrl(), page, "")
+    check browser.commentsRequest == current
+    check "Loading comments" in browser.comments.html()
+    browser.accountPageDidLoad(current, first.id.commentsUrl(), page, "")
+    check browser.threadStoryId == first.id
+    check "No comments yet." in browser.comments.html()
+
+  test "the visible Ask HN thread retries a cancelled shared download":
+    let
+      root = createTempDir("merenda-hn-comment-retry-", "")
+      loader = newUrlAssetLoader("hn-comments-test", cacheDirectory = root)
+      browser = newHnBrowser(loader)
+      story = Story(id: "103", url: "103".commentsUrl())
+      selection = browser.stories.selectionController()
+    defer:
+      browser.stopArticleLoading()
+      browser.account.close()
+      loader.close()
+      removeDir(root)
+    browser.account.cookie = ""
+    selection.disconnect(selectionControllerDidChange, browser)
+    browser.stories.setItems([modelItem(story.id)])
+    browser.storyData[story.id] = story
+    selection.selectIdentifier(story.id)
+    browser.showComments(story)
+    browser.articleId = story.id
+    let cancelled =
+      UrlAssetHandle(xResult: UrlAssetResult(url: story.url, state: ualsCancelled))
+    browser.article = cancelled
+    browser.commentsPage = cancelled
+    browser.tabs.selectedItem = browser.commentsTab
+    writeFile(loader.cachedAssetPath(story.url), "<p>An Ask HN post.</p>")
+
+    browser.assetDidFinish(cancelled)
+    check browser.commentsPage.isNil
+    check browser.threadStoryId == story.id
+    check "No comments yet." in browser.comments.html()
 
   test "an anonymous front page can finish after logging in":
     const configEnv = (when defined(windows): "APPDATA" else: "XDG_CONFIG_HOME")
@@ -137,12 +214,16 @@ suite "Hacker News reader interaction":
     check fileExists(session)
 
     browser.accountPageDidLoad(
-      HnUrl, page & "<a id='me' href='user?id=ada'>ada</a>", ""
+      browser.frontPageRequest,
+      HnUrl,
+      page & "<a id='me' href='user?id=ada'>ada</a>",
+      "",
     )
     check browser.account.signedIn
     check not browser.loading{}
 
-    browser.accountPageDidLoad(HnUrl, page, "")
+    browser.reload()
+    browser.accountPageDidLoad(browser.frontPageRequest, HnUrl, page, "")
     check not browser.account.signedIn
     check browser.user{}.len == 0
     check not fileExists(session)

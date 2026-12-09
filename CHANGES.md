@@ -7,6 +7,9 @@
 - With the Atlas `mermaid` feature, the Hacker News reader renders Mermaid
   diagrams using the same viewer as Kosmo. Both use the upstream Nimaid SVG
   renderer.
+- The Hacker News reader lays out article text before loading nearby images
+  and diagrams. Comments load when opened, and cached redirects retain the
+  destination URL for relative links and images.
 
 ## 0.36.2
 

@@ -96,8 +96,10 @@ type
     articleWorker: AgentProxy[HnArticleWorker]
     articleGeneration: SharedPtr[Atomic[uint64]]
     articlePresentation: ArticleState ## Outcome waiting for the viewer to render.
+    frontPageRequest: uint64
     commentsUrl: string
     commentsPage: UrlAssetHandle
+    commentsRequest: uint64
     thread: seq[Comment] ## The comments shown, to redraw them after a change.
     threadStoryId: string
     collapsed: HashSet[string] ## Comments folded down to their first line.
@@ -177,22 +179,36 @@ proc articleExtracted(
   else:
     browser.presentArticle(sourceLinkHtml(story.url, story.site) & html, asReady)
 
-proc articleDidRender(browser: HnBrowser, workerThreadId: int) {.slot.} =
-  discard workerThreadId
+proc articleDidRender(browser: HnBrowser) {.slot.} =
   if browser.articlePresentation != asNone:
     browser.setArticleState(browser.articleId, browser.articlePresentation)
     browser.articlePresentation = asNone
     browser.setArticleLoading(false)
 
+proc articleDidFail(browser: HnBrowser, error: string) {.slot.} =
+  if browser.articlePresentation != asNone:
+    if browser.articlePresentation == asFailed:
+      browser.articleDidRender()
+    else:
+      let message = (if error.len > 0: error else: "Could not lay out the article")
+      browser.presentArticle(errorHtml(message, browser.viewer.baseUrl), asFailed)
+
+proc articleDidParse(browser: HnBrowser, workerThreadId: int) {.slot.} =
+  discard workerThreadId
+  let error = browser.viewer.markdownParseError()
+  if error.len > 0:
+    browser.articleDidFail(error)
+
 proc articleDidLoad(browser: HnBrowser, handle: UrlAssetHandle) =
   browser.article = nil
   let loaded = handle.result()
   if handle.succeeded():
+    browser.viewer.baseUrl = loaded.effectiveUrl
     emit browser.articleWorker.extractArticle(
       browser.articleGeneration[].load(moRelaxed),
       loaded.path,
       loaded.mediaType,
-      loaded.url,
+      loaded.effectiveUrl,
     )
   else:
     browser.presentArticle(errorHtml(loaded.errorMessage, loaded.url), asFailed)
@@ -207,6 +223,15 @@ proc loadArticle(browser: HnBrowser, url: string) =
       browser.article = handle
   except CatchableError as error:
     browser.presentArticle(errorHtml(error.msg, url), asFailed)
+
+proc startComments(browser: HnBrowser)
+
+proc restartPendingComments(browser: HnBrowser) =
+  if browser.commentsRequest != 0:
+    browser.account.cancelPage(browser.commentsRequest)
+    browser.commentsRequest = 0
+    if browser.tabs.selectedItem() == browser.commentsTab:
+      browser.startComments()
 
 proc showArticle(browser: HnBrowser, story: Story) =
   discard browser.articleGeneration[].fetchAdd(1, moRelaxed)
@@ -227,16 +252,6 @@ proc showArticle(browser: HnBrowser, story: Story) =
   browser.setArticleLoading(true)
   browser.loadArticle(story.url)
 
-proc loadHnPage(browser: HnBrowser, url: string): UrlAssetHandle =
-  ## Download a Hacker News page fresh. Signed in, it comes through the
-  ## account, so it carries the reader's vote links, and arrives through
-  ## `accountPageDidLoad` instead of the loader.
-  if browser.account.signedIn:
-    browser.account.fetchPage(url)
-  else:
-    discard browser.loader.removeCachedAsset(url)
-    result = browser.loader.load(url)
-
 proc readVotes(browser: HnBrowser, html: string) =
   ## Take the vote links from a page fetched as the signed-in reader. A page
   ## that names no reader means the session ended.
@@ -246,6 +261,7 @@ proc readVotes(browser: HnBrowser, html: string) =
     browser.account.logOut()
     browser.votes.clear()
     browser.user <- ""
+    browser.restartPendingComments()
     browser.loading <- false
     browser.status <- "The Hacker News session ended. Log in again to vote."
     return
@@ -267,20 +283,23 @@ proc renderThread(browser: HnBrowser, keepPlace = false) =
     browser.comments.html = html
 
 proc showComments(browser: HnBrowser, story: Story) =
-  ## Download the story's comment thread fresh, since it keeps growing.
-  if not browser.commentsPage.isNil:
+  ## Reset the thread for the selected story. Fetch it when its tab is visible.
+  if not browser.commentsPage.isNil and browser.commentsPage != browser.article:
     browser.loader.cancel(browser.commentsPage)
+  browser.commentsPage = nil
+  browser.account.cancelPage(browser.commentsRequest)
+  browser.commentsRequest = 0
   browser.commentsUrl = story.id.commentsUrl()
-  browser.comments.baseUrl = browser.commentsUrl
   browser.commentsTab.label = "Comments (" & $story.comments & ")"
-  browser.comments.html = "<p>Loading comments…</p>"
   browser.thread.setLen(0)
   browser.threadStoryId = ""
   browser.collapsed.clear()
-  try:
-    browser.commentsPage = browser.loadHnPage(browser.commentsUrl)
-  except CatchableError as error:
-    browser.comments.html = errorHtml(error.msg, browser.commentsUrl)
+
+protocol HnBrowserTabs of TabViewDelegate:
+  method didSelectTabViewItem(browser: HnBrowser, tabView: TabView, item: TabViewItem) =
+    discard tabView
+    if item == browser.commentsTab:
+      browser.startComments()
 
 proc markRead(browser: HnBrowser, id: string) =
   ## Remember that the reader opened story `id`, for this and later launches.
@@ -300,14 +319,25 @@ proc showStory(browser: HnBrowser, id: string) =
   let story = browser.storyData[id]
   browser.markRead(id)
   browser.showComments(story)
+  if story.url == browser.commentsUrl and not browser.account.signedIn:
+    # The article and thread share one fresh copy for this selection.
+    discard browser.loader.removeCachedAsset(story.url)
   browser.showArticle(story)
+  if browser.tabs.selectedItem() == browser.commentsTab:
+    browser.startComments()
 
 proc reload(browser: HnBrowser, sessionChanged = false) =
   if browser.loading{} and not sessionChanged:
     return
   browser.loading <- true
   browser.status <- "Loading the front page…"
-  discard browser.loadHnPage(HnUrl)
+  browser.account.cancelPage(browser.frontPageRequest)
+  browser.frontPageRequest = 0
+  if browser.account.signedIn:
+    browser.frontPageRequest = browser.account.fetchPage(HnUrl)
+  else:
+    discard browser.loader.removeCachedAsset(HnUrl)
+    discard browser.loader.load(HnUrl)
 
 proc showFrontPage(browser: HnBrowser, html, error: string, authenticated = false) =
   browser.loading <- false
@@ -356,6 +386,31 @@ proc loadedHtml(handle: UrlAssetHandle): tuple[html, error: string] =
   except IOError as error:
     result.error = error.msg
 
+proc startComments(browser: HnBrowser) =
+  let id = browser.selectedId()
+  if id notin browser.storyData or id == browser.threadStoryId or
+      not browser.commentsPage.isNil or browser.commentsRequest != 0:
+    return
+  let story = browser.storyData[id]
+  let url = browser.commentsUrl
+  browser.comments.baseUrl = url
+  browser.comments.html = "<p>Loading comments…</p>"
+  try:
+    if browser.account.signedIn:
+      browser.commentsRequest = browser.account.fetchPage(url)
+    else:
+      # Ask HN articles can share the in-flight response or its cached file.
+      if url != story.url:
+        discard browser.loader.removeCachedAsset(url)
+      let handle = browser.loader.load(url)
+      if handle.isFinished():
+        let (html, error) = handle.loadedHtml()
+        browser.showThread(html, error)
+      else:
+        browser.commentsPage = handle
+  except CatchableError as error:
+    browser.comments.html = errorHtml(error.msg, url)
+
 proc assetDidFinish(browser: HnBrowser, handle: UrlAssetHandle) {.slot.} =
   let url = handle.result().url
   if handle == browser.article:
@@ -369,17 +424,23 @@ proc assetDidFinish(browser: HnBrowser, handle: UrlAssetHandle) {.slot.} =
       let (html, error) = handle.loadedHtml()
       browser.showFrontPage(html, error)
     return
-  # An Ask HN story's article can share the comments page download.
-  if url == browser.commentsUrl:
+  if handle == browser.commentsPage:
     browser.commentsPage = nil
-    if not browser.account.signedIn and handle.result().state != ualsCancelled:
+    if handle.state() == ualsCancelled:
+      if browser.tabs.selectedItem() == browser.commentsTab:
+        browser.startComments()
+    elif not browser.account.signedIn:
       let (html, error) = handle.loadedHtml()
       browser.showThread(html, error)
 
-proc accountPageDidLoad(browser: HnBrowser, url, html, error: string) {.slot.} =
-  if url == HnUrl:
+proc accountPageDidLoad(
+    browser: HnBrowser, requestId: uint64, url, html, error: string
+) {.slot.} =
+  if requestId == browser.frontPageRequest and url == HnUrl:
+    browser.frontPageRequest = 0
     browser.showFrontPage(html, error, authenticated = true)
-  elif url == browser.commentsUrl:
+  elif requestId == browser.commentsRequest and url == browser.commentsUrl:
+    browser.commentsRequest = 0
     browser.showThread(html, error, authenticated = true)
 
 proc storySelectionDidChange(browser: HnBrowser, sender: DynamicAgent) {.slot.} =
@@ -447,6 +508,8 @@ proc loginDidFinish(browser: HnBrowser, user, error: string) {.slot.} =
   let id = browser.selectedId()
   if id in browser.storyData:
     browser.showComments(browser.storyData[id])
+    if browser.tabs.selectedItem() == browser.commentsTab:
+      browser.startComments()
 
 proc showLogin(browser: HnBrowser) =
   ## Ask for the account name and password, then log in in the background.
@@ -479,6 +542,7 @@ proc toggleLogin(browser: HnBrowser) =
     browser.user <- ""
     browser.status <- "Logged out."
     browser.collection.reloadData()
+    browser.restartPendingComments()
     browser.renderThread(keepPlace = true)
     if browser.loading{}:
       browser.reload(sessionChanged = true)
@@ -760,15 +824,20 @@ proc stopArticleLoading(browser: HnBrowser) =
   browser.setArticleLoading(false)
   browser.articleWorker.disconnect(articleExtracted, browser)
   browser.articleWorker = nil
+  browser.tabs.delegate = DynamicAgent(nil)
 
-proc newHnBrowser(loader = newUrlAssetLoader("merenda-hn-browser")): HnBrowser =
+proc newHnBrowser(
+    loader = newUrlAssetLoader(
+      "merenda-hn-browser", maximumResponseHeaderBytes = HnMaximumResponseHeaderBytes
+    )
+): HnBrowser =
   result = HnBrowser(
     loader: loader,
     account: newHnAccount(),
     stories: newArrayController(),
     collection: newCollectionView(),
-    viewer: newHtmlView(style = readerStyle()),
-    comments: newHtmlView(style = threadStyle()),
+    viewer: newHtmlView(style = readerStyle(), urlAssetLoader = loader),
+    comments: newHtmlView(style = threadStyle(), urlAssetLoader = loader),
     tabs: newTabView(),
     articleGeneration: newSharedPtr(Atomic[uint64]()),
     loading: newSigil(false),
@@ -776,11 +845,14 @@ proc newHnBrowser(loader = newUrlAssetLoader("merenda-hn-browser")): HnBrowser =
     read: loadReadStories(),
   )
   result.user = newSigil(result.account.user)
+  result.viewer.defersMedia = true
   initResponder(result)
   result.articlePane = newHnArticlePane(result.viewer)
   result.tabs.add(newTabViewItem("Article", result.articlePane, "article"))
   result.commentsTab =
     result.tabs.add(newTabViewItem("Comments", result.comments, "comments"))
+  discard result.withProtocol(HnBrowserTabs)
+  result.tabs.delegate = result
   result.collection.collectionLayout = newCollectionViewLayout(
     clkList,
     itemSize = initSize(240, 56),
@@ -803,7 +875,9 @@ proc newHnBrowser(loader = newUrlAssetLoader("merenda-hn-browser")): HnBrowser =
   connectThreaded(
     result.articleWorker, articleExtracted, result, HnBrowser.articleExtracted()
   )
-  result.viewer.connect(markdownDidFinishParsing, result, articleDidRender)
+  result.viewer.connect(markdownDidLayoutDocument, result, articleDidRender)
+  result.viewer.connect(markdownDocumentLayoutDidFail, result, articleDidFail)
+  result.viewer.connect(markdownDidFinishParsing, result, articleDidParse)
   result.account.connect(accountDidFetchPage, result, accountPageDidLoad)
   result.account.connect(accountDidVote, result, voteDidFinish)
   result.account.connect(accountDidLogIn, result, loginDidFinish)

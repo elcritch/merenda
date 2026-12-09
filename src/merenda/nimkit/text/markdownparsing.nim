@@ -131,7 +131,7 @@ proc requestMarkdownParse*(
   source: string,
   syntax: DocumentSyntax,
   options: MarkdownOptions,
-  highlightMatter: bool,
+  highlightMatter, prepareMermaid: bool,
   grammarSources: seq[MatterGrammarSource],
 ) {.signal.}
 
@@ -201,7 +201,7 @@ proc requestMarkdownParse(
     source: string,
     syntax: DocumentSyntax,
     options: MarkdownOptions,
-    highlightMatter: bool,
+    highlightMatter, prepareMermaid: bool,
     grammarSources: seq[MatterGrammarSource],
 ) {.slot.} =
   worker.cancelMarkdownHighlight(worker.generation)
@@ -219,7 +219,8 @@ proc requestMarkdownParse(
         parseHtmlTree(source)
     let tree = MarkdownTree(document: document)
     when MarkdownMermaidEnabled:
-      tree.mermaidSvgs = tree.document.renderMermaidDiagrams()
+      if prepareMermaid:
+        tree.mermaidSvgs = tree.document.renderMermaidDiagrams()
     if highlightMatter:
       tree.collectCodeBlocks(worker.codes)
       parseResult.codeCount = worker.codes.len

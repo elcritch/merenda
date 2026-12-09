@@ -222,6 +222,9 @@ protocol TextLayoutEvents:
     manager: TextLayoutManager, snapshot: TextLayoutSnapshot
   ) {.signal.}
 
+  ## Emitted if the current layout fails, after the manager restores its cache.
+  proc layoutDidFail*(manager: TextLayoutManager, error: string) {.signal.}
+
   proc layoutGeometryDidChange*(
     manager: TextLayoutManager,
     oldUsedRect: Rect,
@@ -1319,6 +1322,7 @@ proc completeBackgroundTextLayout(
     # retry this failed generation or apply its partial worker output.
     manager.xHasLayout = manager.xHasCachedLayout
     manager.xCanUseBackgroundLayout = false
+    emit manager.layoutDidFail(layoutResult.errorMessage)
     return
 
   manager.xLayoutRect = manager.effectiveContainers().virtualLayoutRect()

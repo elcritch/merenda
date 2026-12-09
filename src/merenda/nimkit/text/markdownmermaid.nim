@@ -18,7 +18,7 @@ when MarkdownMermaidEnabled:
     diagramFontLoaded: bool
   initLock(diagramLock)
 
-  proc renderDiagramSvg(source: string): string {.gcsafe.} =
+  proc renderDiagramSvg*(source: string): string {.gcsafe.} =
     if source.len == 0 or source.len > MaximumDiagramSourceBytes:
       return
     # Nimaid shares the font registry and label measurer across callers.
