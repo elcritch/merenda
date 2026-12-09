@@ -202,6 +202,28 @@ suite "nimkit tab views":
     check firstView.superview == View(tabView)
     check secondView.superview.isNil
 
+  test "themes choose the tab mode unless the view sets one":
+    let
+      tabView = newTabView(frame = rect(0, 0, 320, 240))
+      page = newView()
+    discard tabView.add(newTabViewItem("Page", page, "page"))
+    tabView.appearance = initAppearance(initMacOSDarkTheme())
+    check tabView.tabMode == tvmInset
+    tabView.appearance = initAppearance(initPunchTheme())
+    check tabView.tabMode == tvmTraditional
+
+    # Separate tabs keep the selected view clear of the tab bar.
+    tabView.tabMode = tvmSeparate
+    tabView.appearance = initAppearance(initMacOSDarkTheme())
+    check tabView.tabMode == tvmSeparate
+    tabView.layoutSubtreeIfNeeded()
+    var bar: Rect
+    for subview in tabView.subviews:
+      if subview != page:
+        bar = subview.frame
+    check page.frame == tabView.contentViewRect()
+    check tabView.contentRect().minY > bar.maxY
+
   test "tab view delegates can veto selection and observe changes":
     let
       tabView = newTabView(frame = rect(0, 0, 320, 180))

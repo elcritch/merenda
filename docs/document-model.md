@@ -426,8 +426,11 @@ step, after the model has settled.
    punctuation, pipes in table code spans). `MarkdownView`'s worker, render
    job, highlighting and Mermaid now use `DocTree`, and nim-markdown is gone.
    `MarkdownParserConfig` is a plain value naming a dialect.
-4. HTML inside Markdown, the shared base view and `HtmlView`. Update the tests
-   that expect raw HTML shown as muted code.
+4. Started: `HtmlView` subclasses `MarkdownView`, whose worker parses HTML
+   when `MarkdownParserConfig.syntax` is `dsHtml`; `baseUrl` resolves relative
+   links and images. Still to do: HTML inside Markdown and the shared base view
+   with `DocumentStyle` and `document*` signals. Update the tests that expect
+   raw HTML shown as muted code.
 5. Yoggy on `HtmlView` with anchors by id; `htmlmarkdown` rewritten as a
    document-to-Markdown writer.
 6. Per-chunk render caching, then incremental parsing.

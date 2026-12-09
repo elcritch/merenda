@@ -343,6 +343,34 @@ suite "nimkit scroll views":
     expect ValueError:
       view.controlScrollMultiplier = 0
 
+  test "scroll views ring the visible keyboard focus of the view they scroll":
+    let
+      window = newWindow("Focus ring", frame = rect(0, 0, 240, 160))
+      root = newView(frame = rect(0, 0, 240, 160))
+      document = newView(frame = rect(0, 0, 320, 220))
+      scrollView =
+        newScrollView(frame = rect(20, 20, 160, 100), documentView = document)
+    document.focusable = true
+    root.addSubview(scrollView)
+    window.setContentView(root)
+
+    proc rings(): int =
+      for node in buildRenders(root)[DefaultDrawLevel].nodes:
+        if node.kind == nkRectangle and node.stroke.weight == 2.0 and
+            node.stroke.fill.kind == flColor and node.stroke.fill.color.a > 0 and
+            node.fill.kind == flColor and node.fill.color.a == 0:
+          inc result
+
+    check rings() == 0
+    require window.makeFirstResponder(document, focusVisible = true)
+    check ssFocusWithin in scrollView.widgetStateSet()
+    check rings() == 1
+    # A click focuses without showing it.
+    require window.makeFirstResponder(document, focusVisible = false)
+    check rings() == 0
+    require window.makeFirstResponder(nil)
+    check ssFocusWithin notin scrollView.widgetStateSet()
+
   test "scroll view owns a clipped content view and document view":
     let
       document = newView(frame = rect(0, 0, 320, 220))
@@ -897,6 +925,45 @@ suite "nimkit scroll views":
 
     check not scrollView.horizontalScrollerRect().isEmpty
     check not scrollView.verticalScrollerRect().isEmpty
+
+  test "scrollers follow document resizes in the next layout pass":
+    let
+      document = newView(frame = rect(0, 0, 80, 60))
+      scrollView = newScrollView(frame = rect(0, 0, 100, 80), documentView = document)
+      vertical = scrollView.verticalScroller()
+
+    scrollView.hasVerticalScroller = true
+    scrollView.autohidesScrollers = true
+    scrollView.layoutSubtreeIfNeeded()
+    check vertical.isHidden()
+
+    # Frames set directly, as text views size themselves to their text. The
+    # resize asks only for layout; the scroll view retiles once, then.
+    document.frame = rect(0, 0, 80, 300)
+    document.frame = rect(0, 0, 80, 400)
+    check scrollView.needsLayout()
+    scrollView.layoutSubtreeIfNeeded()
+    check not vertical.isHidden()
+    check scrollView.clipView().frame().size.width < 100.0'f32
+
+    # A visible scroller redraws, so its knob shrinks with the longer document.
+    vertical.clearNeedsDisplayTree()
+    document.frame = rect(0, 0, 80, 800)
+    scrollView.layoutSubtreeIfNeeded()
+    check vertical.needsDisplay()
+
+    # Constraint layout resizes the document too.
+    activate(document[atWidth].equalTo(80), document[atHeight].equalTo(40))
+    scrollView.layoutSubtreeIfNeeded()
+    scrollView.layoutSubtreeIfNeeded()
+    check document.frame().size.height == 40.0'f32
+    check vertical.isHidden()
+
+    # A replaced document no longer drives the scrollers.
+    scrollView.documentView = newView(frame = rect(0, 0, 80, 60))
+    scrollView.layoutSubtreeIfNeeded()
+    document.frame = rect(0, 0, 80, 900)
+    check not scrollView.needsLayout()
 
   test "direct frame resize retiles viewport and scroller geometry":
     let

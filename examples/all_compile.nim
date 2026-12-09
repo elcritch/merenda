@@ -31,6 +31,7 @@ import font_fallback_demo
 import form_editors/[form_editors_protocol, form_editors_procs]
 import grid_preferences
 import hello
+import "../apps/hnbrowser/hnbrowser"
 import html_ui/html_ui_demo
 when defined(features.merenda.nifDemo):
   import nif_ui/[nif_ui_demo, nif_shorthand_demo]

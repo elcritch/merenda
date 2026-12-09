@@ -68,6 +68,7 @@ type
     dfHasAttrs ## The node has entries in the attribute table.
     dfContinued ## The node continues an element from the previous chunk.
     dfPreformatted ## Whitespace inside is kept as written.
+    dfWrapPreformatted ## HTML preformatted blocks wrap to the document width.
 
   DocNode* = object ## One element or text run. 16 bytes.
     kind*: DocKind

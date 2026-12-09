@@ -392,3 +392,7 @@ text-field.label-title {
   font-size: 26px;
   -nimkit-minimum-size: 0px 34px;
 }
+
+tab-panel {
+  -nimkit-tab-mode: traditional;
+}

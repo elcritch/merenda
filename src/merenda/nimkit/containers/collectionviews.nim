@@ -87,6 +87,12 @@ type
     rect*: Rect
     states*: set[WidgetState]
 
+  ItemHeightsInputs = object ## What self-sizing row geometry was measured with.
+    width: float32
+    lineSpacing: float32
+    insets: EdgeInsets
+    fallbackHeight: float32
+
   CollectionItemSlot = object
     index: int
     identifier: string
@@ -100,6 +106,7 @@ type
     xMinimumLineSpacing: float32
     xEdgeInsets: EdgeInsets
     xColumnCount: Natural
+    xUsesAutomaticItemHeights: bool
 
   CollectionItemView* = ref object of View
     xCollectionView: CollectionView
@@ -143,6 +150,10 @@ type
     xItemRole: StyleRole
     xCollectionDraggingSession: DraggingSession
     xDropTarget: DraggingDropTarget
+    xItemTops: seq[float32] ## Self-sizing list rows: each row's top, then the end.
+    xItemHeights: seq[float32]
+    xItemHeightsInputs: ItemHeightsInputs
+    xItemHeightsValid: bool
 
 const
   csvNone* = CollectionSelectionMode.csmNone
@@ -299,6 +310,13 @@ protocol CollectionViewDelegate {.selectorScope: protocol.}:
     collectionView: CollectionView, index: int, reuseIdentifier: string
   ): View {.optional.}
 
+  method heightForCollectionItem*(
+    collectionView: CollectionView, index: int, identifier: string, width: float32
+  ): float32 {.optional.}
+    ## Sizes each row of a list layout to fit its content at `width`.
+    ## Heights are kept until the width changes, the data reloads or
+    ## `invalidateItemHeights` is called.
+
   method configureCollectionItemView*(
     collectionView: CollectionView,
     index: int,
@@ -442,6 +460,7 @@ proc initCollectionViewLayoutFields*(
     minimumLineSpacing = 8.0'f32,
     edgeInsets = insets(8.0),
     columnCount: Natural = 0,
+    usesAutomaticItemHeights = false,
 ) =
   layout.xKind = kind
   layout.xItemSize = itemSize.normalizedItemSize()
@@ -449,6 +468,7 @@ proc initCollectionViewLayoutFields*(
   layout.xMinimumLineSpacing = minimumLineSpacing.normalizedSpacing()
   layout.xEdgeInsets = edgeInsets.normalizedInsets()
   layout.xColumnCount = columnCount
+  layout.xUsesAutomaticItemHeights = usesAutomaticItemHeights
 
 proc newCollectionViewLayout*(
     kind = clkWrapped,
@@ -457,10 +477,12 @@ proc newCollectionViewLayout*(
     minimumLineSpacing = 8.0'f32,
     edgeInsets = insets(8.0),
     columnCount: Natural = 0,
+    usesAutomaticItemHeights = false,
 ): CollectionViewLayout =
   result = CollectionViewLayout()
   result.initCollectionViewLayoutFields(
-    kind, itemSize, minimumInteritemSpacing, minimumLineSpacing, edgeInsets, columnCount
+    kind, itemSize, minimumInteritemSpacing, minimumLineSpacing, edgeInsets,
+    columnCount, usesAutomaticItemHeights,
   )
   result.installDefaultCollectionLayoutProtocols()
 
@@ -493,6 +515,15 @@ proc edgeInsets*(layout: CollectionViewLayout): EdgeInsets =
 
 proc `edgeInsets=`*(layout: CollectionViewLayout, edgeInsets: EdgeInsets) =
   layout.xEdgeInsets = edgeInsets.normalizedInsets()
+
+proc usesAutomaticItemHeights*(layout: CollectionViewLayout): bool =
+  ## Whether a list layout sizes each row to fit its content at the list's
+  ## width, as the delegate's `heightForCollectionItem` measures it. Rows the
+  ## delegate does not measure keep `itemSize`'s height.
+  layout.xUsesAutomaticItemHeights
+
+proc `usesAutomaticItemHeights=`*(layout: CollectionViewLayout, value: bool) =
+  layout.xUsesAutomaticItemHeights = value
 
 proc columnCount*(layout: CollectionViewLayout): Natural =
   layout.xColumnCount
@@ -678,15 +709,103 @@ proc resolvedIndexesInRect(
       .intersection(visibleRect).isEmpty:
       result.add index
 
+proc sizesItemsToFit(
+    layout: CollectionViewLayout, collectionView: CollectionView
+): bool =
+  layout.kind() == clkList and layout.xUsesAutomaticItemHeights and
+    not collectionView.xDelegate.isNil and
+    collectionView.xDelegate.respondsTo(heightForCollectionItem())
+
+proc arrangeItemHeights(layout: CollectionViewLayout, collectionView: CollectionView) =
+  let
+    count = collectionView.len()
+    insets = layout.edgeInsets()
+    width =
+      max(collectionView.collectionViewportSize().width - insets.horizontal, 0.0'f32)
+    inputs = ItemHeightsInputs(
+      width: width,
+      lineSpacing: layout.minimumLineSpacing(),
+      insets: insets,
+      fallbackHeight: layout.itemSize().height,
+    )
+  if collectionView.xItemHeightsValid and collectionView.xItemHeightsInputs == inputs and
+      collectionView.xItemHeights.len == count:
+    return
+  collectionView.xItemHeightsValid = true
+  collectionView.xItemHeightsInputs = inputs
+  collectionView.xItemHeights.setLen(count)
+  collectionView.xItemTops.setLen(count + 1)
+  var top = insets.top
+  for index in 0 ..< count:
+    let measured = collectionView.xDelegate.trySendLocal(
+      heightForCollectionItem(),
+      (
+        collectionView: collectionView,
+        index: index,
+        identifier: collectionView.itemIdentifier(index),
+        width: width,
+      ),
+    )
+    let height = (
+      if measured.isSome and measured.get() > 0: measured.get()
+      else: layout.itemSize().height
+    )
+    if index > 0:
+      top += layout.minimumLineSpacing()
+    collectionView.xItemTops[index] = top
+    collectionView.xItemHeights[index] = height
+    top += height
+  collectionView.xItemTops[count] = top
+
+proc fittedItemRect(
+    layout: CollectionViewLayout, collectionView: CollectionView, index: int
+): Rect =
+  layout.arrangeItemHeights(collectionView)
+  if index notin 0 ..< collectionView.xItemHeights.len:
+    return rect(0.0, 0.0, 0.0, 0.0)
+  rect(
+    layout.edgeInsets().left,
+    collectionView.xItemTops[index],
+    collectionView.xItemHeightsInputs.width,
+    collectionView.xItemHeights[index],
+  )
+
+proc fittedItemIndexes(
+    layout: CollectionViewLayout, collectionView: CollectionView, visibleRect: Rect
+): seq[int] =
+  layout.arrangeItemHeights(collectionView)
+  let heights = collectionView.xItemHeights.len
+  if heights == 0 or visibleRect.isEmpty:
+    return
+  # Rows are in order: skip to the first one that ends below the top.
+  var index =
+    collectionView.xItemTops.toOpenArray(0, heights - 1).lowerBound(visibleRect.minY)
+  if index > 0:
+    dec index
+  while index < heights and collectionView.xItemTops[index] < visibleRect.maxY:
+    if not layout
+      .fittedItemRect(collectionView, index)
+      .intersection(visibleRect).isEmpty:
+      result.add index
+    inc index
+
 protocol DefaultCollectionLayout of CollectionLayoutProtocol:
   method collectionContentSize(
       layout: CollectionViewLayout, collectionView: CollectionView, itemCount: int
   ): Size =
+    if layout.sizesItemsToFit(collectionView):
+      layout.arrangeItemHeights(collectionView)
+      return initSize(
+        collectionView.xItemHeightsInputs.width + layout.edgeInsets().horizontal,
+        collectionView.xItemTops[^1] + layout.edgeInsets().bottom,
+      )
     layout.layoutContentSize(itemCount, collectionView.collectionViewportSize().width)
 
   method rectForCollectionItem(
       layout: CollectionViewLayout, collectionView: CollectionView, index: int
   ): Rect =
+    if layout.sizesItemsToFit(collectionView):
+      return layout.fittedItemRect(collectionView, index)
     layout.layoutItemRect(
       collectionView.len(), index, collectionView.collectionViewportSize().width
     )
@@ -694,6 +813,11 @@ protocol DefaultCollectionLayout of CollectionLayoutProtocol:
   method layoutItemIndexAtPoint(
       layout: CollectionViewLayout, collectionView: CollectionView, point: Point
   ): int =
+    if layout.sizesItemsToFit(collectionView):
+      for index in layout.fittedItemIndexes(collectionView, rect(point, initSize(1, 1))):
+        if layout.fittedItemRect(collectionView, index).contains(point):
+          return index
+      return -1
     for index in 0 ..< collectionView.len():
       if layout
           .layoutItemRect(
@@ -706,6 +830,8 @@ protocol DefaultCollectionLayout of CollectionLayoutProtocol:
   method visibleCollectionItemIndexes(
       layout: CollectionViewLayout, collectionView: CollectionView, visibleRect: Rect
   ): seq[int] =
+    if layout.sizesItemsToFit(collectionView):
+      return layout.fittedItemIndexes(collectionView, visibleRect)
     let
       count = collectionView.len()
       width = collectionView.collectionViewportSize().width
@@ -1035,7 +1161,6 @@ proc initCollectionScrollView(collectionView: CollectionView): ScrollView =
   result.hasVerticalScroller = true
   result.autohidesScrollers = true
   result.scrollerThickness = 12.0'f32
-  result.lineScroll = collectionView.defaultLayout().itemSize().height
   result.focusable = false
   result.autoresizingMaskConstraints = false
 
@@ -1447,6 +1572,7 @@ proc reconcileCollectionItemSlots(collectionView: CollectionView) =
 
 proc reloadData*(collectionView: CollectionView) =
   let selected = collectionView.xSelectedIdentifiers
+  collectionView.xItemHeightsValid = false
   collectionView.reconcileCollectionItemSlots()
   collectionView.clearCollectionSupplementaryViews()
   collectionView.tileCollectionContent()
@@ -1458,10 +1584,18 @@ proc reloadData*(collectionView: CollectionView) =
   collectionView.invalidateIntrinsicContentSize()
   collectionView.invalidateCollectionItems()
 
+proc invalidateItemHeights*(collectionView: CollectionView) =
+  ## Measure self-sizing rows again, after their content changes without a
+  ## reload.
+  collectionView.xItemHeightsValid = false
+  collectionView.tileCollectionContent()
+  collectionView.invalidateCollectionItems()
+
 proc applyCollectionUpdates*(
     collectionView: CollectionView, updates: openArray[CollectionUpdate]
 ) =
   let selected = collectionView.xSelectedIdentifiers
+  collectionView.xItemHeightsValid = false
   collectionView.reconcileCollectionItemSlots()
   collectionView.clearCollectionSupplementaryViews()
   collectionView.tileCollectionContent()
@@ -2417,6 +2551,15 @@ protocol DefaultCollectionViewDrawing of ViewDrawingProtocol:
       style.box.shadows,
       clips = true,
     )
+    if collectionView.isFocusVisible() and collectionView.focusRingType() != frtNone:
+      # The ring a scroll view draws around a focused document, drawn here
+      # because the collection view, not its content, holds the focus.
+      let ringStyle = context.appearance.resolveScrollViewStyle(
+        controlStyle(srScrollView, collectionView.widgetStateSet())
+      )
+      context.addFocusRing(
+        context.renderRectFor(collectionView.bounds()), ringStyle.box
+      )
 
 protocol DefaultCollectionViewAccessibility of AccessibilityProtocol:
   method accessibilityRole(collectionView: CollectionView): AccessibilityRole =
