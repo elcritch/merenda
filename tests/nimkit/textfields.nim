@@ -834,7 +834,7 @@ suite "nimkit text fields":
       provider = newTextFieldPasteboardProvider("from manager\n")
       window = newWindow("Secure field", frame = rect(0, 0, 240, 120))
       root = newView(frame = rect(0, 0, 240, 120))
-      field = newSecureTextField("", frame = rect(10, 10, 180, 24))
+      field = newSecureTextField("", frame = rect(10, 10, 180, 34))
 
     window.setKeyBindingProfile(kbpMacOS)
     pasteboard.provider = nil
@@ -870,6 +870,23 @@ suite "nimkit text fields":
     )
     check field.stringValue == "from manager"
     check field.layoutManager().textStorage.stringValue() == "•".repeat(12)
+
+    # The caret sits on the drawn, vertically centered dots, not above them.
+    field.selectedRange = initTextRange(12, 0)
+    var dots, caret: nimkitTypes.Rect
+    for node in window.buildRenders()[DefaultDrawLevel].resolvedNodes():
+      let nodeRect = node.renderedRect()
+      if node.kind == nkText and node.renderedText() == "•".repeat(12):
+        dots = nodeRect
+      elif node.kind == nkRectangle and nodeRect.size.width <= 1.5'f32 and
+          field.rectToWindow(field.bounds).containsRect(nodeRect):
+        caret = nodeRect
+    check dots.size.height > 0.0'f32
+    check caret.size.height > 0.0'f32
+    let
+      caretMiddle = caret.origin.y + caret.size.height / 2.0'f32
+      dotsMiddle = dots.origin.y + dots.size.height / 2.0'f32
+    check abs(caretMiddle - dotsMiddle) <= 2.0'f32
 
     pasteboard.provider = nil
     pasteboard.clearContents()

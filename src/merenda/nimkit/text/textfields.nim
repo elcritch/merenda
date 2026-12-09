@@ -1047,15 +1047,24 @@ protocol DefaultTextFieldDrawing of ViewDrawingProtocol:
       )
       layout = textLayout(textRect, textValue, style.text, textField.alignment)
       selectedRange = textField.selectedRange
+    # The drawn line is centered in the text rect, while the manager lays
+    # out from its top, so the caret comes from the drawn line and the
+    # selection moves down to it.
+    let
+      caret = caretRect(textRect, layout, textField.insertionPoint)
+      lineOffset = caret.origin.y - manager.caretRect(textField.insertionPoint).origin.y
     if textField.isEditing and selectedRange.length > 0:
       for rect in manager.selectionRects(selectedRange):
-        discard context.addRectangle(rect, style.selectionColor)
+        discard context.addRectangle(
+          rect(
+            rect.origin.x, rect.origin.y + lineOffset, rect.size.width, rect.size.height
+          ),
+          style.selectionColor,
+        )
     discard context.addText(textRect, layout)
 
     if textField.isEditing and textField.isEditable and selectedRange.length == 0:
-      context.addRectangle(
-        manager.caretRect(textField.insertionPoint), style.text.color
-      )
+      context.addRectangle(caret, style.text.color)
 
 proc forwardFieldEditorMouse(
     textField: TextField, selector: MouseEventSelector, event: MouseEvent
