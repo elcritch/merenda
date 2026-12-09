@@ -7,7 +7,7 @@ when defined(merenda.devControl) and defined(posix):
   from std/posix import access, F_OK
   import std/strutils
   import pixie
-  import merenda/nimkit/devcontrol/[protocol, transport]
+  import merenda/nimkit/devcontrol/[mcp, protocol, transport]
   import ./fixtures/devcontrol
   proc socketExists(path: string): bool =
     access(path.cstring, F_OK) == 0
@@ -77,6 +77,22 @@ when defined(merenda.devControl) and defined(posix):
         let scale = before.width div 320
         check before[300 * scale, 10 * scale].r > 240
         check before[300 * scale, 200 * scale].b > 240
+        let shown = parseJson(
+          newMcpServer(path).handleMcpMessage(
+            $(
+              %*{
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params":
+                  {"name": "merenda_screenshot", "arguments": {"window": window}},
+              }
+            )
+          )
+        )
+        let image = shown["result"]["content"][0]
+        check image["type"].getStr() == "image"
+        check decodeImage(decode(image["data"].getStr())).width == before.width
         let click = sendDevRequest(
           path,
           DevRequest(
