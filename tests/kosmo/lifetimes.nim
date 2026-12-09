@@ -86,17 +86,20 @@ suite "Kosmo view lifetimes":
     check editor.bufferText(source.id).isNone
 
   test "closing Moe releases the engine that owns its remaining buffers":
-    var sentinel: BackRef[View]
-    block:
-      let editor = newKosmoEditor("A buffer still open at shutdown")
+    proc watchEngine(editor: KosmoEditor): BackRef[View] =
       let ownedByEngine = newView()
-      sentinel.target = ownedByEngine
-      # Use an engine-owned callback as a witness to the engine's lifetime.
+      result.target = ownedByEngine
+      # The callback must own the witness through a local capture.
       editor.editor.commandLineParser.optionsIgnoreCase = proc(
           pattern: string, match: SearchMatch
       ): bool =
         ownedByEngine.hidden()
-      editor.close()
+
+    let
+      editor = newKosmoEditor("A buffer still open at shutdown")
+      sentinel = editor.watchEngine()
+    require not sentinel.isNil
+    editor.close()
     check sentinel.isNil
 
   test "closing a mounted window releases its editor, tabs, preview, and file tree":
