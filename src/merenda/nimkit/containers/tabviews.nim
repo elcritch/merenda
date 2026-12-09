@@ -21,10 +21,6 @@ type
     tpTop
     tpBottom
 
-  TabViewMode* = enum
-    tvmInset
-    tvmTraditional
-
   TabBarView = ref object of View
     xTabView: TabView
 
@@ -49,7 +45,8 @@ type
     xDraggingTab: bool
     xTabDragStartPoint: Point
     xTabPosition: TabPosition
-    xTabMode: TabViewMode
+    xTabMode: TabViewMode ## Used instead of the theme's mode when `xTabModeSet`.
+    xTabModeSet: bool
     xDelegate: DynamicAgent
     xTabBar: TabBarView
     xObservedItems: seq[TabViewItem]
@@ -191,17 +188,25 @@ proc `tabPosition=`*(tabView: TabView, position: TabPosition) =
   tabView.needsDisplay = true
 
 proc tabMode*(tabView: TabView): TabViewMode =
-  tabView.xTabMode
+  ## The mode set with `tabMode=`, or else the theme's.
+  if tabView.xTabModeSet:
+    tabView.xTabMode
+  else:
+    tabView.tabStyle().mode
 
 proc `tabMode=`*(tabView: TabView, mode: TabViewMode) =
-  if tabView.xTabMode == mode:
+  ## Use `mode` whatever the theme chooses.
+  if tabView.xTabModeSet and tabView.xTabMode == mode:
     return
   tabView.xTabMode = mode
+  tabView.xTabModeSet = true
   tabView.invalidateIntrinsicContentSize()
   tabView.syncTabBarFrame()
   tabView.setNeedsLayout()
   tabView.needsDisplay = true
   tabView.xTabBar.needsDisplay = true
+
+const SeparateTabGap = 6.0'f32 ## Space between separate tabs and the panel.
 
 func tabPanelOffset(mode: TabViewMode, style: TabViewStyle): float32 =
   case mode
@@ -209,12 +214,14 @@ func tabPanelOffset(mode: TabViewMode, style: TabViewStyle): float32 =
     style.panelOverlap
   of tvmTraditional:
     style.tabHeight - style.contentBorderWidth
+  of tvmSeparate:
+    style.tabHeight + SeparateTabGap
 
 proc contentRect*(tabView: TabView): Rect =
   let
     bounds = tabView.bounds()
     style = tabView.tabStyle()
-    panelOffset = tabView.xTabMode.tabPanelOffset(style)
+    panelOffset = tabView.tabMode().tabPanelOffset(style)
   case tabView.xTabPosition
   of tpTop:
     rect(
@@ -275,7 +282,7 @@ proc tabGroupWidth(tabView: TabView, style: TabViewStyle): float32 =
     )
   for item in tabView.xItems:
     result += item.tabWidth(style, textStyle)
-  if tabView.xTabMode == tvmTraditional and tabView.xItems.len > 1:
+  if tabView.tabMode() == tvmTraditional and tabView.xItems.len > 1:
     result += style.tabGap * float32(tabView.xItems.len - 1)
 
 proc tabGroupWidth(tabView: TabView): float32 =
@@ -290,23 +297,24 @@ proc tabRectInBar(tabView: TabView, index: int): Rect =
         controlStyle(srTab), tabTextColor(enabled = true, selected = false), insets(0.0)
       )
     groupWidth = tabView.tabGroupWidth(style)
+  let mode = tabView.tabMode()
   var x =
-    case tabView.xTabMode
-    of tvmInset:
+    case mode
+    of tvmInset, tvmSeparate:
       max((tabView.tabBarFrame().size.width - groupWidth) / 2.0'f32, style.tabInset)
     of tvmTraditional:
       style.tabInset
   for itemIndex in 0 ..< index:
     x += tabView.xItems[itemIndex].tabWidth(style, textStyle)
-    if tabView.xTabMode == tvmTraditional:
+    if mode == tvmTraditional:
       x += style.tabGap
 
   let
     width = tabView.xItems[index].tabWidth(style, textStyle)
     selected = index == tabView.xSelectedIndex
     traditionalRise = max(style.tabHeight - style.tabSegmentHeight, 0.0'f32)
-  case tabView.xTabMode
-  of tvmInset:
+  case mode
+  of tvmInset, tvmSeparate:
     let y = traditionalRise / 2.0'f32
     rect(x, y, width, style.tabSegmentHeight)
   of tvmTraditional:
@@ -669,7 +677,7 @@ func tabRoundedCorners(
     mode: TabViewMode, position: TabPosition, index, lastIndex: int
 ): set[DirectionCorners] =
   case mode
-  of tvmInset:
+  of tvmInset, tvmSeparate:
     if index == 0:
       result.incl dcTopLeft
       result.incl dcBottomLeft
@@ -739,11 +747,11 @@ proc drawTab(tabView: TabView, context: DrawContext, index: int) =
     tabCornerRadius,
     maskContent = true,
     roundedCorners = tabRoundedCorners(
-      tabView.xTabMode, tabView.xTabPosition, index, tabView.xItems.high
+      tabView.tabMode(), tabView.xTabPosition, index, tabView.xItems.high
     ),
   )
   let chromeEdge =
-    if tabView.xTabMode == tvmTraditional:
+    if tabView.tabMode() == tvmTraditional:
       tabView.tabPosition.chromeEdge()
     else:
       ceNone
@@ -907,7 +915,7 @@ protocol TabViewLayout of ViewLayoutProtocol:
       max(
         120.0'f32,
         contentSize.height +
-          contentChromeHeight(tabView.tabPosition, tabView.xTabMode, style),
+          contentChromeHeight(tabView.tabPosition, tabView.tabMode(), style),
       ),
     )
 
@@ -972,7 +980,6 @@ proc initTabViewFields*(tabView: TabView, frame: Rect = AutoRect) =
   tabView.xSelectedIndex = -1
   tabView.xPressedIndex = -1
   tabView.xTabPosition = tpTop
-  tabView.xTabMode = tvmInset
   tabView.xTabBar = newTabBarView(tabView)
   tabView.background = color(0.94, 0.95, 0.97, 0.0)
   tabView.clipsToBounds = true

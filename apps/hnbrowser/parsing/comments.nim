@@ -1,0 +1,177 @@
+## Read the comment thread on a Hacker News item page and lay it out as HTML
+## for `HtmlView`.
+
+import std/[htmlparser, strutils, xmltree]
+
+import ./[frontpage, htmlnodes]
+
+const
+  MaximumIndent = 8 ## Deeper replies stop indenting so text keeps its width.
+  CommentRowStart = "<tr class=\"athing comtr\""
+
+type Comment* = object ## One comment, in thread order.
+  id*, user*, age*: string
+  depth*: int ## 0 for replies to the story, 1 for replies to those, and so on.
+  html*: string ## The comment's text as HTML; empty when deleted or flagged.
+
+func commentsUrl*(id: string): string =
+  ## The item page that holds the comments on story `id`.
+  HnUrl & "item?id=" & id
+
+func isReplyLink(node: XmlNode): bool =
+  ## The "reply" link under each comment, or an element holding only it.
+  if node.kind != xnElement:
+    return
+  if node.hasClass("reply"):
+    return true
+  node.innerText().strip() == "reply" and (
+    node.attr("href").startsWith("reply?") or
+    node.findAll("a").len == 1 and node.findAll("a")[0].attr("href").startsWith(
+      "reply?"
+    )
+  )
+
+proc removeReplyLinks(node: XmlNode) =
+  ## Drop the "reply" links. `htmlparser` can move them into the comment's
+  ## text when it closes the unclosed `<p>` around them late.
+  var index = 0
+  while index < node.len:
+    let child = node[index]
+    if child.isReplyLink():
+      node.delete(index)
+    else:
+      if child.kind == xnElement:
+        child.removeReplyLinks()
+      inc index
+
+proc firstText(node: XmlNode): XmlNode =
+  ## The first text node with content inside `node`.
+  for child in node:
+    if child.kind == xnText and child.text.strip().len > 0:
+      return child
+    if child.kind == xnElement:
+      result = child.firstText()
+      if not result.isNil:
+        return
+
+proc stripLeadingSpace(node: XmlNode, marks: set[char]): bool =
+  ## Strip `marks` from the start of `node`'s text, across the separate text
+  ## nodes `htmlparser` makes for entities such as `&gt;`. True once text
+  ## other than `marks` is reached.
+  for child in node:
+    if child.kind == xnText:
+      child.text = child.text.strip(trailing = false, chars = marks)
+      if child.text.len > 0:
+        return true
+    elif child.kind == xnElement and child.stripLeadingSpace(marks):
+      return true
+
+proc removeQuoteMark(paragraph: XmlNode): bool =
+  ## Strip the leading `>` with which Hacker News readers quote the comment
+  ## they reply to. True when `paragraph` was such a quote.
+  let text = paragraph.firstText()
+  if not text.isNil and text.text.strip(trailing = false).startsWith('>'):
+    discard paragraph.stripLeadingSpace(Whitespace + {'>'})
+    result = true
+
+proc addParagraph(html: var string, paragraph: XmlNode) =
+  if paragraph.len == 0 or paragraph.innerText().strip().len == 0:
+    return
+  let quoted = paragraph.removeQuoteMark()
+  if quoted:
+    html.add "<blockquote>"
+  html.add $paragraph
+  if quoted:
+    html.add "</blockquote>"
+
+proc paragraphsHtml(text: XmlNode): string =
+  ## The comment's text as paragraphs, with quoted ones in a `blockquote`.
+  ## Hacker News leaves its first paragraph bare and opens each later one
+  ## with an unclosed `<p>`.
+  var paragraph = newElement("p")
+  for child in text:
+    if child.kind == xnElement and child.tag in ["p", "pre"]:
+      result.addParagraph(paragraph)
+      paragraph = newElement("p")
+      if child.tag == "pre":
+        result.add $child
+      else:
+        for inner in child:
+          paragraph.add inner
+        result.addParagraph(paragraph)
+        paragraph = newElement("p")
+    else:
+      paragraph.add child
+  result.addParagraph(paragraph)
+
+proc readDepth(row: XmlNode): int =
+  let indent = row.firstWithClass("td", "ind")
+  if not indent.isNil:
+    try:
+      result = parseInt(indent.attr("indent"))
+    except ValueError:
+      # Older pages give the indent only as a spacer image, 40 pixels a level.
+      for image in indent.findAll("img"):
+        try:
+          result = parseInt(image.attr("width")) div 40
+        except ValueError:
+          discard
+
+proc readComment(row: XmlNode): Comment =
+  result = Comment(id: row.attr("id"), depth: row.readDepth())
+  let head = row.firstWithClass("span", "comhead")
+  if not head.isNil:
+    result.user = head.userName()
+    let age = head.firstWithClass("span", "age")
+    if not age.isNil:
+      result.age = age.innerText()
+  let text = row.firstWithClass("div", "commtext")
+  if not text.isNil:
+    text.removeReplyLinks()
+    result.html = text.paragraphsHtml()
+
+iterator commentRows(html: string): string =
+  ## Each comment row's markup. The page's nested tables trip up
+  ## `htmlparser`, which loses every row after the first when it parses the
+  ## whole page, so each row is parsed on its own.
+  var start = html.find(CommentRowStart)
+  while start >= 0:
+    let next = html.find(CommentRowStart, start + CommentRowStart.len)
+    yield html[start ..< (if next < 0: html.len else: next)]
+    start = next
+
+proc parseComments*(html: string): seq[Comment] =
+  ## Read the `comtr` rows of an item page, in the order the page shows them.
+  for markup in html.commentRows():
+    # A lone row parses as the document root, so check it before its children.
+    let root = parseHtml(markup)
+    var rows = @[root]
+    rows.add root.findAll("tr")
+    for row in rows:
+      if row.kind == xnElement and row.hasClass("athing") and row.hasClass("comtr"):
+        result.add row.readComment()
+        break
+
+proc commentsHtml*(story: Story, comments: openArray[Comment]): string =
+  ## The thread as HTML: the replies to a comment follow it inside one
+  ## definition (`<dd>`), nested up to `MaximumIndent` levels, so a view can
+  ## draw one unbroken line beside each comment's replies and show them
+  ## apart from the text commenters quote, which is a `blockquote`.
+  result.add "<h2>" & xmltree.escape(story.title) & "</h2>"
+  result.add "<p><em>" & $story.points & " points by " & xmltree.escape(story.user) & " " &
+    xmltree.escape(story.age) & "</em></p>"
+  if comments.len == 0:
+    result.add "<p>No comments yet.</p>"
+  var open = 0 ## Definitions open around the next comment.
+  for comment in comments:
+    let depth = min(comment.depth, MaximumIndent)
+    while open > depth:
+      result.add "</dd></dl>"
+      dec open
+    while open < depth:
+      result.add "<dl><dd>"
+      inc open
+    result.add "<p><strong>" & xmltree.escape(comment.user) & "</strong> · " &
+      xmltree.escape(comment.age) & "</p>"
+    result.add (if comment.html.len > 0: comment.html else: "<p><em>[deleted]</em></p>")
+  result.add "</dd></dl>".repeat(open)

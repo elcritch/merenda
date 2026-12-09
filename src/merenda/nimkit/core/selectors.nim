@@ -242,6 +242,10 @@ protocol ViewLayoutProtocol:
     ## Identifies exactly the descendants whose frames this owner assigns.
 
   method layoutIntrinsicContentSize*(): IntrinsicSize {.optional.}
+  method layoutSizeThatFits*(proposedSize: FittingSize): Size {.optional.}
+    ## Measures a view whose height depends on the width it gets, such as
+    ## wrapping text. Without it, `sizeThatFits` uses the intrinsic size.
+
   method updateConstraints*() {.optional.}
   method layoutSubviews*() {.optional.}
   method layout*() {.optional.}

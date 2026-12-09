@@ -94,7 +94,7 @@ let
   nextButton = newButton("Next")
   bottomTabs = newCheckBox("Tabs on bottom")
   dragTabs = newCheckBox("Drag tabs")
-  tabStyleChoice = newComboBox(["Inset", "Traditional"])
+  tabStyleChoice = newComboBox(["Inset", "Traditional", "Separate"])
   previousAction = actionSelector("selectPreviousTab")
   nextAction = actionSelector("selectNextTab")
   positionAction = actionSelector("toggleTabPosition")
@@ -133,11 +133,10 @@ proc toggleTabDragging(sender: DynamicAgent) =
 
 proc selectTabMode(sender: DynamicAgent) =
   discard sender
-  case tabStyleChoice.indexOfSelectedItem()
-  of 1:
-    tabView.tabMode = tvmTraditional
-  else:
-    tabView.tabMode = tvmInset
+  # The choices follow `TabViewMode`'s order.
+  let choice = tabStyleChoice.indexOfSelectedItem()
+  if choice in ord(TabViewMode.low) .. ord(TabViewMode.high):
+    tabView.tabMode = TabViewMode(choice)
   updateStatus()
 
 layout.spacing = 12.0
@@ -170,7 +169,8 @@ dragTabs.state = bsOn
 tabView.allowsTabDragging = true
 dragTabs.target = newActionTarget(dragAction, toggleTabDragging)
 dragTabs.action = dragAction
-tabStyleChoice.selectItemAtIndex(0)
+# Start with the mode the theme chooses.
+tabStyleChoice.selectItemAtIndex(ord(tabView.tabMode()))
 tabStyleChoice.target = newActionTarget(modeAction, selectTabMode)
 tabStyleChoice.action = modeAction
 

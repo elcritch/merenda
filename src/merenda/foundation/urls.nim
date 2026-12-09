@@ -80,6 +80,17 @@ proc localFilePath*(url: Url, basePath = ""): string =
   if basePath.len > 0:
     return basePath / path
 
+proc resolvedAgainst*(reference, base: string): string =
+  ## Resolve a relative URL `reference` against `base`, as a browser does for
+  ## a page's links and images.
+  ##
+  ## Absolute URLs, fragment-only references such as `#intro`, and empty
+  ## references are returned unchanged, as is everything when `base` is empty.
+  if base.len == 0 or reference.len == 0 or reference[0] == '#' or
+      initUrl(reference).hasScheme():
+    return reference
+  $combine(parseUri(base), parseUri(reference))
+
 func normalizedFileType*(fileType: string): string =
   ## Normalize a path extension or file type to lowercase without leading dots.
   result = fileType.strip().toLowerAscii()

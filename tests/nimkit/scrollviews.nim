@@ -343,6 +343,34 @@ suite "nimkit scroll views":
     expect ValueError:
       view.controlScrollMultiplier = 0
 
+  test "scroll views ring the visible keyboard focus of the view they scroll":
+    let
+      window = newWindow("Focus ring", frame = rect(0, 0, 240, 160))
+      root = newView(frame = rect(0, 0, 240, 160))
+      document = newView(frame = rect(0, 0, 320, 220))
+      scrollView =
+        newScrollView(frame = rect(20, 20, 160, 100), documentView = document)
+    document.focusable = true
+    root.addSubview(scrollView)
+    window.setContentView(root)
+
+    proc rings(): int =
+      for node in buildRenders(root)[DefaultDrawLevel].nodes:
+        if node.kind == nkRectangle and node.stroke.weight == 2.0 and
+            node.stroke.fill.kind == flColor and node.stroke.fill.color.a > 0 and
+            node.fill.kind == flColor and node.fill.color.a == 0:
+          inc result
+
+    check rings() == 0
+    require window.makeFirstResponder(document, focusVisible = true)
+    check ssFocusWithin in scrollView.widgetStateSet()
+    check rings() == 1
+    # A click focuses without showing it.
+    require window.makeFirstResponder(document, focusVisible = false)
+    check rings() == 0
+    require window.makeFirstResponder(nil)
+    check ssFocusWithin notin scrollView.widgetStateSet()
+
   test "scroll view owns a clipped content view and document view":
     let
       document = newView(frame = rect(0, 0, 320, 220))

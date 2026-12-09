@@ -103,6 +103,9 @@
   --tab-highlight-fill: rgba(0, 0, 0, 0);
   --tab-highlight-fill-disabled: rgba(0, 0, 0, 0);
   --tab-panel-border-color: rgba(0, 0, 0, 0.14);
+  --tab-segment-border-color: rgba(0, 0, 0, 0.1);
+  --tab-segment-fill: rgba(89%, 89%, 90%, 1);
+  --tab-segment-fill-highlighted: rgba(85%, 85%, 86%, 1);
   --tab-panel-fill: rgba(255, 255, 255, 0.72);
   --tab-text-color: rgba(24%, 24%, 26%, 1);
   --tab-text-color-disabled: var(--disabled-text-color);
@@ -160,6 +163,15 @@ tab {
   -nimkit-minimum-size: 52px 28px;
   -nimkit-overlap: 0px;
   -nimkit-segment-size: 0px 24px;
+  /* Tabs straddle the panel's edge, so a clear segment shows the selected
+     view's content scrolling behind it. */
+  border-color: var(--tab-segment-border-color);
+  background: var(--tab-segment-fill);
+}
+
+tab:highlighted {
+  border-color: var(--tab-segment-border-color);
+  background: var(--tab-segment-fill-highlighted);
 }
 
 table-header-cell {
@@ -257,6 +269,7 @@ progress-indicator {
 tab-panel {
   -nimkit-chrome: default;
   border-radius: 8px;
+  -nimkit-tab-mode: inset;
 }
 
 document-tab {

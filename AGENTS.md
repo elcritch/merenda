@@ -3,6 +3,7 @@
 ## Project Structure & Modules
 - `src/`: Core library modules for the project.
 - `tests/`: Unit tests using Nim's `unittest` plus a `config.nims` that enables ARC/threads and debug flags.
+- `apps/`: Complete applications built on Merenda, one folder each, such as `apps/hnbrowser/`. Keep an app's non-GUI logic, such as parsing, in a subfolder like `parsing/` so tests can import it without the GUI.
 - Root files: `merenda.nimble` (package manifest), `README.md` (usage), `CHANGES.md` (history).
 
 ## README Scope
@@ -29,6 +30,7 @@
 - Indentation: 2 spaces; no tabs.
 - Never use `ensureXYZ` naming. Name procedures for the action they perform, such as `refreshArrangement` or `initCache`.
 - Formatting: run `nph src/*.nim` and format any touched test files.
+- Wrap short `if`/`else` expressions that produce a value in parentheses, such as `result = (if bodies.len > 0: bodies[0] else: node)`. Without them, `nph` splits each branch onto its own line.
 - Rely on Nim's zero-initialization for default result values. For example, a `bool` result already defaults to `false`, so do not assign `result = false` or return a final explicit `false` unless the branch needs to make that value clear or override earlier state.
 
 ## NimKit Coding Rules
@@ -46,6 +48,7 @@
 - Kosmo tests belong in `tests/kosmo/` and must be imported by the shared `tests/tkosmo.nim` runner.
 - NimKit tests belong in `tests/nimkit/` and must be imported by the shared `tests/tnimkit.nim` runner.
 - Tekton tests belong in `tests/tekton/` and must be imported by the shared `tests/ttekton.nim` runner.
+- App tests belong in `tests/apps/` and must be imported by the shared `tests/tapps.nim` runner.
 - Cross-component tests and tests requiring process isolation belong in `tests/integrations/` and must be imported by the shared `tests/tintegrations.nim` runner.
 - Do not add a separate top-level `tests/t*.nim` runner for an individual Kosmo, NimKit, Tekton, or integration test. Separate runners recompile large dependency graphs and slow focused and full test runs.
 - Use another top-level test only when it cannot safely share any common runner because it requires conflicting compiler settings, stronger process isolation, or another documented incompatibility.
