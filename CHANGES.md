@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.36.2
+
 - NimKit adds `CompactButtonStyleClass` for low-emphasis row actions. The Hacker
   News reader uses it for story votes.
 - Kosmo's Markdown preview buttons use the theme's standard padding. The font
@@ -27,6 +29,11 @@
   system font has no separate bold file, so table columns line up.
   Superscript and subscript digits, such as footnote references, use Unicode
   script characters; other superscripts are set smaller.
+- The Hacker News reader uses BearSSL for HTTPS in Chronos builds. Release
+  builds use Sigils 0.41.1, and Windows release jobs install Nim through Atlas.
+
+## 0.36.0 and earlier
+
 - Merenda Settings' Appearance tab adds a Text Rendering option (#290). It
   chooses glyph positioning (Automatic, Standard, Subpixel shift or Subpixel
   glyphs) and can soften edges with an LCD filter. Changes apply live to every
