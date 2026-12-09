@@ -1,7 +1,7 @@
 ## The Hacker News reader's page parsing.
-import std/[strutils, unittest]
+import std/[strutils, tables, unittest]
 
-import ../../apps/hnbrowser/parsing/[articles, comments, frontpage]
+import ../../apps/hnbrowser/parsing/[account, articles, comments, frontpage]
 
 const FrontPage = """
 <html><body><table><tr><td><table>
@@ -135,3 +135,60 @@ suite "Hacker News reader":
       articleHtml("", "image/png", "https://example.com/a.png")
     check "Open it in the browser" in
       articleHtml("", "application/pdf", "https://example.com/a.pdf")
+
+suite "Hacker News account":
+  test "reads vote links only when the page carries the reader's token":
+    let page =
+      "<a id='up_1' class='clicky' href='vote?id=1&amp;how=up&amp;auth=t1&amp;goto=news'>" &
+      "<div class='votearrow'></div></a>" &
+      "<a id='up_2' class='clicky nosee' href='vote?id=2&amp;how=up&amp;auth=t2'></a>" &
+      "<a id='down_2' class='clicky nosee' href='vote?id=2&amp;how=down&amp;auth=t2'></a>" &
+      "<a id='un_2' class='clicky' href='vote?id=2&amp;how=un&amp;auth=t2'>undown</a>" &
+      "<a id='up_3' href='vote?id=3&amp;how=up&amp;goto=news'></a>" &
+      "<a id=\"me\" href=\"user?id=ada\">ada</a>"
+    let votes = parseVoteLinks(page)
+    check votes["1"].up == HnUrl & "vote?id=1&how=up&auth=t1&goto=news"
+    check votes["1"].unvote.len == 0
+    # Hidden arrows mean the reader has voted; the vote can be taken back.
+    check votes["2"].up.len == 0
+    check votes["2"].down.len == 0
+    check votes["2"].unvote == HnUrl & "vote?id=2&how=un&auth=t2"
+    check votes["2"].undown
+    # Readers who are not signed in see arrows without a token.
+    check "3" notin votes
+    check page.signedInUser() == "ada"
+
+  test "offers to take back a vote once it succeeds":
+    let links = VoteLinks(
+      up: HnUrl & "vote?id=1&how=up&auth=t", down: HnUrl & "vote?id=1&how=down&auth=t"
+    )
+    let voted = links.afterVote(vdDown)
+    check voted.up.len == 0
+    check voted.down.len == 0
+    check voted.unvote == HnUrl & "vote?id=1&how=un&auth=t"
+    check voted.undown
+
+  test "keeps the session cookie and the account it names":
+    let cookie =
+      sessionCookie(["user=ada%20l&abc123; Path=/; Secure; HttpOnly", "other=1"])
+    check cookie == "user=ada%20l&abc123"
+    check cookie.sessionUser() == "ada l"
+    check sessionCookie(["other=1"]).len == 0
+    check loginForm("ada", "p&w=1") == "acct=ada&pw=p%26w%3D1&goto=news"
+    check "wrong" in loginFailure("<html>Bad login.</html>")
+
+  test "puts vote links beside the story and each comment":
+    let
+      story = Story(id: "1", title: "Post")
+      thread = [Comment(id: "2", user: "ada"), Comment(id: "3", user: "grace")]
+      votes = {
+        "1": VoteLinks(unvote: HnUrl & "vote?id=1&how=un&auth=t"),
+        "2": VoteLinks(up: HnUrl & "vote?id=2&how=up&auth=t", down: "d"),
+      }.toTable
+      html = story.commentsHtml(thread, votes)
+    check "<a href=\"#hn-vote-unvote-1\">unvote</a>" in html
+    check "<a href=\"#hn-vote-up-2\">▲</a> <a href=\"#hn-vote-down-2\">▼</a> " &
+      "<strong>ada" in html
+    check "<p><strong>grace" in html
+    check parseVoteHref("#hn-vote-down-2") == (vdDown, "2")
+    check parseVoteHref("#notes").id.len == 0

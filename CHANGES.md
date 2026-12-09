@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- The Hacker News reader can log in and vote. Arrows beside stories and
+  comments, or `u` for the selected story, upvote, downvote where Hacker News
+  allows it, and take votes back. Only the session cookie is saved, in a file
+  only the user can read. `o` and `c` open the selected story's article and
+  its Hacker News page in the browser, and each article starts with a link
+  to the original page.
+- Add `SecureTextField` for passwords. It shows a bullet per character, edits
+  in place instead of in the window's shared field editor, cannot copy or
+  cut, and reports only bullets to accessibility. Text fields that edit in
+  place can paste plain text.
+- Alerts grow to fit a tall accessory view, such as a form, so their buttons
+  stay inside the window.
+- Bold code and bold table cells stay monospaced on macOS, whose monospaced
+  system font has no separate bold file, so table columns line up.
+  Superscript and subscript digits, such as footnote references, use Unicode
+  script characters; other superscripts are set smaller.
 - Merenda Settings' Appearance tab adds a Text Rendering option (#290). It
   chooses glyph positioning (Automatic, Standard, Subpixel shift or Subpixel
   glyphs) and can soften edges with an LCD filter. Changes apply live to every
