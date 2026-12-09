@@ -18,6 +18,9 @@ from pkg/pixie import resize
 
 from figdraw import FontRef, SystemTypeface, Utf8Runes, arrangedGlyphs, len, pairs, `[]`
 from figdraw/extras/systemfonts import findSystemFontFile, findSystemTypeface
+from figdraw/extras/systemfonttypes import initSystemTypeface
+from figdraw/common/fonttypes import FontVariation
+from figdraw/common/typefaceinfos import parseTypefaceInfo
 from pkg/vmath import x, y
 
 import sigils/[core, threads]
@@ -290,6 +293,9 @@ type
     sectionIdentifier: string
     headingIdentifier: string
     hasTables: bool
+    scriptKind: DocKind
+      ## `dkSuperscript` or `dkSubscript` while text is written in Unicode
+      ## script characters, such as a footnote's number.
 
   MarkdownTableAlignment = enum
     mtaLeft
@@ -645,6 +651,20 @@ func boldFontVariant(fontName: string): string =
 
 var styledFaces {.threadvar.}: Table[string, SystemTypeface]
 
+proc variableFontWeight(fontName: string, weight: float32): SystemTypeface =
+  ## `fontName` set at `weight`, when it names a variable font whose weight
+  ## axis reaches it. The font service lists no faces for some such fonts,
+  ## such as the macOS monospaced system font.
+  let path = findSystemFontFile([fontName])
+  if path.len == 0:
+    return
+  try:
+    for axis in parseTypefaceInfo(path, readFile(path)).variationAxes:
+      if axis.tag == "wght" and axis.minValue <= weight and weight <= axis.maxValue:
+        return initSystemTypeface(path, 0, [FontVariation(tag: "wght", value: weight)])
+  except IOError, ValueError:
+    discard
+
 proc styledSystemFace(fontName, styledName, styleName: string): SystemTypeface =
   ## The installed `styleName` face, such as "Bold", of `fontName`'s family
   ## when no `styledName` file exists. A variable font such as the macOS
@@ -662,6 +682,8 @@ proc styledSystemFace(fontName, styledName, styleName: string): SystemTypeface =
       face = findSystemTypeface([family & " " & styleName])
     if face.isSome:
       result = face.get()
+    elif styleName == "Bold":
+      result = fontName.variableFontWeight(700)
   styledFaces[styledName] = result
 
 func italicFontVariant(fontName: string): string =
@@ -703,6 +725,10 @@ proc initMarkdownStyle*(): MarkdownStyle =
     codeFontName: codeFontName,
     emphasisCodeFontName: codeFontName.italicFontVariant(),
     strongCodeFontName: codeFontName.boldFontVariant(),
+    # Without its own bold face, bold code falls back to the proportional
+    # font, which breaks the columns of monospaced tables.
+    strongCodeFontFace:
+      codeFontName.styledSystemFace(codeFontName.boldFontVariant(), "Bold"),
     codeBlockStyle: initMarkdownBlockStyle(),
     maximumImageSize: initSize(640.0'f32, 420.0'f32),
     bodyFontSize: 14.0'f32,
@@ -1960,6 +1986,60 @@ proc renderInlineChildren(
 ) =
   builder.renderInlines(chunk, index + 1, chunk.subtreeEnd(index), attributes)
 
+const
+  SuperscriptCharacters = [
+    ('0', "⁰"),
+    ('1', "¹"),
+    ('2', "²"),
+    ('3', "³"),
+    ('4', "⁴"),
+    ('5', "⁵"),
+    ('6', "⁶"),
+    ('7', "⁷"),
+    ('8', "⁸"),
+    ('9', "⁹"),
+    ('+', "⁺"),
+    ('-', "⁻"),
+    ('=', "⁼"),
+    ('(', "⁽"),
+    (')', "⁾"),
+  ]
+  SubscriptCharacters = [
+    ('0', "₀"),
+    ('1', "₁"),
+    ('2', "₂"),
+    ('3', "₃"),
+    ('4', "₄"),
+    ('5', "₅"),
+    ('6', "₆"),
+    ('7', "₇"),
+    ('8', "₈"),
+    ('9', "₉"),
+    ('+', "₊"),
+    ('-', "₋"),
+    ('=', "₌"),
+    ('(', "₍"),
+    (')', "₎"),
+  ]
+  ScriptScale = 0.75'f32 ## Size of superscripts without script characters.
+
+func scriptText(text: string, kind: DocKind): string =
+  ## `text` in Unicode superscript or subscript characters, or empty when
+  ## some character has none. Text never leaves the baseline, so footnote
+  ## numbers and formulas such as H₂O need these characters to look raised
+  ## or lowered.
+  for ch in text.strip():
+    var found = false
+    for (plain, script) in (
+      if kind == dkSuperscript: SuperscriptCharacters else: SubscriptCharacters
+    ):
+      if ch == plain:
+        result.add script
+        found = true
+        break
+    if not found:
+      return ""
+
 proc renderInline(
     builder: var MarkdownBuilder,
     chunk: DocChunk,
@@ -1969,7 +2049,21 @@ proc renderInline(
   let node = chunk[index]
   case node.kind
   of dkText:
-    builder.add(chunk.text(node), attributes)
+    let text = chunk.text(node)
+    if builder.scriptKind in {dkSuperscript, dkSubscript}:
+      builder.add(text.scriptText(builder.scriptKind), attributes)
+    else:
+      builder.add(text, attributes)
+  of dkSuperscript, dkSubscript:
+    if builder.scriptKind notin {dkSuperscript, dkSubscript} and
+        chunk.innerText(index).scriptText(node.kind).len > 0:
+      builder.scriptKind = node.kind
+      builder.renderInlineChildren(chunk, index, attributes)
+      builder.scriptKind = dkUnknown
+    else:
+      var smaller = attributes
+      smaller.fontSize = max(attributes.fontSize * ScriptScale, 1.0'f32)
+      builder.renderInlineChildren(chunk, index, smaller)
   of dkSoftBreak:
     builder.add(" ", attributes)
   of dkHardBreak:

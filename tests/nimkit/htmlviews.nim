@@ -151,7 +151,25 @@ suite "HtmlView":
     check outer.opacity == 1.0'f32
     check inner.opacity < outer.opacity
 
-  test "sets bold text in a bold face of the system font":
-    # The macOS system font keeps every weight in one variable font file.
+  test "sets bold text in a bold face of the system fonts":
+    # The macOS system fonts keep every weight in one variable font file.
+    # Without the monospaced font's bold face, bold table cells fall back to
+    # the proportional font and the table's columns stop lining up.
     when defined(macosx):
-      check initMarkdownStyle().strongFontFace.file.path.len > 0
+      let style = initMarkdownStyle()
+      check style.strongFontFace.file.path.len > 0
+      check style.strongCodeFontFace.file.path.len > 0
+
+  test "raises footnote numbers with superscript characters":
+    let view = newHtmlView(
+      "<p>Specs<sup><a href=\"#fn-2\">2</a></sup>, H<sub>2</sub>O and " &
+        "1<sup>st</sup>.</p>",
+      baseUrl = "https://example.test/",
+    )
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownRendering()
+    let storage = view.textStorage()
+    check storage.stringValue().strip() == "Specs², H₂O and 1st."
+    check storage.attributesFor("²").link == "#fn-2"
+    # Letters have no script characters everywhere, so they shrink instead.
+    check storage.attributesFor("st").fontSize < storage.attributesFor("1").fontSize
