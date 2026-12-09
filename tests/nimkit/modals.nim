@@ -96,13 +96,16 @@ suite "NimKit modal lifetimes":
     var weakAlert: BackRef[Responder]
     var weakWindow: BackRef[Responder]
     var weakEditor: BackRef[Responder]
-    block:
+
+    # Keep the captured alert local to the response callback's scope.
+    proc respondAndClose() =
       let alert = newAlert("Complete", buttons = ["Close"])
       weakAlert.target = Responder(alert)
       weakWindow.target = Responder(alert.window)
       var responses: seq[int]
-      let afterClose = proc() =
+      proc afterClose() =
         responses.add 10
+
       alert.prepareForModal(
         proc(response: int) =
           responses.add response
@@ -117,6 +120,8 @@ suite "NimKit modal lifetimes":
       check alert.window.isClosed()
       check alert.responseHandler.isNil
       check button.target.isNil
+
+    respondAndClose()
     check weakAlert.isNil
     check weakWindow.isNil
     check weakEditor.isNil
