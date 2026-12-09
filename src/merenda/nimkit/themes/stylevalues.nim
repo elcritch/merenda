@@ -271,6 +271,7 @@ const
   RubyAquaChromeName* = "ruby-aqua"
   FlatTransparentChromeName* = "flat-transparent"
   ToolbarButtonStyleClass* = "toolbar-button"
+  CompactButtonStyleClass* = "compact-button" ## A small, low-emphasis push button.
   PopoverBoxStyleClass* = "popover-box"
   ToolbarSymbolStyleClass* = "toolbar-symbol"
   LabelStyleClass* = "label"

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- NimKit adds `CompactButtonStyleClass` for low-emphasis row actions. The Hacker
+  News reader uses it for story votes.
+- Kosmo's Markdown font size buttons read `A−` and `A+`, as in Yoggy. In Git
+  Diff, choose **First commit** from either history menu to select the oldest
+  first-parent commit on that branch outside the repository's default branch.
+  On the default branch, it selects the oldest available commit.
 - The Hacker News reader can log in and vote. Arrows beside stories and
   comments, or `u` for the selected story, upvote, downvote where Hacker News
   allows it, and take votes back. Only the session cookie is saved, in a file

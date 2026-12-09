@@ -42,11 +42,14 @@ const
   GitDiffFromRevisionIdentifierPrefix = "kosmo.gitDiff.from."
   GitDiffToRevisionIdentifierPrefix = "kosmo.gitDiff.to."
   GitDiffWorkingTreeSymbol = "^*"
+  GitDiffFirstCommitTitle = "First"
+  GitDiffFirstCommitSuffix = "~first" ## Resolved by Kosmo before running a diff.
   GitDiffHistoryChoices = [
     (title: "-", suffix: ""),
     (title: "^", suffix: "^"),
     (title: "^2", suffix: "~2"),
     (title: "^3", suffix: "~3"),
+    (title: GitDiffFirstCommitTitle, suffix: GitDiffFirstCommitSuffix),
   ]
 
 proc gitDiffTabIdentifier*(rootPath: string): string =
@@ -151,6 +154,7 @@ type
     fileLimitReached*: bool
     errorMessage*: string
     revision*: string
+    patchComparison: GitDiffComparison ## Resolved endpoints for lazy patch loads.
 
   GitDiffControl = object
     cancelled: Atomic[bool]
@@ -337,6 +341,12 @@ func checkedOutRevision(snapshot: GitDiffSnapshot): string =
   else:
     "HEAD"
 
+func splitHistoryRevision(revision: string): tuple[base, suffix: string] =
+  for choice in GitDiffHistoryChoices:
+    if choice.suffix.len > 0 and revision.endsWith(choice.suffix):
+      return (revision[0 ..< revision.len - choice.suffix.len], choice.suffix)
+  (revision, "")
+
 proc appendRevisionChoices(snapshot: var GitDiffSnapshot) =
   if snapshot.hasHead:
     for suffix in ["", "^", "~2", "~3"]:
@@ -408,6 +418,74 @@ proc executeGit(
       control[].cancelled.load(moAcquire),
   )
   (command.output, command.exitCode, command.outputLimitExceeded)
+
+proc defaultComparisonBranch(root: string, control: SharedPtr[GitDiffControl]): string =
+  let refs = executeGit(
+    root,
+    [
+      "for-each-ref", "--format=%(refname)%09%(symref)", "refs/heads",
+      "refs/remotes/origin",
+    ],
+    control,
+  )
+  const originHead = "refs/remotes/origin/HEAD\t"
+  var names: seq[string]
+  for line in refs.output.splitLines():
+    if line.startsWith(originHead) and line.len > originHead.len:
+      return line[originHead.len .. ^1]
+    let separator = line.find('\t')
+    if separator > 0:
+      names.add line[0 ..< separator]
+  for name in ["main", "master", "trunk"]:
+    for prefix in ["refs/heads/", "refs/remotes/origin/"]:
+      let candidate = prefix & name
+      if candidate in names:
+        return candidate
+
+proc resolveDiffCommit(
+    root, revision: string, control: SharedPtr[GitDiffControl]
+): tuple[commit, error: string] =
+  let response = executeGit(
+    root, ["rev-parse", "--verify", "--end-of-options", revision & "^{commit}"], control
+  )
+  if response.code == 0:
+    result.commit = response.output.strip()
+  else:
+    result.error =
+      "Could not resolve Git revision " & revision & ".\n" & response.output.strip()
+
+proc resolveDiffEndpoint(
+    snapshot: GitDiffSnapshot,
+    revision, defaultBranch: string,
+    control: SharedPtr[GitDiffControl],
+): tuple[commit, error: string] =
+  let (base, suffix) = revision.splitHistoryRevision()
+  if suffix != GitDiffFirstCommitSuffix:
+    return resolveDiffCommit(snapshot.rootPath, revision, control)
+  let tip = resolveDiffCommit(snapshot.rootPath, base, control)
+  if tip.error.len > 0:
+    return tip
+  let branch = (if base == "HEAD": snapshot.checkedOutRevision() else: base)
+  const remotePrefix = "refs/remotes/origin/"
+  let localDefault =
+    if defaultBranch.startsWith(remotePrefix):
+      "refs/heads/" & defaultBranch[remotePrefix.len .. ^1]
+    else:
+      defaultBranch
+  # Counting the first-parent range keeps command output bounded on long histories.
+  var args = @["rev-list", "--first-parent", "--count", tip.commit]
+  if defaultBranch.len > 0 and branch notin [defaultBranch, localDefault]:
+    args.add "^" & defaultBranch
+  args.add "--"
+  let count = executeGit(snapshot.rootPath, args, control)
+  if count.code != 0:
+    return (
+      "", "Could not read the first commit of " & branch & ".\n" & count.output.strip()
+    )
+  let commits = parseInt(count.output.strip())
+  if commits == 0:
+    return ("", branch & " has no commits outside " & defaultBranch & ".")
+  resolveDiffCommit(snapshot.rootPath, tip.commit & "~" & $(commits - 1), control)
 
 func workingFilePath*(snapshot: GitDiffSnapshot, path: string): string =
   ## Resolve a diff path against the snapshot root. Piped diffs may name files
@@ -554,6 +632,7 @@ proc readGitDiff(
   result.rootPath = rootPath
   result.scopePath = scopePath
   result.comparison = comparison
+  result.patchComparison = comparison
   proc runGit(
       root: string, args: openArray[string]
   ): tuple[output: string, code: int, limitExceeded: bool] =
@@ -634,39 +713,29 @@ proc readGitDiff(
           (comparison.toRevision.len == 0 and not comparison.toWorkingTree):
         result.errorMessage = "Select both Git revisions for comparison."
         return
-      let fromResult = runGit(
-        result.rootPath,
-        [
-          "rev-parse",
-          "--verify",
-          "--end-of-options",
-          comparison.fromRevision & "^{commit}",
-        ],
-      )
-      if fromResult.code != 0:
-        result.errorMessage =
-          "Could not resolve Git revision " & comparison.fromRevision & ".\n" &
-          fromResult.output.strip()
+      let defaultBranch =
+        if comparison.fromRevision.endsWith(GitDiffFirstCommitSuffix) or
+            comparison.toRevision.endsWith(GitDiffFirstCommitSuffix):
+          defaultComparisonBranch(result.rootPath, control)
+        else:
+          ""
+      let fromResult =
+        result.resolveDiffEndpoint(comparison.fromRevision, defaultBranch, control)
+      if fromResult.error.len > 0:
+        result.errorMessage = fromResult.error
         return
+      result.patchComparison.fromRevision = fromResult.commit
       var toRevision = "working-tree"
       if not comparison.toWorkingTree:
-        let toResult = runGit(
-          result.rootPath,
-          [
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            comparison.toRevision & "^{commit}",
-          ],
-        )
-        if toResult.code != 0:
-          result.errorMessage =
-            "Could not resolve Git revision " & comparison.toRevision & ".\n" &
-            toResult.output.strip()
+        let toResult =
+          result.resolveDiffEndpoint(comparison.toRevision, defaultBranch, control)
+        if toResult.error.len > 0:
+          result.errorMessage = toResult.error
           return
-        toRevision = toResult.output.strip()
+        toRevision = toResult.commit
+        result.patchComparison.toRevision = toRevision
       comparisonRevision =
-        "revisions:" & comparison.fromRevision & "|" & fromResult.output.strip() & "|" &
+        "revisions:" & comparison.fromRevision & "|" & fromResult.commit & "|" &
         (if comparison.toWorkingTree: "working-tree" else: comparison.toRevision) & "|" &
         toRevision
     elif hasHead:
@@ -698,10 +767,10 @@ proc readGitDiff(
     elif comparison.kind == gdckRevisionRange:
       namesArguments = @[
         "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-status", "-z",
-        comparison.fromRevision,
+        result.patchComparison.fromRevision,
       ]
       if not comparison.toWorkingTree:
-        namesArguments.add comparison.toRevision
+        namesArguments.add result.patchComparison.toRevision
       namesArguments.add "--"
     elif hasHead:
       namesArguments = @[
@@ -1323,12 +1392,6 @@ proc `repositoryBacked=`(panel: KosmoGitDiffPanel, value: bool) =
   panel.toHistoryButton.hidden = not value
   panel.revisionSeparator.hidden = not value
 
-func splitHistoryRevision(revision: string): tuple[base, suffix: string] =
-  for choice in GitDiffHistoryChoices:
-    if choice.suffix.len > 0 and revision.endsWith(choice.suffix):
-      return (revision[0 ..< revision.len - choice.suffix.len], choice.suffix)
-  (revision, "")
-
 func gitDiffStatusLabel(status: GitDiffFileStatus): string =
   case status
   of gdfsModified: "modified"
@@ -1396,7 +1459,8 @@ proc newGitDiffHistoryMenuItem(
     workingTree = false,
 ): nimkit.MenuItem =
   let action = nimkit.actionSelector(sig"kosmo.selectGitDiffHistory")
-  result = nimkit.newMenuItem(title, action)
+  let caption = (if suffix == GitDiffFirstCommitSuffix: "First commit" else: title)
+  result = nimkit.newMenuItem(caption, action)
   result.identifier =
     (
       if side == gdrsFrom: GitDiffFromRevisionIdentifierPrefix
@@ -1452,10 +1516,11 @@ proc syncHistoryControl(
       button.title = GitDiffWorkingTreeSymbol
     discard menu.add(item)
     button.enabled = true
-    button.toolTip = "Select a commit offset or the working tree (^*)"
+    button.toolTip =
+      "Select a commit offset, the first commit, or the working tree (^*)"
   else:
     button.enabled = enabled
-    button.toolTip = "Select how many commits back along first-parent history"
+    button.toolTip = "Select a commit offset or the first commit on the branch"
 
 proc revisionTitle(panel: KosmoGitDiffPanel, revision: string): string =
   if panel.comparison.pullRequestRepository.len > 0:
@@ -1463,6 +1528,8 @@ proc revisionTitle(panel: KosmoGitDiffPanel, revision: string): string =
       return panel.comparison.pullRequestBaseBranch
     if revision == panel.comparison.toRevision:
       return panel.comparison.pullRequestHeadBranch
+  if revision.endsWith(GitDiffFirstCommitSuffix):
+    return panel.revisionTitle(revision.splitHistoryRevision().base) & " (first commit)"
   for choice in panel.snapshot.revisions:
     if choice.revision == revision:
       return choice.title
@@ -2826,7 +2893,7 @@ proc startNextPatch(panel: KosmoGitDiffPanel) =
         panel.repositoryRootPath
     emit panel.worker.executeFileDiff(
       rootPath, request.path, file.status, file.requiresExplicitLoad,
-      panel.snapshot.comparison, panel.snapshot.hasHead, panel.patchLimits,
+      panel.snapshot.patchComparison, panel.snapshot.hasHead, panel.patchLimits,
       panel.patchBytesUsed, request.explicit, request.generation, panel.control,
     )
     return
@@ -2861,7 +2928,7 @@ proc repositoryFileDiffFinished(
   let path = loaded[].file.path
   if panel.activePatchPath == path:
     panel.activePatchPath.setLen(0)
-  if loaded[].comparison != panel.snapshot.comparison:
+  if loaded[].comparison != panel.snapshot.patchComparison:
     panel.startNextPatch()
     return
   if not panel.sections.hasKey(path):
@@ -3287,13 +3354,10 @@ proc historyControlWidth(button: nimkit.PopupMenuButton): float32 =
       )
     )
   style.minSize.width = 0
-  let titleSize = nimkit.initSize(
-    max(
-      nimkit.textNaturalSize("^3", style.text).width,
-      nimkit.textNaturalSize(GitDiffWorkingTreeSymbol, style.text).width,
-    ),
-    style.text.fontSize,
-  )
+  var width = nimkit.textNaturalSize(GitDiffWorkingTreeSymbol, style.text).width
+  for choice in GitDiffHistoryChoices:
+    width = max(width, nimkit.textNaturalSize(choice.title, style.text).width)
+  let titleSize = nimkit.initSize(width, style.text.fontSize)
   style.comboBoxControlSize(titleSize).width + 2
 
 protocol GitDiffLayout of nimkit.ViewLayoutProtocol:

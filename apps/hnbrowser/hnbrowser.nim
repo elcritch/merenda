@@ -562,6 +562,10 @@ proc storyCard(row: DirectView, browser: HnBrowser, id: string) =
               identifier = "vote",
               focusable = false,
             ):
+              this.addStyleClass(CompactButtonStyleClass)
+              let label = (if voteDirection == vdUp: "Upvote" else: "Undo upvote")
+              this.accessibilityLabel = label
+              this.toolTip = label
               this.onAction(browser, (id, voteDirection)) do(
                 this: Button,
                 receiver: HnBrowser,

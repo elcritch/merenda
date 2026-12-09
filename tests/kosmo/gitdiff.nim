@@ -1378,7 +1378,7 @@ suite "Kosmo Git diff":
     check panel.fromHistoryButton.title == "-"
     check panel.toHistoryButton.title == "^*"
     check panel.toHistoryButton.enabled
-    check panel.toHistoryButton.menu().len == 5
+    check panel.toHistoryButton.menu().len == 6
     let treeChoice = panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.^*"]
     require not treeChoice.isNil
     check treeChoice.title == "^* Working Tree"
@@ -1391,8 +1391,8 @@ suite "Kosmo Git diff":
     require currentBranch.perform(window)
     check panel.snapshot.comparison.toWorkingTree or
       panel.snapshot.comparison.kind == gdckWorkingTree
-    check panel.fromHistoryButton.menu().len == 4
-    for index, title in ["-", "^", "^2", "^3"]:
+    check panel.fromHistoryButton.menu().len == 5
+    for index, title in ["-", "^", "^2", "^3", "First commit"]:
       check panel.fromHistoryButton.menu()[index].title == title
     check not panel.fromRevisionButton.hidden
     check not panel.toRevisionButton.hidden
@@ -1579,6 +1579,69 @@ suite "Kosmo Git diff":
     check panel.snapshot.comparison.fromRevision == "HEAD"
     check panel.fromHistoryButton.title == "-"
     check panel.snapshot.files.len == 0
+
+  test "first commit selection follows the branch on either side of the diff":
+    let root = createTempDir("kosmo-git-diff-first-commit-", "")
+    defer:
+      removeDir(root)
+    initRepository(root)
+    writeFile(root / "base.txt", "base\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "base")
+    git(root, "branch", "-M", "main")
+    git(root, "checkout", "-qb", "feature")
+    writeFile(root / "feature.txt", "first\n")
+    git(root, "add", "feature.txt")
+    git(root, "commit", "-qm", "first feature change")
+    writeFile(root / "feature.txt", "second\n")
+    git(root, "commit", "-qam", "second feature change")
+    git(root, "checkout", "-q", "main")
+    writeFile(root / "main.txt", "main\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "main advances")
+    git(root, "checkout", "-q", "feature")
+    git(root, "merge", "-q", "--no-edit", "main")
+    writeFile(root / "working.txt", "working\n")
+
+    let panel = newKosmoGitDiffPanel(root)
+    defer:
+      panel.close()
+    panel.frame = rect(0, 0, 300, 600)
+    require panel.waitForDiff()
+    require panel.fromHistoryButton.menu()["kosmo.gitDiff.from.history.First"].perform(
+      panel
+    )
+    require panel.waitForDiff()
+    check panel.snapshot.errorMessage == ""
+    check panel.fromRevisionButton.title == "feature"
+    panel.layoutSubtreeIfNeeded()
+    check "First" in panel.fromHistoryButton.renderedControlText()
+    check panel.toHistoryButton.title == "^*"
+    require panel.snapshot.files.len == 3
+    check panel.snapshot.files[2].path == "working.txt"
+    require panel.snapshot.files[0].path == "feature.txt"
+    require panel.requestFilePatch(0)
+    require panel.waitForDiff()
+    check "-first\n+second" in panel.snapshot.files[0].patch
+
+    require panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.First"].perform(
+      panel
+    )
+    require panel.waitForDiff()
+    check panel.snapshot.errorMessage == ""
+    check panel.toHistoryButton.title == "First"
+    check panel.snapshot.files.len == 0
+
+    require panel.toRevisionButton.menu()["kosmo.gitDiff.to.refs/heads/main"].perform(
+      panel
+    )
+    require panel.waitForDiff()
+    check panel.snapshot.errorMessage == ""
+    check panel.toRevisionButton.title == "main"
+    check panel.toHistoryButton.title == "First"
+    require panel.snapshot.files.len == 1
+    check panel.snapshot.files[0].path == "feature.txt"
+    check panel.snapshot.files[0].status == gdfsDeleted
 
   test "working tree selection remains available without a branch or initial commit":
     for detached in [false, true]:

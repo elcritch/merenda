@@ -1,6 +1,7 @@
 /* macos overrides the aqua theme. */
 
 :root {
+  --compact-button-tint-rgb: 94, 96, 106;
   --accent: rgba(4%, 52%, 255, 1);
   --accent-pressed: rgba(0, 38%, 82%, 1);
   --button-border-color: rgba(0, 0, 0, 0.2);

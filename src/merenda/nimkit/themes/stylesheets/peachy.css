@@ -1,6 +1,7 @@
 /* peachy overrides the aqua theme. */
 
 :root {
+  --compact-button-tint-rgb: 199, 110, 125;
   --accent: rgba(88%, 30%, 52%, 0.92);
   --accent-pressed: rgba(255, 62%, 36%, 0.88);
   --button-border-color: rgba(255, 58%, 102, 0.78);

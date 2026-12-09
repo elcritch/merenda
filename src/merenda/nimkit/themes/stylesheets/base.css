@@ -1,5 +1,9 @@
 /* Shared widget metrics, text roles and native resource bindings. */
 
+:root {
+  --compact-button-tint-rgb: 128, 128, 128;
+}
+
 box,
 button,
 check-box,
@@ -43,6 +47,39 @@ box {
 button {
   -nimkit-minimum-size: 0px 32px;
   -nimkit-text-insets: 0px 8px;
+}
+
+button.compact-button {
+  -nimkit-chrome: default;
+  -nimkit-minimum-size: 24px 20px;
+  -nimkit-text-insets: 0px 4px;
+  -nimkit-caption-transform: none;
+  -nimkit-face-offset: 0px 0px;
+  -nimkit-text-highlight-color: transparent;
+  -nimkit-text-shadow-color: transparent;
+  font-size: var(--font-size);
+  color: var(--text-field-text-color);
+  border-width: 0px;
+  border-radius: 4px;
+  box-shadow: none;
+  background: rgba(var(--compact-button-tint-rgb), 0.12);
+}
+
+button.compact-button:hover,
+button.compact-button:selected {
+  background: rgba(var(--compact-button-tint-rgb), 0.22);
+}
+
+button.compact-button:highlighted,
+button.compact-button:active,
+button.compact-button:pressed {
+  -nimkit-face-offset: 0px 0px;
+  background: rgba(var(--compact-button-tint-rgb), 0.32);
+}
+
+button.compact-button:disabled {
+  background: transparent;
+  color: rgba(var(--compact-button-tint-rgb), 0.60);
 }
 
 check-box,

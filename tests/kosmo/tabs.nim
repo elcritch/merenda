@@ -389,7 +389,7 @@ suite "Kosmo":
     check abs(controlsFrame.minY - frontend.documentTabs.frame().maxY) < 0.01'f32
     check controlsFrame.maxY <= previewFrame.minY
     let controlTitles = View(controls).renderedTexts()
-    for title in ["</>", "Dark", "-", "+"]:
+    for title in ["</>", "Dark", "A−", "A+"]:
       check title in controlTitles
     check "…" notin controlTitles
 

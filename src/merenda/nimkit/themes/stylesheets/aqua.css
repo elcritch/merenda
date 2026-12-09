@@ -1,6 +1,7 @@
 /* Aqua palette and control surfaces. */
 
 :root {
+  --compact-button-tint-rgb: 26, 104, 197;
   --accent: rgba(0, 124, 238, 1);
   --accent-pressed: rgba(0, 82, 191, 1);
   --box-border-color: rgba(61%, 65%, 72%, 1);

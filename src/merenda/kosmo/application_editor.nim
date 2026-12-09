@@ -3393,8 +3393,8 @@ proc newKosmoMarkdownControls(view: KosmoEditorView): KosmoMarkdownControls =
     colorMode = view.effectiveAppearance().markdownColorMode()
     modeButton = nimkit.newButton("</>")
     colorModeButton = nimkit.newButton(if colorMode == kmcmLight: "Dark" else: "Light")
-    decreaseFontButton = nimkit.newButton("-")
-    increaseFontButton = nimkit.newButton("+")
+    decreaseFontButton = nimkit.newButton("A−")
+    increaseFontButton = nimkit.newButton("A+")
     row = nimkit.newStackView(nimkit.laHorizontal)
   result = KosmoMarkdownControls(
     modeButton: modeButton,
