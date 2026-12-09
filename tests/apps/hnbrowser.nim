@@ -122,6 +122,12 @@ suite "Hacker News reader":
     check "Just a short note." in content
     check "Could not load" notin content
 
+  test "links to the original page by its site or host":
+    check sourceLinkHtml("https://example.com/a?b&c", "example.com") ==
+      "<p><a href=\"https://example.com/a?b&amp;c\">Open example.com in the browser</a></p>"
+    check "Open news.ycombinator.com in the browser" in
+      sourceLinkHtml(HnUrl & "item?id=102", "")
+
   test "shows non-HTML downloads without parsing them":
     check articleHtml("a < b", "text/plain", "https://example.com/a.txt") ==
       "<pre>a &lt; b</pre>"

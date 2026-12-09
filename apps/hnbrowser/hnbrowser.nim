@@ -13,7 +13,9 @@
 ## Links open in the system browser. The left and right arrows step from the
 ## story list to the article, then to the comments, and back, like Miller
 ## columns; up and down move within the focused one. `h`, `j`, `k` and `l`
-## act as the left, down, up and right arrows.
+## act as the left, down, up and right arrows. `o` opens the selected story's
+## article in the system browser and `c` opens its Hacker News page; a link
+## above each article opens it too.
 ##
 ## Build and run with `nim ic -r apps/hnbrowser/hnbrowser.nim`.
 
@@ -98,7 +100,9 @@ proc showStory(browser: HnBrowser, id: string) =
     browser.loader.cancel(browser.article)
   browser.articleUrl = story.url
   browser.viewer.baseUrl = story.url
-  browser.viewer.html = "<p>Loading " & xmltree.escape(story.url) & "…</p>"
+  browser.viewer.html =
+    sourceLinkHtml(story.url, story.site) & "<p>Loading " & xmltree.escape(story.url) &
+    "…</p>"
   if browser.articleStates.getOrDefault(id) != asReady:
     browser.setArticleState(id, asLoading)
   try:
@@ -148,7 +152,9 @@ proc articleDidLoad(browser: HnBrowser, handle: UrlAssetHandle) =
       browser.viewer.html = errorHtml(loaded.errorMessage, story.url)
     return
   try:
-    browser.viewer.html = readFile(loaded.path).articleHtml(loaded.mediaType, story.url)
+    browser.viewer.html =
+      sourceLinkHtml(story.url, story.site) &
+      readFile(loaded.path).articleHtml(loaded.mediaType, story.url)
     browser.setArticleState(id, asReady)
   except CatchableError as error:
     browser.setArticleState(id, asFailed)
@@ -190,14 +196,18 @@ proc storySelectionDidChange(browser: HnBrowser, sender: DynamicAgent) {.slot.} 
   if id in browser.storyData and browser.storyData[id].url != browser.articleUrl:
     browser.showStory(id)
 
+proc openInBrowser(link: string): bool =
+  ## Open a web address in the system browser. False for other addresses.
+  if initUrl(link).isHttpUrl():
+    result = sharedApplication().workspace().openUrl(link).succeeded
+
 protocol HnLinks of TextViewDelegateProtocol:
   method tvClickedLink(
       handler: HnLinkHandler, textView: TextView, link: string, range: TextRange
   ): bool =
     discard textView
     discard range
-    if initUrl(link).isHttpUrl():
-      result = sharedApplication().workspace().openUrl(link).succeeded
+    result = link.openInBrowser()
 
 # Keyboard
 
@@ -242,9 +252,25 @@ proc columnArrow(event: KeyEvent): Key =
   of keyArrowRight, keyL: keyArrowRight
   else: keyUnknown
 
+proc openSelectedStory(browser: HnBrowser, event: KeyEvent): bool =
+  ## `o` opens the selected story's article in the system browser and `c`
+  ## its Hacker News page.
+  let id = browser.selectedId()
+  if event.modifiers != {} or id notin browser.storyData:
+    return
+  case event.key
+  of keyO:
+    result = browser.storyData[id].url.openInBrowser()
+  of keyC:
+    result = id.commentsUrl().openInBrowser()
+  else:
+    discard
+
 proc handleColumnKey(browser: HnBrowser, window: Window, event: KeyEvent): bool =
   ## Move like Miller columns: left and right step between the story list,
   ## the article and the comments; up and down move within the focused one.
+  if browser.focusedPane(window) >= 0 and browser.openSelectedStory(event):
+    return true
   let arrow = event.columnArrow()
   if arrow != keyUnknown and browser.focusedPane(window) >= 0:
     # Navigating with keys shows the focus, even after a click hid it.
