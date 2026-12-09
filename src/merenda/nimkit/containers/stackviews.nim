@@ -362,10 +362,9 @@ proc arrangedMainSizes(
     children: openArray[View],
     naturalSizes: openArray[Size],
     style: StackLayoutStyle,
+    availableMain: float32,
 ): seq[float32] =
-  let
-    axis = style.orientation
-    availableMain = stackView.contentRect(style).size.mainSize(axis)
+  let axis = style.orientation
   case style.distribution
   of svdFill:
     for size in naturalSizes:
@@ -440,6 +439,59 @@ proc alignedCrossFrame(
   of svaTrailing:
     result.origin = contentCrossOrigin + availableCross - result.length
 
+proc fittingHeight(child: View, width: float32, natural: Size): float32 =
+  ## The child's height at `width`, for children whose height depends on
+  ## their width, such as wrapping text. Others keep their natural height.
+  if child.measuresSizeThatFits():
+    child.sizeThatFits(initFittingSize(width = width)).height
+  else:
+    natural.height
+
+proc crossWidth(
+    stackView: StackView,
+    child: View,
+    natural: Size,
+    availableWidth: float32,
+    style: StackLayoutStyle,
+): float32 =
+  ## The width a vertical stack gives `child`, as `alignedCrossFrame` does.
+  if style.alignment == svaFill or stackView.sizingPolicy(child).fillsAxis(laHorizontal):
+    availableWidth
+  else:
+    min(natural.width, availableWidth)
+
+proc stackSizeThatFits(stackView: StackView, proposedSize: FittingSize): Size =
+  ## Height-for-width: lays the children out across the offered width and
+  ## measures each one that wraps at the width it gets there.
+  if not proposedSize.hasWidth:
+    return stackView.intrinsicSizeThatFits(proposedSize)
+  let
+    style = stackView.resolvedStackLayoutStyle()
+    children = stackView.layoutArrangedSubviews()
+    axis = style.orientation
+    insets = style.insets
+    # Measure at the width this returns, so laying the stack out at that size
+    # gives every child the width it was measured with.
+    width = min(stackView.stackNaturalSize().width, proposedSize.width)
+    availableWidth = max(width - insets.horizontal, 0.0'f32)
+  var naturalSizes: seq[Size]
+  for child in children:
+    naturalSizes.add child.fittingSize()
+  var height = 0.0'f32
+  case axis
+  of laVertical:
+    height = style.spacing.totalSpacing(children.len)
+    for index, child in children:
+      let width =
+        stackView.crossWidth(child, naturalSizes[index], availableWidth, style)
+      height += child.fittingHeight(width, naturalSizes[index])
+  of laHorizontal:
+    let mainSizes =
+      stackView.arrangedMainSizes(children, naturalSizes, style, availableWidth)
+    for index, child in children:
+      height = max(height, child.fittingHeight(mainSizes[index], naturalSizes[index]))
+  initSize(width, height + insets.vertical).constrainSize(proposedSize)
+
 proc layoutStackSubviews(stackView: StackView) =
   profileViewPhase(vppArrangement)
   let
@@ -451,8 +503,17 @@ proc layoutStackSubviews(stackView: StackView) =
   var naturalSizes: seq[Size]
   for child in children:
     naturalSizes.add child.fittingSize()
+  if axis == laVertical:
+    # Wrapping children need their height at the width they will get.
+    for index, child in children:
+      if child.measuresSizeThatFits():
+        let width =
+          stackView.crossWidth(child, naturalSizes[index], content.size.width, style)
+        naturalSizes[index].height = child.fittingHeight(width, naturalSizes[index])
 
-  let mainSizes = stackView.arrangedMainSizes(children, naturalSizes, style)
+  let mainSizes = stackView.arrangedMainSizes(
+    children, naturalSizes, style, content.size.mainSize(axis)
+  )
   let spacing = stackView.arrangedSpacing(children, mainSizes, style)
   var mainCursor =
     case axis
@@ -461,7 +522,11 @@ proc layoutStackSubviews(stackView: StackView) =
 
   for index, child in children:
     let
-      naturalCross = naturalSizes[index].crossSize(axis)
+      naturalCross =
+        if axis == laHorizontal:
+          child.fittingHeight(mainSizes[index], naturalSizes[index])
+        else:
+          naturalSizes[index].crossSize(axis)
       cross = stackView.alignedCrossFrame(child, content, naturalCross, style)
       frame =
         initStackFrame(axis, mainCursor, cross.origin, mainSizes[index], cross.length)
@@ -723,6 +788,9 @@ protocol DefaultStackViewLayout of ViewLayoutProtocol:
 
   method layoutIntrinsicContentSize(stackView: StackView): IntrinsicSize =
     initIntrinsicSize(stackView.stackNaturalSize())
+
+  method layoutSizeThatFits(stackView: StackView, proposedSize: FittingSize): Size =
+    stackView.stackSizeThatFits(proposedSize)
 
   method layoutSubviews(stackView: StackView) =
     stackView.layoutStackSubviews()

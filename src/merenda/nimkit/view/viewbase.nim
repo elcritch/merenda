@@ -233,6 +233,7 @@ type
     xRenderSlotRevisions*: Table[RenderSlotId, uint64]
     xInvalidRects*: seq[Rect]
     xBackgroundColor*: Color
+    xCornerRadius*: float32
     xClipsToBounds*: bool
     xFocusRingType*: FocusRingType
     xAlphaValue*: float32

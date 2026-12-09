@@ -1095,6 +1095,13 @@ protocol DefaultScrollViewLayout of ViewLayoutProtocol:
   method layoutSubviews(scrollView: ScrollView) =
     scrollView.tile()
 
+proc ringsFocus(scrollView: ScrollView): bool =
+  ## True while the view it scrolls shows keyboard focus. Like a Cocoa scroll
+  ## view, it then draws that view's focus ring around its own frame.
+  let document = scrollView.documentView()
+  not document.isNil and document.isFocusVisible() and
+    document.focusRingType() != frtNone
+
 protocol DefaultScrollViewDrawing of ViewDrawingProtocol:
   method drawsStyledBackground(scrollView: ScrollView): bool =
     true
@@ -1128,6 +1135,8 @@ protocol DefaultScrollViewDrawing of ViewDrawingProtocol:
         style.box.shadows,
         cornerRadii = style.box.cornerRadii,
       )
+    if scrollView.ringsFocus():
+      context.addFocusRing(context.renderRectFor(context.bounds), style.box)
 
 protocol DefaultScrollerDrawing of ViewDrawingProtocol:
   method drawsStyledBackground(scroller: Scroller): bool =

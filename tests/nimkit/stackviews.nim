@@ -1,4 +1,4 @@
-import std/unittest
+import std/[strutils, unittest]
 
 import sigils/core
 
@@ -634,6 +634,32 @@ suite "nimkit stack views":
     stack.layoutSubtreeIfNeeded()
     check stage.frame().size.height > 0.0
     check buttonRow.frame().size.height > 0.0
+
+  test "stacks give wrapping labels the height of their lines at the width they get":
+    let
+      title = newLabel("word ".repeat(40).strip())
+      footer = newLabel("footer")
+      row = newStackView(laHorizontal)
+      stack = newStackView(laVertical, frame = rect(0, 0, 160, 600))
+      oneLine = newLabel("word").sizeThatFits().height
+    title.wraps = true
+    row.alignment = svaLeading
+    row.addArrangedSubview(newLabel("1."))
+    row.addArrangedSubview(title, svspFillAvailableWidth)
+    stack.alignment = svaLeading
+    stack.distribution = svdNatural
+    stack.addArrangedSubview(row, footer)
+    stack.layoutSubtreeIfNeeded()
+
+    check title.frame().size.height > oneLine * 2.0
+    check row.frame().size.height == title.frame().size.height
+    check footer.frame().origin.y >= row.frame().maxY
+    # Narrower stacks need more lines, so they are taller.
+    let
+      narrow = stack.sizeThatFits(initFittingSize(width = 160)).height
+      wide = stack.sizeThatFits(initFittingSize(width = 600)).height
+    check narrow > wide
+    check wide > oneLine
 
   test "removing a subview removes it from arranged layout":
     let

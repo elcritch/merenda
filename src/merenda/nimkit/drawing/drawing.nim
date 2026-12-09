@@ -927,6 +927,69 @@ proc clippedText*(text: string, width: float32): string =
     ),
   )
 
+proc wrappedLineHeight(style: TextStyle, font: FontRef): float32 =
+  max(style.fontSize, font.fontLineHeight())
+
+proc wrappedLines(text: string, width: float32, font: FontRef): GlyphArrangement =
+  typesetForMeasurement(
+    bumpy.rect(0.0, 0.0, max(width, 1.0'f32), 100000.0),
+    [(fs(font, fill(color(0.0, 0.0, 0.0, 1.0).rgba)), text)],
+    hAlign = Left,
+    vAlign = Top,
+    minContent = false,
+    wrap = true,
+  )
+
+proc wrappedTextSize*(
+    text: string, width: float32, style: TextStyle
+): nimkitTypes.Size =
+  ## The size `text` needs when wrapped to `width`: the widest line, and a
+  ## line height for each line, as `wrappedTextLayout` draws them.
+  let
+    font = style.fontFor()
+    layout = text.wrappedLines(width, font)
+  initSize(
+    min(max(layout.bounding.w, layout.maxSize.x), width),
+    style.wrappedLineHeight(font) * float32(max(layout.lines.len, 1)),
+  )
+
+proc wrappedTextLayout*(
+    rect: nimkitTypes.Rect, text: string, style: TextStyle, alignment = taLeft
+): GlyphArrangement =
+  ## Wraps `text` to the width of `rect`, starting at its top. When the lines
+  ## need more height than `rect` has, the text is cut so that it ends in an
+  ## ellipsis on the last line that fits.
+  let
+    font = style.fontFor()
+    width = rect.size.width
+    maximumLines =
+      max(int(rect.size.height / style.wrappedLineHeight(font) + 0.01'f32), 1)
+  proc fits(candidate: string): bool =
+    candidate.wrappedLines(width, font).lines.len <= maximumLines
+
+  var visible = text
+  if not text.fits():
+    # Cut the source text, not the laid-out glyphs: a glyph such as a
+    # ligature can stand for several characters.
+    var
+      low = 0
+      high = text.runeLen()
+    while low < high:
+      let middle = (low + high + 1) div 2
+      if (text.runePrefix(middle) & TextEllipsis).fits():
+        low = middle
+      else:
+        high = middle - 1
+    visible = text.runePrefix(low).strip(leading = false) & TextEllipsis
+  typeset(
+    rect.toFigRect,
+    [(fs(font, fill(style.color.rgba)), visible)],
+    hAlign = alignment.toFontHorizontal,
+    vAlign = Top,
+    minContent = false,
+    wrap = true,
+  )
+
 proc textNode(
     rect: nimkitTypes.Rect, text: string, style: TextStyle, alignment = taLeft
 ): Fig =

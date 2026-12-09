@@ -29,6 +29,19 @@ suite "Foundation URLs":
     check initUrl("file:///tmp/icon%202.png").localFilePath() == "/tmp/icon 2.png"
     check initUrl("https://example.com/icon.png").localFilePath("/tmp") == ""
 
+  test "resolves page references against a base URL":
+    const Base = "https://example.com/blog/post.html?x=1"
+    check "img/a.png".resolvedAgainst(Base) == "https://example.com/blog/img/a.png"
+    check "/about".resolvedAgainst(Base) == "https://example.com/about"
+    check "../up.html".resolvedAgainst(Base) == "https://example.com/up.html"
+    check "//cdn.example.org/c.png".resolvedAgainst(Base) ==
+      "https://cdn.example.org/c.png"
+    check "https://other.org/x".resolvedAgainst(Base) == "https://other.org/x"
+    check "mailto:a@example.com".resolvedAgainst(Base) == "mailto:a@example.com"
+    check "#notes".resolvedAgainst(Base) == "#notes"
+    check "".resolvedAgainst(Base) == ""
+    check "img/a.png".resolvedAgainst("") == "img/a.png"
+
   test "treats Windows drive paths as local files":
     let
       drivePath = r"C:\Users\tester\project\file.txt"

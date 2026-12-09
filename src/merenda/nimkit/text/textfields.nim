@@ -36,6 +36,7 @@ type
     tfEditing
     tfDropdownIndicator
     tfBezelHidden
+    tfWraps
 
   TextFieldFlags = set[TextFieldFlag]
 
@@ -971,6 +972,16 @@ protocol DefaultTextFieldDrawing of ViewDrawingProtocol:
       )
       return
 
+    if tfWraps in textField.xFlags and not textField.isEditing:
+      let textRect = style.textFieldTextRect(textField.bounds)
+      discard context.addText(
+        textRect,
+        wrappedTextLayout(
+          textRect, textField.stringValue, style.text, textField.alignment
+        ),
+      )
+      return
+
     textField.syncLayout(style)
     let
       manager = textField.xLayoutManager
@@ -1145,6 +1156,16 @@ protocol DefaultTextFieldAccessibility of AccessibilityProtocol:
   method accessibilityBoundsForLine(textField: TextField, line: int): Rect =
     textField.rectToWindow(textField.layoutManager().lineBounds(line))
 
+proc wrappedSize(textField: TextField, width: float32): Size =
+  ## The field's size when its text wraps to fit `width`.
+  let
+    style = textField.effectiveAppearance().resolveTextFieldStyle(
+        textField.textFieldStyleContext(), textField.textColor()
+      )
+    textWidth = style.textFieldTextRect(rect(0.0, 0.0, width, 0.0)).size.width
+    textSize = textField.stringValue().wrappedTextSize(textWidth, style.text)
+  initSize(width, style.textFieldControlSize(textSize).height)
+
 protocol DefaultTextFieldCellMeasurement of CellMeasurementProtocol:
   method cellSize(cell: TextFieldCell): IntrinsicSize =
     let view = cell.controlView()
@@ -1165,6 +1186,9 @@ protocol DefaultTextFieldCellMeasurement of CellMeasurementProtocol:
     initIntrinsicSize(style.textFieldControlSize(textNaturalSize("", style.text)))
 
   method cellSizeForBounds(cell: TextFieldCell, bounds: Rect): Size =
+    let view = cell.controlView()
+    if view of TextField and tfWraps in TextField(view).xFlags:
+      return TextField(view).wrappedSize(bounds.size.width)
     cell.cellSize().resolveIntrinsicSize(bounds.size)
 
 proc initTextFieldCellFields*(cell: TextFieldCell) =
@@ -1239,6 +1263,32 @@ proc `labelStyle=`*(label: Label, style: LabelStyle) =
   label.xLabelStyle = style
   label.styleClasses = style.labelStyleClasses()
   label.alignment = style.defaultAlignment()
+
+protocol WrappingLabelLayout of ViewLayoutProtocol:
+  method layoutSizeThatFits(label: Label, proposedSize: FittingSize): Size =
+    # Wrapping text is as tall as its lines at the offered width.
+    if tfWraps in label.xFlags and proposedSize.hasWidth:
+      label.wrappedSize(proposedSize.width).constrainSize(proposedSize)
+    else:
+      label.intrinsicSizeThatFits(proposedSize)
+
+proc wraps*(label: Label): bool =
+  ## Whether the label wraps its text onto as many lines as its height holds,
+  ## instead of clipping it to one line. `sizeThatFits` with a width then
+  ## gives the height of the wrapped text.
+  tfWraps in label.xFlags
+
+proc `wraps=`*(label: Label, wraps: bool) =
+  if label.wraps == wraps:
+    return
+  if wraps:
+    label.xFlags.incl(tfWraps)
+    if not label.measuresSizeThatFits():
+      discard label.withProtocol(WrappingLabelLayout)
+  else:
+    label.xFlags.excl(tfWraps)
+  label.invalidateIntrinsicContentSize()
+  label.needsDisplay = true
 
 proc initLabelFields*(
     label: Label, value = "", style: LabelStyle = lsBody, frame: Rect = AutoRect
