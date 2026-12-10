@@ -4,6 +4,9 @@
 
 - Merenda uses HarfNim 0.3.0 or newer by default with automatic font fallback.
   Pass `-d:figdrawTextBackend=runtime` to use HarfBuzz and FriBidi with Pixie fallback.
+- The Hacker News reader is now Fixpoint. It also handles text-only pages
+  served as HTML.
+- The Yoggy documentation browser now builds from `apps/yoggy/yoggy.nim`.
 
 ## 0.36.2
 

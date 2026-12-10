@@ -3,7 +3,7 @@
 ## Project Structure & Modules
 - `src/`: Core library modules for the project.
 - `tests/`: Unit tests using Nim's `unittest` plus a `config.nims` that enables ARC/threads and debug flags.
-- `apps/`: Complete applications built on Merenda, one folder each, such as `apps/hnbrowser/`. Keep an app's non-GUI logic, such as parsing, in a subfolder like `parsing/` so tests can import it without the GUI.
+- `apps/`: Complete applications built on Merenda, one folder each, such as `apps/fixpoint/`. Keep an app's non-GUI logic, such as parsing, in a subfolder like `parsing/` so tests can import it without the GUI.
 - Root files: `merenda.nimble` (package manifest), `README.md` (usage), `CHANGES.md` (history).
 
 ## README Scope

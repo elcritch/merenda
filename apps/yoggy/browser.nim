@@ -5,12 +5,12 @@ import threading/smartptrs
 
 import sigils/[core, threadProxies, threads]
 
-import ../foundation/[backgroundworkers, urls]
-import ../services/assetcache
-import ../nimkit as nimkit
-from ../nimkit/view/viewgeometry import setFrameFromLayout
-import ../nimkit/text/htmlmarkdown
-import ./[devdocs, markdowndocs]
+import merenda/foundation/[backgroundworkers, urls]
+import merenda/services/assetcache
+import merenda/nimkit as nimkit
+from merenda/nimkit/view/viewgeometry import setFrameFromLayout
+import merenda/nimkit/text/htmlmarkdown
+import ./docsets/[devdocs, markdowndocs]
 
 const
   YoggyControlInset = 8.0'f32

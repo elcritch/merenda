@@ -42,6 +42,7 @@ proc parseReadStories*(text: string): ReadStories =
       result.incl id
 
 proc readStoriesPath*(): string =
+  # Keep the original directory so existing read history carries over.
   getConfigDir() / "merenda-hn-browser" / "read-stories"
 
 proc loadReadStories*(path = readStoriesPath()): ReadStories =

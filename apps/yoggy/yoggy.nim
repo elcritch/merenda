@@ -11,9 +11,10 @@ Yoggy requires the "yoggy" feature. Enable it with Atlas:
 
 import std/[os, strutils]
 
-import ../nimkit as nimkit
-import ../nimkit/text/htmlmarkdown
-import ./[browser, devdocs]
+import merenda/nimkit as nimkit
+import merenda/nimkit/text/htmlmarkdown
+import ./browser
+import ./docsets/devdocs
 
 export browser, devdocs, htmlmarkdown
 

@@ -1,5 +1,7 @@
 --path:
   "../src"
+--path:
+  "../apps"
 --define:
   "figdraw.vulkanReadback"
 --define:

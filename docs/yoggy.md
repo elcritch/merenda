@@ -7,7 +7,7 @@ documentation sets and renders their pages natively with NimKit's Markdown view.
 
 ```sh
 atlas install -tuk --features:yoggy
-nim c -o:yoggy src/merenda/yoggy/yoggy.nim
+nim c -o:yoggy apps/yoggy/yoggy.nim
 ./yoggy               # open the browser
 ./yoggy tables.hash   # open it with a search
 ```
