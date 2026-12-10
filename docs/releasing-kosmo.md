@@ -14,28 +14,29 @@ Each executable archive also includes the notices for Kosmo's bundled IBM Plex
 Sans and JetBrains Mono Nerd Font Mono resources. On macOS the notices live in
 the app's `Contents/Resources` directory.
 
+Merenda and Kosmo use HarfNim for text shaping and automatic font fallback by
+default. Pass one of these flags to the Nim compiler to choose a different backend.
+
+- `-d:figdrawTextBackend=runtime` uses HarfBuzz 7 or newer and FriBidi when
+  available, with Pixie as a fallback.
+- `-d:figdrawTextBackend=harfbuzzy` selects HarfBuzz and FriBidi at build time.
+- `-d:figdrawTextBackend=pixie` selects Pixie at build time.
+
+The Linux amd64 musl build selects HarfBuzzy with `-d:harfbuzzyStatic` and
+links both native text libraries statically. Linux and FreeBSD builds that
+select the runtime backend discover the shared libraries on the system.
+
+For Linux builds using the runtime backend, install the libraries with
+`sudo apt install libharfbuzz0b libfribidi0` on Debian/Ubuntu,
+`sudo pacman -S harfbuzz fribidi` on Arch, or
+`sudo dnf install harfbuzz fribidi` on Fedora.
+
 macOS bundles minimal HarfBuzz and FriBidi libraries built for macOS 13 in
 `Contents/Frameworks`, with their notices in `Contents/Resources/text-library-licenses`.
-Windows archives place the text DLLs beside `kosmo.exe`; the installer copies
-them together and installs their notices with the font notices. Regular Linux
-and FreeBSD builds discover system HarfBuzz and FriBidi libraries at runtime.
-The Linux amd64 musl build compiles and links both text libraries statically
-with `-d:harfbuzzyStatic`. The local macOS installer uses the same shared-library
-build and bundling scripts as macOS CI, including runtime paths into
-`Contents/Frameworks`, text-library notices, and library code signatures.
-
-For regular Linux builds, install the runtime libraries with `sudo apt install
-libharfbuzz0b libfribidi0` on Debian/Ubuntu, `sudo pacman -S harfbuzz fribidi`
-on Arch, or `sudo dnf install harfbuzz fribidi` on Fedora.
-Debian 12 provides HarfBuzz 6, so its amd64 users can choose `--static` for
-shaping with the bundled newer library.
-
-Shared builds use FigDraw 0.46.3's runtime backend selection: when HarfBuzz 7
-or newer and FriBidi are available, Kosmo enables shaping and automatic
-system-font fallback. Missing or unsupported text libraries select Pixie
-instead. macOS and Windows still bundle the shared libraries to provide shaping
-without a separate installation. `-d:harfbuzzDynlib` selects the bundled HarfBuzz
-path, and `-d:harfbuzzyFribidiDynlib` selects FriBidi.
+The local macOS installer uses the same bundling scripts as CI. Windows archives
+place the text DLLs beside `kosmo.exe`, and the installer copies them and their
+notices. Use `-d:harfbuzzDynlib` and `-d:harfbuzzyFribidiDynlib` to specify the
+library paths for an alternate backend.
 
 The five bundled Moe themes are embedded in the executable and installed into
 Kosmo's platform asset cache for Moe's file-based theme loader. Release archives

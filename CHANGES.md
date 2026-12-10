@@ -22,8 +22,8 @@
 - Ctrl-scroll moves three times as far in Hacker News articles.
 - Hacker News comment bylines use smaller, muted text that follows the reader theme.
 - Markdown and HTML viewers shade alternating table rows.
-- HarfNim builds use system font fallback for glyphs missing from the selected
-  font.
+- Merenda uses HarfNim by default with automatic font fallback. Pass
+  `-d:figdrawTextBackend=runtime` to use HarfBuzz and FriBidi with Pixie fallback.
 
 ## 0.36.2
 
