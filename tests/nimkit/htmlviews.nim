@@ -330,3 +330,29 @@ suite "HtmlView":
     check storage.attributesFor("²").link == "#fn-2"
     # Letters have no script characters everywhere, so they shrink instead.
     check storage.attributesFor("st").fontSize < storage.attributesFor("1").fontSize
+
+  test "renders small print with quiet text and usable links":
+    let
+      style = initMarkdownStyle()
+      view = newHtmlView(
+        "<p><small>By Alice <a href=\"#notes\">notes</a></small> " &
+          "<a href=\"#body\">body link</a> and normal text.</p>",
+        style = style,
+      )
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownRendering()
+    let
+      storage = view.textStorage()
+      byline = storage.attributesFor("By Alice")
+      notes = storage.attributesFor("notes")
+      body = storage.attributesFor("normal text")
+      bodyLink = storage.attributesFor("body link")
+    check byline.fontSize < body.fontSize
+    check byline.fontFace == body.fontFace
+    check byline.foregroundColor != body.foregroundColor
+    check notes.fontSize == byline.fontSize
+    check notes.foregroundColor == byline.foregroundColor
+    check notes.link == "#notes"
+    check notes.underlineStyle == tldsSingle
+    check body.fontSize == style.bodyFontSize
+    check bodyLink.foregroundColor == style.linkColor

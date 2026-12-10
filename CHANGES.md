@@ -17,6 +17,10 @@
   card without remeasuring the story list.
 - Back and Next browse Hacker News story pages. A- and A+ change article and
   comment text size.
+- The Hacker News reader places paging and refresh below the story list. The
+  reader toolbar offers bundled text themes, a light/dark switch, and text size.
+- Ctrl-scroll moves three times as far in Hacker News articles.
+- Hacker News comment bylines use smaller, muted text that follows the reader theme.
 - Markdown and HTML viewers shade alternating table rows.
 - HarfNim builds use system font fallback for glyphs missing from the selected
   font.

@@ -137,7 +137,7 @@ xychart-beta
     let html = Story(title: "A <Post>").commentsHtml(thread)
     check "A &lt;Post&gt;" in html
     # Replies indent without being set as quotes; only quoted text is.
-    check "<dl><dd><p><strong>grace</strong>" in html
+    check "<dl><dd><p><small>grace · 1 hour ago" in html
     check "<blockquote><p>First</p></blockquote><p>A reply</p>" in html
     check "[deleted]" in html
 
@@ -148,8 +148,8 @@ xychart-beta
     let html = Story(title: "Thread").commentsHtml(thread)
     # b and d, both replies to a, share one definition: one unbroken line.
     check html.count("<dl>") == 2
-    check "<p>c</p></dd></dl><p><strong>d" in html
-    check "<p>d</p></dd></dl><p><strong>e" in html
+    check "<p>c</p></dd></dl><p><small>d" in html
+    check "<p>d</p></dd></dl><p><small>e" in html
     check html.count("<dl>") == html.count("</dl>")
 
   test "folds a comment and its replies down to its first line":
@@ -262,9 +262,9 @@ suite "Hacker News account":
       }.toTable
       html = story.commentsHtml(thread, votes)
     check "<a href=\"#hn-vote-unvote-1\">unvote</a>" in html
-    check "<a href=\"#hn-vote-up-2\">▲</a> <a href=\"#hn-vote-down-2\">▼</a> " &
-      "<strong>ada" in html
-    check "<p><strong>grace" in html
+    check "<p><small><a href=\"#hn-vote-up-2\">▲</a> " &
+      "<a href=\"#hn-vote-down-2\">▼</a> ada" in html
+    check "<p><small>grace" in html
     check parseVoteHref("#hn-vote-down-2") == (vdDown, "2")
     check parseVoteHref("#notes").id.len == 0
 

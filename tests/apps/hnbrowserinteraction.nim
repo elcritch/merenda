@@ -1,4 +1,5 @@
 import std/[importutils, monotimes, options, os, strutils, tempfiles, unittest]
+from std/unicode import runeLen
 
 include ../../apps/hnbrowser/hnbrowser
 
@@ -6,6 +7,23 @@ privateAccess(HnAccount)
 privateAccess(UrlAssetHandle)
 
 suite "Hacker News reader interaction":
+  test "Control-scroll triples the article's wheel movement":
+    let
+      root = createTempDir("merenda-hn-article-scroll-", "")
+      loader = newUrlAssetLoader("hn-article-scroll-test", cacheDirectory = root)
+      browser = newHnBrowser(loader)
+      scroll = browser.viewer.scrollView()
+    defer:
+      browser.stopArticleLoading()
+      browser.account.close()
+      loader.close()
+      removeDir(root)
+    let
+      normal = scroll.scrollWheelDelta(ScrollEvent(deltaY: -1))
+      fast = scroll.scrollWheelDelta(ScrollEvent(deltaY: -1, modifiers: {kmControl}))
+    check normal.y == WheelLine
+    check fast.y == normal.y * 3
+
   test "cached articles load asynchronously and superseded results leave the new article loading":
     let
       root = createTempDir("merenda-hn-article-", "")
@@ -183,28 +201,120 @@ suite "Hacker News reader interaction":
 
   test "reader text controls resize both tabs and keep sizes in range":
     let
+      thread = Story(title: "Thread").commentsHtml(
+        [
+          Comment(
+            id: "101", user: "ada", age: "1 hour ago", html: "<p>Example reply.</p>"
+          )
+        ]
+      )
       browser = HnBrowser(
         viewer: newHtmlView(style = readerStyle()),
-        comments: newHtmlView(style = threadStyle()),
+        comments: newHtmlView(thread, style = threadStyle()),
       )
       controls = browser.readerControls()
       decrease = Button(controls.viewWithIdentifier("decrease-font"))
       increase = Button(controls.viewWithIdentifier("increase-font"))
+      colorMode = Button(controls.viewWithIdentifier("reader-color-mode"))
+      picker = PopupMenuButton(controls.viewWithIdentifier("themes"))
       heading = browser.viewer.markdownStyle().headingFontSizes[0]
     defer:
       controls.clear()
+    proc checkBylineFontSize(bodySize: float32) =
+      require browser.comments.waitForMarkdownParsing()
+      require browser.comments.waitForMarkdownRendering()
+      let storage = browser.comments.textStorage()
+      let text = storage.stringValue()
+      let bylineIndex = text.find("ada")
+      let bodyIndex = text.find("Example reply.")
+      require bylineIndex >= 0 and bodyIndex >= 0
+      check storage.attributesAt(text[0 ..< bylineIndex].runeLen()).fontSize ==
+        bodySize * 0.875'f32
+      check storage.attributesAt(text[0 ..< bodyIndex].runeLen()).fontSize == bodySize
+
+    check picker.title() == "Dark"
+    check colorMode.icon.len == sunIcon().len
+    checkBylineFontSize(ReaderFontSize)
     require increase.sendAction()
     check browser.viewer.markdownStyle().bodyFontSize == ReaderFontSize + 1
     check browser.comments.markdownStyle().bodyFontSize == ReaderFontSize + 1
     check browser.viewer.markdownStyle().headingFontSizes[0] > heading
+    checkBylineFontSize(ReaderFontSize + 1)
+    require colorMode.sendAction()
+    controls.flushBindings()
+    check picker.title() == "GitHub Light"
+    check colorMode.icon.len == moonIcon().len
+    check browser.viewer.markdownStyle().backgroundColor.r > 0.5'f32
+    check browser.comments.markdownStyle().backgroundColor ==
+      browser.viewer.markdownStyle().backgroundColor
+    check browser.viewer.markdownStyle().bodyFontSize == ReaderFontSize + 1
+    let themes = picker.menu()
+    var dracula: MenuItem
+    for index in 0 ..< themes.len():
+      if themes[index].title() == "Dracula":
+        dracula = themes[index]
+    require not dracula.isNil
+    require dracula.perform(browser)
+    controls.flushBindings()
+    check picker.title() == "Dracula"
+    check dracula.state() == bsOn
+    check themes[1].state() == bsOff
+    check colorMode.icon.len == sunIcon().len
+    check browser.viewer.markdownStyle().backgroundColor.r < 0.5'f32
+    check browser.comments.markdownStyle().backgroundColor ==
+      browser.viewer.markdownStyle().backgroundColor
     require decrease.sendAction()
     check browser.viewer.markdownStyle().bodyFontSize == ReaderFontSize
+    checkBylineFontSize(ReaderFontSize)
     browser.changeReaderFontSize(100)
     require increase.sendAction()
     check browser.viewer.markdownStyle().bodyFontSize == MaximumReaderFontSize
     browser.changeReaderFontSize(-100)
     require decrease.sendAction()
     check browser.comments.markdownStyle().bodyFontSize == MinimumReaderFontSize
+
+  test "reader tools sit above the article and paging sits below the story list":
+    let
+      browser = HnBrowser(
+        collection: newCollectionView(),
+        tabs: newTabView(),
+        loading: newSigil(false),
+        pageNavigation: newSigil[set[StoryPageChange]]({spNext}),
+        status: newSigil("30 stories, updated 14:35"),
+        user: newSigil("reader"),
+      )
+      root = browser.browserContent()
+    proc controlRect(identifier: string): Rect =
+      let control = root.viewWithIdentifier(identifier)
+      require not control.isNil
+      control.rectToView(control.bounds(), root)
+
+    for width in [760.0'f32, 1280.0'f32]:
+      root.frame = rect(0, 0, width, 640)
+      root.layoutSubtreeIfNeeded()
+      check root.viewWithIdentifier("load").isNil
+      let
+        storyList = browser.collection.rectToView(browser.collection.bounds(), root)
+        reader = browser.tabs.rectToView(browser.tabs.bounds(), root)
+        login = controlRect("login")
+        themes = controlRect("themes")
+        colorMode = controlRect("reader-color-mode")
+        increase = controlRect("increase-font")
+        status = controlRect("status")
+        refresh = controlRect("refresh")
+        back = controlRect("previous-page")
+        next = controlRect("next-page")
+      check login.maxX <= storyList.maxX
+      check themes.minX >= reader.minX
+      check themes.size.width >= 160.0'f32
+      check themes.maxX < colorMode.minX
+      check themes.size.height >= colorMode.size.height - 1.0'f32
+      check increase.maxX <= reader.maxX
+      check increase.maxY <= reader.minY
+      check status.minY >= storyList.maxY
+      check status.maxX < refresh.minX
+      check refresh.maxX < back.minX
+      check back.maxX < next.minX
 
   test "handles vote and fold links only from the comments view":
     let browser = HnBrowser(

@@ -104,6 +104,7 @@ type
     htSearch = "search"
     htSection = "section"
     htSelect = "select"
+    htSmall = "small"
     htSource = "source"
     htSpan = "span"
     htStrike = "strike"
@@ -249,6 +250,8 @@ func elementKind(tag: HtmlTag): DocKind =
     dkHardBreak
   of htSpan:
     dkSpan
+  of htSmall:
+    dkSmall
   else:
     dkUnknown
 

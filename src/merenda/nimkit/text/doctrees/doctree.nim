@@ -58,6 +58,7 @@ type
     dkImage
     dkHtml ## Inline raw HTML from Markdown, kept as its text child.
     dkSpan
+    dkSmall ## Small print or a side comment.
     # Elements kept by name, rendered as their contents.
     dkUnknown
 
@@ -147,7 +148,7 @@ type
 
 const
   BlockKinds* = {dkParagraph .. dkFrontMatter}
-  InlineKinds* = {dkText .. dkSpan}
+  InlineKinds* = {dkText .. dkSmall}
   LeafKinds* = {dkText, dkSoftBreak, dkHardBreak, dkThematicBreak, dkImage}
 
 static:

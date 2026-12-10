@@ -1,7 +1,5 @@
-## A Hacker News reader in the layout of Figuro's `hnbrowser` example: a Load
-## button across the top, story cards on the left and, on the right, tabs for
-## the selected article and its comment thread, both rendered natively by
-## `HtmlView`.
+## A Hacker News reader with story cards on the left and tabs for the selected
+## article and its comment thread on the right, both rendered by `HtmlView`.
 ##
 ## The toolbar and the story cards are DirectViews. The cards are virtualized
 ## rows of a `CollectionView` backed by an `ArrayController`, so selecting a
@@ -48,12 +46,14 @@ const
   ArticleSpinnerSize = 32.0'f32
   WindowMargin = 12.0'f32 ## Space between the window's edges and its content.
   FocusRingRoom = 4.0'f32 ## Room in the list's pane for the focus ring around it.
+  ToolbarVerticalInset = 10.0'f32
   SelectedCardColor = color(0.80, 0.52, 0.16, 0.42)
   CardColor = color(0.55, 0.55, 0.50, 0.12)
   ReadTitleClass = "read"
   ReadTitleCss = "text-field.label.read { color: rgba(58%, 58%, 56%, 1); }"
     ## Dims the titles of stories already read.
   ReaderBackground = ContentThemeColor(red: 30, green: 30, blue: 33)
+  LightReaderPalette = staticRead("../../data/contentthemes/gitHub-light.toml")
   FigureSpace = "\xE2\x80\x87" ## A space as wide as a digit.
   WheelLine = 10.0'f32
     ## Points per wheel line, as in Cocoa. The host reports trackpad movement
@@ -61,6 +61,7 @@ const
   ReaderFontSize = 16.0'f32
   MinimumReaderFontSize = 9.0'f32
   MaximumReaderFontSize = 28.0'f32
+  ReaderThemePickerWidth = 180.0'f32
 
 type
   StoryPageChange = enum
@@ -98,6 +99,7 @@ type
     commentsTab: TabViewItem
     loading: Sigil[bool]
     pageNavigation: Sigil[set[StoryPageChange]]
+    readerThemeSelection: Sigil[ContentTheme]
     status: Sigil[string]
     user: Sigil[string] ## The signed-in account, or empty.
     articleId: string
@@ -823,39 +825,24 @@ proc storyCard(row: DirectView, browser: HnBrowser, id: string) =
           Label(identifier = "state", labelStyle = lsStatus):
             this.stringValue = state.stateMark(read)
 
-proc toolbar(browser: HnBrowser): DirectView =
-  ## A wide Load button centered across the window, with the status and the
-  ## login button beside it.
+proc accountControls(browser: HnBrowser): DirectView =
   result = newDirectView()
   result.viewBody:
     HStack:
-      this.distribution = svdFillEqually
+      this.distribution = svdFill
       this.alignment = svaCenter
-      this.spacing = 16
-      # With the window margin, the title lines up with the cards' text.
-      this.edgeInsets = insets(12, 4)
+      this.spacing = 8
+      this.edgeInsets = insets(ToolbarVerticalInset, 4)
       Label(identifier = "title", labelStyle = lsTitle):
         this.stringValue = "Hacker News"
         this.alignment = taLeft
-      Button("Load", identifier = "load", focusable = false):
-        this.bindValue("loading", browser.loading) do(button: Button, value: bool):
-          button.title = (if value: "Loading…" else: "Load")
+        this.arrangedSizing = svspFillAvailableWidth
+      Button("Log in", identifier = "login", focusable = false):
+        this.bindValue("user", browser.user) do(button: Button, value: string):
+          button.title = (if value.len > 0: "Log out " & value
+          else: "Log in")
         this.onAction(browser) do(this: Button, receiver: HnBrowser):
-          receiver.reload()
-      HStack:
-        this.distribution = svdNatural
-        this.alignment = svaCenter
-        this.spacing = 12
-        Label(identifier = "status", labelStyle = lsStatus):
-          this.arrangedSizing = svspFillAvailableWidth
-          this.bindValue("status", browser.status) do(label: Label, value: string):
-            label.stringValue = value
-        Button("Log in", identifier = "login", focusable = false):
-          this.bindValue("user", browser.user) do(button: Button, value: string):
-            button.title = (if value.len > 0: "Log out " & value
-            else: "Log in")
-          this.onAction(browser) do(this: Button, receiver: HnBrowser):
-            receiver.toggleLogin()
+          receiver.toggleLogin()
 
 proc storyPageControls(browser: HnBrowser): DirectView =
   result = newDirectView()
@@ -863,8 +850,20 @@ proc storyPageControls(browser: HnBrowser): DirectView =
     HStack:
       this.distribution = svdNatural
       this.alignment = svaCenter
-      this.spacing = 6
-      this.edgeInsets = insets(0, 6, 6, 6)
+      this.spacing = 8
+      this.edgeInsets = insets(0, 8)
+      Label(identifier = "status", labelStyle = lsStatus):
+        this.setCompressionPriority(LayoutPriorityLow, laHorizontal)
+        this.bindValue("status", browser.status) do(label: Label, value: string):
+          label.stringValue = value
+      Button("↻", identifier = "refresh", focusable = false):
+        this.accessibilityLabel = "Refresh story list"
+        this.toolTip = "Refresh story list"
+        this.addStyleClass(ToolbarButtonStyleClass)
+        this.bindValue("loading", browser.loading) do(button: Button, busy: bool):
+          button.enabled = not busy
+        this.onAction(browser) do(this: Button, receiver: HnBrowser):
+          receiver.reload()
       Button("Back", identifier = "previous-page", focusable = false):
         this.accessibilityLabel = "Previous story page"
         this.bindValue("paging", browser.pageNavigation) do(
@@ -895,14 +894,88 @@ proc changeReaderFontSize(browser: HnBrowser, step: float32) =
       heading *= scale
     view.markdownStyle = style
 
+proc readerTheme(light = false): ContentTheme =
+  if light:
+    return initContentTheme(
+      "GitHub Light", parseContentPalette(LightReaderPalette), "reader-light"
+    )
+  var palette = initContentPalette()
+  palette.background = ReaderBackground
+  initContentTheme("Dark", palette, "reader-dark")
+
+func isDarkReaderTheme(theme: ContentTheme): bool =
+  let background = theme.palette.background.toColor()
+  0.2126'f32 * background.r + 0.7152'f32 * background.g + 0.0722'f32 * background.b <
+    0.5'f32
+
+proc setReaderTheme(browser: HnBrowser, theme: ContentTheme) =
+  browser.viewer.contentTheme = theme
+  browser.comments.contentTheme = theme
+  browser.readerThemeSelection <- theme
+
+proc readerThemeItem(browser: WeakRef[HnBrowser], theme: ContentTheme): MenuItem =
+  let action = actionSelector("hnbrowser.setReaderTheme")
+  result = newMenuItem(theme.name, action)
+  result.identifier = theme.identifier
+  result.validates = false
+  result.target = newActionTarget(action) do(sender: DynamicAgent):
+    discard sender
+    if not browser.isNil:
+      browser[].setReaderTheme(theme)
+
+proc readerThemeMenu(browser: HnBrowser): Menu =
+  result = newMenu("Reader themes")
+  let
+    owner = browser.unsafeWeakRef()
+    dark = readerTheme()
+    light = readerTheme(light = true)
+  discard result.add(readerThemeItem(owner, dark))
+  discard result.add(readerThemeItem(owner, light))
+  for theme in discoverContentThemes(installBundledContentThemes()):
+    if theme.kind == ctkFile and theme.name != light.name:
+      discard result.add(readerThemeItem(owner, theme))
+
+proc showReaderThemeSelection(picker: PopupMenuButton, theme: ContentTheme) =
+  picker.title = theme.name
+  let items = picker.menu()
+  for index in 0 ..< items.len():
+    let item = items[index]
+    item.state = (if item.identifier() == theme.identifier: bsOn else: bsOff)
+
+proc showReaderColorMode(button: Button, theme: ContentTheme) =
+  if theme.isDarkReaderTheme():
+    button.icon = sunIcon()
+    button.accessibilityLabel = "Switch to light reader"
+  else:
+    button.icon = moonIcon()
+    button.accessibilityLabel = "Switch to dark reader"
+  button.toolTip = button.accessibilityLabel()
+
 proc readerControls(browser: HnBrowser): DirectView =
+  if browser.readerThemeSelection.isNil:
+    browser.readerThemeSelection = newSigil(readerTheme())
+  let menu = browser.readerThemeMenu()
   result = newDirectView()
   result.viewBody:
     HStack:
-      this.distribution = svdNatural
-      this.alignment = svaCenter
-      this.spacing = 6
-      this.edgeInsets = insets(0, 6, 6, 6)
+      this.distribution = svdFill
+      this.alignment = svaFill
+      this.spacing = 8
+      this.edgeInsets = insets(ToolbarVerticalInset, 4)
+      View:
+        this.arrangedSizing = svspFillAvailableWidth
+      PopupMenuButton(
+        "", menu, rect(0, 0, ReaderThemePickerWidth, 28), identifier = "themes"
+      ):
+        this.accessibilityLabel = "Reader theme"
+        this.toolTip = "Reader theme"
+        this.bindValue("theme", browser.readerThemeSelection, showReaderThemeSelection)
+      Button("", identifier = "reader-color-mode", focusable = false):
+        this.bindValue("theme", browser.readerThemeSelection, showReaderColorMode)
+        this.onAction(browser) do(this: Button, receiver: HnBrowser):
+          receiver.setReaderTheme(
+            readerTheme(receiver.readerThemeSelection{}.isDarkReaderTheme())
+          )
       Button("A-", identifier = "decrease-font", focusable = false):
         this.accessibilityLabel = "Decrease reader text size"
         this.onAction(browser) do(this: Button, receiver: HnBrowser):
@@ -914,10 +987,8 @@ proc readerControls(browser: HnBrowser): DirectView =
 
 proc readerStyle(): MarkdownStyle =
   ## A dark reading theme that matches the window instead of white paper.
-  var palette = initContentPalette()
-  palette.background = ReaderBackground
   result = initMarkdownStyle()
-  result.applyContentTheme(initContentTheme("Reader", palette, "reader"))
+  result.applyContentTheme(readerTheme())
   result.bodyFontSize = ReaderFontSize
   result.documentInsets = insets(18, 28)
 
@@ -1001,6 +1072,7 @@ proc newHnBrowser(
     result.comments.scrollView(),
   ]:
     scrollView.lineScroll = WheelLine
+  result.viewer.scrollView().controlScrollMultiplier = 3.0'f32
   result.loader.connect(urlAssetDidFinish, result, assetDidFinish)
   var worker = HnArticleWorker(generation: result.articleGeneration)
   result.articleWorker = worker.moveToThread(backgroundWorkerPool())
@@ -1023,6 +1095,32 @@ proc newHnBrowser(
     selectionControllerDidChange, result, storySelectionDidChange
   )
 
+proc browserContent(browser: HnBrowser): StackView =
+  let
+    split = newSplitView(laHorizontal)
+    listPane = newStackView(laVertical)
+    readerPane = newStackView(laVertical)
+
+  # Reserve room for the story list's focus ring.
+  listPane.alignment = svaFill
+  listPane.edgeInsets = insets(FocusRingRoom)
+  listPane.addArrangedSubview(browser.accountControls())
+  listPane.addArrangedSubview(browser.collection, svspFillAvailableSpace)
+  readerPane.alignment = svaFill
+  readerPane.edgeInsets = insets(FocusRingRoom)
+  readerPane.addArrangedSubview(browser.readerControls())
+  readerPane.addArrangedSubview(browser.tabs, svspFillAvailableSpace)
+  split.addPane(listPane, minSize = 320.0)
+  split.addPane(readerPane, minSize = 360.0)
+  split.restoreState(SplitViewState(fractions: @[SidebarFraction, 1 - SidebarFraction]))
+
+  result = newStackView(laVertical)
+  result.alignment = svaFill
+  result.spacing = 4
+  result.edgeInsets = insets(0, WindowMargin, WindowMargin, WindowMargin)
+  result.addArrangedSubview(split, svspFillAvailableSpace)
+  result.addArrangedSubview(browser.storyPageControls())
+
 when not defined(merendaTests):
   let
     app = sharedApplication()
@@ -1036,10 +1134,7 @@ when not defined(merendaTests):
         row.storyCard(browser, id),
     )
     linkHandler = HnLinkHandler(browser: browser)
-    split = newSplitView(laHorizontal)
-    root = newStackView(laVertical)
-    listPane = newStackView(laVertical)
-    readerPane = newStackView(laVertical)
+    root = browser.browserContent()
 
   initResponder(linkHandler)
   discard linkHandler.withProtocol(HnLinks)
@@ -1052,22 +1147,6 @@ when not defined(merendaTests):
     View(browser.collection), browser.viewer.textView(), browser.comments.textView()
   ]:
     browser.handleColumnKeys(view, window)
-
-  # The pane clips what lies outside it, as the focus ring around the list does.
-  listPane.alignment = svaFill
-  listPane.edgeInsets = insets(FocusRingRoom)
-  listPane.addArrangedSubview(browser.storyPageControls())
-  listPane.addArrangedSubview(browser.collection, svspFillAvailableSpace)
-  readerPane.alignment = svaFill
-  readerPane.addArrangedSubview(browser.readerControls())
-  readerPane.addArrangedSubview(browser.tabs, svspFillAvailableSpace)
-  split.addPane(listPane, minSize = 320.0)
-  split.addPane(readerPane, minSize = 360.0)
-  split.restoreState(SplitViewState(fractions: @[SidebarFraction, 1 - SidebarFraction]))
-  root.alignment = svaFill
-  root.edgeInsets = insets(0, WindowMargin, WindowMargin, WindowMargin)
-  root.addArrangedSubview(browser.toolbar())
-  root.addArrangedSubview(split, svspFillAvailableSpace)
 
   var appearance = app.effectiveAppearance()
   let readTitles = parseCssTheme(ReadTitleCss, appearance.theme)

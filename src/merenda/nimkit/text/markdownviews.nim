@@ -126,7 +126,7 @@ type
     definitionGuides*: bool
       ## Draw the quote bar beside each definition (`<dd>`) while keeping its
       ## text color, as threaded replies are shown.
-    mutedColor*: Color ## Raw HTML and code-language labels.
+    mutedColor*: Color ## Raw HTML, code-language labels, and small print.
     ruleColor*: Color ## Quotes, table separators, and thematic breaks.
     syntaxTokenColors*: array[SyntaxTokenClass, Color]
       ## Fenced-code colors keyed by frontend-neutral token class.
@@ -305,6 +305,7 @@ type
     sectionIdentifier: string
     headingIdentifier: string
     hasTables: bool
+    smallPrint: bool
     scriptKind: DocKind
       ## `dkSuperscript` or `dkSubscript` while text is written in Unicode
       ## script characters, such as a footnote's number.
@@ -1112,7 +1113,14 @@ proc add(builder: var MarkdownBuilder, value: string, attributes: TextAttributes
   let start = builder.runeLength
   builder.text.add value
   builder.runeLength += length
-  builder.runs.add(initTextRange(start, length), attributes)
+  let range = initTextRange(start, length)
+  if builder.smallPrint:
+    var small = attributes
+    small.foregroundColor =
+      mix(builder.style.textColor, builder.style.mutedColor, 0.6'f32)
+    builder.runs.add(range, small)
+  else:
+    builder.runs.add(range, attributes)
 
 proc addBlockBreak(builder: var MarkdownBuilder, attributes: TextAttributes) =
   if builder.text.len == 0:
@@ -2083,6 +2091,7 @@ const
     (')', "₎"),
   ]
   ScriptScale = 0.75'f32 ## Size of superscripts without script characters.
+  SmallPrintScale = 0.875'f32
 
 func scriptText(text: string, kind: DocKind): string =
   ## `text` in Unicode superscript or subscript characters, or empty when
@@ -2125,6 +2134,13 @@ proc renderInline(
       var smaller = attributes
       smaller.fontSize = max(attributes.fontSize * ScriptScale, 1.0'f32)
       builder.renderInlineChildren(chunk, index, smaller)
+  of dkSmall:
+    let wasSmallPrint = builder.smallPrint
+    builder.smallPrint = true
+    var small = attributes
+    small.fontSize = max(attributes.fontSize * SmallPrintScale, 1.0'f32)
+    builder.renderInlineChildren(chunk, index, small)
+    builder.smallPrint = wasSmallPrint
   of dkSoftBreak:
     builder.add(" ", attributes)
   of dkHardBreak:

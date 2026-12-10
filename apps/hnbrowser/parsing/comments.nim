@@ -238,10 +238,11 @@ proc commentsHtml*(
       result.add "<dl><dd>"
       inc open
     let folded = comment.id in collapsed
-    result.add "<p>" & votes.voteControls(comment.id) & "<strong>" &
-      xmltree.escape(comment.user) & "</strong> · " & xmltree.escape(comment.age) &
+    result.add "<p><small>" & votes.voteControls(comment.id) &
+      xmltree.escape(comment.user) & " · " & xmltree.escape(comment.age) &
       " · <a href=\"" & comment.id.foldHref() & "\">" &
-      (if folded: "[+" & $comments.replyCount(index) & "]" else: "[–]") & "</a></p>"
+      (if folded: "[+" & $comments.replyCount(index) & "]" else: "[–]") &
+      "</a></small></p>"
     if folded:
       foldedDepth = comment.depth
     else:
