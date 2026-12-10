@@ -58,8 +58,16 @@ const
   WheelLine = 10.0'f32
     ## Points per wheel line, as in Cocoa. The host reports trackpad movement
     ## in tenths of a point, so the pages then follow the fingers exactly.
+  ReaderFontSize = 16.0'f32
+  MinimumReaderFontSize = 9.0'f32
+  MaximumReaderFontSize = 28.0'f32
 
 type
+  StoryPageChange = enum
+    spRefresh
+    spNext
+    spBack
+
   ArticleState = enum
     asNone
     asLoading
@@ -89,6 +97,7 @@ type
     tabs: TabView
     commentsTab: TabViewItem
     loading: Sigil[bool]
+    pageNavigation: Sigil[set[StoryPageChange]]
     status: Sigil[string]
     user: Sigil[string] ## The signed-in account, or empty.
     articleId: string
@@ -96,6 +105,11 @@ type
     articleWorker: AgentProxy[HnArticleWorker]
     articleGeneration: SharedPtr[Atomic[uint64]]
     articlePresentation: ArticleState ## Outcome waiting for the viewer to render.
+    storyPageHistory: seq[string] ## Visited pages after the front page.
+    nextStoryPage: string
+    frontPage: UrlAssetHandle
+    frontPageUrl: string
+    frontPageChange: StoryPageChange
     frontPageRequest: uint64
     commentsUrl: string
     commentsPage: UrlAssetHandle
@@ -112,11 +126,25 @@ type
 proc selectedId(browser: HnBrowser): string =
   browser.stories.selectionController.selectedIdentifier()
 
+func stateMark(state: ArticleState, read: bool): string =
+  case state
+  of asLoading:
+    "loading…"
+  of asFailed:
+    "failed"
+  of asNone, asReady:
+    (if read: "read" else: "")
+
 proc setArticleState(browser: HnBrowser, id: string, state: ArticleState) =
-  ## Record a story's article state and redraw the cards that show it.
-  if browser.articleStates.getOrDefault(id) != state:
-    browser.articleStates[id] = state
-    browser.collection.reloadData()
+  ## Update the mounted card's status. Cards built later read the saved state.
+  if browser.articleStates.getOrDefault(id) == state:
+    return
+  browser.articleStates[id] = state
+  let card = browser.collection.viewWithIdentifier("story-" & id)
+  if not card.isNil:
+    let marker = card.viewWithIdentifier("state")
+    if marker of Label:
+      Label(marker).stringValue = state.stateMark(id in browser.read)
 
 proc setArticleLoading(browser: HnBrowser, loading: bool) =
   let
@@ -229,6 +257,17 @@ proc loadArticle(browser: HnBrowser, url: string) =
 
 proc startComments(browser: HnBrowser)
 
+proc setStoryPageLoading(browser: HnBrowser, loading: bool) =
+  browser.loading <- loading
+  if not browser.pageNavigation.isNil:
+    var available: set[StoryPageChange]
+    if not loading:
+      if browser.storyPageHistory.len > 0:
+        available.incl(spBack)
+      if browser.nextStoryPage.len > 0:
+        available.incl(spNext)
+    browser.pageNavigation <- available
+
 proc restartPendingComments(browser: HnBrowser) =
   if browser.commentsRequest != 0:
     browser.account.cancelPage(browser.commentsRequest)
@@ -263,10 +302,12 @@ proc readVotes(browser: HnBrowser, html: string) =
     return
   if html.signedInUser().len == 0:
     browser.account.logOut()
+    browser.account.cancelPage(browser.frontPageRequest)
+    browser.frontPageRequest = 0
     browser.votes.clear()
     browser.user <- ""
     browser.restartPendingComments()
-    browser.loading <- false
+    browser.setStoryPageLoading(false)
     browser.status <- "The Hacker News session ended. Log in again to vote."
     return
   for id, links in html.parseVoteLinks():
@@ -330,38 +371,93 @@ proc showStory(browser: HnBrowser, id: string) =
   if browser.tabs.selectedItem() == browser.commentsTab:
     browser.startComments()
 
-proc reload(browser: HnBrowser, sessionChanged = false) =
-  if browser.loading{} and not sessionChanged:
-    return
-  browser.loading <- true
-  browser.status <- "Loading the front page…"
-  browser.account.cancelPage(browser.frontPageRequest)
-  browser.frontPageRequest = 0
-  if browser.account.signedIn:
-    browser.frontPageRequest = browser.account.fetchPage(HnUrl)
-  else:
-    discard browser.loader.removeCachedAsset(HnUrl)
-    discard browser.loader.load(HnUrl)
-
-proc showFrontPage(browser: HnBrowser, html, error: string, authenticated = false) =
-  browser.loading <- false
+proc showStoryPage(
+    browser: HnBrowser, url, html, error: string, authenticated = false
+) =
+  defer:
+    browser.setStoryPageLoading(false)
   if error.len > 0:
-    browser.status <- "Could not load the front page: " & error
+    browser.status <- "Could not load stories: " & error
     return
-  var stories: seq[Story]
+  var page: StoryPage
   try:
-    stories = html.parseFrontPage()
+    page = html.parseStoryPage(url)
   except CatchableError as error:
-    browser.status <- "Could not read the front page: " & error.msg
+    browser.status <- "Could not read the story list: " & error.msg
     return
+  case browser.frontPageChange
+  of spRefresh:
+    discard
+  of spNext:
+    browser.storyPageHistory.add url
+  of spBack:
+    browser.storyPageHistory.setLen(browser.storyPageHistory.len - 1)
+  browser.nextStoryPage = page.nextUrl
   var items: seq[ModelItem]
-  for story in stories:
+  for story in page.stories:
     browser.storyData[story.id] = story
     items.add modelItem(story.id, title = story.title)
-  browser.status <- $stories.len & " stories, updated " & now().format("HH:mm")
+  browser.status <- $page.stories.len & " stories, updated " & now().format("HH:mm")
   if authenticated:
     browser.readVotes(html)
   browser.stories.setItems(items)
+  if browser.frontPageChange != spRefresh:
+    browser.collection.scrollView().scrollTo(initPoint(0, 0))
+
+proc loadedHtml(handle: UrlAssetHandle): tuple[html, error: string] =
+  ## A downloaded page's text, or why there is none.
+  let loaded = handle.result()
+  if not handle.succeeded():
+    return ("", loaded.errorMessage)
+  try:
+    result.html = readFile(loaded.path)
+  except IOError as error:
+    result.error = error.msg
+
+proc storyPageDidDownload(browser: HnBrowser, handle: UrlAssetHandle) =
+  browser.frontPage = nil
+  let (html, error) = handle.loadedHtml()
+  browser.showStoryPage(handle.result().url, html, error)
+
+proc loadStoryPage(browser: HnBrowser, url: string, change: StoryPageChange) =
+  browser.setStoryPageLoading(true)
+  browser.status <- "Loading stories…"
+  browser.account.cancelPage(browser.frontPageRequest)
+  browser.frontPageRequest = 0
+  browser.frontPage = nil
+  browser.frontPageUrl = url
+  browser.frontPageChange = change
+  try:
+    if browser.account.signedIn:
+      browser.frontPageRequest = browser.account.fetchPage(url)
+    else:
+      if change != spBack:
+        discard browser.loader.removeCachedAsset(url)
+      let handle = browser.loader.load(url)
+      if handle.isFinished():
+        browser.storyPageDidDownload(handle)
+      else:
+        browser.frontPage = handle
+  except CatchableError as error:
+    browser.showStoryPage(url, "", error.msg)
+
+proc reload(browser: HnBrowser, sessionChanged = false) =
+  if browser.loading{} and not sessionChanged:
+    return
+  let history = browser.storyPageHistory
+  let url = (if history.len == 0: HnUrl else: history[^1])
+  browser.loadStoryPage(url, spRefresh)
+
+proc advanceStoryPage(browser: HnBrowser) =
+  if not browser.loading{} and browser.nextStoryPage.len > 0:
+    browser.loadStoryPage(browser.nextStoryPage, spNext)
+
+proc previousStoryPage(browser: HnBrowser) =
+  if browser.loading{} or browser.storyPageHistory.len == 0:
+    return
+  let history = browser.storyPageHistory
+  let url = (if history.len == 1: HnUrl else: history[^2])
+  browser.loadStoryPage(url, spBack)
 
 proc showThread(browser: HnBrowser, html, error: string, authenticated = false) =
   let id = browser.selectedId()
@@ -379,16 +475,6 @@ proc showThread(browser: HnBrowser, html, error: string, authenticated = false) 
     browser.renderThread()
   except CatchableError as error:
     browser.comments.html = errorHtml(error.msg, browser.commentsUrl)
-
-proc loadedHtml(handle: UrlAssetHandle): tuple[html, error: string] =
-  ## A downloaded page's text, or why there is none.
-  let loaded = handle.result()
-  if not handle.succeeded():
-    return ("", loaded.errorMessage)
-  try:
-    result.html = readFile(loaded.path)
-  except IOError as error:
-    result.error = error.msg
 
 proc startComments(browser: HnBrowser) =
   let id = browser.selectedId()
@@ -423,11 +509,8 @@ proc assetDidFinish(browser: HnBrowser, handle: UrlAssetHandle) {.slot.} =
       browser.loadArticle(url)
     else:
       browser.articleDidLoad(handle)
-  if url == HnUrl:
-    if not browser.account.signedIn:
-      let (html, error) = handle.loadedHtml()
-      browser.showFrontPage(html, error)
-    return
+  if handle == browser.frontPage:
+    browser.storyPageDidDownload(handle)
   if handle == browser.commentsPage:
     browser.commentsPage = nil
     if handle.state() == ualsCancelled:
@@ -440,9 +523,10 @@ proc assetDidFinish(browser: HnBrowser, handle: UrlAssetHandle) {.slot.} =
 proc accountPageDidLoad(
     browser: HnBrowser, requestId: uint64, url, html, error: string
 ) {.slot.} =
-  if requestId == browser.frontPageRequest and url == HnUrl:
+  if requestId != 0 and requestId == browser.frontPageRequest and
+      url == browser.frontPageUrl:
     browser.frontPageRequest = 0
-    browser.showFrontPage(html, error, authenticated = true)
+    browser.showStoryPage(url, html, error, authenticated = true)
   elif requestId == browser.commentsRequest and url == browser.commentsUrl:
     browser.commentsRequest = 0
     browser.showThread(html, error, authenticated = true)
@@ -673,15 +757,6 @@ func rankText(story: Story): string =
   ## Pad one-digit ranks so every title starts in the same column.
   (if story.rank.len < 2: FigureSpace else: "") & story.rank & "."
 
-func stateMark(state: ArticleState, read: bool): string =
-  case state
-  of asLoading:
-    "loading…"
-  of asFailed:
-    "failed"
-  of asNone, asReady:
-    (if read: "read" else: "")
-
 proc storyCard(row: DirectView, browser: HnBrowser, id: string) =
   ## One story: its rank and title, then votes, comments, site and whether
   ## its article has loaded. A signed-in reader gets a button to upvote it
@@ -782,13 +857,68 @@ proc toolbar(browser: HnBrowser): DirectView =
           this.onAction(browser) do(this: Button, receiver: HnBrowser):
             receiver.toggleLogin()
 
+proc storyPageControls(browser: HnBrowser): DirectView =
+  result = newDirectView()
+  result.viewBody:
+    HStack:
+      this.distribution = svdNatural
+      this.alignment = svaCenter
+      this.spacing = 6
+      this.edgeInsets = insets(0, 6, 6, 6)
+      Button("Back", identifier = "previous-page", focusable = false):
+        this.accessibilityLabel = "Previous story page"
+        this.bindValue("paging", browser.pageNavigation) do(
+          button: Button, available: set[StoryPageChange]
+        ):
+          button.enabled = spBack in available
+        this.onAction(browser) do(this: Button, receiver: HnBrowser):
+          receiver.previousStoryPage()
+      Button("Next", identifier = "next-page", focusable = false):
+        this.accessibilityLabel = "Next story page"
+        this.bindValue("paging", browser.pageNavigation) do(
+          button: Button, available: set[StoryPageChange]
+        ):
+          button.enabled = spNext in available
+        this.onAction(browser) do(this: Button, receiver: HnBrowser):
+          receiver.advanceStoryPage()
+
+proc changeReaderFontSize(browser: HnBrowser, step: float32) =
+  let current = browser.viewer.markdownStyle().bodyFontSize
+  let size = clamp(current + step, MinimumReaderFontSize, MaximumReaderFontSize)
+  if size == current:
+    return
+  for view in [browser.viewer, browser.comments]:
+    var style = view.markdownStyle()
+    let scale = size / style.bodyFontSize
+    style.bodyFontSize = size
+    for heading in style.headingFontSizes.mitems:
+      heading *= scale
+    view.markdownStyle = style
+
+proc readerControls(browser: HnBrowser): DirectView =
+  result = newDirectView()
+  result.viewBody:
+    HStack:
+      this.distribution = svdNatural
+      this.alignment = svaCenter
+      this.spacing = 6
+      this.edgeInsets = insets(0, 6, 6, 6)
+      Button("A-", identifier = "decrease-font", focusable = false):
+        this.accessibilityLabel = "Decrease reader text size"
+        this.onAction(browser) do(this: Button, receiver: HnBrowser):
+          receiver.changeReaderFontSize(-1)
+      Button("A+", identifier = "increase-font", focusable = false):
+        this.accessibilityLabel = "Increase reader text size"
+        this.onAction(browser) do(this: Button, receiver: HnBrowser):
+          receiver.changeReaderFontSize(1)
+
 proc readerStyle(): MarkdownStyle =
   ## A dark reading theme that matches the window instead of white paper.
   var palette = initContentPalette()
   palette.background = ReaderBackground
   result = initMarkdownStyle()
   result.applyContentTheme(initContentTheme("Reader", palette, "reader"))
-  result.bodyFontSize = 16
+  result.bodyFontSize = ReaderFontSize
   result.documentInsets = insets(18, 28)
 
 proc threadStyle(): MarkdownStyle =
@@ -845,6 +975,7 @@ proc newHnBrowser(
     tabs: newTabView(),
     articleGeneration: newSharedPtr(Atomic[uint64]()),
     loading: newSigil(false),
+    pageNavigation: newSigil[set[StoryPageChange]]({}),
     status: newSigil(""),
     read: loadReadStories(),
   )
@@ -908,6 +1039,7 @@ when not defined(merendaTests):
     split = newSplitView(laHorizontal)
     root = newStackView(laVertical)
     listPane = newStackView(laVertical)
+    readerPane = newStackView(laVertical)
 
   initResponder(linkHandler)
   discard linkHandler.withProtocol(HnLinks)
@@ -924,9 +1056,13 @@ when not defined(merendaTests):
   # The pane clips what lies outside it, as the focus ring around the list does.
   listPane.alignment = svaFill
   listPane.edgeInsets = insets(FocusRingRoom)
+  listPane.addArrangedSubview(browser.storyPageControls())
   listPane.addArrangedSubview(browser.collection, svspFillAvailableSpace)
+  readerPane.alignment = svaFill
+  readerPane.addArrangedSubview(browser.readerControls())
+  readerPane.addArrangedSubview(browser.tabs, svspFillAvailableSpace)
   split.addPane(listPane, minSize = 320.0)
-  split.addPane(browser.tabs, minSize = 360.0)
+  split.addPane(readerPane, minSize = 360.0)
   split.restoreState(SplitViewState(fractions: @[SidebarFraction, 1 - SidebarFraction]))
   root.alignment = svaFill
   root.edgeInsets = insets(0, WindowMargin, WindowMargin, WindowMargin)

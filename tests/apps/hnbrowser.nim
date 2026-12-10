@@ -58,6 +58,17 @@ suite "Hacker News reader":
     check stories[1].points == 7
     check stories[1].comments == 0
 
+  test "resolves the story page's More link":
+    let url = HnUrl & "news?p=2"
+    let more = "<a class='morelink' rel='next' href='?p=3&amp;next=124'>More</a>"
+    let page = parseStoryPage(FrontPage & more, url)
+    check page.stories.len == 2
+    check page.nextUrl == HnUrl & "news?p=3&next=124"
+    check parseStoryPage(FrontPage, url).nextUrl == ""
+    check parseStoryPage(
+      "<a class='morelink' href='https://example.com/news?p=3'>More</a>", url
+    ).nextUrl == ""
+
   test "keeps an article's text and drops page chrome":
     let page =
       "<html><body><nav><a href='/'>Home</a></nav><div class='sidebar'><p>Ad</p></div>" &
