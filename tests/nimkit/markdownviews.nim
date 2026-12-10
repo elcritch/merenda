@@ -2152,7 +2152,8 @@ Press <kbd>Enter</kbd>.
         "layout even when the table below needs horizontal overflow. ".repeat(4) & "\n\n" &
         "| A | B | C | D | E | F | G | H |\n" & "| - | - | - | - | - | - | - | - |\n" &
         "| CPU p95 | CPU p95 | CPU p95 | CPU p95 | CPU p95 | CPU p95 | " &
-        "CPU p95 | CPU p95 |"
+        "CPU p95 | CPU p95 |\n" &
+        "| memory | memory | memory | memory | memory | memory | memory | memory |"
       view = newMarkdownView(source, frame = rect(0, 0, 300, 240))
     require view.waitForMarkdownParsing()
     discard buildRenders(view)
@@ -2198,6 +2199,16 @@ Press <kbd>Enter</kbd>.
     check tableTextView.textStorage().stringValue() == rendered.runeSubStr(tableStart)
     check tableTextView.textStorage().attributesFor("CPU p95") ==
       view.textStorage().attributesFor("CPU p95")
+    let stripe = tableTextView.textStorage().attributesFor("memory").lineBackgroundColor
+    require stripe.a > 0
+    let tableRenders = tableTextView.buildRenders()
+    require DefaultDrawLevel in tableRenders
+    var stripeCount = 0
+    for node in tableRenders[DefaultDrawLevel].nodes:
+      if node.kind == nkRectangle and node.fill.kind == flColor and
+          node.fill.color == stripe.rgba:
+        inc stripeCount
+    check stripeCount == 1
 
     check paragraphRects.len > 1
     for rect in paragraphRects:
@@ -2314,23 +2325,46 @@ Press <kbd>Enter</kbd>.
     require lines.len == 4
     check lines[2].contains("Full rebuilt no-op / full direct recomposition")
 
-  test "GFM table body rows alternate a subtle stripe":
+  test "GFM table body rows paint alternating stripes within the table width":
     let
       style = initMarkdownStyle()
-      storage = markdownTextStorage(
-        "| Name | Value |\n| - | - |\n| first | 1 |\n| second | 2 |\n| third | 3 |"
+      view = newMarkdownView(
+        "| Name | Value |\n| - | - |\n| first | 1 |\n| second | 2 |\n| third | 3 |",
+        frame = rect(0, 0, 480, 300),
+        style = style,
       )
-    check storage.attributesFor("Name").backgroundColor.a == 0
-    check storage.attributesFor("first").backgroundColor.a == 0
-    check storage.attributesFor("third").backgroundColor.a == 0
-    let stripe = storage.attributesFor("second").backgroundColor
-    check stripe.a > 0 and stripe.a < 0.5
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    view.layoutSubtreeIfNeeded()
+    let storage = view.textStorage()
+    check storage.attributesFor("Name").lineBackgroundColor.a == 0
+    check storage.attributesFor("first").lineBackgroundColor.a == 0
+    check storage.attributesFor("third").lineBackgroundColor.a == 0
+    let stripe = storage.attributesFor("second").lineBackgroundColor
+    require stripe.a > 0 and stripe.a < 0.5
     check stripe.r == style.ruleColor.r
     let secondRow = storage.stringValue().splitLines()[3]
     check secondRow.contains("second")
     let rowStart = storage.stringValue().runeIndexOf(secondRow)
-    for offset in 0 ..< secondRow.runeLen:
-      check storage.attributesAt(rowStart + offset).backgroundColor == stripe
+    let
+      textView = view.textView()
+      rowRect = textView.rectToView(
+        textView.textRangeRect(initTextRange(rowStart, secondRow.runeLen)), view
+      )
+      renders = view.buildRenders()
+    require DefaultDrawLevel in renders
+    let list = renders[DefaultDrawLevel]
+    var stripes: seq[Rect]
+    for index, node in list.nodes:
+      if node.kind == nkRectangle and node.fill.kind == flColor and
+          node.fill.color == stripe.rgba:
+        stripes.add list.translatedRenderRect(index)
+    require stripes.len == 1
+    check abs(stripes[0].minX - rowRect.minX) < 1.0'f32
+    check abs(stripes[0].maxX - rowRect.maxX) < 1.0'f32
+    check stripes[0].size.width < view.bounds().size.width * 0.5'f32
+    check stripes[0].minY <= rowRect.minY + 1.0'f32
+    check stripes[0].maxY >= rowRect.maxY - 1.0'f32
 
   test "GFM tables reflow once the Markdown viewport settles":
     let

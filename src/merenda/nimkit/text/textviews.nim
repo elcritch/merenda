@@ -2933,13 +2933,16 @@ proc drawLineBackgrounds(textView: TextView, context: DrawContext, visible: Rect
     let fragment = snapshot.lineFragments[index]
     if fragment.textRange.length > 0 and
         not fragment.fragmentRect.intersection(visible).isEmpty:
-      let tint =
-        storage.attributesAt(int(fragment.textRange.location)).lineBackgroundColor
+      let
+        attributes = storage.attributesAt(int(fragment.textRange.location))
+        tint = attributes.lineBackgroundColor
       if tint.a > 0:
+        let horizontalBounds =
+          (if attributes.lineBackgroundUsesTextWidth: fragment.usedRect else: textRect)
         discard context.addRectangle(
           rect(
-            textRect.minX, fragment.fragmentRect.minY, textRect.size.width,
-            fragment.fragmentRect.size.height,
+            horizontalBounds.minX, fragment.fragmentRect.minY,
+            horizontalBounds.size.width, fragment.fragmentRect.size.height,
           ),
           tint,
         )

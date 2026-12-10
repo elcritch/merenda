@@ -78,7 +78,7 @@ const
   MarkdownTableSeparatorWidth = 3
   MarkdownTableFontScale = 0.9'f32
   MarkdownTableViewportFraction = 0.9'f32
-  MarkdownTableStripeAlpha = 0.12'f32
+  MarkdownTableStripeAlpha = 0.20'f32
     ## Opacity of the rule color shading every other table body row.
   MarkdownHeadingDisclosureIndent = 24.0'f32
   MarkdownHeadingDisclosureSize = 16.0'f32
@@ -1571,10 +1571,11 @@ func fittedTableWidths(
       break
 
 func withRowBackground(attributes: TextAttributes, background: Color): TextAttributes =
-  ## Shade a striped table row unless the text already has its own background.
+  ## Fill the entire rendered table row, including its cell padding.
   result = attributes
-  if background.a > 0.0'f32 and result.backgroundColor.a == 0.0'f32:
-    result.backgroundColor = background
+  if background.a > 0.0'f32:
+    result.lineBackgroundColor = background
+    result.lineBackgroundUsesTextWidth = true
 
 proc addTableCellLine(
     builder: var MarkdownBuilder,

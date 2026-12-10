@@ -13,6 +13,11 @@
 - HTML and Markdown viewers lay out new documents on a worker and can show
   the initial viewport while the rest of the document lays out. The Hacker
   News reader dismisses its spinner once the first viewport is ready.
+- The Hacker News reader updates the loading indicator on the affected story
+  card without remeasuring the story list.
+- Back and Next browse Hacker News story pages. A- and A+ change article and
+  comment text size.
+- Markdown and HTML viewers shade alternating table rows.
 - HarfNim builds use system font fallback for glyphs missing from the selected
   font.
 

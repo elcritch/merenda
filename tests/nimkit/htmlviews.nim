@@ -26,6 +26,37 @@ proc attributesFor(storage: TextStorage, needle: string): TextAttributes =
   storage.attributesAt(text[0 ..< byteIndex].runeLen)
 
 suite "HtmlView":
+  test "HTML tables paint every other body row under a dark theme":
+    var style = initMarkdownStyle()
+    style.backgroundColor = color(0.1, 0.1, 0.12, 1)
+    style.ruleColor = color(0.7, 0.8, 0.9, 1)
+    let view = newHtmlView(
+      "<table><thead><tr><th>Title</th></tr></thead><tbody>" &
+        "<tr><td>First</td></tr><tr><td>Second</td></tr>" &
+        "<tr><td>Third</td></tr><tr><td>Fourth</td></tr></tbody></table>",
+      frame = rect(0, 0, 360, 240),
+      style = style,
+    )
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    view.layoutSubtreeIfNeeded()
+    let
+      storage = view.textStorage()
+      stripe = storage.attributesFor("Second").lineBackgroundColor
+    require stripe.a > 0
+    check storage.attributesFor("Title").lineBackgroundColor.a == 0
+    check storage.attributesFor("First").lineBackgroundColor.a == 0
+    check storage.attributesFor("Third").lineBackgroundColor.a == 0
+    check storage.attributesFor("Fourth").lineBackgroundColor == stripe
+    let renders = view.buildRenders()
+    require DefaultDrawLevel in renders
+    var stripeCount = 0
+    for node in renders[DefaultDrawLevel].nodes:
+      if node.kind == nkRectangle and node.fill.kind == flColor and
+          node.fill.color == stripe.rgba:
+        inc stripeCount
+    check stripeCount == 2
+
   test "short documents lay out on a worker and publish both readiness signals":
     let
       view = newHtmlView(frame = rect(0, 0, 480, 300))
