@@ -1,6 +1,11 @@
 # Changes
 
-## Unreleased
+## 0.36.3
+
+- Merenda uses HarfNim 0.3.0 or newer by default with automatic font fallback.
+  Pass `-d:figdrawTextBackend=runtime` to use HarfBuzz and FriBidi with Pixie fallback.
+
+## 0.36.2
 
 - The Hacker News reader extracts readable articles on the shared worker pool
   and shows a spinner while the selected article loads.
@@ -22,11 +27,8 @@
 - Ctrl-scroll moves three times as far in Hacker News articles.
 - Hacker News comment bylines use smaller, muted text that follows the reader theme.
 - Markdown and HTML viewers shade alternating table rows.
-- Merenda uses HarfNim by default with automatic font fallback. Pass
-  `-d:figdrawTextBackend=runtime` to use HarfBuzz and FriBidi with Pixie fallback.
-
-## 0.36.2
-
+- HarfNim builds use system font fallback for glyphs missing from the selected
+  font.
 - NimKit adds `CompactButtonStyleClass` for low-emphasis row actions. The Hacker
   News reader uses it for story votes.
 - Kosmo's Markdown preview buttons use the theme's standard padding. The font
