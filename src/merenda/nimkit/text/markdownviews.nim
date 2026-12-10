@@ -429,6 +429,8 @@ type
     xMarkdownRootGeneration: uint64
     xMarkdownCommittedGeneration: uint64
     xMarkdownFirstLayoutGeneration: uint64
+    xMarkdownViewportGeneration: uint64
+    xMarkdownViewportSnapshot: TextLayoutSnapshot
     xMarkdownLaidOutStorage: WeakRef[TextStorage]
     xSynchronousLayoutGeneration: uint64
     xMarkdownParseWorker: AgentProxy[MarkdownParseWorker]
@@ -477,7 +479,7 @@ type
 const
   MarkdownRenderBlocksPerChunk = 16
   MarkdownRenderChunkBudgetNanoseconds = 4_000_000'i64
-  MarkdownBackgroundLayoutMinimumLength = 4_096
+  MarkdownBackgroundReflowMinimumLength = 4_096
   MarkdownTableResizeDebounce = initDuration(milliseconds = 120)
 
 var
@@ -511,7 +513,11 @@ protocol MarkdownViewEvents:
   ## `workerThreadId` is `-1` for a parser with synchronous extensions.
   proc markdownDidFinishParsing*(view: MarkdownView, workerThreadId: int) {.signal.}
 
-  ## Emitted once the current document's primary text layout is ready.
+  ## Emitted once the current document's initial viewport has text geometry.
+  ## For short documents this is emitted with markdownDidLayoutDocument.
+  proc markdownDidLayoutFirstViewport*(view: MarkdownView) {.signal.}
+
+  ## Emitted once the current document's complete primary text layout is ready.
   proc markdownDidLayoutDocument*(view: MarkdownView) {.signal.}
 
   ## Emitted if the current document's first layout fails.
@@ -3092,21 +3098,77 @@ when defined(merendaTests):
     for item in MarkdownTextView(view.textView()).markdownQuotes:
       result.add (item.range, item.opacity)
 
+proc notifyMarkdownViewport(view: MarkdownView) =
+  let generation = view.xMarkdownCommittedGeneration
+  if generation != 0 and generation == view.xMarkdownGeneration and
+      generation != view.xMarkdownViewportGeneration:
+    view.xMarkdownViewportGeneration = generation
+    emit view.markdownDidLayoutFirstViewport()
+
 proc notifyMarkdownFirstLayout(view: MarkdownView) =
   let generation = view.xMarkdownCommittedGeneration
   if generation != 0 and generation == view.xMarkdownGeneration and
       generation != view.xMarkdownFirstLayoutGeneration and
       view.xMarkdownLaidOutStorage == view.textStorage().unsafeWeakRef():
     view.xMarkdownFirstLayoutGeneration = generation
-    emit view.markdownDidLayoutDocument()
+    view.notifyMarkdownViewport()
+    if generation == view.xMarkdownGeneration:
+      emit view.markdownDidLayoutDocument()
+
+proc markdownTextDidLayoutPrefix(
+    textView: MarkdownTextView, snapshot: TextLayoutSnapshot
+) {.slot.} =
+  textView.setNeedsLayout()
+  let view = textView.markdownCostOwner.target()
+  if not view.isNil and view.xMarkdownCommittedGeneration == view.xMarkdownGeneration:
+    view.xMarkdownViewportSnapshot = snapshot
+    view.notifyMarkdownViewport()
+
+proc restoreMarkdownViewportAnchor(
+    view: MarkdownView, prefix, full: TextLayoutSnapshot
+) =
+  # A newly visible scroller can change the wrapping width after the prefix.
+  let scroll = view.scrollView()
+  let offset = scroll.contentOffset()
+  if offset.y <= 0 or prefix.containerRect.size.width == full.containerRect.size.width:
+    return
+  for line in prefix.lineFragments:
+    if line.fragmentRect.maxY > offset.y:
+      let
+        location = int(line.textRange.location)
+        lineOffset = offset.y - line.fragmentRect.minY
+        generation = view.xMarkdownGeneration
+        storage = view.textStorage().unsafeWeakRef()
+      scheduleMainThreadWork(
+        proc(): bool =
+          if generation == view.xMarkdownGeneration and
+              storage == view.textStorage().unsafeWeakRef() and
+              scroll.contentOffset() == offset:
+            view.layoutSubtreeIfNeeded()
+            let manager = view.textView().layoutManager()
+            if manager.isBackgroundLayoutPending():
+              return true
+            for fragment in manager.layoutSnapshot().lineFragments:
+              if int(fragment.textRange.location) >= location or
+                  fragment.textRange.maxIndex > location:
+                scroll.scrollTo(
+                  initPoint(offset.x, fragment.fragmentRect.minY + lineOffset)
+                )
+                break
+          false
+      )
+      break
 
 proc markdownTextLayoutDidComplete(
     textView: MarkdownTextView, snapshot: TextLayoutSnapshot
 ) {.slot.} =
-  discard snapshot
   textView.setNeedsLayout()
   let view = textView.markdownCostOwner.target()
   if not view.isNil:
+    let prefix = move view.xMarkdownViewportSnapshot
+    if prefix.lineFragments.len > 0 and
+        view.xMarkdownCommittedGeneration == view.xMarkdownGeneration:
+      view.restoreMarkdownViewportAnchor(prefix, snapshot)
     view.xMarkdownLaidOutStorage =
       textView.layoutManager().textStorage().unsafeWeakRef()
     view.notifyMarkdownFirstLayout()
@@ -3183,6 +3245,8 @@ protocol MarkdownTextViewLayout of ViewLayoutProtocol:
     let
       snapshot = textView.layoutManager().layoutSnapshot()
       bufferedVisible = textView.visibleRect().verticallyBuffered()
+    if not textView.layoutManager().hasLayoutForCurrentStorage():
+      return
     textView.markdownEmbeddedViewport = bufferedVisible
     textView.hasMarkdownEmbeddedViewport = true
     textView.layoutMarkdownHeadings(snapshot)
@@ -3197,11 +3261,16 @@ protocol MarkdownTextViewLayout of ViewLayoutProtocol:
 
 protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
   method drawUnderlay(textView: MarkdownTextView, context: DrawContext) =
-    let revision = textView.renderSlotRevision(MarkdownUnderlayRenderSlot)
+    let
+      manager = textView.layoutManager()
+      revision = textView.renderSlotRevision(MarkdownUnderlayRenderSlot)
+    manager.updateLayout()
     if context.beginRenderSlot(MarkdownUnderlayRenderSlot, revision):
+      if not manager.hasLayoutForCurrentStorage():
+        return
       let
         bufferedVisible = context.visibleRect().verticallyBuffered()
-        snapshot = textView.layoutManager().layoutSnapshot()
+        snapshot = manager.layoutSnapshot()
         style = textView.codeBlockStyle
       textView.markdownViewportGeometryDidChange()
       if style.backgroundColor.a > 0.0'f32 or
@@ -3281,10 +3350,12 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
                     color: style.textColor, fontName: style.codeFontName, fontSize: 12
                   ),
                 )
-    TextView(textView).drawTextViewUnderlayInViewport(context)
+    if manager.hasLayoutForCurrentStorage():
+      TextView(textView).drawTextViewUnderlayInViewport(context)
 
   method draw(textView: MarkdownTextView, context: DrawContext) =
-    TextView(textView).drawTextViewTextInViewport(context)
+    if textView.layoutManager().hasLayoutForCurrentStorage():
+      TextView(textView).drawTextViewTextInViewport(context)
 
   method drawOverlay(textView: MarkdownTextView, context: DrawContext) =
     TextView(textView).drawTextViewOverlay(context)
@@ -3329,16 +3400,26 @@ proc applyMarkdownDocument(
   view.xMarkdownMediaDownload = nil
   view.xMarkdownMediaStorage = default(WeakRef[TextStorage])
   view.xMarkdownLaidOutStorage = default(WeakRef[TextStorage])
+  view.xMarkdownViewportSnapshot = default(TextLayoutSnapshot)
   textView.setNeedsLayout()
   textView.markdownQuotes = move document.quotes
   textView.quoteBarColor = view.xMarkdownStyle.ruleColor
   view.xHasMarkdownTables = document.hasTables
   view.minimumWrappedDocumentWidth = 0.0'f32
-  if not synchronousLayout and
-      document.storage.len >= MarkdownBackgroundLayoutMinimumLength and
-      textView.layoutManager().usesBackgroundLayout():
+  let newDocument = view.xMarkdownCommittedGeneration != view.xMarkdownRootGeneration
+  if not synchronousLayout and textView.layoutManager().usesBackgroundLayout() and
+      document.storage.len > 0 and
+      (newDocument or document.storage.len >= MarkdownBackgroundReflowMinimumLength):
+    let viewportHeight =
+      if newDocument and not view.xPendingRestoredState.hasState and
+          view.scrollView().contentOffset().y == 0:
+        view.bounds().size.height * 1.25'f32
+      else:
+        0.0'f32
     textView.textStorage = document.storage
-    textView.layoutManager().requestBackgroundLayout(allowUncachedLayout = true)
+    textView.layoutManager().requestBackgroundLayout(
+      allowUncachedLayout = true, firstViewportHeight = viewportHeight
+    )
     view.setNeedsLayout()
   else:
     view.textStorage = document.storage
@@ -5083,6 +5164,9 @@ proc initMarkdownViewFields*(
   view.textView().layoutManager().usesBackgroundLayout = true
   textView.layoutManager().connect(
     layoutDidComplete, textView, markdownTextLayoutDidComplete
+  )
+  textView.layoutManager().connect(
+    layoutDidLayoutPrefix, textView, markdownTextDidLayoutPrefix
   )
   textView.layoutManager().connect(layoutDidFail, textView, markdownTextLayoutDidFail)
   view.scheduleMarkdownParse()

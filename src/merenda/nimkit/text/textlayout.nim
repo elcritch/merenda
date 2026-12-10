@@ -72,7 +72,9 @@ type
     xHasNonContiguousLayout: bool
     xHasLayout: bool
     xHasCachedLayout: bool
+    xLayoutMatchesStorage: bool
     xCanUseBackgroundLayout: bool
+    xBackgroundViewportHeight: float32
     xBackgroundGeneration: uint64
     xPendingBackgroundGeneration: uint64
     xBackgroundScheduleId: uint64
@@ -197,6 +199,11 @@ proc textRangeForGlyphRange*(manager: TextLayoutManager, range: GlyphRange): Tex
 
 protocol TextLayoutEvents:
   proc backgroundLayoutWorkProgress*(manager: TextLayoutManager) {.signal.}
+
+  ## A prefix covers the initial viewport while the full snapshot is pending.
+  proc layoutDidLayoutPrefix*(
+    manager: TextLayoutManager, snapshot: TextLayoutSnapshot
+  ) {.signal.}
 
   proc backgroundLayoutRetired*(
     manager: TextLayoutManager, generation: uint64, failed: bool, errorMessage: string
@@ -693,6 +700,11 @@ proc invalidateLayout*(manager: TextLayoutManager, range: TextRange) =
 proc hasValidLayout*(manager: TextLayoutManager): bool =
   manager.lmHasLayout()
 
+func hasLayoutForCurrentStorage*(manager: TextLayoutManager): bool =
+  ## True when the cached geometry belongs to the current storage, including a
+  ## first viewport or a layout still usable during a width change.
+  manager.xLayoutMatchesStorage
+
 proc textStorage*(manager: TextLayoutManager): TextStorage =
   manager.xTextStorage
 
@@ -701,6 +713,7 @@ proc `textStorage=`*(manager: TextLayoutManager, storage: TextStorage) =
     return
   manager.unobserveTextStorage(manager.xTextStorage)
   manager.xTextStorage = storage
+  manager.xLayoutMatchesStorage = false
   manager.observeTextStorage(storage)
   manager.invalidateLayout()
 
@@ -827,6 +840,7 @@ proc `usesBackgroundLayout=`*(manager: TextLayoutManager, value: bool) =
   manager.xUsesBackgroundLayout = value
   if not value:
     manager.xCanUseBackgroundLayout = false
+    manager.xBackgroundViewportHeight = 0
 
 proc hasInFlightBackgroundLayout*(manager: TextLayoutManager): bool =
   ## Whether a source-bearing background request awaits its terminal result.
@@ -843,6 +857,7 @@ proc retireBackgroundLayoutWork*(
   manager.xBackgroundScheduleId = 0
   inc manager.xBackgroundGeneration
   manager.xCanUseBackgroundLayout = false
+  manager.xBackgroundViewportHeight = 0
 
 proc isBackgroundLayoutRetirementPending*(
     manager: TextLayoutManager, ticket: TextLayoutRetirementTicket
@@ -881,10 +896,12 @@ proc recordInvalidation(
 
 proc markLayoutInvalid(manager: TextLayoutManager, containerOnly: bool) =
   let hadReusableLayout =
-    manager.xHasCachedLayout and (manager.xHasLayout or manager.xCanUseBackgroundLayout)
+    manager.xCanUseBackgroundLayout or (manager.xHasCachedLayout and manager.xHasLayout)
   inc manager.xBackgroundGeneration
   manager.xHasLayout = false
   manager.xCanUseBackgroundLayout = containerOnly and hadReusableLayout
+  if not containerOnly:
+    manager.xBackgroundViewportHeight = 0
 
 proc invalidateCharacters*(manager: TextLayoutManager, range: TextRange) =
   manager.lmInvalidateChars(range)
@@ -910,12 +927,19 @@ proc updateLayoutForContainer*(manager: TextLayoutManager, index: TextContainerI
   discard index
   manager.updateLayout()
 
-proc requestBackgroundLayout*(manager: TextLayoutManager, allowUncachedLayout = false) =
+proc requestBackgroundLayout*(
+    manager: TextLayoutManager,
+    allowUncachedLayout = false,
+    firstViewportHeight = 0.0'f32,
+) =
   ## Requests worker layout when enabled, optionally without a reusable snapshot.
+  ## With a positive viewport height a wrapping single-container layout can
+  ## publish a prefix before completing. A delegate requires full layout.
   if not manager.xUsesBackgroundLayout:
     return
   if allowUncachedLayout:
     manager.xCanUseBackgroundLayout = true
+    manager.xBackgroundViewportHeight = firstViewportHeight
   manager.updateLayout()
 
 func clampTextRange(total: int, range: TextRange): TextRange =
@@ -1037,6 +1061,7 @@ proc applyClientInputs(manager: TextLayoutManager) =
   if storage.isSome and storage.get() != manager.xTextStorage:
     manager.unobserveTextStorage(manager.xTextStorage)
     manager.xTextStorage = storage.get()
+    manager.xLayoutMatchesStorage = false
     manager.observeTextStorage(manager.xTextStorage)
     manager.markLayoutInvalid(containerOnly = false)
 
@@ -1203,6 +1228,7 @@ proc finishLayout(
     snapshot: sink TextLayoutSnapshot,
     fontRefs: sink seq[FontRef],
     snapshotThreadId = 0,
+    partial = false,
 ) =
   let
     oldUsedRect = manager.xSnapshot.usedRect
@@ -1211,22 +1237,27 @@ proc finishLayout(
   manager.xSharedLayout = shareGlyphArrangement(move arrangement)
   manager.xMutableLayout = GlyphArrangement()
   manager.xSnapshot = snapshot
+  manager.xLayoutMatchesStorage = true
   manager.xSnapshotThreadId =
     if snapshotThreadId == 0:
       getThreadId()
     else:
       snapshotThreadId
-  manager.xHasLayout = true
+  manager.xHasLayout = not partial
   manager.xHasCachedLayout = true
-  manager.xCanUseBackgroundLayout = false
+  manager.xCanUseBackgroundLayout = partial
+  manager.xBackgroundViewportHeight = 0
   manager.xInvalidatedRanges.setLen(0)
   manager.xInvalidatedGlyphRanges.setLen(0)
   manager.xInvalidatedContainers.setLen(0)
   manager.xInvalidations.setLen(0)
   manager.xHasNonContiguousLayout = false
 
-  emit manager.layoutDidComplete(manager.xSnapshot)
-  manager.dispatchLayoutDidFinish(manager.xSnapshot)
+  if partial:
+    emit manager.layoutDidLayoutPrefix(manager.xSnapshot)
+  else:
+    emit manager.layoutDidComplete(manager.xSnapshot)
+    manager.dispatchLayoutDidFinish(manager.xSnapshot)
   if oldUsedRect != manager.xSnapshot.usedRect or
       oldContentSize != manager.xSnapshot.contentSize:
     emit manager.layoutGeometryDidChange(oldUsedRect, oldContentSize, manager.xSnapshot)
@@ -1255,6 +1286,7 @@ proc startBackgroundTextLayout(manager: TextLayoutManager) =
     containers,
     # Client inputs were resolved into request values on this thread already.
     manager.xDelegate.isNil,
+    manager.xBackgroundViewportHeight,
   )
 
 proc scheduleBackgroundTextLayout(manager: TextLayoutManager) =
@@ -1322,6 +1354,7 @@ proc completeBackgroundTextLayout(
     # retry this failed generation or apply its partial worker output.
     manager.xHasLayout = manager.xHasCachedLayout
     manager.xCanUseBackgroundLayout = false
+    manager.xBackgroundViewportHeight = 0
     emit manager.layoutDidFail(layoutResult.errorMessage)
     return
 
@@ -1333,7 +1366,10 @@ proc completeBackgroundTextLayout(
       move layoutResult.snapshot,
       move fontRefs,
       layoutResult.snapshotThreadId,
+      layoutResult.partial,
     )
+    if layoutResult.partial and manager.xCanUseBackgroundLayout:
+      manager.scheduleBackgroundTextLayout()
   else:
     # Delegates are UI-owned; never send their callbacks to workers.
     manager.xSharedLayout = default(ConstPtr[GlyphArrangement])

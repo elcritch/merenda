@@ -690,6 +690,9 @@ proc initTextEditorFields*(
   editor.xTextView.layoutManager().connect(
     layoutDidComplete, editor, textEditorLayoutDidComplete
   )
+  editor.xTextView.layoutManager().connect(
+    layoutDidLayoutPrefix, editor, textEditorLayoutDidComplete
+  )
   discard editor.withProtocol(DefaultTextEditorLayout)
   discard editor.withProtocol(DefaultTextEditorResponder)
   discard editor.withProtocol(DefaultTextEditorView)

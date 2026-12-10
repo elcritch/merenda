@@ -10,6 +10,9 @@
 - The Hacker News reader lays out article text before loading nearby images
   and diagrams. Comments load when opened, and cached redirects retain the
   destination URL for relative links and images.
+- HTML and Markdown viewers lay out new documents on a worker and can show
+  the initial viewport while the rest of the document lays out. The Hacker
+  News reader dismisses its spinner once the first viewport is ready.
 - HarfNim builds use system font fallback for glyphs missing from the selected
   font.
 

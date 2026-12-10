@@ -494,6 +494,7 @@ suite "Kosmo":
         controls = pane.markdownControls
       require not preview.isNil
       require preview.waitForMarkdownParsing()
+      require preview.waitForMarkdownLayout()
       check pane.contentView == View(preview)
       check not controls.hidden
       check controls.modeButton.accessibilityLabel() == "Edit " & name & " source"
@@ -555,6 +556,7 @@ suite "Kosmo":
     require frontend.editorPane.markdownView.waitForMarkdownParsing()
 
     var preview = frontend.editorPane.markdownView
+    require preview.waitForMarkdownLayout()
     check not preview.clickMarkdownLink("missing")
     check preview.clickMarkdownLink("fragment")
     check preview.clickMarkdownLink("web")
@@ -577,6 +579,7 @@ suite "Kosmo":
     check frontend.openPath(markdownPath)
     preview = frontend.editorPane.markdownView
     require preview.waitForMarkdownParsing()
+    require preview.waitForMarkdownLayout()
     check preview.clickMarkdownLink("absolute")
     check frontend.editorView.editor.tabs().len == 3
     check frontend.editorView.editor.tabs()[^1].filePath.get ==
@@ -585,6 +588,7 @@ suite "Kosmo":
     check frontend.openPath(markdownPath)
     preview = frontend.editorPane.markdownView
     require preview.waitForMarkdownParsing()
+    require preview.waitForMarkdownLayout()
     check preview.clickMarkdownLink("file URL")
     check frontend.editorView.editor.tabs().len == 4
     check frontend.editorView.editor.tabs()[^1].filePath.get ==
@@ -608,6 +612,7 @@ suite "Kosmo":
       frontend.close()
     check frontend.openPath(markdownPath)
     require frontend.editorPane.markdownView.waitForMarkdownParsing()
+    require frontend.editorPane.markdownView.waitForMarkdownLayout()
     let renders = buildRenders(frontend.editorPane.markdownView)
     var
       renderedImageId: ImageId

@@ -542,6 +542,7 @@ sibling body
       imageBasePath = TestImagePath.parentDir,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     check view.markdownParseError() == ""
     let
       storage = view.textStorage()
@@ -588,6 +589,7 @@ sibling body
       imageBasePath = root,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     let renders = buildRenders(view)
     var fileAttachments, embeddedAttachments, viewers, nativeLabels: int
     for run in view.textStorage().runs:
@@ -623,6 +625,7 @@ sibling body
         frame = rect(0, 0, 640, 700),
       )
       require view.waitForMarkdownParsing()
+      require view.waitForMarkdownLayout()
       check view.markdownParseError() == ""
       let
         storage = view.textStorage()
@@ -667,6 +670,7 @@ sibling body
         window = newWindow("Mermaid zoom", frame = rect(0, 0, 640, 480))
       window.setContentView(view)
       require view.waitForMarkdownParsing()
+      require view.waitForMarkdownLayout()
       discard buildRenders(view)
 
       var
@@ -738,6 +742,7 @@ sibling body
     let view =
       newMarkdownView("![Large](asset:large)", style = style, imageLoader = loader)
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
 
     var
@@ -843,6 +848,7 @@ sibling body
       imageLoader = loader,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     let renders = buildRenders(view)
     var imageFrames: seq[Rect]
     for node in renders[DefaultDrawLevel].nodes:
@@ -886,6 +892,7 @@ sibling body
       imageLoader = loader,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     check view.markdownParseError() == ""
 
     discard buildRenders(view)
@@ -914,11 +921,13 @@ sibling body
       "![First](asset:first)", frame = rect(0, 0, 320, 180), imageLoader = loader
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     check hasImage(first.imageId())
 
     view.markdown = "![Second](asset:second)"
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     check not hasImage(first.imageId())
     check hasImage(second.imageId())
@@ -933,11 +942,13 @@ sibling body
 
     view.markdown = ""
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     check not hasImage(second.imageId())
 
     view.markdown = "![First](asset:first)"
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     check requestedUrls == @["asset:first", "asset:second", "asset:first"]
 
@@ -1256,6 +1267,7 @@ sibling body
       style = style,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     view.layoutSubtreeIfNeeded()
     let renders = buildRenders(view)
     require DefaultDrawLevel in renders
@@ -1387,6 +1399,7 @@ fencedToken value
         syntaxHighlighter = highlighter,
       )
       require view.waitForMarkdownParsing()
+      require view.waitForMarkdownLayout()
       let
         attributes = view.textStorage().attributesFor("+é")
         renders = buildRenders(view)
@@ -1535,6 +1548,7 @@ fencedToken value
     require view.isMarkdownParsing()
     # Build layout without polling colors so the embedded presentation exists
     # before the first batch is applied.
+    view.textView().layoutManager().usesBackgroundLayout = false
     discard buildRenders(view)
     view.layoutSubtreeIfNeeded()
     let scrolls = view.codeBlockScrollViews()
@@ -1713,6 +1727,7 @@ echo "fenced"
 """
     let view = newMarkdownView(source, frame = rect(0, 0, 520, 320), style = style)
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     check view.markdownParseError() == ""
     let
       storage = view.textStorage()
@@ -1894,6 +1909,7 @@ echo "fenced"
 """
     let view = newMarkdownView(source, frame = rect(0, 0, 520, 480), style = style)
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     let renders = buildRenders(view)
     require DefaultDrawLevel in renders
 
@@ -2054,6 +2070,7 @@ Press <kbd>Enter</kbd>.
       imageLoader = loader,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     let storage = view.textStorage()
     check storage.stringValue().contains("café 😀")
     check storage.attributesFor("linked Ω").link == "https://example.test"
@@ -2471,6 +2488,7 @@ Press <kbd>Enter</kbd>.
       window.close()
     window.setContentView(view)
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     view.textView().selectedRange = initTextRange(0, 0)
     require window.makeFirstResponder(view.textView())
@@ -2514,6 +2532,7 @@ Press <kbd>Enter</kbd>.
       window.close()
     window.setContentView(view)
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     view.selectedRange = initTextRange(0, 0)
     require window.makeFirstResponder(view)
@@ -3070,6 +3089,7 @@ Press <kbd>Enter</kbd>.
         sleep(1)
       require view.textStorage().len > 0
       require view.isMarkdownParsing()
+      view.textView().layoutManager().usesBackgroundLayout = false
       discard buildRenders(view)
       view.layoutSubtreeIfNeeded()
       let scrolls = view.codeBlockScrollViews()
@@ -3126,6 +3146,7 @@ Press <kbd>Enter</kbd>.
         frame = rect(0, 0, 300, 200),
       )
       require view.waitForMarkdownParsing(60_000)
+      require view.waitForMarkdownLayout(60_000)
       for width in [220.0'f32, 500.0'f32, 340.0'f32, 600.0'f32]:
         view.frame = rect(0, 0, width, 200)
         discard buildRenders(view)

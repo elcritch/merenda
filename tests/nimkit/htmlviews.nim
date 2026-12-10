@@ -2,13 +2,22 @@
 import std/[hashes, monotimes, os, strutils, times, unicode, unittest]
 
 import figdraw
-import sigils/threads
+import sigils/[core, threads]
 
 import merenda/foundation/mainthreadwork
 import merenda/nimkit
 
 const TestImagePath =
   currentSourcePath().parentDir.parentDir.parentDir / "data" / "img1.png"
+
+type HtmlLayoutObserver = ref object of Agent
+  viewportCount, documentCount: int
+
+proc viewportLaidOut(observer: HtmlLayoutObserver) {.slot.} =
+  inc observer.viewportCount
+
+proc documentLaidOut(observer: HtmlLayoutObserver) {.slot.} =
+  inc observer.documentCount
 
 proc attributesFor(storage: TextStorage, needle: string): TextAttributes =
   let text = storage.stringValue()
@@ -17,6 +26,68 @@ proc attributesFor(storage: TextStorage, needle: string): TextAttributes =
   storage.attributesAt(text[0 ..< byteIndex].runeLen)
 
 suite "HtmlView":
+  test "short documents lay out on a worker and publish both readiness signals":
+    let
+      view = newHtmlView(frame = rect(0, 0, 480, 300))
+      observer = HtmlLayoutObserver()
+    view.connect(markdownDidLayoutFirstViewport, observer, viewportLaidOut)
+    view.connect(markdownDidLayoutDocument, observer, documentLaidOut)
+    view.html = "<p><a href='https://example.test/'>A short article.</a></p>"
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    while view.textStorage().len == 0 and getMonoTime() < deadline:
+      discard getCurrentSigilThread().pollAll(NonBlocking)
+      discard drainMainThreadWork()
+      if view.textStorage().len == 0:
+        sleep(1)
+    require view.textStorage().len > 0
+    require view.isMarkdownLayoutPending()
+    check not view.textView().clickTextAtPoint(initPoint(0, 0))
+    require view.waitForMarkdownLayout(60_000)
+    let manager = view.textView().layoutManager()
+    check manager.snapshotBuildThreadId() != getThreadId()
+    check manager.layoutSnapshot().textHash == hash(view.textStorage().stringValue())
+    check observer.viewportCount == 1
+    check observer.documentCount == 1
+
+  test "the first viewport is selectable while the full document lays out":
+    let
+      view = newHtmlView(frame = rect(0, 0, 460, 180))
+      observer = HtmlLayoutObserver()
+      selection = initTextRange(0, 5)
+    view.connect(markdownDidLayoutFirstViewport, observer, viewportLaidOut)
+    view.connect(markdownDidLayoutDocument, observer, documentLaidOut)
+    view.html = repeat("<p>First line of text.</p>", 200) & "<p>End of article.</p>"
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    while observer.viewportCount == 0 and getMonoTime() < deadline:
+      discard getCurrentSigilThread().pollAll(NonBlocking)
+      discard drainMainThreadWork()
+      view.layoutSubtreeIfNeeded()
+      if observer.viewportCount == 0:
+        sleep(1)
+
+    require observer.viewportCount == 1
+    check observer.documentCount == 0
+    check view.isMarkdownLayoutPending()
+    let
+      storage = view.textStorage()
+      manager = view.textView().layoutManager()
+      prefix = manager.layoutSnapshot()
+    check prefix.contentSize.height >= view.scrollView().viewportSize().height
+    check prefix.textHash != hash(storage.stringValue())
+    require "End of article." in storage.stringValue()
+    view.textView().selectedRange = selection
+    check view.textView().selectionRects(selection).len > 0
+    view.scrollView().scrollTo(initPoint(0, 32))
+    require view.scrollView().contentOffset().y > 0
+
+    require view.waitForMarkdownLayout(60_000)
+    check observer.viewportCount == 1
+    check observer.documentCount == 1
+    check manager.layoutSnapshot().textHash == hash(storage.stringValue())
+    check view.textStorage() == storage
+    check view.textView().selectedRange() == selection
+    check view.scrollView().contentOffset().y == 32
+
   test "parses HTML and resolves relative links and images against the base URL":
     let image = newImageResourceFromFile(TestImagePath)
     var requestedUrls: seq[string]

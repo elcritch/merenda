@@ -179,15 +179,18 @@ proc articleExtracted(
   else:
     browser.presentArticle(sourceLinkHtml(story.url, story.site) & html, asReady)
 
-proc articleDidRender(browser: HnBrowser) {.slot.} =
+proc articleViewportDidRender(browser: HnBrowser) {.slot.} =
   if browser.articlePresentation != asNone:
     browser.setArticleState(browser.articleId, browser.articlePresentation)
-    browser.articlePresentation = asNone
     browser.setArticleLoading(false)
+
+proc articleDidRender(browser: HnBrowser) {.slot.} =
+  browser.articlePresentation = asNone
 
 proc articleDidFail(browser: HnBrowser, error: string) {.slot.} =
   if browser.articlePresentation != asNone:
     if browser.articlePresentation == asFailed:
+      browser.articleViewportDidRender()
       browser.articleDidRender()
     else:
       let message = (if error.len > 0: error else: "Could not lay out the article")
@@ -244,6 +247,7 @@ proc showArticle(browser: HnBrowser, story: Story) =
     browser.article = nil
   browser.articleId = story.id
   browser.viewer.baseUrl = story.url
+  browser.viewer.scrollView().scrollTo(initPoint(0, 0))
   browser.viewer.html =
     sourceLinkHtml(story.url, story.site) & "<p>Loading " & xmltree.escape(story.url) &
     "…</p>"
@@ -874,6 +878,9 @@ proc newHnBrowser(
   )
   connectThreaded(
     result.articleWorker, articleExtracted, result, HnBrowser.articleExtracted()
+  )
+  result.viewer.connect(
+    markdownDidLayoutFirstViewport, result, articleViewportDidRender
   )
   result.viewer.connect(markdownDidLayoutDocument, result, articleDidRender)
   result.viewer.connect(markdownDocumentLayoutDidFail, result, articleDidFail)

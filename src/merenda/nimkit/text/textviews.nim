@@ -2120,10 +2120,16 @@ proc linkAtIndex*(
   if attributes.hasLink:
     result = (attributes.link, textView.linkRangeAtIndex(index, attributes.link))
 
+proc attributeIndexAtPoint(textView: TextView, point: Point): int =
+  result = textView.textIndexAtPoint(point)
+  let manager = textView.xLayoutManager
+  if manager.usesBackgroundLayout() and not manager.hasLayoutForCurrentStorage():
+    result = -1
+
 proc linkAtPoint*(
     textView: TextView, point: Point
 ): tuple[link: string, range: TextRange] =
-  textView.linkAtIndex(textView.textIndexAtPoint(point))
+  textView.linkAtIndex(textView.attributeIndexAtPoint(point))
 
 proc attachmentAtIndex*(
     textView: TextView, index: int
@@ -2140,7 +2146,7 @@ proc attachmentAtIndex*(
 proc attachmentAtPoint*(
     textView: TextView, point: Point
 ): tuple[attachment: TextAttachment, range: TextRange] =
-  textView.attachmentAtIndex(textView.textIndexAtPoint(point))
+  textView.attachmentAtIndex(textView.attributeIndexAtPoint(point))
 
 proc openLinkAtIndex*(textView: TextView, index: int): bool =
   let link = textView.linkAtIndex(index)
@@ -2156,7 +2162,7 @@ proc openLinkAtIndex*(textView: TextView, index: int): bool =
     .get(true)
 
 proc openLinkAtPoint*(textView: TextView, point: Point): bool =
-  textView.openLinkAtIndex(textView.textIndexAtPoint(point))
+  textView.openLinkAtIndex(textView.attributeIndexAtPoint(point))
 
 proc activeLinkForCommand(textView: TextView): tuple[link: string, range: TextRange] =
   let selected = textView.textViewSelectedRange()
@@ -2170,7 +2176,7 @@ proc activeLinkForCommand(textView: TextView): tuple[link: string, range: TextRa
     result = textView.linkAtIndex(insertionPoint - 1)
 
 proc clickTextAtPoint*(textView: TextView, point: Point): bool =
-  let index = textView.textIndexAtPoint(point)
+  let index = textView.attributeIndexAtPoint(point)
   if index < 0 or index >= textView.xTextStorage.len:
     return false
   let attributes = textView.xTextStorage.attributesAt(index)
@@ -3543,6 +3549,12 @@ protocol DefaultTextViewLayoutEventSlots of TextLayoutEvents:
   proc layoutDidComplete(textView: TextView, snapshot: TextLayoutSnapshot) {.slot.} =
     ## A completed background layout can keep the same geometry while replacing
     ## the glyph arrangement used by a retained render.
+    discard snapshot
+    textView.needsDisplay = true
+
+  proc layoutDidLayoutPrefix(
+      textView: TextView, snapshot: TextLayoutSnapshot
+  ) {.slot.} =
     discard snapshot
     textView.needsDisplay = true
 
