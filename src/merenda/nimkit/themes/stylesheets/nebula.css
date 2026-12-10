@@ -1,6 +1,7 @@
 /* nebula overrides the aqua theme. */
 
 :root {
+  --compact-button-tint-rgb: 58, 140, 202;
   --accent: rgba(10%, 92%, 255, 0.92);
   --accent-pressed: rgba(78%, 18%, 255, 0.82);
   --button-border-color: rgba(51, 92%, 255, 0.62);

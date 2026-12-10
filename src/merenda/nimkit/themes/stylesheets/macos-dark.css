@@ -1,6 +1,7 @@
 /* macos-dark overrides the macos theme. */
 
 :root {
+  --compact-button-tint-rgb: 150, 150, 160;
   --button-border-color: rgba(255, 255, 255, 0.14);
   --button-border-color-accent: rgba(10%, 62%, 255, 0.82);
   --button-border-color-accent-highlighted: rgba(0, 38%, 82%, 0.92);

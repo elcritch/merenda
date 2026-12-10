@@ -135,18 +135,11 @@ proc updateAutomaticPreload(image: ImageResource) =
     automaticPreloadedImageOrder.removePreloadOrder(image.xImageId)
     image.releaseUnusedRenderingRef()
 
-proc newImageResource*(
-    image: Image, name = "", cachePolicy = icpDefault
+proc newImageResourceFromPixels*(
+    pixels: sink Image, name = "", cachePolicy = icpDefault
 ): ImageResource =
-  result = ImageResource(
-    xName: name,
-    xCachePolicy: cachePolicy,
-    xPixels:
-      if image.isNil:
-        default(Image)
-      else:
-        image.copy(),
-  )
+  ## Adopt pixels that the caller owns, such as a decoded worker result.
+  result = ImageResource(xName: name, xCachePolicy: cachePolicy, xPixels: pixels)
   if not result.xPixels.isNil:
     result.xSize = initSize(result.xPixels.width.float32, result.xPixels.height.float32)
   if name.len > 0:
@@ -154,6 +147,12 @@ proc newImageResource*(
   else:
     result.xImageId = nextAnonymousImageId()
   result.updateAutomaticPreload()
+
+proc newImageResource*(
+    image: Image, name = "", cachePolicy = icpDefault
+): ImageResource =
+  let pixels = (if image.isNil: default(Image) else: image.copy())
+  newImageResourceFromPixels(pixels, name, cachePolicy)
 
 proc newImageResourceFromData*(
     data: string, name = "", cachePolicy = icpDefault

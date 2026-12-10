@@ -7,6 +7,8 @@ import
 
 import merenda/services/[backgroundprocesses, urlassets]
 import merenda/foundation/urls
+import merenda/nimkit/[containers, core, view]
+import merenda/nimkit/text/htmlviews
 import merenda/nimkit/text/markdownviews
 
 const
@@ -24,6 +26,7 @@ type
     bodyKind: int
     streaming: int
     redirectPort: int
+    headerPadding: int
     holdResponse: bool
     bodyStarted: Atomic[bool]
     allowFinish: Atomic[bool]
@@ -119,8 +122,11 @@ proc serveOneRequest(state: ptr TestServerState) {.thread.} =
           if state.bodyKind == 2: "image/png" else: "application/octet-stream"
         response =
           "HTTP/1.1 " & $state.statusCode & " " & reason & "\r\n" & "Content-Length: " &
-          $body.len & "\r\n" & "Content-Type: " & contentType & "\r\n" &
-          "Connection: close\r\n\r\n" & body
+          $body.len & "\r\n" & "Content-Type: " & contentType & "\r\n" & (
+            if state.headerPadding > 0:
+            "X-Padding: " & "a".repeat(state.headerPadding) & "\r\n"
+            else: ""
+          ) & "Connection: close\r\n\r\n" & body
       client.send(response)
   except OSError:
     if state.streaming > 0:
@@ -136,6 +142,7 @@ proc newTestServer(
     streaming = 0,
     redirectPort = 0,
     holdResponse = false,
+    headerPadding = 0,
 ): TestServer =
   result =
     TestServer(state: cast[ptr TestServerState](allocShared0(sizeof(TestServerState))))
@@ -144,6 +151,7 @@ proc newTestServer(
   result.state.streaming = streaming
   result.state.redirectPort = redirectPort
   result.state.holdResponse = holdResponse
+  result.state.headerPadding = headerPadding
   result.state.port.store(0, moRelaxed)
   result.state.requestCount.store(0, moRelaxed)
   result.state.failed.store(false, moRelaxed)
@@ -279,17 +287,19 @@ suite "URL asset loader":
     check handle.result().errorMessage.contains("404")
     check not fileExists(loader.cachedAssetPath(assetUrl))
 
-  test "uses the final HTTP response after a redirect":
+  test "caches the final URL after a redirect with a large response header":
     let cache = createTempDir("merenda-url-redirect-", "")
     defer:
       removeDir(cache)
-    let destination = newTestServer(bodyKind = 2)
+    let destination = newTestServer(bodyKind = 2, headerPadding = 10_000)
     defer:
       destination.close()
     let redirect = newTestServer(redirectPort = destination.state.port.load(moAcquire))
     defer:
       redirect.close()
-    let loader = newUrlAssetLoader("org.example.merenda-tests", cache)
+    let loader = newUrlAssetLoader(
+      "org.example.merenda-tests", cache, maximumResponseHeaderBytes = 32 * 1024
+    )
     defer:
       loader.close()
 
@@ -297,9 +307,16 @@ suite "URL asset loader":
     require loader.waitFor(handle, 5_000)
     require handle.succeeded()
     check handle.result().url == redirect.url("/original")
+    check handle.result().effectiveUrl == destination.url("/redirected")
     check handle.result().statusCode == 200
     check handle.result().mediaType == "image/png"
     check readFile(handle.result().path) == readFile(TestImagePath)
+    let cached = loader.load(redirect.url("/original"))
+    require cached.succeeded()
+    check cached.result().cacheHit
+    check cached.result().effectiveUrl == destination.url("/redirected")
+    check loader.clearCachedAssets() == 1
+    check not fileExists(handle.result().path & ".response-url")
 
   test "enforces the configured asset size limit":
     let
@@ -564,6 +581,50 @@ suite "URL asset loader":
     check secondServer.state.requestCount.load(moAcquire) == 1
     check fileExists(loader.cachedAssetPath(assetUrl))
     check fileExists(loader.cachedAssetPath(secondAssetUrl))
+
+  test "deferred images fetch near the viewport and preserve the document":
+    let
+      cache = createTempDir("merenda-deferred-image-", "")
+      server = newTestServer(bodyKind = 2, holdResponse = true)
+      url = server.url("/below-the-fold.png")
+      loader = newUrlAssetLoader("org.example.merenda-tests", cache)
+      view = newHtmlView(frame = rect(0, 0, 600, 240), urlAssetLoader = loader)
+    defer:
+      loader.close()
+      server.close()
+      removeDir(cache)
+    view.defersMedia = true
+    view.html =
+      "<div><div>" & "<p>A paragraph before the image.</p>".repeat(90) & "<img src=\"" &
+      url & "\" width=\"160\" height=\"90\"></div></div>"
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    check view.markdownRenderChunkCount() > 1
+    require view.textView().attachmentPresentations().len == 1
+    let storage = view.textStorage()
+    let placeholderCost = view.retainedMarkdownCost().viewBytes
+    check loader.pendingCount() == 0
+    check server.state.requestCount.load(moAcquire) == 0
+
+    view.scrollView().scrollToFraction(y = 1)
+    let requested = getMonoTime() + initDuration(seconds = 5)
+    while server.state.requestCount.load(moAcquire) == 0 and getMonoTime() < requested:
+      discard view.pollMarkdownParsing()
+      view.layoutSubtreeIfNeeded()
+      sleep(1)
+    require server.state.requestCount.load(moAcquire) == 1
+    server.state.allowFinish.store(true, moRelease)
+    let handle = loader.load(url)
+    require loader.waitFor(handle, 5_000)
+    require handle.succeeded()
+    let prepared = getMonoTime() + initDuration(seconds = 5)
+    while view.retainedMarkdownCost().viewBytes < placeholderCost + 16_000 and
+        getMonoTime() < prepared:
+      discard view.pollMarkdownParsing()
+      view.layoutSubtreeIfNeeded()
+      sleep(1)
+    check view.retainedMarkdownCost().viewBytes >= placeholderCost + 16_000
+    check view.textStorage() == storage
 
   test "cached assets also respect a smaller loader byte limit":
     let cache = createTempDir("merenda-url-cache-limit-", "")

@@ -1,6 +1,7 @@
 /* banner overrides the aqua theme. */
 
 :root {
+  --compact-button-tint-rgb: 160, 76, 49;
   --accent: rgba(89%, 38%, 21%, 1);
   --accent-pressed: rgba(62%, 24%, 14%, 1);
   --button-border-color: rgba(18%, 12%, 8%, 1);

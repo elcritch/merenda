@@ -1,4 +1,4 @@
-import std/[times, unicode, unittest]
+import std/[strutils, times, unicode, unittest]
 
 import figdraw
 import ./fixtures/rendergeometry
@@ -826,6 +826,71 @@ suite "nimkit text fields":
     discard field.send(insertText(), "x")
     check field.stringValue == "abcx"
     check field.selectedRange == initTextRange(4, 0)
+
+  test "secure fields mask text, edit in place, paste and never copy":
+    let
+      pasteboard = generalPasteboard()
+      previousProvider = pasteboard.provider
+      provider = newTextFieldPasteboardProvider("from manager\n")
+      window = newWindow("Secure field", frame = rect(0, 0, 240, 120))
+      root = newView(frame = rect(0, 0, 240, 120))
+      field = newSecureTextField("", frame = rect(10, 10, 180, 34))
+
+    window.setKeyBindingProfile(kbpMacOS)
+    pasteboard.provider = nil
+    pasteboard.clearContents()
+    pasteboard.provider = provider
+    root.addSubview(field)
+    window.setContentView(root)
+    # The shared field editor could copy the text, so the field edits itself.
+    check window.makeFirstResponder(field)
+    check window.firstResponder == field
+    check field.currentEditor.isNil
+
+    for (ch, key) in [("p", keyP), ("w", keyW), (" ", keySpace), ("1", key1)]:
+      check window.dispatchKeyDown(KeyEvent(text: ch, key: key, keyCode: key.ord))
+    check field.stringValue == "pw 1"
+    check field.layoutManager().textStorage.stringValue() == "••••"
+    check field.accessibilityValue() == "••••"
+
+    # Word moves treat the secret as one word, hiding where its words start.
+    check window.dispatchKeyDown(
+      KeyEvent(key: keyArrowLeft, keyCode: keyArrowLeft.ord, modifiers: {kmOption})
+    )
+    check field.selectedRange == initTextRange(0, 0)
+
+    field.selectedRange = initTextRange(0, 4)
+    discard window.dispatchKeyDown(
+      KeyEvent(key: keyC, keyCode: keyC.ord, modifiers: {kmCommand})
+    )
+    check provider.text == "from manager\n"
+
+    check window.dispatchKeyDown(
+      KeyEvent(key: keyV, keyCode: keyV.ord, modifiers: {kmCommand})
+    )
+    check field.stringValue == "from manager"
+    check field.layoutManager().textStorage.stringValue() == "•".repeat(12)
+
+    # The caret sits on the drawn, vertically centered dots, not above them.
+    field.selectedRange = initTextRange(12, 0)
+    var dots, caret: nimkitTypes.Rect
+    for node in window.buildRenders()[DefaultDrawLevel].resolvedNodes():
+      let nodeRect = node.renderedRect()
+      if node.kind == nkText and node.renderedText() == "•".repeat(12):
+        dots = nodeRect
+      elif node.kind == nkRectangle and nodeRect.size.width <= 1.5'f32 and
+          field.rectToWindow(field.bounds).containsRect(nodeRect):
+        caret = nodeRect
+    check dots.size.height > 0.0'f32
+    check caret.size.height > 0.0'f32
+    let
+      caretMiddle = caret.origin.y + caret.size.height / 2.0'f32
+      dotsMiddle = dots.origin.y + dots.size.height / 2.0'f32
+    check abs(caretMiddle - dotsMiddle) <= 2.0'f32
+
+    pasteboard.provider = nil
+    pasteboard.clearContents()
+    pasteboard.provider = previousProvider
 
   test "text fields accept Option-generated and composed characters":
     let

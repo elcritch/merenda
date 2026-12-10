@@ -566,6 +566,7 @@ suite "Kosmo synthetic shortcut input":
     require frontend.openPath(path)
     let preview = frontend.editorPane.markdownView
     require preview.waitForMarkdownParsing()
+    require preview.waitForMarkdownLayout()
     frontend.contentView.layoutSubtreeIfNeeded()
     require frontend.window.makeFirstResponder(preview)
     preview.textView().selectedRange = initTextRange(0, 0)

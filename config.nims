@@ -55,6 +55,8 @@ when not defined(figdrawTextBackend):
   when defined(harfbuzzyStatic) or defined(features.harfbuzzy.static):
     # FigDraw defaults static builds to Pixie; retain shaping in bundled builds.
     switch("define", "figdrawTextBackend=harfbuzzy")
+  elif defined(features.figdraw.textBackendHarfnim):
+    switch("define", "figdrawTextBackend=harfnim")
   else:
     # Atlas -k can retain the old textBackendHarfbuzzy feature after an upgrade.
     switch("define", "figdrawTextBackend=runtime")

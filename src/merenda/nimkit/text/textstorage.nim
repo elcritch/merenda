@@ -1494,7 +1494,10 @@ proc setAttributes*(
 
 func sameLayoutAttributes(a, b: TextAttributes): bool =
   for name, left, right in fieldPairs(a, b):
-    when name notin ["foregroundColor", "backgroundColor", "lineBackgroundColor"]:
+    when name notin [
+      "foregroundColor", "backgroundColor", "lineBackgroundColor",
+      "lineBackgroundUsesTextWidth",
+    ]:
       if left != right:
         return false
   true

@@ -1,4 +1,4 @@
-version       = "0.36.0"
+version       = "0.36.2"
 author        = "Jaremy Creechley"
 description   = "Nim-native UI toolkit"
 license       = "BSD-3-Clause"
@@ -12,10 +12,9 @@ requires "parsetoml >= 0.7.2"
 requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
-requires "gh:elcritch/figdraw == 0.52.2 [siwin]"
+requires "gh:elcritch/figdraw >= 0.53.2 [siwin]"
 requires "harfbuzzy >= 0.7.1 [runtime]"
-# Pin the Sigils 0.40.1 TLS fix until the release is tagged.
-requires "sigils#b092436e36a441a4516d721853620eccbb015245 [sigNameAsString, closures, siwin]"
+requires "gh:elcritch/sigils == 0.41.2 [sigNameAsString, closures, siwin]"
 requires "gh:elcritch/thetos >= 0.17.0"
 requires "gh:elcritch/variant#fix/ic-type-ids"
 requires "kiwiberry ^= 0.6.1"
@@ -47,12 +46,12 @@ feature "terminal":
   requires "gh:status-im/nim-chronos >= 4.2.0"
 
 feature "mermaid":
-  requires "gh:elcritch/nimaid#feat/split-scene-renderers"
+  requires "gh:ghazalialshafi/nimaid#bd5d7cbccae487b2bda3aed7a9095ba609718654"
 
 feature "kosmo":
   requires "gh:status-im/nim-chronos >= 4.2.0"
   requires "gh:fox0430/moe#195dcd8946705eb6a7445bebfc3a18b075576aab"
-  requires "gh:elcritch/nimaid#feat/split-scene-renderers"
+  requires "gh:ghazalialshafi/nimaid#bd5d7cbccae487b2bda3aed7a9095ba609718654"
 
 feature "yoggy":
   # Yoggy's documentation browser uses only Merenda's core dependencies.

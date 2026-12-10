@@ -125,6 +125,7 @@ type
     expansion*: float32
     backgroundColor*: Color
     lineBackgroundColor*: Color ## Fill the whole visual line behind this text.
+    lineBackgroundUsesTextWidth*: bool ## Limit the line fill to its laid-out text.
     shadow*: TextShadow
     link*: string
     underlineStyle*: TextLineDecorationStyle

@@ -499,12 +499,16 @@ proc syncSelectedContent(tabView: TabView) =
     if content.isNil:
       discard
     elif content == selectedView:
-      if content.superview() != View(tabView):
+      let attaching = content.superview() != View(tabView)
+      if attaching:
         tabView.addSubview(content, positioned = svpBelow, relativeTo = tabView.xTabBar)
       content.hidden = false
-      let contentFrame = tabView.contentViewRect()
-      if content.frame() != contentFrame:
+      let
+        contentFrame = tabView.contentViewRect()
+        frameChanged = content.frame() != contentFrame
+      if frameChanged:
         content.setFrameFromLayout(contentFrame)
+      if attaching or frameChanged:
         # Container geometry is assigned after the outer constraint solve. Solve
         # the selected pane's constraints against its final size before layout.
         discard content.applyConstraintsForSubtree()
@@ -900,9 +904,19 @@ protocol TabViewLayout of ViewLayoutProtocol:
   method layoutSubviews(tabView: TabView) =
     tabView.syncTabBarFrame()
     tabView.syncSelectedContent()
-    let content = tabView.selectedContentView()
-    if not content.isNil:
-      content.layoutSubtreeIfNeeded()
+    let
+      selected = tabView.selectedContentView()
+      contentFrame = tabView.contentViewRect()
+    for item in tabView.xItems:
+      let content = item.view()
+      if not content.isNil:
+        if content == selected:
+          content.layoutSubtreeIfNeeded()
+        elif content.superview().isNil and content.frame() != contentFrame:
+          # Detached panes can prepare content in the background. Give them the
+          # same viewport they will have when selected.
+          content.setFrameFromLayout(contentFrame)
+          content.layoutSubtreeIfNeeded()
 
   method layoutIntrinsicContentSize(tabView: TabView): IntrinsicSize =
     let

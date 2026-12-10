@@ -48,6 +48,44 @@ suite "NimKit CSS themes":
       check style.box.borderColor == warm.box.borderColor
       check style.box.fill != aqua.resolveButtonStyle(context).box.fill
 
+  test "compact buttons retain small metrics and state feedback across themes":
+    let classes = @[CompactButtonStyleClass]
+    for name in [
+      "aqua", "macos", "macos-dark", "macos-adaptive", "darkbsd", "banner", "nebula",
+      "peachy", "punch", "synthwave83",
+    ]:
+      checkpoint(name)
+      let theme = initThemeByName(name)
+      let
+        regular = theme.resolveButtonStyle(controlStyle(srButton))
+        compact = theme.resolveButtonStyle(controlStyle(srButton, classes = classes))
+        hover = theme.resolveButtonStyle(
+          controlStyle(srButton, {ssHovered}, classes = classes)
+        )
+        pressed = theme.resolveButtonStyle(
+          controlStyle(
+            srButton, {ssHovered, ssHighlighted, ssPressed}, classes = classes
+          )
+        )
+        disabled = theme.resolveButtonStyle(
+          controlStyle(srButton, {ssDisabled}, classes = classes)
+        )
+      check compact.chrome == DefaultChromeName
+      check compact.minSize.height < regular.minSize.height
+      check compact.box.borderWidth == 0
+      check compact.box.shadows.len == 0
+      require compact.box.fill.kind == flColor
+      require hover.box.fill.kind == flColor
+      require pressed.box.fill.kind == flColor
+      check compact.box.fill.color.a < hover.box.fill.color.a
+      check hover.box.fill.color.a < pressed.box.fill.color.a
+      check pressed.minSize == compact.minSize
+      check pressed.faceOffset == initSize(0, 0)
+      check disabled.text.color != compact.text.color
+    let style = controlStyle(srButton, classes = classes)
+    check initAquaTheme().resolveButtonStyle(style).box.fill !=
+      initDarkBSDTheme().resolveButtonStyle(style).box.fill
+
   test "Punch supplies ink outlines orange accents and hard shadows":
     let theme = initThemeByName("punch")
     let normal = theme.resolveButtonStyle(controlStyle(srButton))

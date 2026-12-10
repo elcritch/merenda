@@ -8,9 +8,14 @@ import ./htmlnodes
 
 const HnUrl* = "https://news.ycombinator.com/"
 
-type Story* = object ## One front-page story.
-  id*, rank*, title*, url*, site*, user*, age*: string
-  points*, comments*: int
+type
+  Story* = object ## One story in the listing.
+    id*, rank*, title*, url*, site*, user*, age*: string
+    points*, comments*: int
+
+  StoryPage* = object ## A page of stories and its optional next-page link.
+    stories*: seq[Story]
+    nextUrl*: string
 
 func leadingInt(text: string): int =
   for ch in text:
@@ -31,9 +36,8 @@ proc readSubtext(story: var Story, row: XmlNode) =
     if text.endsWith("comments") or text.endsWith("comment"):
       story.comments = text.leadingInt()
 
-proc parseFrontPage*(html: string): seq[Story] =
-  ## Read the stories from the front page's `athing` rows and the subtext
-  ## rows that follow them. Links to Hacker News itself become absolute.
+proc parseStoryPage*(html: string, pageUrl = HnUrl): StoryPage =
+  ## Read the stories and the next-page link from a Hacker News listing.
   let document = parseHtml(html)
   for row in document.findAll("tr"):
     if row.hasClass("athing"):
@@ -51,6 +55,15 @@ proc parseFrontPage*(html: string): seq[Story] =
       if not site.isNil:
         story.site = site.innerText()
       if story.title.len > 0:
-        result.add story
-    elif result.len > 0 and not row.firstWithClass("td", "subtext").isNil:
-      result[^1].readSubtext(row)
+        result.stories.add story
+    elif result.stories.len > 0 and not row.firstWithClass("td", "subtext").isNil:
+      result.stories[^1].readSubtext(row)
+  let more = document.firstWithClass("a", "morelink")
+  if not more.isNil:
+    let target = more.attr("href").resolvedAgainst(pageUrl)
+    if target.startsWith(HnUrl) and target != pageUrl:
+      result.nextUrl = target
+
+proc parseFrontPage*(html: string): seq[Story] =
+  ## Read the stories on the first page.
+  parseStoryPage(html).stories

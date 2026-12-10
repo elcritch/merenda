@@ -542,6 +542,7 @@ sibling body
       imageBasePath = TestImagePath.parentDir,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     check view.markdownParseError() == ""
     let
       storage = view.textStorage()
@@ -588,6 +589,7 @@ sibling body
       imageBasePath = root,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     let renders = buildRenders(view)
     var fileAttachments, embeddedAttachments, viewers, nativeLabels: int
     for run in view.textStorage().runs:
@@ -623,6 +625,7 @@ sibling body
         frame = rect(0, 0, 640, 700),
       )
       require view.waitForMarkdownParsing()
+      require view.waitForMarkdownLayout()
       check view.markdownParseError() == ""
       let
         storage = view.textStorage()
@@ -667,6 +670,7 @@ sibling body
         window = newWindow("Mermaid zoom", frame = rect(0, 0, 640, 480))
       window.setContentView(view)
       require view.waitForMarkdownParsing()
+      require view.waitForMarkdownLayout()
       discard buildRenders(view)
 
       var
@@ -738,6 +742,7 @@ sibling body
     let view =
       newMarkdownView("![Large](asset:large)", style = style, imageLoader = loader)
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
 
     var
@@ -843,6 +848,7 @@ sibling body
       imageLoader = loader,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     let renders = buildRenders(view)
     var imageFrames: seq[Rect]
     for node in renders[DefaultDrawLevel].nodes:
@@ -886,6 +892,7 @@ sibling body
       imageLoader = loader,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     check view.markdownParseError() == ""
 
     discard buildRenders(view)
@@ -914,11 +921,13 @@ sibling body
       "![First](asset:first)", frame = rect(0, 0, 320, 180), imageLoader = loader
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     check hasImage(first.imageId())
 
     view.markdown = "![Second](asset:second)"
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     check not hasImage(first.imageId())
     check hasImage(second.imageId())
@@ -933,11 +942,13 @@ sibling body
 
     view.markdown = ""
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     check not hasImage(second.imageId())
 
     view.markdown = "![First](asset:first)"
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     check requestedUrls == @["asset:first", "asset:second", "asset:first"]
 
@@ -1256,6 +1267,7 @@ sibling body
       style = style,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     view.layoutSubtreeIfNeeded()
     let renders = buildRenders(view)
     require DefaultDrawLevel in renders
@@ -1387,6 +1399,7 @@ fencedToken value
         syntaxHighlighter = highlighter,
       )
       require view.waitForMarkdownParsing()
+      require view.waitForMarkdownLayout()
       let
         attributes = view.textStorage().attributesFor("+é")
         renders = buildRenders(view)
@@ -1535,6 +1548,7 @@ fencedToken value
     require view.isMarkdownParsing()
     # Build layout without polling colors so the embedded presentation exists
     # before the first batch is applied.
+    view.textView().layoutManager().usesBackgroundLayout = false
     discard buildRenders(view)
     view.layoutSubtreeIfNeeded()
     let scrolls = view.codeBlockScrollViews()
@@ -1713,6 +1727,7 @@ echo "fenced"
 """
     let view = newMarkdownView(source, frame = rect(0, 0, 520, 320), style = style)
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     check view.markdownParseError() == ""
     let
       storage = view.textStorage()
@@ -1894,6 +1909,7 @@ echo "fenced"
 """
     let view = newMarkdownView(source, frame = rect(0, 0, 520, 480), style = style)
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     let renders = buildRenders(view)
     require DefaultDrawLevel in renders
 
@@ -2054,6 +2070,7 @@ Press <kbd>Enter</kbd>.
       imageLoader = loader,
     )
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     let storage = view.textStorage()
     check storage.stringValue().contains("café 😀")
     check storage.attributesFor("linked Ω").link == "https://example.test"
@@ -2135,7 +2152,8 @@ Press <kbd>Enter</kbd>.
         "layout even when the table below needs horizontal overflow. ".repeat(4) & "\n\n" &
         "| A | B | C | D | E | F | G | H |\n" & "| - | - | - | - | - | - | - | - |\n" &
         "| CPU p95 | CPU p95 | CPU p95 | CPU p95 | CPU p95 | CPU p95 | " &
-        "CPU p95 | CPU p95 |"
+        "CPU p95 | CPU p95 |\n" &
+        "| memory | memory | memory | memory | memory | memory | memory | memory |"
       view = newMarkdownView(source, frame = rect(0, 0, 300, 240))
     require view.waitForMarkdownParsing()
     discard buildRenders(view)
@@ -2181,6 +2199,16 @@ Press <kbd>Enter</kbd>.
     check tableTextView.textStorage().stringValue() == rendered.runeSubStr(tableStart)
     check tableTextView.textStorage().attributesFor("CPU p95") ==
       view.textStorage().attributesFor("CPU p95")
+    let stripe = tableTextView.textStorage().attributesFor("memory").lineBackgroundColor
+    require stripe.a > 0
+    let tableRenders = tableTextView.buildRenders()
+    require DefaultDrawLevel in tableRenders
+    var stripeCount = 0
+    for node in tableRenders[DefaultDrawLevel].nodes:
+      if node.kind == nkRectangle and node.fill.kind == flColor and
+          node.fill.color == stripe.rgba:
+        inc stripeCount
+    check stripeCount == 1
 
     check paragraphRects.len > 1
     for rect in paragraphRects:
@@ -2297,23 +2325,46 @@ Press <kbd>Enter</kbd>.
     require lines.len == 4
     check lines[2].contains("Full rebuilt no-op / full direct recomposition")
 
-  test "GFM table body rows alternate a subtle stripe":
+  test "GFM table body rows paint alternating stripes within the table width":
     let
       style = initMarkdownStyle()
-      storage = markdownTextStorage(
-        "| Name | Value |\n| - | - |\n| first | 1 |\n| second | 2 |\n| third | 3 |"
+      view = newMarkdownView(
+        "| Name | Value |\n| - | - |\n| first | 1 |\n| second | 2 |\n| third | 3 |",
+        frame = rect(0, 0, 480, 300),
+        style = style,
       )
-    check storage.attributesFor("Name").backgroundColor.a == 0
-    check storage.attributesFor("first").backgroundColor.a == 0
-    check storage.attributesFor("third").backgroundColor.a == 0
-    let stripe = storage.attributesFor("second").backgroundColor
-    check stripe.a > 0 and stripe.a < 0.5
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    view.layoutSubtreeIfNeeded()
+    let storage = view.textStorage()
+    check storage.attributesFor("Name").lineBackgroundColor.a == 0
+    check storage.attributesFor("first").lineBackgroundColor.a == 0
+    check storage.attributesFor("third").lineBackgroundColor.a == 0
+    let stripe = storage.attributesFor("second").lineBackgroundColor
+    require stripe.a > 0 and stripe.a < 0.5
     check stripe.r == style.ruleColor.r
     let secondRow = storage.stringValue().splitLines()[3]
     check secondRow.contains("second")
     let rowStart = storage.stringValue().runeIndexOf(secondRow)
-    for offset in 0 ..< secondRow.runeLen:
-      check storage.attributesAt(rowStart + offset).backgroundColor == stripe
+    let
+      textView = view.textView()
+      rowRect = textView.rectToView(
+        textView.textRangeRect(initTextRange(rowStart, secondRow.runeLen)), view
+      )
+      renders = view.buildRenders()
+    require DefaultDrawLevel in renders
+    let list = renders[DefaultDrawLevel]
+    var stripes: seq[Rect]
+    for index, node in list.nodes:
+      if node.kind == nkRectangle and node.fill.kind == flColor and
+          node.fill.color == stripe.rgba:
+        stripes.add list.translatedRenderRect(index)
+    require stripes.len == 1
+    check abs(stripes[0].minX - rowRect.minX) < 1.0'f32
+    check abs(stripes[0].maxX - rowRect.maxX) < 1.0'f32
+    check stripes[0].size.width < view.bounds().size.width * 0.5'f32
+    check stripes[0].minY <= rowRect.minY + 1.0'f32
+    check stripes[0].maxY >= rowRect.maxY - 1.0'f32
 
   test "GFM tables reflow once the Markdown viewport settles":
     let
@@ -2471,6 +2522,7 @@ Press <kbd>Enter</kbd>.
       window.close()
     window.setContentView(view)
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     view.textView().selectedRange = initTextRange(0, 0)
     require window.makeFirstResponder(view.textView())
@@ -2514,6 +2566,7 @@ Press <kbd>Enter</kbd>.
       window.close()
     window.setContentView(view)
     require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
     discard buildRenders(view)
     view.selectedRange = initTextRange(0, 0)
     require window.makeFirstResponder(view)
@@ -3070,6 +3123,7 @@ Press <kbd>Enter</kbd>.
         sleep(1)
       require view.textStorage().len > 0
       require view.isMarkdownParsing()
+      view.textView().layoutManager().usesBackgroundLayout = false
       discard buildRenders(view)
       view.layoutSubtreeIfNeeded()
       let scrolls = view.codeBlockScrollViews()
@@ -3126,6 +3180,7 @@ Press <kbd>Enter</kbd>.
         frame = rect(0, 0, 300, 200),
       )
       require view.waitForMarkdownParsing(60_000)
+      require view.waitForMarkdownLayout(60_000)
       for width in [220.0'f32, 500.0'f32, 340.0'f32, 600.0'f32]:
         view.frame = rect(0, 0, width, 200)
         discard buildRenders(view)

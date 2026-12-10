@@ -1349,19 +1349,12 @@ proc installKosmoPaneIndicatorStyle(
   builder.setStyle(selector, nimkit.StyleCornerRadius, 0.0'f32)
 
 proc installKosmoMarkdownControlsStyle(builder: var nimkit.ThemeBuilder) =
-  let
-    controlsSelector =
-      nimkit.initStyleSelector(nimkit.srBox, id = KosmoMarkdownControlsStyleId)
-    buttonSelector = nimkit.initStyleSelector(
-      nimkit.srButton, classes = @[KosmoMarkdownControlButtonStyleClass]
-    )
+  let controlsSelector =
+    nimkit.initStyleSelector(nimkit.srBox, id = KosmoMarkdownControlsStyleId)
   builder.setStyle(controlsSelector, nimkit.StylePadding, nimkit.insets(4.0'f32))
   builder.setStyle(controlsSelector, nimkit.StyleBorderWidth, 0.0'f32)
   builder.setStyle(controlsSelector, nimkit.StyleCornerRadius, 0.0'f32)
   builder.setStyle(controlsSelector, nimkit.StyleBoxShadows, newSeq[nimkit.BoxShadow]())
-  builder.setStyle(
-    buttonSelector, nimkit.StyleTextInsets, nimkit.insets(0.0'f32, 2.0'f32)
-  )
 
 proc stopMatterHighlightRefresh(view: KosmoEditorView) =
   if not view.isNil:
@@ -3393,8 +3386,8 @@ proc newKosmoMarkdownControls(view: KosmoEditorView): KosmoMarkdownControls =
     colorMode = view.effectiveAppearance().markdownColorMode()
     modeButton = nimkit.newButton("</>")
     colorModeButton = nimkit.newButton(if colorMode == kmcmLight: "Dark" else: "Light")
-    decreaseFontButton = nimkit.newButton("-")
-    increaseFontButton = nimkit.newButton("+")
+    decreaseFontButton = nimkit.newButton("A−")
+    increaseFontButton = nimkit.newButton("A+")
     row = nimkit.newStackView(nimkit.laHorizontal)
   result = KosmoMarkdownControls(
     modeButton: modeButton,
@@ -3421,7 +3414,6 @@ proc newKosmoMarkdownControls(view: KosmoEditorView): KosmoMarkdownControls =
   increaseFontButton.toolTip = "Increase Markdown font size"
   for button in [modeButton, colorModeButton, decreaseFontButton, increaseFontButton]:
     button.target = nimkit.Responder(result)
-    button.addStyleClass(KosmoMarkdownControlButtonStyleClass)
     button.setHuggingPriority(nimkit.LayoutPriorityHigh, nimkit.laHorizontal)
   modeButton.action = toggleMarkdownModeAction
   colorModeButton.action = toggleMarkdownColorModeAction

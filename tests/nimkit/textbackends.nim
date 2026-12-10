@@ -58,10 +58,10 @@ suite "nimkit optional text backends":
     when merendaTestTextBackend != "":
       check textBackend() == merendaTestTextBackend
     let raster =
-      if selectedTextBackend() == TextBackendKind.Harfbuzzy:
-        GlyphRasterBackend.Harfbuzz
-      else:
-        GlyphRasterBackend.Pixie
+      case selectedTextBackend()
+      of TextBackendKind.Harfbuzzy: GlyphRasterBackend.Harfbuzz
+      of TextBackendKind.Harfnim: GlyphRasterBackend.Harfnim
+      else: GlyphRasterBackend.Pixie
     checkRasterization(layoutSample(), raster)
 
   when runtimeTextBackends:

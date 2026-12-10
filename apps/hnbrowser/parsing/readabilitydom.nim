@@ -7,6 +7,8 @@ import std/[htmlparser, strtabs, strutils, unicode, xmltree]
 
 import merenda/nimkit/text/doctrees/htmltokenizer
 
+from ./htmlnodes import hasClass
+
 const
   VoidTags = [
     "area", "base", "basefont", "br", "col", "embed", "frame", "hr", "img", "input",
@@ -145,6 +147,20 @@ proc nestedScriptInComment(text: string): bool =
       let stop = start + "<script".len
       result = stop < text.len and text[stop] in Whitespace + {'/', '>'}
 
+proc normalizeMermaidBlocks(node: XmlNode) =
+  if node.kind != xnElement:
+    return
+  if node.tag in ["div", "pre"] and node.hasClass("mermaid"):
+    # Keep diagram source and line breaks through Readability's cleanup.
+    let source = node.innerText()
+    node.tag = "pre"
+    node.attribute("class", "language-mermaid")
+    if node.len > 0:
+      node.replace(0 ..< node.len, [newText(source)])
+  else:
+    for child in node.elements:
+      child.normalizeMermaidBlocks()
+
 proc parseReaderHtml*(html: string): XmlNode =
   ## Normalize raw-text elements and attributes before htmlparser builds the tree.
   ## In particular, markup inside a script must never mis-nest the following article.
@@ -202,7 +218,8 @@ proc parseReaderHtml*(html: string): XmlNode =
       discard
   if keepLinkedData:
     markup.add "</script>"
-  parseHtml(markup)
+  result = parseHtml(markup)
+  result.normalizeMermaidBlocks()
 
 proc addHtml*(markup: var string, node: XmlNode) =
   ## Serialize without pretty-printing whitespace or XML-style empty HTML elements.

@@ -11,6 +11,13 @@ proc errorHtml*(message, url: string): string =
   "<h2>Could not load the article</h2><p>" & xmltree.escape(message) &
     "</p><p><a href=\"" & xmltree.escape(url) & "\">Open it in the browser</a></p>"
 
+proc sourceLinkHtml*(url, site: string): string =
+  ## A line above the article that opens the original page in the browser.
+  ## `site` names it; when empty, the address's host does.
+  let name = (if site.len > 0: site else: parseUri(url).hostname)
+  "<p><a href=\"" & xmltree.escape(url) & "\">Open " & xmltree.escape(name) &
+    " in the browser</a></p>"
+
 proc articleHtml*(source, mediaType, url: string): string =
   ## The HTML to show for a page downloaded from `url`: the main content of
   ## an HTML page, plain text as preformatted text, an image, or a link to

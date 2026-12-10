@@ -54,6 +54,7 @@ type
 
   UrlAssetResult* = object ## Completed URL asset request details.
     url*: string ## Requested HTTP or HTTPS URL.
+    effectiveUrl*: string ## Final URL after redirects.
     path*: string ## Cached file path when `state` is `ualsReady`.
     mediaType*: string ## Normalized response media type or URL-derived fallback.
     state*: UrlAssetLoadState ## Final request state.
@@ -81,6 +82,7 @@ type
     queue: DownloadQueue
     requests: OrderedTable[uint64, UrlAssetDownload]
     maximumAssetBytes, maximumConcurrentLoads, maximumPendingLoads: int
+    maximumResponseHeaderBytes: Natural
     closing: bool
     when merendaUrlAssetBackend == "async":
       watching: bool
@@ -90,6 +92,7 @@ type
     xWorkerClosed: bool
     xCacheDirectory: string
     xMaximumAssetBytes, xMaximumConcurrentLoads, xMaximumPendingLoads: int
+    xMaximumResponseHeaderBytes: Natural
     xActive: Table[uint64, UrlAssetHandle]
     xActiveUrls: Table[string, UrlAssetHandle]
     xNextIdentifier: uint64
@@ -140,6 +143,20 @@ proc urlAssetFileName(url: string): string =
 
 func urlAssetMetadataPath(path: string): string =
   path & ".media-type"
+
+func urlAssetResponseUrlPath(path: string): string =
+  path & ".response-url"
+
+proc cachedUrlAssetResponseUrl(url, path: string): string =
+  let metadataPath = path.urlAssetResponseUrlPath()
+  if fileExists(metadataPath):
+    try:
+      let candidate = readFile(metadataPath)
+      discard candidate.validateUrlAssetUrl()
+      return candidate
+    except CatchableError:
+      discard
+  url
 
 proc cachedUrlAssetMediaType(url, path: string): string =
   let metadataPath = path.urlAssetMetadataPath()
@@ -221,6 +238,8 @@ func urlAssetCacheBaseName(fileName: string): string =
   var candidate = fileName
   if candidate.endsWith(".media-type"):
     candidate.setLen(candidate.len - ".media-type".len)
+  elif candidate.endsWith(".response-url"):
+    candidate.setLen(candidate.len - ".response-url".len)
   if candidate.len < 64:
     return
   for character in candidate[0 ..< 64]:
@@ -235,7 +254,7 @@ func urlAssetCacheBaseName(fileName: string): string =
   candidate
 
 proc removeCachedAssetFiles(path: string): bool =
-  for candidate in [path, path.urlAssetMetadataPath()]:
+  for candidate in [path, path.urlAssetMetadataPath(), path.urlAssetResponseUrlPath()]:
     if fileExists(candidate):
       removeFile(candidate)
       result = true
@@ -289,15 +308,21 @@ proc storeUrlAsset(download: var UrlAssetDownload) =
   if fileExists(path):
     download.loadResult.cacheHit = true
     download.loadResult.byteLength = getFileSize(path)
+    download.loadResult.effectiveUrl =
+      cachedUrlAssetResponseUrl(download.loadResult.url, path)
+    download.loadResult.mediaType =
+      cachedUrlAssetMediaType(download.loadResult.effectiveUrl, path)
   else:
     if getFileSize(download.temporaryPath) != download.loadResult.byteLength:
       raise newException(IOError, "Unable to finish writing URL asset")
+    if download.loadResult.mediaType.len > 0:
+      try:
+        writeFile(path.urlAssetMetadataPath(), download.loadResult.mediaType)
+      except OSError:
+        discard
+    if download.loadResult.effectiveUrl != download.loadResult.url:
+      writeFile(path.urlAssetResponseUrlPath(), download.loadResult.effectiveUrl)
     moveFile(download.temporaryPath, path)
-  if download.loadResult.mediaType.len > 0:
-    try:
-      writeFile(path.urlAssetMetadataPath(), download.loadResult.mediaType)
-    except OSError:
-      discard
   download.loadResult.path = path
   download.loadResult.state = ualsReady
 
@@ -337,6 +362,12 @@ proc notifyWorkerClosed(worker: UrlAssetWorker) {.raises: [].} =
   except Exception:
     discard
 
+proc receiveResponseUrl(
+    worker: UrlAssetWorker, identifier: uint64, url: string
+) {.slot.} =
+  if identifier in worker.requests:
+    worker.requests[identifier].loadResult.effectiveUrl = url
+
 proc receiveHeaders(
     worker: UrlAssetWorker,
     identifier: uint64,
@@ -354,7 +385,8 @@ proc receiveHeaders(
     download.loadResult.mediaType =
       headers.getOrDefault("content-type").normalizedMediaType()
     if download.loadResult.mediaType.len == 0:
-      download.loadResult.mediaType = initUrl(download.loadResult.url).mediaType()
+      download.loadResult.mediaType =
+        initUrl(download.loadResult.effectiveUrl).mediaType()
     if status notin 200 .. 299:
       download.loadResult.errorMessage = "HTTP request returned status " & $status
       abort = true
@@ -471,15 +503,21 @@ proc executeUrlAssetLoad(
       maxBody = worker.maximumAssetBytes,
     )
     # Consume chunks where the queue runs so only terminal results cross to the UI.
+    connect(worker.queue, downloadResponseUrl, worker, receiveResponseUrl)
     connect(worker.queue, downloadHeaders, worker, receiveHeaders)
     connect(worker.queue, downloadData, worker, receiveData)
     connect(worker.queue, downloadFinished, worker, finishDownload)
   worker.requests[identifier] = UrlAssetDownload(
     targetPath: path,
-    loadResult:
-      UrlAssetResult(url: url, state: ualsFailed, workerThreadId: getThreadId()),
+    loadResult: UrlAssetResult(
+      url: url, effectiveUrl: url, state: ualsFailed, workerThreadId: getThreadId()
+    ),
   )
-  worker.queue.enqueueDownload(identifier, url)
+  worker.queue.enqueueRequest(
+    identifier,
+    url,
+    DownloadOptions(maxResponseHeadersSize: worker.maximumResponseHeaderBytes),
+  )
   when merendaUrlAssetBackend == "async":
     if not worker.watching:
       asyncCheck worker.watchDownloadProgress()
@@ -519,6 +557,7 @@ proc startUrlAssetWorker(loader: UrlAssetLoader) =
     maximumAssetBytes: loader.xMaximumAssetBytes,
     maximumConcurrentLoads: loader.xMaximumConcurrentLoads,
     maximumPendingLoads: loader.xMaximumPendingLoads,
+    maximumResponseHeaderBytes: loader.xMaximumResponseHeaderBytes,
   )
   loader.xWorker = worker.moveToThread(sharedDownloadThread())
   connectThreaded(
@@ -555,11 +594,13 @@ proc newUrlAssetLoader*(
     maximumAssetBytes: Positive = DefaultUrlAssetMaximumBytes,
     maximumConcurrentLoads: Positive = DefaultUrlAssetConcurrentLoads,
     maximumPendingLoads: Positive = DefaultUrlAssetPendingLoads,
+    maximumResponseHeaderBytes: Natural = 0,
 ): UrlAssetLoader =
   ## Start a reusable background loader for one application's URL assets.
   ## Responses stream to disk in bounded chunks and stop at the byte limit.
   ## `maximumPendingLoads` bounds active plus queued requests; duplicate URLs share
   ## one request. Concurrent network transfers are limited independently.
+  ## Chronos uses its default header limit when `maximumResponseHeaderBytes` is zero.
   ##
   ## By default, files are stored beneath the platform application cache. Pass
   ## `cacheDirectory` to override that location, primarily for tests or tools.
@@ -575,6 +616,7 @@ proc newUrlAssetLoader*(
     xMaximumAssetBytes: maximumAssetBytes,
     xMaximumConcurrentLoads: maximumConcurrentLoads,
     xMaximumPendingLoads: maximumPendingLoads,
+    xMaximumResponseHeaderBytes: maximumResponseHeaderBytes,
     xActive: initTable[uint64, UrlAssetHandle](),
     xActiveUrls: initTable[string, UrlAssetHandle](),
   )
@@ -591,7 +633,7 @@ proc load*(loader: UrlAssetLoader, url: string): UrlAssetHandle {.discardable.} 
   let path = loader.cachedAssetPath(url)
   result = UrlAssetHandle(
     xIdentifier: loader.xNextIdentifier,
-    xResult: UrlAssetResult(url: url, state: ualsPending),
+    xResult: UrlAssetResult(url: url, effectiveUrl: url, state: ualsPending),
   )
   if fileExists(path) and getFileSize(path) > loader.xMaximumAssetBytes:
     result.xResult.state = ualsFailed
@@ -599,10 +641,12 @@ proc load*(loader: UrlAssetLoader, url: string): UrlAssetHandle {.discardable.} 
       "Cached URL asset exceeds the " & $loader.xMaximumAssetBytes & " byte limit"
     emit loader.urlAssetDidFinish(result)
   elif fileExists(path):
+    let effectiveUrl = cachedUrlAssetResponseUrl(url, path)
     result.xResult = UrlAssetResult(
       url: url,
+      effectiveUrl: effectiveUrl,
       path: path,
-      mediaType: cachedUrlAssetMediaType(url, path),
+      mediaType: cachedUrlAssetMediaType(effectiveUrl, path),
       state: ualsReady,
       byteLength: getFileSize(path),
       cacheHit: true,

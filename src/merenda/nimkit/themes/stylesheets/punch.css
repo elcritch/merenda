@@ -3,6 +3,7 @@
  * See punch.LICENSE for the upstream license. */
 
 :root {
+  --compact-button-tint-rgb: 191, 96, 64;
   --punch-ink: #111111;
   --punch-paper: #fff1d6;
   --punch-surface: #ffffff;

@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+- The Hacker News reader extracts readable articles on the shared worker pool
+  and shows a spinner while the selected article loads.
+- With the Atlas `mermaid` feature, the Hacker News reader renders Mermaid
+  diagrams using the same viewer as Kosmo. Both use the upstream Nimaid SVG
+  renderer.
+- The Hacker News reader lays out article text before loading nearby images
+  and diagrams. Comments load when opened, and cached redirects retain the
+  destination URL for relative links and images.
+- HTML and Markdown viewers lay out new documents on a worker and can show
+  the initial viewport while the rest of the document lays out. The Hacker
+  News reader dismisses its spinner once the first viewport is ready.
+- The Hacker News reader updates the loading indicator on the affected story
+  card without remeasuring the story list.
+- Back and Next browse Hacker News story pages. A- and A+ change article and
+  comment text size.
+- The Hacker News reader places paging and refresh below the story list. The
+  reader toolbar offers bundled text themes, a light/dark switch, and text size.
+- Ctrl-scroll moves three times as far in Hacker News articles.
+- Hacker News comment bylines use smaller, muted text that follows the reader theme.
+- Markdown and HTML viewers shade alternating table rows.
+- HarfNim builds use system font fallback for glyphs missing from the selected
+  font.
+
+## 0.36.2
+
+- NimKit adds `CompactButtonStyleClass` for low-emphasis row actions. The Hacker
+  News reader uses it for story votes.
+- Kosmo's Markdown preview buttons use the theme's standard padding. The font
+  size buttons read `A−` and `A+`, as in Yoggy.
+- In Kosmo Git Diff, choose **First commit** from either history menu to select
+  the oldest first-parent commit on that branch outside the repository's default
+  branch. On the default branch, it selects the oldest available commit.
+- The Hacker News reader can log in and vote. Arrows beside stories and
+  comments, or `u` for the selected story, upvote, downvote where Hacker News
+  allows it, and take votes back. Only the session cookie is saved, in a file
+  only the user can read. `o` and `c` open the selected story's article and
+  its Hacker News page in the browser, and each article starts with a link
+  to the original page. Each comment's `[–]` folds it and its replies to one
+  line, and `[+N]` unfolds it. Opened stories are remembered between
+  launches; their titles dim and they are marked "read".
+- Add `SecureTextField` for passwords. It shows a bullet per character, edits
+  in place instead of in the window's shared field editor, cannot copy or
+  cut, and reports only bullets to accessibility. Text fields that edit in
+  place can paste plain text.
+- Alerts grow to fit a tall accessory view, such as a form, so their buttons
+  stay inside the window.
+- Bold code and bold table cells stay monospaced on macOS, whose monospaced
+  system font has no separate bold file, so table columns line up.
+  Superscript and subscript digits, such as footnote references, use Unicode
+  script characters; other superscripts are set smaller.
+- The Hacker News reader uses BearSSL for HTTPS in Chronos builds. Release
+  builds use Sigils 0.41.1, and Windows release jobs install Nim through Atlas.
+
+## 0.36.0 and earlier
+
 - Merenda Settings' Appearance tab adds a Text Rendering option (#290). It
   chooses glyph positioning (Automatic, Standard, Subpixel shift or Subpixel
   glyphs) and can soften edges with an LCD filter. Changes apply live to every

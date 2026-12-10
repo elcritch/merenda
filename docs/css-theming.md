@@ -87,6 +87,11 @@ aliases `radio-button`, and `label` means `text-field` with its built-in `label`
 class. Native semantic role inheritance still applies: `button` also styles
 steppers, and `tab` also styles document tabs and menu bar items.
 
+Use `button.addStyleClass(CompactButtonStyleClass)` for a small, low-emphasis
+push button within a row. Bundled themes give `button.compact-button` smaller
+insets and a flat fill that responds to hover and press.
+Themes can set `--compact-button-tint-rgb` to three comma-separated RGB channels.
+
 Supported pseudo classes are `:hover`, `:active`, `:focus`, `:focus-visible`,
 `:focus-within`, `:disabled`, `:selected`, `:checked`, `:open`, `:highlighted`,
 `:pressed`, `:accent`, `:alternating`, and `:invalid`. `:checked` aliases

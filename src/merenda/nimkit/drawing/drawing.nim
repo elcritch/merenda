@@ -8,8 +8,7 @@ from figdraw/common/typefaces import getLineHeightImpl
 import ./fontfallbacks
 
 const AutomaticFontFallbackEnabled =
-  runtimeTextBackends or figdrawTextBackend == "harfbuzzy" or
-  figdrawTextBackend == "hybrid"
+  runtimeTextBackends or figdrawTextBackend in ["harfbuzzy", "harfnim", "hybrid"]
 
 import ./images
 import ./renderresources

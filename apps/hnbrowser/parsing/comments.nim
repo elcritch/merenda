@@ -1,9 +1,9 @@
 ## Read the comment thread on a Hacker News item page and lay it out as HTML
 ## for `HtmlView`.
 
-import std/[htmlparser, strutils, xmltree]
+import std/[htmlparser, sets, strutils, tables, xmltree]
 
-import ./[frontpage, htmlnodes]
+import ./[account, frontpage, htmlnodes]
 
 const
   MaximumIndent = 8 ## Deeper replies stop indenting so text keeps its width.
@@ -152,18 +152,84 @@ proc parseComments*(html: string): seq[Comment] =
         result.add row.readComment()
         break
 
-proc commentsHtml*(story: Story, comments: openArray[Comment]): string =
+const VoteLinkPrefix* = "#hn-vote-"
+  ## Starts the in-page links that vote, such as `#hn-vote-up-123`.
+
+func linkName(direction: VoteDirection): string =
+  case direction
+  of vdUp: "up"
+  of vdDown: "down"
+  of vdUnvote: "unvote"
+
+func voteHref*(direction: VoteDirection, id: string): string =
+  VoteLinkPrefix & direction.linkName & "-" & id
+
+func parseVoteHref*(link: string): tuple[direction: VoteDirection, id: string] =
+  ## The vote a `voteHref` link asks for; an empty id when `link` is not one.
+  if not link.startsWith(VoteLinkPrefix):
+    return
+  let rest = link[VoteLinkPrefix.len .. ^1]
+  for direction in VoteDirection:
+    let name = direction.linkName & "-"
+    if rest.startsWith(name):
+      return (direction, rest[name.len .. ^1])
+
+func voteControls(votes: Table[string, VoteLinks], id: string): string =
+  ## Arrows and "unvote" for item `id`, for a signed-in reader's page.
+  let links = votes.getOrDefault(id)
+  if links.up.len > 0:
+    result.add "<a href=\"" & vdUp.voteHref(id) & "\">▲</a> "
+  if links.down.len > 0:
+    result.add "<a href=\"" & vdDown.voteHref(id) & "\">▼</a> "
+  if links.unvote.len > 0:
+    result.add "<a href=\"" & vdUnvote.voteHref(id) & "\">" &
+      (if links.undown: "undown" else: "unvote") & "</a> · "
+
+const FoldLinkPrefix* = "#hn-fold-"
+  ## Starts the in-page links that collapse or expand a comment.
+
+func foldHref*(id: string): string =
+  FoldLinkPrefix & id
+
+func parseFoldHref*(link: string): string =
+  ## The comment a `foldHref` link folds, or empty when `link` is not one.
+  if link.startsWith(FoldLinkPrefix):
+    result = link[FoldLinkPrefix.len .. ^1]
+
+func replyCount(comments: openArray[Comment], index: int): int =
+  ## How many replies, at any depth, follow the comment at `index`.
+  for next in index + 1 ..< comments.len:
+    if comments[next].depth <= comments[index].depth:
+      break
+    inc result
+
+proc commentsHtml*(
+    story: Story,
+    comments: openArray[Comment],
+    votes = initTable[string, VoteLinks](),
+    collapsed = initHashSet[string](),
+): string =
   ## The thread as HTML: the replies to a comment follow it inside one
   ## definition (`<dd>`), nested up to `MaximumIndent` levels, so a view can
   ## draw one unbroken line beside each comment's replies and show them
-  ## apart from the text commenters quote, which is a `blockquote`.
+  ## apart from the text commenters quote, which is a `blockquote`. `votes`
+  ## adds vote links for a signed-in reader. Each comment ends its first
+  ## line with a link that folds it; the comments in `collapsed` show only
+  ## that line, with the number of replies they hide.
   result.add "<h2>" & xmltree.escape(story.title) & "</h2>"
-  result.add "<p><em>" & $story.points & " points by " & xmltree.escape(story.user) & " " &
-    xmltree.escape(story.age) & "</em></p>"
+  result.add "<p>" & votes.voteControls(story.id) & "<em>" & $story.points &
+    " points by " & xmltree.escape(story.user) & " " & xmltree.escape(story.age) &
+    "</em></p>"
   if comments.len == 0:
     result.add "<p>No comments yet.</p>"
-  var open = 0 ## Definitions open around the next comment.
-  for comment in comments:
+  var
+    open = 0 ## Definitions open around the next comment.
+    foldedDepth = -1 ## The depth of the collapsed comment being skipped.
+  for index, comment in comments:
+    if foldedDepth >= 0:
+      if comment.depth > foldedDepth:
+        continue
+      foldedDepth = -1
     let depth = min(comment.depth, MaximumIndent)
     while open > depth:
       result.add "</dd></dl>"
@@ -171,7 +237,16 @@ proc commentsHtml*(story: Story, comments: openArray[Comment]): string =
     while open < depth:
       result.add "<dl><dd>"
       inc open
-    result.add "<p><strong>" & xmltree.escape(comment.user) & "</strong> · " &
-      xmltree.escape(comment.age) & "</p>"
-    result.add (if comment.html.len > 0: comment.html else: "<p><em>[deleted]</em></p>")
+    let folded = comment.id in collapsed
+    result.add "<p><small>" & votes.voteControls(comment.id) &
+      xmltree.escape(comment.user) & " · " & xmltree.escape(comment.age) &
+      " · <a href=\"" & comment.id.foldHref() & "\">" &
+      (if folded: "[+" & $comments.replyCount(index) & "]" else: "[–]") &
+      "</a></small></p>"
+    if folded:
+      foldedDepth = comment.depth
+    else:
+      result.add (
+        if comment.html.len > 0: comment.html else: "<p><em>[deleted]</em></p>"
+      )
   result.add "</dd></dl>".repeat(open)

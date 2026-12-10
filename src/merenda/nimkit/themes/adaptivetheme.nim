@@ -29,9 +29,11 @@ var
 func channels(color: ContentThemeColor): ChromeRgb =
   (color.red.float32, color.green.float32, color.blue.float32)
 
+func rgbText(color: ChromeRgb): string =
+  $color.r.int & ", " & $color.g.int & ", " & $color.b.int
+
 func rgbaText(color: ChromeRgb, alpha = 1.0'f32): string =
-  "rgba(" & $color.r.int & ", " & $color.g.int & ", " & $color.b.int & ", " &
-    formatFloat(alpha, ffDecimal, 3) & ")"
+  "rgba(" & color.rgbText() & ", " & formatFloat(alpha, ffDecimal, 3) & ")"
 
 func mix(base, other: ChromeRgb, ratio: float32): ChromeRgb =
   (
@@ -96,6 +98,7 @@ proc adaptiveThemeCss*(palette: ContentThemePalette): string =
   decl "--accent", chrome.accent.rgbaText()
   decl "--accent-pressed", chrome.accentPressed.rgbaText()
   decl "--box-border-color", chrome.ink.rgbaText(0.14)
+  decl "--compact-button-tint-rgb", chrome.tone(0.65).rgbText()
   decl "--button-border-color", chrome.ink.rgbaText(0.14)
   decl "--button-border-color-accent", chrome.accent.rgbaText(0.82)
   decl "--button-border-color-accent-highlighted", chrome.accentPressed.rgbaText(0.92)

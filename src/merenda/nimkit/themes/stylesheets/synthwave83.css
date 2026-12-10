@@ -1,6 +1,7 @@
 /* synthwave83 overrides the aqua theme. */
 
 :root {
+  --compact-button-tint-rgb: 153, 85, 219;
   --accent: rgba(255, 8%, 86%, 0.94);
   --accent-pressed: rgba(12%, 86%, 255, 0.9);
   --button-border-color: rgba(96%, 4%, 255, 0.84);

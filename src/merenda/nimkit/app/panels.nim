@@ -418,6 +418,15 @@ proc rebuildAlertView*(alert: Alert): View =
     alert.buttons, alert.buttonResponses, fileDialog = false
   ) do(response: int):
     alert.dismiss(response)
+  # Grow the panel to fit taller content, such as a form in the accessory
+  # view, so the buttons below it stay inside the window.
+  let
+    frame = alert.window.frame()
+    height =
+      layout.fittingSize().height + PanelContentInsets.top + PanelContentInsets.bottom
+  if height > frame.size.height:
+    alert.window.frame = rect(frame.origin.x, frame.origin.y, frame.size.width, height)
+    prepared.root.frame = rect(0.0, 0.0, frame.size.width, height)
   alert.contentView = prepared.root
   alert.window.setPanelContent(alert.contentView)
   result = alert.contentView
