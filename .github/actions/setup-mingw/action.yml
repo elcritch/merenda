@@ -1,10 +1,5 @@
 name: Set up MinGW
 description: Install the UCRT64 toolchain
-inputs:
-  text-libraries:
-    description: Install HarfBuzz and FriBidi for runtime backend tests
-    default: 'false'
-    required: false
 runs:
   using: composite
   steps:
@@ -16,7 +11,6 @@ runs:
         install: >-
           mingw-w64-ucrt-x86_64-gcc
           mingw-w64-ucrt-x86_64-pkgconf
-          ${{ inputs.text-libraries == 'true' && 'mingw-w64-ucrt-x86_64-harfbuzz mingw-w64-ucrt-x86_64-fribidi' || '' }}
     - name: Select MinGW tools for native Windows builds
       shell: pwsh
       env:
