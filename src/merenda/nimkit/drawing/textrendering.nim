@@ -11,6 +11,9 @@ import figdraw
 
 export TextHinting
 
+const DefaultTextHinting =
+  when defined(macosx): TextHinting.None else: TextHinting.Light
+
 type
   GlyphPositioning* = enum
     ## How glyphs are placed between device pixels.
@@ -27,7 +30,7 @@ type
     ## Glyph rendering choices presented in Merenda Settings.
     positioning*: GlyphPositioning
     lcdFiltering*: bool
-    hinting*: TextHinting = TextHinting.Light
+    hinting*: TextHinting = DefaultTextHinting
 
   ResolvedTextRendering* = object
     ## The FigDraw text flags a renderer uses for a particular pixel density.
@@ -55,6 +58,10 @@ var
     ## 0 until a renderer draws, then 1 when the last renderer honored the
     ## options and 2 when it ignored them.
 
+when defined(macosx):
+  # Apply the platform default before shaping starts, even without saved settings.
+  setTextHinting(DefaultTextHinting)
+
 let
   environmentSetsSubpixelPositioning =
     getEnv(FigDrawSubpixelPositioningEnv).strip().len > 0
@@ -70,7 +77,7 @@ func resolutionTitle*(pixelScale: float32): string =
   if pixelScale.isHighResolution: "high resolution" else: "low resolution"
 
 proc defaultTextRenderingSettings*(): TextRenderingSettings =
-  ## Automatic positioning, with LCD filtering from FigDraw's environment flag.
+  ## Platform hinting and automatic positioning, with FigDraw's LCD environment flag.
   TextRenderingSettings(
     positioning: gpAutomatic, lcdFiltering: runtimeTextLcdFilteringRequested()
   )

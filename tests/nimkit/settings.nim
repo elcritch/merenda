@@ -1085,16 +1085,20 @@ suite "nimkit settings":
       settings.contentView().viewWithIdentifier(SettingsTextHintingIdentifier)
     if textHintingSupported():
       require pickerView of ComboBox
-      let picker = ComboBox(pickerView)
+      let
+        picker = ComboBox(pickerView)
+        defaultTitle = (when defined(macosx): "Off" else: "Light")
+        otherTitle = (when defined(macosx): "Light" else: "Off")
+        otherMode = (when defined(macosx): TextHinting.Light else: TextHinting.None)
       check picker.enabled
-      check picker.stringValue == "Light"
+      check picker.stringValue == defaultTitle
       require window.chooseItem(picker, "Full")
-      require window.chooseItem(picker, "Off")
-      check applied == @[TextHinting.Full, TextHinting.None]
-      check settings.currentSettings().textRendering.hinting == TextHinting.None
+      require window.chooseItem(picker, otherTitle)
+      check applied == @[TextHinting.Full, otherMode]
+      check settings.currentSettings().textRendering.hinting == otherMode
       settings.resetToDefaults()
-      check picker.stringValue == "Light"
-      check applied[^1] == TextHinting.Light
+      check picker.stringValue == defaultTitle
+      check applied[^1] == defaultTextRenderingSettings().hinting
     else:
       check pickerView.isNil
 

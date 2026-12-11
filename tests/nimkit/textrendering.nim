@@ -7,6 +7,12 @@ import merenda/nimkit
 const FigDrawSubpixelPositioningEnv = "FIGDRAW_TEXT_SUBPIXEL_POSITIONING"
 
 suite "nimkit text rendering":
+  test "initial glyph hinting is off on macOS and light elsewhere":
+    let expected = (when defined(macosx): TextHinting.None else: TextHinting.Light)
+    check TextRenderingSettings().hinting == expected
+    check defaultTextRenderingSettings().hinting == expected
+    check currentTextRendering().hinting == expected
+
   test "glyph positioning resolves to FigDraw flags for each display density":
     for lcd in [false, true]:
       for scale in [1.0'f32, 1.25'f32, 2.0'f32]:
@@ -76,7 +82,7 @@ suite "nimkit text rendering":
       defer:
         publishTextRendering(original)
       var rendering = defaultTextRenderingSettings()
-      check rendering.hinting == TextHinting.Light
+      rendering.hinting = TextHinting.Light
       publishTextRendering(rendering)
       let
         manager = newTextLayoutManager(newTextStorage("Hinting"))
