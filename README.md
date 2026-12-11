@@ -555,7 +555,7 @@ it downloads Nim's standard library docs from [DevDocs](https://devdocs.io).
 
 ```sh
 atlas install -tuk --features:yoggy
-nim c -o:yoggy src/merenda/yoggy/yoggy.nim
+nim c -o:yoggy apps/yoggy/yoggy.nim
 ./yoggy tables.hash
 ```
 

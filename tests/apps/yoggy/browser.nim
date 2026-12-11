@@ -1,7 +1,8 @@
 import std/[json, monotimes, os, strutils, tempfiles, times, unittest]
 
 import merenda/nimkit
-import merenda/yoggy/[browser, devdocs]
+import yoggy/browser
+import yoggy/docsets/devdocs
 import ./fixtures
 
 proc waitUntil(app: Application, condition: proc(): bool): bool =

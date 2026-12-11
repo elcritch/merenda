@@ -65,9 +65,11 @@ func tagName*(node: XmlNode): string =
     result = node.tag
 
 iterator elements*(node: XmlNode): XmlNode =
-  for child in node:
-    if child.kind == xnElement:
-      yield child
+  ## A text-only HTML response can have a text node at the root.
+  if node.kind == xnElement:
+    for child in node:
+      if child.kind == xnElement:
+        yield child
 
 proc collectElements(node: XmlNode, tags: openArray[string], found: var seq[XmlNode]) =
   for child in node.elements:

@@ -4,13 +4,9 @@ import merenda/nimkit
 
 import sigils/selectors
 
-from figdraw/common/fonttypes import figdrawTextBackend
+from figdraw/common/fonttypes import selectedTextBackend, TextBackendKind
 
-const AutomaticFallbackEnabled =
-  figdrawTextBackend == "harfbuzzy" or figdrawTextBackend == "hybrid"
-
-const ScriptSamples =
-  """
+const ScriptSamples = """
 Latin: Hello, world!
 Greek: Καλημέρα κόσμε
 Cyrillic: Привет, мир
@@ -47,28 +43,31 @@ let
   window = newWindow("NimKit Font Fallback", frame = rect(140, 100, 820, 600))
   root = newView()
   layout = newStackView(laVertical)
+  automaticFallbackEnabled =
+    selectedTextBackend() in
+    {TextBackendKind.Harfnim, TextBackendKind.Harfbuzzy, TextBackendKind.Hybrid}
   title = newTitleLabel(
-    when AutomaticFallbackEnabled:
+    if automaticFallbackEnabled:
       "Two font choices, automatic fallback"
     else:
       "Two font choices with the lightweight Pixie backend"
   )
   summary = newStatusLabel(
-    when AutomaticFallbackEnabled:
-      "HarfBuzz selects script and symbol faces automatically."
+    if automaticFallbackEnabled:
+      "Text shaping selects script and symbol faces automatically."
     else:
       "Pixie uses the Interface and Monospace faces without language-aware fallback."
   )
   settingsButton = newButton("Open Font Settings…")
   scriptsTitle = newHeadingLabel(
-    when AutomaticFallbackEnabled:
+    if automaticFallbackEnabled:
       "Interface role with language-aware shaping"
     else:
       "Interface role"
   )
   scripts = newTextEditor(frame = rect(0, 0, 760, 300), richText = true, wraps = true)
   monospaceTitle = newHeadingLabel(
-    when AutomaticFallbackEnabled:
+    if automaticFallbackEnabled:
       "Monospace role with the same automatic fallback"
     else:
       "Monospace role"

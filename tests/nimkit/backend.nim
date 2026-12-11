@@ -4,6 +4,13 @@ import figdraw/windowing/siwinshim as figdrawSiwin
 import merenda/nimkit/app/backend as nimkitBackend
 import merenda/nimkit/core/events
 
+when defined(linux) or defined(bsd):
+  import std/importutils
+  from figdraw import figUiScale, setFigUiScale
+  import pkg/vmath
+  from siwin/platforms/wayland/window import WindowWayland
+  import merenda/nimkit/core/types as nimkitTypes
+
 when defined(merenda.softwareRenderer) or (
   defined(windows) and (
     defined(merendaTestGpuFailure) or defined(figdrawTestVulkanInitFailure) or
@@ -12,7 +19,18 @@ when defined(merenda.softwareRenderer) or (
 ):
   import std/[monotimes, times]
   import figdraw
-  import merenda/nimkit/core/types as nimkitTypes
+  when not (defined(linux) or defined(bsd)):
+    import merenda/nimkit/core/types as nimkitTypes
+
+when defined(linux) or defined(bsd):
+  type ScaledWaylandWindow = ref object of WindowWayland
+    requestedSize: IVec2
+
+  method uiScale(window: ScaledWaylandWindow): float32 =
+    2.0'f32
+
+  method `size=`(window: ScaledWaylandWindow, size: IVec2) =
+    window.requestedSize = size
 
 type EnvSnapshot = object
   name: string
@@ -206,6 +224,18 @@ suite "nimkit backend":
           check override.get().envName == nimkitBackend.NimKitUiScaleEnv
           check abs(override.get().scale - 1.25'f32) < 0.0001'f32
     )
+
+  when defined(linux) or defined(bsd):
+    test "Wayland size setters convert UI points to native surface units":
+      privateAccess(nimkitBackend.HostWindow)
+      let originalScale = figUiScale()
+      defer:
+        setFigUiScale(originalScale)
+      let window = ScaledWaylandWindow()
+      let host = nimkitBackend.HostWindow(xNativeWindow: window, xReady: true)
+      host.setUiScaleOverride(1.3'f32)
+      host.setLogicalSize(nimkitTypes.initSize(400, 280))
+      check window.requestedSize == ivec2(260, 182)
 
   test "ui scale override falls back through Merenda, UISCALE, and legacy env vars":
     withCleanUiScaleEnv(

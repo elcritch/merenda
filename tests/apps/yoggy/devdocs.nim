@@ -1,7 +1,7 @@
 import std/[os, strutils, tempfiles, unittest]
 
 import merenda/nimkit/text/htmlmarkdown
-import merenda/yoggy/[devdocs, markdowndocs]
+import yoggy/docsets/[devdocs, markdowndocs]
 import ./fixtures
 
 suite "Yoggy DevDocs library":

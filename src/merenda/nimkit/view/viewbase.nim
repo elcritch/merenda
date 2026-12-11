@@ -294,6 +294,7 @@ type
     xCachedRenders*: Renders
     xCachedRenderResources*: RenderResourceManifest
     xCachedAppearanceGeneration*: ThemeGeneration
+    xCachedRenderScale*: float32
 
 proc item*(term: LayoutTerm): View =
   ## Returns nil after the referenced view has been destroyed.

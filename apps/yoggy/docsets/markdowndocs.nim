@@ -7,7 +7,7 @@
 
 import std/[algorithm, json, strutils, tables]
 
-import ../nimkit/text/htmlmarkdown
+import merenda/nimkit/text/htmlmarkdown
 
 type MarkdownHeading* = object
   level*: int

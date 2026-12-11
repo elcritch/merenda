@@ -11,13 +11,15 @@ Yoggy requires the "yoggy" feature. Enable it with Atlas:
 
 import std/[os, strutils]
 
-import ../nimkit as nimkit
-import ../nimkit/text/htmlmarkdown
-import ./[browser, devdocs]
+import merenda/nimkit as nimkit
+import merenda/nimkit/text/htmlmarkdown
+import ./browser
+import ./docsets/devdocs
 
 export browser, devdocs, htmlmarkdown
 
 const
+  YoggyIconPng = staticRead("yoggy-icon.png")
   YoggyVersion* = "0.1.0"
   YoggyUsage* =
     """
@@ -40,6 +42,7 @@ proc runYoggy*(query = "", libraryDirectory = defaultYoggyLibraryDirectory()) =
     app = nimkit.sharedApplication()
     window = nimkit.newWindow("Yoggy", nimkit.rect(120, 90, 1100, 760))
     browser = newYoggyBrowser(libraryDirectory)
+  app.icon = nimkit.newImageResourceFromData(YoggyIconPng, name = "yoggy-icon")
   discard app.showWindow(window, browser, browser.searchField)
   browser.applyReaderTheme()
   if query.len > 0:

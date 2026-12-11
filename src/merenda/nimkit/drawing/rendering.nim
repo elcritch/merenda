@@ -2,7 +2,7 @@ import std/[math, options, tables]
 
 from figdraw import
   Fig, FigIdx, RenderList, Renders, TransformStyle, ZLevel, addChild, addRoot,
-  childIndex, fill, nkTransform, pairs, rect, vec2
+  childIndex, figUiScale, fill, nkTransform, pairs, rect, vec2
 
 import ./drawing
 import ./renderscenes
@@ -355,7 +355,20 @@ proc collectRenderFrames(
       child, appearance, frames, revisions, viewId, level, contentOrigin, excluded
     )
 
+proc invalidateRenderCache*(root: View) =
+  if root.isNil:
+    return
+  root.xCachedRenders = nil
+  root.xCachedRenderResources = nil
+  root.xCachedRenderScene = nil
+  root.xPrivProps.excl vipHasCachedRenders
+
 proc updateRenderScene(root: View, appearance: Appearance): RenderScene =
+  let pixelScale = figUiScale()
+  if root.xCachedRenderScale != pixelScale:
+    # FigDraw font IDs include raster scale. Drop retained drawing slots so
+    # they cannot mix old glyphs with freshly drawn controls at the new scale.
+    root.invalidateRenderCache()
   root.layoutSubtreeIfNeeded()
   if not root.xCachedRenderScene.isNil and root.xCachedRenderScene.frameGeneration() > 0 and
       vipNeedsDisplay notin root.xPrivProps and
@@ -380,15 +393,8 @@ proc updateRenderScene(root: View, appearance: Appearance): RenderScene =
     root.xPrivProps.excl vipHasCachedRenders
   root.xCachedRenderResources = root.xCachedRenderScene.renderResources()
   root.xCachedAppearanceGeneration = appearance.theme.generation()
+  root.xCachedRenderScale = pixelScale
   root.xCachedRenderScene
-
-proc invalidateRenderCache*(root: View) =
-  if root.isNil:
-    return
-  root.xCachedRenders = nil
-  root.xCachedRenderResources = nil
-  root.xCachedRenderScene = nil
-  root.xPrivProps.excl vipHasCachedRenders
 
 proc buildRenders*(root: View, appearance: Appearance): Renders =
   profileViewPhase(vppRenderBuild)
