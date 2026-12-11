@@ -222,6 +222,7 @@ type
     sceneUpdate*: RenderSceneUpdate
     when defined(merenda.devControl):
       captureNextFrame*: uint64
+      captureFirstRenderId: uint64
 
   ThreadRenderSnapshotStatus* = enum
     trssAccepted
@@ -275,6 +276,7 @@ type
     rendererWakeups: RChan[bool]
     when defined(merenda.devControl):
       captureNextFrame: uint64
+      captureFirstRenderId: uint64
 
   HostWindow* = ref object
     xNativeWindow: SiwinWindow
@@ -318,6 +320,7 @@ type
     lastFragmentResources: RenderResourceSnapshot
     when defined(merenda.devControl):
       captureNextFrame: uint64
+      lastCaptureFirstRenderId: uint64
 
   ThreadRenderer* = ref object
     commands: RChan[ThreadRendererCommand]
@@ -469,6 +472,7 @@ proc runThreadRenderer(start: ThreadRendererStart) {.thread.} =
     try:
       start.renderer.run()
     finally:
+      figrender.clearThreadTextCaches()
       start.threadId[].store(-1, moRelease)
       start.finished[].store(true, moRelease)
 
@@ -561,6 +565,36 @@ proc submitRenders*(
   host.renderRequested = true
   true
 
+proc acknowledgeRender*(host: ThreadHostClient, renderId: uint64) =
+  if host.isNil or renderId == 0:
+    return
+  if renderId >= host.nextRenderId:
+    host.renderRequested = false
+  while host.pendingResources.len > 0 and
+      host.pendingResources.peekFirst().renderId <= renderId:
+    var lease = host.pendingResources.popFirst()
+    host.activeResources = move lease.resources
+    if not lease.scene.isNil:
+      lease.scene.acknowledgeRenderGeneration(lease.sceneGeneration)
+      host.acknowledgedSceneIdentity = lease.sceneIdentity
+      host.acknowledgedSceneGeneration = lease.sceneGeneration
+      host.forceFullSceneUpdate = false
+
+proc acknowledgeQueuedRenders(host: ThreadHostClient) =
+  # Cocoa may deliver multiple resize callbacks before the application pumps
+  # the result queue. Advance the leases now and leave event delivery to the pump.
+  let queue = host.channels.events
+  if queue.raw.isNil:
+    return
+  var renderId: uint64
+  withLock queue.raw[].lock:
+    for event in queue.raw[].pending:
+      # The pump must process rejection and target changes in order.
+      if event.kind != theRendered:
+        break
+      renderId = event.renderId
+  host.acknowledgeRender(renderId)
+
 proc submitRenderScene*(
     host: ThreadHostClient,
     scene: RenderScene,
@@ -576,6 +610,9 @@ proc submitRenderScene*(
   ## any deferred presentation for the window's thread.
   if host.isNil or scene.isNil:
     return false
+
+  if synchronousPresent or not resizeCompletion.isNil:
+    host.acknowledgeQueuedRenders()
 
   inc host.nextRenderId
   let
@@ -607,27 +644,14 @@ proc submitRenderScene*(
     sceneUpdate: ensureMove update,
   )
   when defined(merenda.devControl):
+    # A newer resize snapshot can replace this one before it reaches the worker.
     snapshot.captureNextFrame = host.captureNextFrame
-    host.captureNextFrame = 0
+    snapshot.captureFirstRenderId = host.captureFirstRenderId
   host.channels.renders.pushLatest(ensureMove snapshot)
   host.rendererWakeups.wakeRenderer()
   host.renderRequested = true
   recordTerminalTrace("submit-end", host.id, renderId)
   true
-
-proc acknowledgeRender*(host: ThreadHostClient, renderId: uint64) =
-  if host.isNil or renderId == 0:
-    return
-  host.renderRequested = renderId < host.nextRenderId
-  while host.pendingResources.len > 0 and
-      host.pendingResources.peekFirst().renderId <= renderId:
-    var lease = host.pendingResources.popFirst()
-    host.activeResources = move lease.resources
-    if not lease.scene.isNil:
-      lease.scene.acknowledgeRenderGeneration(lease.sceneGeneration)
-      host.acknowledgedSceneIdentity = lease.sceneIdentity
-      host.acknowledgedSceneGeneration = lease.sceneGeneration
-      host.forceFullSceneUpdate = false
 
 proc rejectRenderUpdate*(host: ThreadHostClient, renderId: uint64) =
   ## Drops rejected leases and forces the next fragment submission to be full.
@@ -651,7 +675,13 @@ proc clearRenderResources*(host: ThreadHostClient) =
   host.forceFullSceneUpdate = true
 
 proc pollEvent*(host: ThreadHostClient, event: var ThreadHostEvent): bool =
-  not host.isNil and host.channels.events.poll(event)
+  if host.isNil or not host.channels.events.poll(event):
+    return false
+  when defined(merenda.devControl):
+    if event.kind == theRendered and event.capture.id == host.captureNextFrame and
+        event.renderId >= host.captureFirstRenderId:
+      host.captureNextFrame = 0
+  true
 
 proc pollLatestRender*(
     channels: ThreadHostChannels, snapshot: var ThreadRenderSnapshot
@@ -1791,6 +1821,7 @@ when defined(merenda.devControl):
 
   proc requestFrameCapture*(host: ThreadHostClient, id: uint64) =
     host.captureNextFrame = id
+    host.captureFirstRenderId = host.nextRenderId + 1
 
   proc takeCapturedFrame*(host: HostWindow): RenderCapture =
     result = move host.capturedFrame
@@ -2553,7 +2584,10 @@ proc acceptPendingRender(state: ThreadRendererHost): bool =
     state.lastSceneGeneration = 0
     state.lastFragmentResources = default(RenderResourceSnapshot)
   when defined(merenda.devControl):
-    state.captureNextFrame = snapshot.captureNextFrame
+    if snapshot.captureNextFrame != 0 and
+        snapshot.captureFirstRenderId > state.lastCaptureFirstRenderId:
+      state.captureNextFrame = snapshot.captureNextFrame
+      state.lastCaptureFirstRenderId = snapshot.captureFirstRenderId
   state.lastRenderId = snapshot.renderId
   state.logicalSize = snapshot.logicalSize
   state.pixelScale = snapshot.pixelScale

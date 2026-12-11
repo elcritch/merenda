@@ -63,8 +63,8 @@ when isMainModule:
     config.linkerArgs = @[
       "-framework", "Cocoa", "-framework", "CoreFoundation", "-framework",
       "CoreGraphics", "-framework", "CoreServices", "-framework", "CoreText",
-      "-framework", "Metal", "-framework", "QuartzCore", "-framework", "Security",
-      "-lobjc", "-lc++",
+      "-framework", "Metal", "-framework", "OpenGL", "-framework", "QuartzCore",
+      "-framework", "Security", "-lobjc", "-lc++",
     ]
   elif defined(linux):
     config.linkerArgs =

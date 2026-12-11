@@ -2871,12 +2871,16 @@ when defined(merenda.devControl):
     window.xDevCapture = nil
     window.xDevCaptureSubmitted = false
     inc window.xDevCaptureId
+    if not window.xThreadHost.isNil:
+      window.xThreadHost.requestFrameCapture(0)
 
   proc completeDevCapture(window: Window, capture: RenderCapture) =
     if window.xDevCapture.isNil or capture.id != window.xDevCaptureId:
       return
     let complete = move window.xDevCapture
     window.xDevCaptureSubmitted = false
+    if not window.xThreadHost.isNil:
+      window.xThreadHost.requestFrameCapture(0)
     complete(capture)
 
   proc auxiliaryWindows*(window: Window): seq[Window] =
