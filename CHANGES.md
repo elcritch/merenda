@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Kosmo release builds use HarfNim 0.3.5 or newer for shaping and bidirectional
+  text on all platforms, including the static Linux build.
 - Resizing a window on macOS no longer exposes white or stale edges. Each
   resize step shows the window's new size together with the frame rendered
   for it, as in Cocoa and Qt apps. When frames are slow, the resize slows down

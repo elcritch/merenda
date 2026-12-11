@@ -247,6 +247,9 @@ proc install(app: InstallApp) =
         installDirectory("KOSMO_DOC_DIR", installDataDirectory() / "doc" / app.command)
       replaceFile("data/FONT-LICENSES.md", docs / "FONT-LICENSES.md")
       copyDir("data/font-licenses", docs / "font-licenses")
+      replaceFile(
+        "deps/harfnim/LICENSE", docs / "text-library-licenses" / "harfnim.txt"
+      )
     replaceFile(binary, installed)
     echo "Installed ", installed
     when defined(windows):

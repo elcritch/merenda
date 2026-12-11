@@ -10,7 +10,7 @@ fi
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
 
-for required_command in atlas nim git awk sips iconutil xcrun nm plutil codesign ditto brew meson ninja pkg-config tar otool install_name_tool; do
+for required_command in atlas nim git awk sips iconutil xcrun nm plutil codesign ditto; do
   if ! command -v "$required_command" >/dev/null 2>&1; then
     echo "install-local.sh: missing required command: $required_command" >&2
     exit 1
@@ -65,10 +65,11 @@ trap cleanup EXIT
 echo "install-local.sh: resolving Kosmo dependencies with Atlas"
 atlas install -tuk --features:kosmo,chronos
 
-mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources" "$iconset_path"
+mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources/text-library-licenses" "$iconset_path"
 cp packaging/macos/Info.plist "$app_path/Contents/Info.plist"
 cp data/FONT-LICENSES.md "$app_path/Contents/Resources/FONT-LICENSES.md"
 cp -R data/font-licenses "$app_path/Contents/Resources/font-licenses"
+cp deps/harfnim/LICENSE "$app_path/Contents/Resources/text-library-licenses/harfnim.txt"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" \
   "$app_path/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" \
@@ -88,9 +89,6 @@ export MACOSX_DEPLOYMENT_TARGET=13.0
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 export CC="$(xcrun --find clang)"
 export CXX="$(xcrun --find clang++)"
-text_prefix="$build_root/text-libraries"
-bash packaging/macos/build-text-libraries.sh "$text_prefix"
-export PKG_CONFIG_PATH="$text_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 # Cached external C objects can retain an older deployment target.
 nim c \
   --forceBuild:on \
@@ -102,13 +100,10 @@ nim c \
   --stackTrace:off \
   -d:nimStackTraceOverride \
   -d:moe.embedded \
-  -d:harfbuzzDynlib=@executable_path/../Frameworks/libharfbuzz.dylib \
-  -d:harfbuzzyFribidiDynlib=@executable_path/../Frameworks/libfribidi.dylib \
   -d:KosmoVersion="$version" \
   -d:KosmoGitHashOverride="$revision" \
   --out:"$app_path/Contents/MacOS/kosmo" \
   src/merenda/kosmo/kosmo.nim
-bash packaging/macos/bundle-text-libraries.sh "$app_path" "$text_prefix"
 xcrun dsymutil "$app_path/Contents/MacOS/kosmo" \
   -o "$app_path/Contents/MacOS/kosmo.dSYM"
 binary_uuid="$(xcrun dwarfdump --uuid "$app_path/Contents/MacOS/kosmo" | awk '{ print $2 }')"

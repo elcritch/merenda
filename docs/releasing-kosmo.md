@@ -10,33 +10,27 @@ The `release-kosmo` GitHub Actions workflow builds these artifacts:
 - `kosmo-windows-amd64.zip`
 - `SHA256SUMS.txt`
 
-Each executable archive also includes the notices for Kosmo's bundled IBM Plex
-Sans and JetBrains Mono Nerd Font Mono resources. On macOS the notices live in
-the app's `Contents/Resources` directory.
+Each executable archive includes the notices for HarfNim and Kosmo's bundled
+IBM Plex Sans and JetBrains Mono Nerd Font Mono fonts. On macOS the notices
+live in the app's `Contents/Resources` directory.
 
-Merenda and Kosmo use HarfNim for text shaping and automatic font fallback by
-default. Pass one of these flags to the Nim compiler to choose a different backend.
+HarfNim is the default for shaping, bidirectional text, and automatic font
+fallback in Kosmo. It is compiled into every release, including the Linux amd64
+musl build. Source builds can select another backend with a Nim compiler flag.
 
 - `-d:figdrawTextBackend=runtime` uses HarfBuzz 7 or newer and FriBidi when
   available, with Pixie as a fallback.
 - `-d:figdrawTextBackend=harfbuzzy` selects HarfBuzz and FriBidi at build time.
+- `-d:harfbuzzyStatic` builds and links HarfBuzz and FriBidi into a source build.
 - `-d:figdrawTextBackend=pixie` selects Pixie at build time.
-
-The Linux amd64 musl build selects HarfBuzzy with `-d:harfbuzzyStatic` and
-links both native text libraries statically. Linux and FreeBSD builds that
-select the runtime backend discover the shared libraries on the system.
 
 For Linux builds using the runtime backend, install the libraries with
 `sudo apt install libharfbuzz0b libfribidi0` on Debian/Ubuntu,
 `sudo pacman -S harfbuzz fribidi` on Arch, or
 `sudo dnf install harfbuzz fribidi` on Fedora.
 
-macOS bundles minimal HarfBuzz and FriBidi libraries built for macOS 13 in
-`Contents/Frameworks`, with their notices in `Contents/Resources/text-library-licenses`.
-The local macOS installer uses the same bundling scripts as CI. Windows archives
-place the text DLLs beside `kosmo.exe`, and the installer copies them and their
-notices. Use `-d:harfbuzzDynlib` and `-d:harfbuzzyFribidiDynlib` to specify the
-library paths for an alternate backend.
+Use `-d:harfbuzzDynlib` and `-d:harfbuzzyFribidiDynlib` in a source build to
+set the library paths for the runtime backend.
 
 The five bundled Moe themes are embedded in the executable and installed into
 Kosmo's platform asset cache for Moe's file-based theme loader. Release archives
@@ -45,15 +39,11 @@ depend on the working directory used to launch Kosmo.
 
 Release executables retain native debug information and link the `libbacktrace`
 stack-trace override. Windows CI and releases use MinGW-w64 GCC from MSYS2's
-UCRT64 environment, with HarfBuzz and FriBidi built for the same environment.
-Windows archives include the text DLLs, their transitive dependencies, and their
-license notices beside `kosmo.exe`. The executable retains DWARF symbols;
-there is no separate PDB. Release checks inspect its debug information and
-`libbacktrace` symbols, test stack traces and concurrent ownership, and launch
-Kosmo with build-tool directories removed from `PATH`.
-Kosmo links its MinGW GCC, C++ and threading runtimes statically; release CI
-checks that the executable does not import their DLLs. The shared text libraries
-can still require MinGW runtime DLLs, which the bundler copies beside the executable.
+UCRT64 environment. The executable retains DWARF symbols and links its MinGW
+GCC, C++ and threading runtimes statically. Release CI inspects the debug
+information, `libbacktrace` symbols, and runtime imports, and tests stack traces
+and concurrent ownership. It verifies HarfNim shaping and starts Kosmo with
+only Windows system directories on `PATH`.
 
 Nim's instrumented stack tracing remains disabled for these builds because
 `libbacktrace` uses the compiler's native debug information without its runtime

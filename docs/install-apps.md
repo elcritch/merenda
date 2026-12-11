@@ -18,13 +18,12 @@ nim install_kosmo
 Set `FIXPOINT_INSTALL_DIR`, `YOGGY_INSTALL_DIR`, or `KOSMO_INSTALL_DIR` to put the
 app in a different directory. On macOS, the corresponding `*_BIN_DIR` variable
 controls where the command symlink goes. On Linux, FreeBSD, and Windows,
-`KOSMO_DOC_DIR` changes the location of Kosmo's bundled font notices.
+`KOSMO_DOC_DIR` changes the location of Kosmo's font and text library notices.
 
 The tasks require Nim 2.2.12 or newer, a current Atlas, and your platform's
-native build tools. On macOS,
-Fixpoint and Yoggy use the Xcode command line tools and either ImageMagick or
-Python 3 with Pillow to build the Finder icon. Kosmo's macOS build also uses
-Homebrew, Meson, Ninja, and pkg-config to package its text libraries.
+native build tools. On macOS, the tasks use the Xcode command line tools.
+Fixpoint and Yoggy also use either ImageMagick or Python 3 with Pillow to build
+the Finder icon.
 On Linux and FreeBSD, install the system libraries used by your X11 or Wayland
 desktop and graphics driver. FreeBSD builds also use the system
 `libbacktrace` package. On Windows, run from a shell with MinGW-w64 GCC and

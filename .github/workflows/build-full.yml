@@ -45,9 +45,7 @@ jobs:
         echo "$nimRoot/bin" >> "$GITHUB_PATH"
 
     - name: Install dependencies
-      run: |
-        brew install harfbuzz fribidi
-        bash .github/scripts/install-deps.sh -tu
+      run: bash .github/scripts/install-deps.sh -tu
 
     - name: Build NimKit shared library
       run: nim buildDynlib
@@ -113,7 +111,7 @@ jobs:
     - name: Check shared test runner coverage
       run: nim e --skipParentCfg:on --skipProjCfg:on .github/scripts/check_test_imports.nims
 
-    - name: Install macOS text rendering libraries and tmux
+    - name: Install macOS runtime fallback test libraries and tmux
       if: runner.os == 'macOS'
       run: brew install harfbuzz fribidi tmux
 
@@ -177,13 +175,14 @@ jobs:
           -d:merendaTestTextBackend=pixie \
           '-d:merendaTestTextDiagnostic=FriBidi could not be loaded'
 
-    - name: Verify missing Vulkan loader is recoverable
-      if: runner.os == 'Linux'
+    - name: Verify the HarfNim default
       run: |
+        extra_args=()
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          extra_args+=(-d:figdrawTestMissingVulkan -d:figdrawVulkanDynlib=merenda-missing-vulkan)
+        fi
         atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- \
-          -d:merendaTestTextBackend=harfnim \
-          -d:figdrawTestMissingVulkan \
-          -d:figdrawVulkanDynlib=merenda-missing-vulkan
+          -d:merendaTestTextBackend=harfnim "${extra_args[@]}"
 
     - name: Verify old HarfBuzz diagnostic
       if: runner.os == 'Linux'
@@ -347,10 +346,6 @@ jobs:
         echo "$nimPath"
         nim -v
 
-    - name: Install macOS text rendering libraries
-      if: runner.os == 'macOS'
-      run: brew install harfbuzz fribidi
-
     - name: Setup software OpenGL/Vulkan (Mesa) + Xvfb (X11)
       if: runner.os == 'Linux' && matrix.display == 'x11'
       timeout-minutes: 30
@@ -368,8 +363,6 @@ jobs:
           libgl1-mesa-dev \
           libgles2-mesa-dev \
           libegl1-mesa-dev \
-          libharfbuzz-dev \
-          libfribidi-dev \
           mesa-utils \
           vulkan-tools \
           mesa-vulkan-drivers \
@@ -482,8 +475,6 @@ jobs:
           libgl1-mesa-dev \
           libgles2-mesa-dev \
           libegl1-mesa-dev \
-          libharfbuzz-dev \
-          libfribidi-dev \
           mesa-utils \
           vulkan-tools \
           mesa-vulkan-drivers \
@@ -532,16 +523,6 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
-    - name: Install macOS text rendering libraries
-      if: runner.os == 'macOS'
-      run: brew install harfbuzz fribidi
-
-    - name: Install Linux text rendering libraries
-      if: runner.os == 'Linux'
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends libharfbuzz-dev libfribidi-dev
-
     - name: Cache packages
       uses: actions/cache@v4
       with:
@@ -563,6 +544,8 @@ jobs:
     - name: Set up MinGW and text libraries
       if: runner.os == 'Windows'
       uses: ./.github/actions/setup-mingw
+      with:
+        text-libraries: 'true'
 
     - name: Verify Nim
       run: |
