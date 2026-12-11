@@ -567,14 +567,13 @@ suite "NimKit CascadingView":
     view.columnWidth = 170.0
     view.minColumnWidth = 120.0
     view.fitsColumnsToWidth = true
-    var items =
-      @[
-        cascadeItem("root", "A long root category"),
-        cascadeItem("child", "A long font family", parentIdentifier = "root"),
-        cascadeItem(
-          "grandchild", "A long font face", parentIdentifier = "child", leaf = true
-        ),
-      ]
+    var items = @[
+      cascadeItem("root", "A long root category"),
+      cascadeItem("child", "A long font family", parentIdentifier = "root"),
+      cascadeItem(
+        "grandchild", "A long font face", parentIdentifier = "child", leaf = true
+      ),
+    ]
     for index in 0 ..< 20:
       items.add cascadeItem(
         "family-" & $index,
@@ -584,11 +583,13 @@ suite "NimKit CascadingView":
       )
     view.cascadingItems = items
     root.addSubview(view)
+    let fittedWidth = view.fittingSize().width
     view.selectItem(0, 0)
     view.selectItem(1, 0)
     discard buildRenders(root)
 
     check view.columnCount == 3
+    check view.fittingSize().width == fittedWidth
     check view.scrollView().maximumContentOffset().x == 0.0'f32
     check view.tableViewForColumn(2).frame().maxX <= view.bounds().maxX
     for column in 0 ..< view.columnCount:

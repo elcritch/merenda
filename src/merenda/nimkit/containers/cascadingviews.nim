@@ -1682,8 +1682,14 @@ protocol CascadingViewLayout of ViewLayoutProtocol:
         return true
 
   method layoutIntrinsicContentSize(view: CascadingView): IntrinsicSize =
+    # Fitted columns share the assigned width as deeper selections open.
     let
-      width = view.columnsContentWidth()
+      width = (
+        if view.xFitsColumnsToWidth:
+          max(view.xColumnWidth, view.xMinColumnWidth)
+        else:
+          view.columnsContentWidth()
+      )
       height = max(view.tableViewForColumn(0).rowHeight() * 5.0'f32, 96.0'f32)
     initIntrinsicSize(initSize(width, height))
 

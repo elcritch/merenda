@@ -7,6 +7,11 @@
 - The Hacker News reader is now Fixpoint. It also handles text-only pages
   served as HTML.
 - The Yoggy documentation browser now builds from `apps/yoggy/yoggy.nim`.
+- `nim install_fixpoint`, `nim install_yoggy`, and `nim install_kosmo` install
+  the apps with desktop icons on macOS, Linux, FreeBSD, and Windows.
+- Changing UI scale redraws text and keeps Wayland window geometry
+  in sync with the rendered area. The Fonts browser fits new columns within
+  its current width.
 
 ## 0.36.2
 

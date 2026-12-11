@@ -87,6 +87,9 @@ when unset, the installer downloads the latest release.
 On Linux amd64, pass `--static` to install `kosmo-linux-amd64-musl.tar.gz`, the
 statically linked musl variant.
 
+Run `nim install_kosmo` to build and install from a checkout. See the [source
+install guide](install-apps.md) for supported desktops and toolchains.
+
 Publishing a GitHub release runs all platform builds and uploads the resulting archives
 to that release. Linux, FreeBSD, and macOS publish as soon as those builds finish,
 without waiting for Windows. A separate job adds the Windows archive when it is
