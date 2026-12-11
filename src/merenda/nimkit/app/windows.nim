@@ -345,14 +345,6 @@ protocol WindowPopupEvents:
 
 const ClickSlop = 4.0'f32
 const ClickInterval = 0.5
-const
-  SynchronousFrameTimeoutMs = 1000
-    ## A safety limit for a native resize waiting on the render thread.
-    ## Slow frames slow the resize down. A stalled renderer releases the
-    ## window thread when this deadline expires.
-  SynchronousFrameSpinMs = 2
-    ## Most frames finish within this time, so polling without sleeping keeps
-    ## resize steps short; longer frames sleep between polls.
 const WindowDidOrderFrontSelector = "_nimkitWindowDidOrderFront"
 const WindowDidOrderBackSelector = "_nimkitWindowDidOrderBack"
 const WindowDidOrderOutSelector = "_nimkitWindowDidOrderOut"
@@ -389,7 +381,6 @@ when defined(merenda.devControl):
 
 proc close*(window: Window)
 proc releaseThreadRenderer(window: Window)
-proc waitForSynchronousFrame(window: Window)
 proc setKeyWindow*(window: Window, value: bool)
 proc setMainWindow*(window: Window, value: bool)
 proc postWindowNotification(window: Window, kind: NotificationKind)
@@ -2928,12 +2919,12 @@ proc renderNativeWindow*(window: Window) =
       if not window.xDevCapture.isNil and not window.xDevCaptureSubmitted:
         window.xThreadHost.requestFrameCapture(window.xDevCaptureId)
         window.xDevCaptureSubmitted = true
-    discard window.xThreadHost.submitRenderScene(
-      renderScene, logicalSize, synchronousPresent = synchronousPresent
-    )
+    let resizeCompletion = window.xHostWindow.deferResizeCompletion()
+    if not window.xThreadHost.submitRenderScene(
+      renderScene, logicalSize, resizeCompletion = resizeCompletion
+    ):
+      discard resizeCompletion.complete()
     window.xHostWindow.renderSubmitted()
-    if synchronousPresent:
-      window.waitForSynchronousFrame()
     if needsFollowUpRender:
       window.requestNativeDisplayUpdate()
 
@@ -3775,8 +3766,9 @@ proc drainThreadHostEvents(window: Window): int =
     of theRendered:
       window.xThreadHost.acknowledgeRender(event.renderId)
       window.xThreadHost.renderCount = event.renderCount
-      # A frame that outlived its resize wait is still the newest content.
       window.xHostWindow.presentDeferred(move event.deferredPresent)
+      if event.resizeCompletionExpired and not window.xThreadHost.renderRequested:
+        window.requestNativeDisplayUpdate()
       when defined(merenda.devControl):
         if event.capture.png.len > 0 or event.capture.error.len > 0:
           window.completeDevCapture(event.capture)
@@ -3793,25 +3785,6 @@ proc drainThreadHostEvents(window: Window): int =
     of theRenderTargetReleased:
       window.xThreadHost.clearRenderResources()
       window.xThreadHost.acknowledgeRenderTargetRelease()
-
-proc waitForSynchronousFrame(window: Window) =
-  ## Waits for the resize frame on the window thread. On macOS this presents
-  ## the returned drawable in AppKit's transaction. On X11 the render event
-  ## has to return before Siwin can acknowledge the resize to the compositor.
-  let
-    start = getMonoTime()
-    spinUntil = start + initDuration(milliseconds = SynchronousFrameSpinMs)
-    deadline = start + initDuration(milliseconds = SynchronousFrameTimeoutMs)
-  while window.xThreadHost.renderRequested and not window.xThreadRenderer.hasFinished():
-    if window.drainThreadHostEvents() > 0:
-      continue
-    let now = getMonoTime()
-    if now >= deadline:
-      break
-    if now < spinUntil:
-      cpuRelax()
-    else:
-      sleep(1)
 
 proc releaseThreadRenderer(window: Window) =
   let client = window.xThreadHost

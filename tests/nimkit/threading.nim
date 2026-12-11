@@ -304,6 +304,51 @@ suite "NimKit threading":
       require host.waitForRenderedEvent(client, 2, event)
       check event.deferredPresent.isEmpty()
 
+  when defined(macosx) and UseMetalBackend:
+    test "threaded Metal resize returns presentation through Siwin":
+      if not nimkitBackend.dedicatedRendererSupported() or
+          PreferredBackendKind != rbMetal:
+        skip()
+      else:
+        var
+          runtime = nimkitBackend.newThreadRendererRuntime()
+          host: nimkitBackend.HostWindow
+          client: nimkitBackend.ThreadHostClient
+          submitted: bool
+        runtime.start()
+        defer:
+          runtime.stop()
+          runtime.join()
+          if not host.isNil:
+            host.close()
+        require runtime.client.waitForRendererThread() >= 0
+        let root = newView(frame = nimkitTypes.rect(0, 0, 120, 90))
+        root.backgroundColor = color(0.3, 0.2, 0.6)
+        host = nimkitBackend.createHostWindow(
+          nimkitTypes.rect(20, 20, 80, 60),
+          "Threaded Metal resize completion",
+          nimkitBackend.HostWindowCallbacks(
+            onRender: proc() =
+              if not client.isNil and host.synchronousPresent() and not submitted:
+                let completion = host.deferResizeCompletion()
+                doAssert not completion.isNil
+                submitted = client.submitRenderScene(
+                  root.buildRenderScene(),
+                  nimkitTypes.initSize(120, 90),
+                  resizeCompletion = completion,
+                )
+          ),
+        )
+        host.setVisible(true)
+        client = host.attachThreadRenderer(runtime.client, nimkitTypes.initSize(80, 60))
+        require not client.isNil
+        host.nativeWindowOrNil().size = ivec2(120, 90)
+        require submitted
+        var event: nimkitBackend.ThreadHostEvent
+        require host.waitForRenderedEvent(client, 1, event)
+        check not event.resizeCompletionExpired
+        check event.deferredPresent.isEmpty()
+
   test "native resize renders once with synchronous presentation":
     when defined(macosx) or defined(linux) or defined(bsd):
       block resize:
