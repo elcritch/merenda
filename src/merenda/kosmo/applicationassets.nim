@@ -298,8 +298,9 @@ proc merendaTextRendering(config: KosmoConfig): nimkit.TextRenderingSettings =
       config.merendaGlyphPositioning, result.positioning
     )
     result.lcdFiltering = config.merendaLcdFiltering
-  result.hinting =
-    parseEnum[nimkit.TextHinting](config.merendaTextHinting, result.hinting)
+  result.hinting = parseEnum[nimkit.TextHinting](
+    config.merendaTextHinting.capitalizeAscii(), result.hinting
+  )
 
 proc applyKosmoAppearance(app: nimkit.Application, config: KosmoConfig) =
   if app.isNil:
