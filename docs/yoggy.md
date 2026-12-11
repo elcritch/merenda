@@ -5,9 +5,15 @@ documentation sets and renders their pages natively with NimKit's Markdown view.
 
 ## Build and run
 
+Run `nim install_yoggy` from the repository root to build and install Yoggy with
+its icon. See the [source install guide](install-apps.md) for platform
+requirements and install locations.
+
+You can also build and run it from the checkout.
+
 ```sh
 atlas install -tuk --features:yoggy
-nim c -o:yoggy src/merenda/yoggy/yoggy.nim
+nim c -o:yoggy apps/yoggy/yoggy.nim
 ./yoggy               # open the browser
 ./yoggy tables.hash   # open it with a search
 ```

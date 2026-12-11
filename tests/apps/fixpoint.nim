@@ -1,8 +1,7 @@
-## The Hacker News reader's page parsing.
+## Fixpoint's Hacker News page parsing.
 import std/[os, sets, strutils, tables, tempfiles, unittest]
 
-import
-  ../../apps/hnbrowser/parsing/[account, articles, comments, frontpage, readstories]
+import fixpoint/parsing/[account, articles, comments, frontpage, readstories]
 
 when defined(features.merenda.mermaid) or defined(features.merenda.kosmo):
   import merenda/nimkit/text
@@ -41,7 +40,7 @@ const CommentRow = """
 <a href="reply?id=$1">reply</a></u></font></div></div></td></tr></table></td></tr>
 """
 
-suite "Hacker News reader":
+suite "Fixpoint reader":
   test "reads front-page stories with their subtext":
     let stories = parseFrontPage(FrontPage)
     require stories.len == 2

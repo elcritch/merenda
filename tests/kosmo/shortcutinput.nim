@@ -554,7 +554,9 @@ suite "Kosmo synthetic shortcut input":
       root = createTempDir("merenda-kosmo-markdown-pane-", "")
       path = root / "README.md"
       source = "# Preview\n\n" & "scrollable line\n".repeat(120)
-      frontend = newKosmoApplication(newApplication("Kosmo Markdown Pane Test"))
+      frontend = newKosmoApplication(
+        newApplication("Kosmo Markdown Pane Test"), monitorsGitStatus = false
+      )
     writeFile(path, source)
     defer:
       frontend.close()
@@ -565,9 +567,10 @@ suite "Kosmo synthetic shortcut input":
     frontend.contentView.layoutSubtreeIfNeeded()
     require frontend.openPath(path)
     let preview = frontend.editorPane.markdownView
-    require preview.waitForMarkdownParsing()
-    require preview.waitForMarkdownLayout()
     frontend.contentView.layoutSubtreeIfNeeded()
+    require preview.waitForMarkdownParsing()
+    require preview.waitForMarkdownLayout(60_000)
+    require preview.scrollView().maximumContentOffset().y > 0
     require frontend.window.makeFirstResponder(preview)
     preview.textView().selectedRange = initTextRange(0, 0)
     check frontend.window.dispatchKeyDown(

@@ -14,6 +14,7 @@ requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
 # Follow FigDraw #134 until the synchronized resize changes are released.
 requires "gh:elcritch/figdraw#resize-transaction-present [siwin]"
+requires "gh:nimbase/harfnim >= 0.3.0"
 requires "harfbuzzy >= 0.7.1 [runtime]"
 requires "gh:elcritch/sigils == 0.41.2 [sigNameAsString, closures, siwin]"
 requires "gh:elcritch/thetos >= 0.17.0"

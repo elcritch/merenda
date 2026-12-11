@@ -487,6 +487,28 @@ suite "NimKit render fragments":
     check not scene.containsView(removedId)
     check scene.viewEntryCount() == 3
 
+  test "retained labels register glyphs at the new raster scale":
+    proc textFont(renders: Renders): Hash =
+      for node in renders[DefaultDrawLevel].nodes:
+        if node.kind == nkText and node.textLayout.glyphCount() > 0:
+          return Hash(node.textLayout.arrangedGlyph(0).fontId)
+
+    let originalScale = figUiScale()
+    defer:
+      setFigUiScale(originalScale)
+    setFigUiScale(1.0'f32)
+    let root = newView(frame = rect(0, 0, 200, 80))
+    root.addSubview(newLabel("Theme", frame = rect(4, 6, 100, 25)))
+    let initialFont = textFont(root.buildRenders())
+    require initialFont != 0
+    require not root.needsDisplay
+
+    setFigUiScale(1.3'f32)
+    let scaledFont = textFont(root.buildRenders())
+    check scaledFont != 0
+    check scaledFont != initialFont
+    check textFont(root.buildRenders()) == scaledFont
+
   test "first implicit slot node stays before subviews":
     let
       surfaceColor = color(0.74, 0.12, 0.18)

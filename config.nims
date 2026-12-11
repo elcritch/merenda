@@ -55,11 +55,8 @@ when not defined(figdrawTextBackend):
   when defined(harfbuzzyStatic) or defined(features.harfbuzzy.static):
     # FigDraw defaults static builds to Pixie; retain shaping in bundled builds.
     switch("define", "figdrawTextBackend=harfbuzzy")
-  elif defined(features.figdraw.textBackendHarfnim):
-    switch("define", "figdrawTextBackend=harfnim")
   else:
-    # Atlas -k can retain the old textBackendHarfbuzzy feature after an upgrade.
-    switch("define", "figdrawTextBackend=runtime")
+    switch("define", "figdrawTextBackend=harfnim")
 
 when defined(features.merenda.kosmo):
   switch("define", "moe.embedded")
@@ -165,8 +162,20 @@ task download_references, "download local study copies of reference docs":
   echo "Downloaded ", openStepSpecPdf
   echo "OpenStep UI guidelines remain link-only; their notice restricts copying."
 
-task install_kosmo, "build and install the local macOS Kosmo.app":
-  exec("bash packaging/macos/install-local.sh")
+proc installLocalApp(app: string) =
+  exec(
+    "nim r --skipParentCfg --hints:off --nimcache:deps/.nimcache/" & app &
+      "-installer packaging/install_local.nim " & app
+  )
+
+task install_fixpoint, "build and install Fixpoint for the current user":
+  installLocalApp("fixpoint")
+
+task install_yoggy, "build and install Yoggy for the current user":
+  installLocalApp("yoggy")
+
+task install_kosmo, "build and install Kosmo for the current user":
+  installLocalApp("kosmo")
 
 when defined(nimkitTerminalTrace):
   switch("define", "terminexTrace")

@@ -1,11 +1,17 @@
 ## Default Mozilla Readability heuristics used by the Hacker News reader.
 import std/[options, strutils, unittest]
 
-import ../../apps/hnbrowser/parsing/readability
+import fixpoint/parsing/[articles, readability]
 
 const Body = "The account explains how the discovery was made, and why it matters. "
 
 suite "Reader article extraction":
+  test "displays a text-only response served as HTML":
+    let html =
+      articleHtml("Just a short note.", "text/html", "https://example.test/note")
+    check "Just a short note." in html
+    check "Could not load" notin html
+
   test "reads metadata and retains prose over navigation and linked recommendations":
     let html =
       """

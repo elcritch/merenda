@@ -23,6 +23,7 @@ when defined(windows):
   import siwin/platforms/winapi/window as siwinWinapi
 when defined(linux) or defined(bsd):
   import siwin/platforms/wayland/siwinGlobals as siwinWaylandGlobals
+  import ./waylandresize
 
 type
   SiwinWindow = siwinshim.Window
@@ -1668,6 +1669,11 @@ proc logicalSize*(host: HostWindow, fallback: Size): Size =
   initSize(nativeSize.x, nativeSize.y)
 
 proc nativeSizeScale(host: HostWindow): float32 =
+  when defined(linux) or defined(bsd):
+    if host.xHasUiScaleOverride and
+        host.xNativeWindow.siwinDisplayServerName() == "wayland":
+      # Siwin converts Wayland surface units to backing pixels itself.
+      return host.configuredUiScale() / max(host.xNativeWindow.contentScale(), 1.0'f32)
   if host.xHasUiScaleOverride or host.usesScaledBackingSize(host.xNativeWindow):
     host.configuredUiScale()
   else:
@@ -1676,7 +1682,11 @@ proc nativeSizeScale(host: HostWindow): float32 =
 proc setLogicalSize*(host: HostWindow, size: Size) =
   if not host.isReady:
     return
-  host.xNativeWindow.size = nativeWindowSize(size, host.nativeSizeScale())
+  let nativeSize = nativeWindowSize(size, host.nativeSizeScale())
+  when defined(linux) or defined(bsd):
+    host.xNativeWindow.resizeNativeWindow(nativeSize)
+  else:
+    host.xNativeWindow.size = nativeSize
 
 proc repositionNativePopup*(host: HostWindow, placement: siwinshim.PopupPlacement) =
   if host.isReady:
@@ -2286,6 +2296,12 @@ proc createHostWindow*(
   result.xNativeWindow.pos = ivec2(frame.origin.x.int32, frame.origin.y.int32)
   result.xNativeWindow.refreshUiScale(result.xAutoScale)
   result.xReady = true
+  when defined(linux) or defined(bsd):
+    if scaleOverride.isSome and
+        result.xNativeWindow.siwinDisplayServerName() == "wayland" and
+        result.xNativeWindow.contentScale() != 1.0'f32:
+      # Output scale is known after the first Wayland configure.
+      result.setLogicalSize(frame.size)
   when defined(windows) and figrender.UseVulkanBackend and
       not defined(merenda.softwareRenderer):
     result.probeWindowsRenderer(frame.size)

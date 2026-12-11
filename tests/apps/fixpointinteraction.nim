@@ -1,17 +1,47 @@
 import std/[importutils, monotimes, options, os, strutils, tempfiles, unittest]
 from std/unicode import runeLen
 
-include ../../apps/hnbrowser/hnbrowser
+include fixpoint/fixpoint
 
 privateAccess(HnAccount)
 privateAccess(UrlAssetHandle)
 
-suite "Hacker News reader interaction":
+const ConfigEnvironment = (when defined(windows): "APPDATA" else: "XDG_CONFIG_HOME")
+
+suite "Fixpoint reader interaction":
+  test "opens the existing Hacker News session and read history":
+    let
+      root = createTempDir("merenda-fixpoint-state-", "")
+      state = root / "merenda-hn-browser"
+      previousConfig = getEnv(ConfigEnvironment)
+      hadConfig = existsEnv(ConfigEnvironment)
+    putEnv(ConfigEnvironment, root)
+    defer:
+      if hadConfig:
+        putEnv(ConfigEnvironment, previousConfig)
+      else:
+        delEnv(ConfigEnvironment)
+      removeDir(root)
+
+    createDir(state)
+    writeFile(state / "session", "user=ada&session")
+    writeFile(state / "read-stories", "101\n")
+    let
+      loader = newUrlAssetLoader("fixpoint-state-test", cacheDirectory = root / "cache")
+      browser = newFixpointApp(loader)
+    defer:
+      browser.stopArticleLoading()
+      browser.account.close()
+      loader.close()
+
+    check browser.user{} == "ada"
+    check "101" in browser.read
+
   test "Control-scroll triples the article's wheel movement":
     let
       root = createTempDir("merenda-hn-article-scroll-", "")
       loader = newUrlAssetLoader("hn-article-scroll-test", cacheDirectory = root)
-      browser = newHnBrowser(loader)
+      browser = newFixpointApp(loader)
       scroll = browser.viewer.scrollView()
     defer:
       browser.stopArticleLoading()
@@ -28,7 +58,7 @@ suite "Hacker News reader interaction":
     let
       root = createTempDir("merenda-hn-article-", "")
       loader = newUrlAssetLoader("hn-article-test", cacheDirectory = root)
-      browser = newHnBrowser(loader)
+      browser = newFixpointApp(loader)
       first = Story(id: "101", url: "https://example.com/first.html")
       second = Story(id: "102", url: "https://example.com/second.html")
       invalid = Story(id: "103", url: "file:///unavailable.html")
@@ -41,7 +71,8 @@ suite "Hacker News reader interaction":
     for story in [first, second, invalid]:
       browser.storyData[story.id] = story
     writeFile(loader.cachedAssetPath(first.url), "<p>First article</p>")
-    writeFile(loader.cachedAssetPath(second.url), "<p>Second article</p>")
+    # Exercise the extractor and loading indicator with a text-only page.
+    writeFile(loader.cachedAssetPath(second.url), "Second article")
 
     browser.showArticle(first)
     let firstGeneration = browser.articleGeneration[].load(moRelaxed)
@@ -88,7 +119,7 @@ suite "Hacker News reader interaction":
     let
       root = createTempDir("merenda-hn-article-card-", "")
       loader = newUrlAssetLoader("hn-article-card-test", cacheDirectory = root)
-      browser = newHnBrowser(loader)
+      browser = newFixpointApp(loader)
       selection = browser.stories.selectionController()
       first = Story(id: "first", title: "First story")
       second = Story(id: "second", title: "Second story")
@@ -145,7 +176,7 @@ suite "Hacker News reader interaction":
     let
       root = createTempDir("merenda-hn-pagination-", "")
       loader = newUrlAssetLoader("hn-pagination-test", cacheDirectory = root)
-      browser = newHnBrowser(loader)
+      browser = newFixpointApp(loader)
       controls = browser.storyPageControls()
       back = Button(controls.viewWithIdentifier("previous-page"))
       next = Button(controls.viewWithIdentifier("next-page"))
@@ -208,7 +239,7 @@ suite "Hacker News reader interaction":
           )
         ]
       )
-      browser = HnBrowser(
+      browser = FixpointApp(
         viewer: newHtmlView(style = readerStyle()),
         comments: newHtmlView(thread, style = threadStyle()),
       )
@@ -275,7 +306,7 @@ suite "Hacker News reader interaction":
 
   test "reader tools sit above the article and paging sits below the story list":
     let
-      browser = HnBrowser(
+      browser = FixpointApp(
         collection: newCollectionView(),
         tabs: newTabView(),
         loading: newSigil(false),
@@ -284,6 +315,10 @@ suite "Hacker News reader interaction":
         user: newSigil("reader"),
       )
       root = browser.browserContent()
+    let heading = Label(root.viewWithIdentifier("title"))
+    require not heading.isNil
+    check heading.stringValue() == "Fixpoint"
+
     proc controlRect(identifier: string): Rect =
       let control = root.viewWithIdentifier(identifier)
       require not control.isNil
@@ -317,7 +352,7 @@ suite "Hacker News reader interaction":
       check back.maxX < next.minX
 
   test "handles vote and fold links only from the comments view":
-    let browser = HnBrowser(
+    let browser = FixpointApp(
       account: HnAccount(cookie: "user=ada&session"),
       viewer: newHtmlView(),
       comments: newHtmlView(),
@@ -352,7 +387,7 @@ suite "Hacker News reader interaction":
     let
       root = createTempDir("merenda-hn-comment-selection-", "")
       loader = newUrlAssetLoader("hn-comments-test", cacheDirectory = root)
-      browser = newHnBrowser(loader)
+      browser = newFixpointApp(loader)
       first = Story(id: "111", url: "https://example.com/first")
       second = Story(id: "222", url: "https://example.com/second")
       selection = browser.stories.selectionController()
@@ -395,7 +430,7 @@ suite "Hacker News reader interaction":
     let
       root = createTempDir("merenda-hn-comment-retry-", "")
       loader = newUrlAssetLoader("hn-comments-test", cacheDirectory = root)
-      browser = newHnBrowser(loader)
+      browser = newFixpointApp(loader)
       story = Story(id: "103", url: "103".commentsUrl())
       selection = browser.stories.selectionController()
     defer:
@@ -423,22 +458,21 @@ suite "Hacker News reader interaction":
     check "No comments yet." in browser.comments.html()
 
   test "an anonymous front page can finish after logging in":
-    const configEnv = (when defined(windows): "APPDATA" else: "XDG_CONFIG_HOME")
     let
       root = createTempDir("merenda-hn-pages-", "")
       session = root / "merenda-hn-browser" / "session"
-      previousConfig = getEnv(configEnv)
-      hadConfig = existsEnv(configEnv)
+      previousConfig = getEnv(ConfigEnvironment)
+      hadConfig = existsEnv(ConfigEnvironment)
       loader = newUrlAssetLoader("hn-browser-test", cacheDirectory = root / "cache")
-    putEnv(configEnv, root)
+    putEnv(ConfigEnvironment, root)
     defer:
       loader.close()
       if hadConfig:
-        putEnv(configEnv, previousConfig)
+        putEnv(ConfigEnvironment, previousConfig)
       else:
-        delEnv(configEnv)
+        delEnv(ConfigEnvironment)
       removeDir(root)
-    let browser = HnBrowser(
+    let browser = FixpointApp(
       loader: loader,
       account: HnAccount(),
       stories: newArrayController(),

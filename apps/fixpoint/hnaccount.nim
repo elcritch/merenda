@@ -57,6 +57,7 @@ type
     closing: bool
 
 proc sessionPath(): string =
+  # Keep the original directory so signed-in readers stay signed in.
   getConfigDir() / "merenda-hn-browser" / "session"
 
 proc loadSession(): string =

@@ -167,10 +167,12 @@ jobs:
     - name: Verify optional text library fallback
       run: |
         atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- \
+          -d:figdrawTextBackend=runtime \
           -d:harfbuzzDynlib=merenda-missing-harfbuzz \
           -d:merendaTestTextBackend=pixie \
           '-d:merendaTestTextDiagnostic=HarfBuzz could not be loaded'
         atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- \
+          -d:figdrawTextBackend=runtime \
           -d:harfbuzzyFribidiDynlib=merenda-missing-fribidi \
           -d:merendaTestTextBackend=pixie \
           '-d:merendaTestTextDiagnostic=FriBidi could not be loaded'
@@ -179,6 +181,7 @@ jobs:
       if: runner.os == 'Linux'
       run: |
         atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- \
+          -d:merendaTestTextBackend=harfnim \
           -d:figdrawTestMissingVulkan \
           -d:figdrawVulkanDynlib=merenda-missing-vulkan
 
@@ -188,6 +191,7 @@ jobs:
         cc -shared -fPIC tests/integrations/fixtures/oldharfbuzz.c \
           -o "$RUNNER_TEMP/merenda-old-harfbuzz.so"
         atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- \
+          -d:figdrawTextBackend=runtime \
           -d:harfbuzzDynlib="$RUNNER_TEMP/merenda-old-harfbuzz.so" \
           -d:merendaTestTextBackend=pixie \
           '-d:merendaTestTextDiagnostic=HarfBuzz 6.0.0 is too old'
@@ -620,11 +624,11 @@ jobs:
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:figdrawTestMissingVulkan" "-d:figdrawVulkanDynlib=merenda-missing-vulkan"
+        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:merendaTestTextBackend=harfnim" "-d:figdrawTestMissingVulkan" "-d:figdrawVulkanDynlib=merenda-missing-vulkan"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:merendaTestTextBackend=harfbuzzy"
+        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:figdrawTextBackend=runtime" "-d:merendaTestTextBackend=harfbuzzy"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:harfbuzzDynlib=merenda-missing-harfbuzz" "-d:merendaTestTextBackend=pixie"
+        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:figdrawTextBackend=runtime" "-d:harfbuzzDynlib=merenda-missing-harfbuzz" "-d:merendaTestTextBackend=pixie"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:harfbuzzyFribidiDynlib=merenda-missing-fribidi" "-d:merendaTestTextBackend=pixie"
+        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:figdrawTextBackend=runtime" "-d:harfbuzzyFribidiDynlib=merenda-missing-fribidi" "-d:merendaTestTextBackend=pixie"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

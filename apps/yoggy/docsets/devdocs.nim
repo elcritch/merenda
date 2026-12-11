@@ -9,8 +9,8 @@
 
 import std/[algorithm, json, os, strutils, tables, uri]
 
-import ../services/[backgroundprocesses, downloads, fuzzymatch]
-import ../nimkit/text/htmlmarkdown
+import merenda/services/[backgroundprocesses, downloads, fuzzymatch]
+import merenda/nimkit/text/htmlmarkdown
 import ./markdowndocs
 
 const

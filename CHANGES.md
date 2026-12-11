@@ -13,6 +13,22 @@
 - Wayland schedules one render for the latest resize after acknowledging the
   configure. This lets the render thread draw the new size before the next
   buffer commit.
+
+## 0.36.3
+
+- Merenda uses HarfNim 0.3.0 or newer by default with automatic font fallback.
+  Pass `-d:figdrawTextBackend=runtime` to use HarfBuzz and FriBidi with Pixie fallback.
+- The Hacker News reader is now Fixpoint. It also handles text-only pages
+  served as HTML.
+- The Yoggy documentation browser now builds from `apps/yoggy/yoggy.nim`.
+- `nim install_fixpoint`, `nim install_yoggy`, and `nim install_kosmo` install
+  the apps with desktop icons on macOS, Linux, FreeBSD, and Windows.
+- Changing UI scale redraws text and keeps Wayland window geometry
+  in sync with the rendered area. The Fonts browser fits new columns within
+  its current width.
+
+## 0.36.2
+
 - The Hacker News reader extracts readable articles on the shared worker pool
   and shows a spinner while the selected article loads.
 - With the Atlas `mermaid` feature, the Hacker News reader renders Mermaid
@@ -35,9 +51,6 @@
 - Markdown and HTML viewers shade alternating table rows.
 - HarfNim builds use system font fallback for glyphs missing from the selected
   font.
-
-## 0.36.2
-
 - NimKit adds `CompactButtonStyleClass` for low-emphasis row actions. The Hacker
   News reader uses it for story votes.
 - Kosmo's Markdown preview buttons use the theme's standard padding. The font

@@ -84,6 +84,7 @@ suite "Kosmo Markdown activation":
     let first = frontend.editorPane.markdownView
     require first.waitForMarkdownParsing()
     discard buildRenders(first)
+    require first.waitForMarkdownLayout(60_000)
     let scroll = first.scrollView()
     let wheelPoint = scroll.pointToWindow(
       initPoint(scroll.bounds().size.width / 2, scroll.bounds().size.height / 2)
