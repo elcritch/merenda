@@ -10,6 +10,9 @@
   acknowledging the window manager. Compositors that support extended X11
   resize synchronization keep showing the previous frame until the resize
   is acknowledged. Vulkan uses a presentation wait on drivers that support it.
+- Wayland schedules one render for the latest resize after acknowledging the
+  configure. This lets the render thread draw the new size before the next
+  buffer commit.
 - The Hacker News reader extracts readable articles on the shared worker pool
   and shows a spinner while the selected article loads.
 - With the Atlas `mermaid` feature, the Hacker News reader renders Mermaid

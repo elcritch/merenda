@@ -15,6 +15,7 @@ import merenda/nimkit/drawing/renderscenes as retainedScenes
 import merenda/nimkit/view/views
 
 when defined(linux) or defined(bsd):
+  import siwin/platforms/wayland/window as siwinWayland
   import siwin/platforms/x11/[window as siwinX11, x11api]
   import x11/x as x11types
 
@@ -309,12 +310,14 @@ suite "NimKit threading":
         var
           host: nimkitBackend.HostWindow
           synchronousRenders: int
+          expectedSize: IVec2
         host = nimkitBackend.createHostWindow(
           nimkitTypes.rect(20, 20, 80, 60),
           "Synchronous resize renders",
           nimkitBackend.HostWindowCallbacks(
             onRender: proc() =
-              if host.synchronousPresent():
+              if host.synchronousPresent() and
+                  (expectedSize.x == 0 or host.nativeWindowOrNil().size == expectedSize):
                 inc synchronousRenders
           ),
         )
@@ -324,37 +327,45 @@ suite "NimKit threading":
         when defined(macosx):
           native.size = ivec2(120, 90)
         else:
-          if not (native of siwinX11.WindowX11):
-            skip()
-            break resize
-          let window = siwinX11.WindowX11(native)
           discard nimkitBackend.pollNativeEvents()
           host.pump()
           synchronousRenders = 0
-          let display = cast[x11api.PDisplay](window.nativeDisplayHandle())
-          let handle = x11types.Window(window.nativeWindowHandle())
-          # Send the same request and ConfigureNotify pair as an X11 window manager.
-          var event: x11api.XEvent
-          event.xclient.theType = x11types.ClientMessage
-          event.xclient.window = handle
-          event.xclient.message_type = x11api.XInternAtom(display, "WM_PROTOCOLS", 0)
-          event.xclient.format = 32
-          event.xclient.data.l[0] =
-            x11api.XInternAtom(display, "_NET_WM_SYNC_REQUEST", 0).clong
-          event.xclient.data.l[2] = 240
-          event.xclient.data.l[4] = 1
-          require x11api.XSendEvent(
-            display, handle, 0, x11types.NoEventMask, event.addr
-          ) != 0
-          discard x11api.XResizeWindow(display, handle, 120, 90)
-          discard x11api.XFlush(display)
+          let requestedSize = ivec2(120, 90)
+          if native of siwinWayland.WindowWayland:
+            expectedSize = siwinWayland.WindowWayland(native).bufferSize(requestedSize)
+            native.size = requestedSize
+            host.pump()
+          elif native of siwinX11.WindowX11:
+            expectedSize = requestedSize
+            let window = siwinX11.WindowX11(native)
+            let display = cast[x11api.PDisplay](window.nativeDisplayHandle())
+            let handle = x11types.Window(window.nativeWindowHandle())
+            # Send the same request and ConfigureNotify pair as an X11 window manager.
+            var event: x11api.XEvent
+            event.xclient.theType = x11types.ClientMessage
+            event.xclient.window = handle
+            event.xclient.message_type = x11api.XInternAtom(display, "WM_PROTOCOLS", 0)
+            event.xclient.format = 32
+            event.xclient.data.l[0] =
+              x11api.XInternAtom(display, "_NET_WM_SYNC_REQUEST", 0).clong
+            event.xclient.data.l[2] = 240
+            event.xclient.data.l[4] = 1
+            require x11api.XSendEvent(
+              display, handle, 0, x11types.NoEventMask, event.addr
+            ) != 0
+            discard x11api.XResizeWindow(
+              display, handle, requestedSize.x.cuint, requestedSize.y.cuint
+            )
+            discard x11api.XFlush(display)
+          else:
+            skip()
+            break resize
           let deadline = getMonoTime() + initDuration(seconds = 60)
           while synchronousRenders == 0 and getMonoTime() < deadline:
             discard nimkitBackend.pollNativeEvents()
             host.pump()
             if synchronousRenders == 0:
               sleep(1)
-          check native.size == ivec2(120, 90)
           discard nimkitBackend.pollNativeEvents()
           host.pump()
         check synchronousRenders == 1
