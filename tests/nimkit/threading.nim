@@ -14,6 +14,10 @@ import merenda/nimkit/drawing
 import merenda/nimkit/drawing/renderscenes as retainedScenes
 import merenda/nimkit/view/views
 
+when defined(linux) or defined(bsd):
+  import siwin/platforms/x11/[window as siwinX11, x11api]
+  import x11/x as x11types
+
 type
   RaisingDrawView = ref object of View
   ThreadResourceView = ref object of View
@@ -299,29 +303,64 @@ suite "NimKit threading":
       require host.waitForRenderedEvent(client, 2, event)
       check event.deferredPresent.isEmpty()
 
-  test "native resizes render while presentation is synchronous":
-    when not defined(macosx):
-      # X11 and Wayland report resizes asynchronously.
-      skip()
+  test "native resize renders once with synchronous presentation":
+    when defined(macosx) or defined(linux) or defined(bsd):
+      block resize:
+        var
+          host: nimkitBackend.HostWindow
+          synchronousRenders: int
+        host = nimkitBackend.createHostWindow(
+          nimkitTypes.rect(20, 20, 80, 60),
+          "Synchronous resize renders",
+          nimkitBackend.HostWindowCallbacks(
+            onRender: proc() =
+              if host.synchronousPresent():
+                inc synchronousRenders
+          ),
+        )
+        defer:
+          host.close()
+        let native = host.nativeWindowOrNil()
+        when defined(macosx):
+          native.size = ivec2(120, 90)
+        else:
+          if not (native of siwinX11.WindowX11):
+            skip()
+            break resize
+          let window = siwinX11.WindowX11(native)
+          discard nimkitBackend.pollNativeEvents()
+          host.pump()
+          synchronousRenders = 0
+          let display = cast[x11api.PDisplay](window.nativeDisplayHandle())
+          let handle = x11types.Window(window.nativeWindowHandle())
+          # Send the same request and ConfigureNotify pair as an X11 window manager.
+          var event: x11api.XEvent
+          event.xclient.theType = x11types.ClientMessage
+          event.xclient.window = handle
+          event.xclient.message_type = x11api.XInternAtom(display, "WM_PROTOCOLS", 0)
+          event.xclient.format = 32
+          event.xclient.data.l[0] =
+            x11api.XInternAtom(display, "_NET_WM_SYNC_REQUEST", 0).clong
+          event.xclient.data.l[2] = 240
+          event.xclient.data.l[4] = 1
+          require x11api.XSendEvent(
+            display, handle, 0, x11types.NoEventMask, event.addr
+          ) != 0
+          discard x11api.XResizeWindow(display, handle, 120, 90)
+          discard x11api.XFlush(display)
+          let deadline = getMonoTime() + initDuration(seconds = 60)
+          while synchronousRenders == 0 and getMonoTime() < deadline:
+            discard nimkitBackend.pollNativeEvents()
+            host.pump()
+            if synchronousRenders == 0:
+              sleep(1)
+          check native.size == ivec2(120, 90)
+          discard nimkitBackend.pollNativeEvents()
+          host.pump()
+        check synchronousRenders == 1
+        check not host.synchronousPresent()
     else:
-      var
-        host: nimkitBackend.HostWindow
-        synchronousRenders: int
-      host = nimkitBackend.createHostWindow(
-        nimkitTypes.rect(20, 20, 80, 60),
-        "Synchronous resize renders",
-        nimkitBackend.HostWindowCallbacks(
-          onRender: proc() =
-            if host.synchronousPresent():
-              inc synchronousRenders
-        ),
-      )
-      defer:
-        host.close()
-      # Cocoa's `size=` takes points, while `size` reports backing pixels.
-      host.nativeWindowOrNil().size = ivec2(120, 90)
-      check synchronousRenders == 1
-      check not host.synchronousPresent()
+      skip()
 
   test "render snapshots move through a bounded channel":
     let

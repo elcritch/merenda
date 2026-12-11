@@ -1802,7 +1802,7 @@ proc render*(host: HostWindow, renders: var Renders, logicalSize: Size) =
   if not host.xSoftwareRendering:
     host.xRenderer.beginFrame()
   if deferPresent:
-    host.xRenderer.deferNextPresent()
+    host.xRenderer.synchronizeNextPresent()
   when defined(merenda.softwareRenderer) or defined(windows):
     if host.xSoftwareRendering and host.xTransparent:
       figrender.renderFrame(
@@ -1856,7 +1856,7 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
   if not host.xSoftwareRendering:
     host.xRenderer.beginFrame()
   if deferPresent:
-    host.xRenderer.deferNextPresent()
+    host.xRenderer.synchronizeNextPresent()
   recordTerminalTrace("render-begun", cast[uint64](host), host.xRenderCount.uint64 + 1)
   if host.xTransparent:
     scene.renderFrame(host.xRenderer, size, clearFrameColor = clearColor)
@@ -2547,7 +2547,7 @@ proc renderLatest(state: ThreadRendererHost) =
   state.renderer.beginFrame()
   recordTerminalTrace("render-begun", state.id, state.lastRenderId)
   if state.synchronousPresent:
-    state.renderer.deferNextPresent()
+    state.renderer.synchronizeNextPresent()
   if not state.lastScene.isNil:
     if state.transparent:
       state.lastScene.renderFrame(state.renderer, size, clearFrameColor = clearColor)

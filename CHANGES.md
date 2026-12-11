@@ -6,6 +6,10 @@
   resize step shows the window's new size together with the frame rendered
   for it, as in Cocoa and Qt apps. When frames are slow, the resize slows down
   instead of showing mismatched content.
+- X11 resize steps on Linux and BSD wait for the render thread before
+  acknowledging the window manager. Compositors that support extended X11
+  resize synchronization keep showing the previous frame until the resize
+  is acknowledged. Vulkan uses a presentation wait on drivers that support it.
 - The Hacker News reader extracts readable articles on the shared worker pool
   and shows a spinner while the selected article loads.
 - With the Atlas `mermaid` feature, the Hacker News reader renders Mermaid

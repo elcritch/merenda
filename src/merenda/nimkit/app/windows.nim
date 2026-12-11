@@ -347,9 +347,9 @@ const ClickSlop = 4.0'f32
 const ClickInterval = 0.5
 const
   SynchronousFrameTimeoutMs = 1000
-    ## A safety limit for a native resize waiting on the render thread. Slow
-    ## frames slow the resize down, as in AppKit; only a stalled renderer lets
-    ## the window show a new size before its frame.
+    ## A safety limit for a native resize waiting on the render thread.
+    ## Slow frames slow the resize down. A stalled renderer releases the
+    ## window thread when this deadline expires.
   SynchronousFrameSpinMs = 2
     ## Most frames finish within this time, so polling without sleeping keeps
     ## resize steps short; longer frames sleep between polls.
@@ -3795,9 +3795,9 @@ proc drainThreadHostEvents(window: Window): int =
       window.xThreadHost.acknowledgeRenderTargetRelease()
 
 proc waitForSynchronousFrame(window: Window) =
-  ## Holds a native resize until the render thread has finished its frame,
-  ## and presents that frame in the resize's Core Animation transaction, so
-  ## the window never shows its new size around a stale frame.
+  ## Waits for the resize frame on the window thread. On macOS this presents
+  ## the returned drawable in AppKit's transaction. On X11 the render event
+  ## has to return before Siwin can acknowledge the resize to the compositor.
   let
     start = getMonoTime()
     spinUntil = start + initDuration(milliseconds = SynchronousFrameSpinMs)
