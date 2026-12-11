@@ -6,6 +6,7 @@ from figdraw import
 
 import ./drawing
 import ./renderscenes
+import ./textrendering
 import ../core/selectors
 import ../debug/viewprofiling
 import ../themes
@@ -364,10 +365,12 @@ proc invalidateRenderCache*(root: View) =
   root.xPrivProps.excl vipHasCachedRenders
 
 proc updateRenderScene(root: View, appearance: Appearance): RenderScene =
-  let pixelScale = figUiScale()
-  if root.xCachedRenderScale != pixelScale:
-    # FigDraw font IDs include raster scale. Drop retained drawing slots so
-    # they cannot mix old glyphs with freshly drawn controls at the new scale.
+  let
+    pixelScale = figUiScale()
+    hintingRevision = currentTextHintingRevision()
+  if root.xCachedRenderScale != pixelScale or
+      root.xCachedTextHintingRevision != hintingRevision:
+    # Retained slots contain glyph images and offsets built for these settings.
     root.invalidateRenderCache()
   root.layoutSubtreeIfNeeded()
   if not root.xCachedRenderScene.isNil and root.xCachedRenderScene.frameGeneration() > 0 and
@@ -394,6 +397,7 @@ proc updateRenderScene(root: View, appearance: Appearance): RenderScene =
   root.xCachedRenderResources = root.xCachedRenderScene.renderResources()
   root.xCachedAppearanceGeneration = appearance.theme.generation()
   root.xCachedRenderScale = pixelScale
+  root.xCachedTextHintingRevision = hintingRevision
   root.xCachedRenderScene
 
 proc buildRenders*(root: View, appearance: Appearance): Renders =

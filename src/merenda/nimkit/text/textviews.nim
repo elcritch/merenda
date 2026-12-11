@@ -2855,6 +2855,8 @@ proc glyphLineRevision(
       value = value !& hash(glyph.fontId)
       value = value !& hash(uint32(glyph.glyphId))
       value = value !& hash(glyph.isWhitespace)
+      value = value !& hash(glyph.hinting.ord)
+      value = value !& hash(glyph.lightHinted)
       value = value !& hash(glyph.pos.x)
       value = value !& hash(glyph.pos.y)
       value = value !& hash(glyph.imageOffset.x)

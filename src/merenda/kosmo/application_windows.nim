@@ -2025,6 +2025,7 @@ proc saveMerendaSettings(
   config.merendaUiScale = settings.uiScale
   config.merendaGlyphPositioning = $settings.textRendering.positioning
   config.merendaLcdFiltering = settings.textRendering.lcdFiltering
+  config.merendaTextHinting = ($settings.textRendering.hinting).toLowerAscii()
   config.merendaAutoSaveDefaults = settings.autoSaveDefaults
   if not config.saveKosmoConfig(manager.configPath):
     return

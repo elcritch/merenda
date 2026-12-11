@@ -73,6 +73,7 @@ type
     xHasLayout: bool
     xHasCachedLayout: bool
     xLayoutMatchesStorage: bool
+    xTextHintingRevision: uint64
     xCanUseBackgroundLayout: bool
     xBackgroundViewportHeight: float32
     xBackgroundGeneration: uint64
@@ -903,6 +904,13 @@ proc markLayoutInvalid(manager: TextLayoutManager, containerOnly: bool) =
   if not containerOnly:
     manager.xBackgroundViewportHeight = 0
 
+proc refreshTextHinting(manager: TextLayoutManager) =
+  let revision = currentTextHintingRevision()
+  if manager.xTextHintingRevision != revision:
+    manager.xTextHintingRevision = revision
+    # Keep the old arrangement visible while the worker builds the new one.
+    manager.markLayoutInvalid(containerOnly = true)
+
 proc invalidateCharacters*(manager: TextLayoutManager, range: TextRange) =
   manager.lmInvalidateChars(range)
 
@@ -937,6 +945,7 @@ proc requestBackgroundLayout*(
   ## publish a prefix before completing. A delegate requires full layout.
   if not manager.xUsesBackgroundLayout:
     return
+  manager.refreshTextHinting()
   if allowUncachedLayout:
     manager.xCanUseBackgroundLayout = true
     manager.xBackgroundViewportHeight = firstViewportHeight
@@ -1149,7 +1158,7 @@ proc defaultInvalidateContainer(manager: TextLayoutManager, index: TextContainer
   emit manager.containerDidInvalidate(clamped, containers[position])
 
 proc defaultHasValidLayout(manager: TextLayoutManager): bool =
-  manager.xHasLayout
+  manager.xHasLayout and manager.xTextHintingRevision == currentTextHintingRevision()
 
 proc currentGlyphCount(manager: TextLayoutManager): int =
   max(manager.xLayout.glyphCount(), int(manager.xSnapshot.glyphCount))
@@ -1265,6 +1274,7 @@ proc finishLayout(
 proc startBackgroundTextLayout(manager: TextLayoutManager) =
   if manager.xPendingBackgroundGeneration != 0:
     return
+  manager.refreshTextHinting()
   manager.ensureBackgroundWorker()
   if manager.xBackgroundGeneration == 0:
     inc manager.xBackgroundGeneration
@@ -1337,6 +1347,7 @@ proc completeBackgroundTextLayout(
   if not retired:
     return
   manager.xPendingBackgroundGeneration = 0
+  manager.refreshTextHinting()
   defer:
     emit manager.backgroundLayoutRetired(
       layoutResult.generation, layoutResult.failed, layoutResult.errorMessage
@@ -1386,6 +1397,7 @@ when defined(merendaTests):
     manager.completeBackgroundTextLayout(newSharedPtr(unsafeIsolate(layoutResult)))
 
 proc defaultUpdateLayout(manager: TextLayoutManager) =
+  manager.refreshTextHinting()
   manager.applyClientInputs()
   if manager.xHasLayout:
     return

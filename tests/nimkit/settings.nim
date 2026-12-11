@@ -1035,7 +1035,7 @@ suite "nimkit settings":
       check not picker.enabled
       check not lcdButton.enabled
       check display.stringValue ==
-        "Text rendering options apply only to the OpenGL and Vulkan renderers."
+        "Glyph positioning and LCD filtering apply only to OpenGL and Vulkan."
     else:
       check display.stringValue ==
         "Using standard glyph positioning at 1.0x scale (low resolution)."
@@ -1061,6 +1061,42 @@ suite "nimkit settings":
       check settings.textRendering == standard
       check applied[^1] == standard
       check picker.stringValue == "Standard"
+
+  test "font hinting follows HarfNim support independently of the drawing renderer":
+    let originallySupported = textRenderingSupported()
+    defer:
+      recordTextRenderingSupport(originallySupported)
+    recordTextRenderingSupport(false)
+    var applied: seq[TextHinting]
+    let settings = newMerendaSettingsWindow(
+      textRenderingHandler = proc(rendering: TextRenderingSettings) =
+        applied.add(rendering.hinting),
+      saveDefaultsHandler = proc(values: MerendaSettings): bool =
+        discard values
+        true,
+    )
+    defer:
+      settings.window().close()
+    let window = settings.window()
+    window.setContentView(settings.contentView())
+    let tabs = TabView(settings.contentView().viewWithIdentifier("settings-tabs"))
+    require window.clickTab(tabs, "appearance")
+    let pickerView =
+      settings.contentView().viewWithIdentifier(SettingsTextHintingIdentifier)
+    if textHintingSupported():
+      require pickerView of ComboBox
+      let picker = ComboBox(pickerView)
+      check picker.enabled
+      check picker.stringValue == "Light"
+      require window.chooseItem(picker, "Full")
+      require window.chooseItem(picker, "Off")
+      check applied == @[TextHinting.Full, TextHinting.None]
+      check settings.currentSettings().textRendering.hinting == TextHinting.None
+      settings.resetToDefaults()
+      check picker.stringValue == "Light"
+      check applied[^1] == TextHinting.Light
+    else:
+      check pickerView.isNil
 
   test "settings constructors keep their positional parameter order":
     # Text rendering parameters were appended so positional callers still compile.
@@ -1111,7 +1147,7 @@ suite "nimkit settings":
     check not picker.enabled
     check not lcdButton.enabled
     check display.stringValue ==
-      "Text rendering options apply only to the OpenGL and Vulkan renderers."
+      "Glyph positioning and LCD filtering apply only to OpenGL and Vulkan."
 
     recordTextRenderingSupport(true)
     settings.resetSelections()
