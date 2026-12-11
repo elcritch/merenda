@@ -371,10 +371,11 @@ suite "NimKit threading":
                   inc synchronousRenders
           ),
         )
+        let native = host.nativeWindowOrNil()
         defer:
           host.close()
+          check native.eventsHandler.onRender.isNil
           host = nil
-        let native = host.nativeWindowOrNil()
         discard nimkitBackend.pollNativeEvents()
         host.pump()
         trackingResize = true

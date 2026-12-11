@@ -2015,6 +2015,9 @@ proc close*(host: HostWindow) =
   host.markClosed(notify = false)
   if shouldClose:
     siwinshim.close(nativeWindow)
+  if not nativeWindow.isNil:
+    # Native backends can keep the closed window alive for pending events.
+    nativeWindow.eventsHandler = default(siwinshim.WindowEventsHandler)
 
 proc dispatchMouseButton(host: HostWindow, event: siwinshim.MouseButtonEvent) =
   let nativeWindow = if event.window.isNil: host.xNativeWindow else: event.window
