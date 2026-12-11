@@ -146,10 +146,11 @@ proc newRectangleRenders(): Renders =
     Fig(kind: nkRectangle, screenBox: figdraw.rect(0.0, 0.0, 40.0, 20.0))
   )
 
-proc waitForRenderedFrame(
+proc waitForRenderedEvent(
     host: nimkitBackend.HostWindow,
     client: nimkitBackend.ThreadHostClient,
     renderId: uint64,
+    rendered: var nimkitBackend.ThreadHostEvent,
 ): bool =
   let deadline = getMonoTime() + initDuration(seconds = 60)
   while getMonoTime() < deadline:
@@ -159,8 +160,17 @@ proc waitForRenderedFrame(
     while client.pollEvent(event):
       if event.kind == nimkitBackend.theRendered and event.renderId == renderId:
         client.acknowledgeRender(event.renderId)
+        rendered = move event
         return true
     sleep(1)
+
+proc waitForRenderedFrame(
+    host: nimkitBackend.HostWindow,
+    client: nimkitBackend.ThreadHostClient,
+    renderId: uint64,
+): bool =
+  var event: nimkitBackend.ThreadHostEvent
+  host.waitForRenderedEvent(client, renderId, event)
 
 suite "NimKit threading":
   test "dedicated renderer support follows the active FigDraw build":
@@ -252,6 +262,66 @@ suite "NimKit threading":
       check host.nativeWindowOrNil().opened()
       host.close()
       check not host.nativeWindowOrNil().opened()
+
+  test "synchronous frames return to the window thread for presentation":
+    if not nimkitBackend.dedicatedRendererSupported():
+      skip()
+    else:
+      var runtime = nimkitBackend.newThreadRendererRuntime()
+      var host: nimkitBackend.HostWindow
+      runtime.start()
+      defer:
+        runtime.stop()
+        runtime.join()
+        if not host.isNil:
+          host.close()
+      require runtime.client.waitForRendererThread() >= 0
+      host = nimkitBackend.createHostWindow(
+        nimkitTypes.rect(20, 20, 80, 60),
+        "Synchronous resize frames",
+        nimkitBackend.HostWindowCallbacks(),
+      )
+      host.setVisible(true)
+      let client =
+        host.attachThreadRenderer(runtime.client, nimkitTypes.initSize(80, 60))
+      require not client.isNil
+      var event: nimkitBackend.ThreadHostEvent
+      doAssert client.submitRenders(
+        newRectangleRenders(), nimkitTypes.initSize(80, 60), synchronousPresent = true
+      )
+      require host.waitForRenderedEvent(client, 1, event)
+      when defined(macosx):
+        if PreferredBackendKind == rbMetal:
+          check not event.deferredPresent.isEmpty()
+      host.presentDeferred(move event.deferredPresent)
+      # Deferral covers one frame; later frames present themselves.
+      doAssert client.submitRenders(newRectangleRenders(), nimkitTypes.initSize(80, 60))
+      require host.waitForRenderedEvent(client, 2, event)
+      check event.deferredPresent.isEmpty()
+
+  test "native resizes render while presentation is synchronous":
+    when not defined(macosx):
+      # X11 and Wayland report resizes asynchronously.
+      skip()
+    else:
+      var
+        host: nimkitBackend.HostWindow
+        synchronousRenders: int
+      host = nimkitBackend.createHostWindow(
+        nimkitTypes.rect(20, 20, 80, 60),
+        "Synchronous resize renders",
+        nimkitBackend.HostWindowCallbacks(
+          onRender: proc() =
+            if host.synchronousPresent():
+              inc synchronousRenders
+        ),
+      )
+      defer:
+        host.close()
+      # Cocoa's `size=` takes points, while `size` reports backing pixels.
+      host.nativeWindowOrNil().size = ivec2(120, 90)
+      check synchronousRenders == 1
+      check not host.synchronousPresent()
 
   test "render snapshots move through a bounded channel":
     let

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Resizing a window on macOS no longer exposes white or stale edges. Each
+  resize step shows the window's new size together with the frame rendered
+  for it, as in Cocoa and Qt apps. When frames are slow, the resize slows down
+  instead of showing mismatched content.
 - The Hacker News reader extracts readable articles on the shared worker pool
   and shows a spinner while the selected article loads.
 - With the Atlas `mermaid` feature, the Hacker News reader renders Mermaid
