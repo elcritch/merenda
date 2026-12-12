@@ -27,18 +27,18 @@
 ## Build and run with `nim ic -r apps/fixpoint/fixpoint.nim`.
 ## The Atlas `mermaid` feature enables native diagrams in articles.
 
-import std/[atomics, sets, sugar, tables, times, xmltree]
+import std/[atomics, sets, sugar, tables, times, unicode, xmltree]
 import threading/smartptrs
 
 import sigils/[core, reactive, threadProxies, threads]
 
 import merenda/nimkit
 import merenda/nimkit/directviews
+import merenda/nimkit/mainthread
 when defined(merendaNimkitDynlib):
   from merenda_nimkit_viewgeometry import setFrameFromLayout
 else:
   from merenda/nimkit/view/viewgeometry import setFrameFromLayout
-from merenda/nimkit/drawing/svgimages import moonIcon, sunIcon
 import merenda/foundation/[backgroundworkers, urls]
 import merenda/services/urlassets
 
@@ -119,11 +119,14 @@ type
     frontPageChange: StoryPageChange
     frontPageRequest: uint64
     commentsUrl: string
+    commentsStoryId: string ## The story whose thread the Comments tab shows.
     commentsPage: UrlAssetHandle
     commentsRequest: uint64
     thread: seq[Comment] ## The comments shown, to redraw them after a change.
     threadStoryId: string
     collapsed: HashSet[string] ## Comments folded down to their first line.
+    selectedComment: string ## The comment chosen with the keyboard, or empty.
+    reselectsComment: bool ## Select `selectedComment` again once the thread redraws.
 
   HnLinkHandler = ref object of Responder
     browser: FixpointApp
@@ -342,6 +345,8 @@ proc showComments(browser: FixpointApp, story: Story) =
   browser.account.cancelPage(browser.commentsRequest)
   browser.commentsRequest = 0
   browser.commentsUrl = story.id.commentsUrl()
+  browser.commentsStoryId = story.id
+  browser.selectedComment = ""
   browser.commentsTab.label = "Comments (" & $story.comments & ")"
   browser.thread.setLen(0)
   browser.threadStoryId = ""
@@ -469,7 +474,7 @@ proc previousStoryPage(browser: FixpointApp) =
   browser.loadStoryPage(url, spBack)
 
 proc showThread(browser: FixpointApp, html, error: string, authenticated = false) =
-  let id = browser.selectedId()
+  let id = browser.commentsStoryId
   if id notin browser.storyData:
     return
   if error.len > 0:
@@ -486,7 +491,7 @@ proc showThread(browser: FixpointApp, html, error: string, authenticated = false
     browser.comments.html = errorHtml(error.msg, browser.commentsUrl)
 
 proc startComments(browser: FixpointApp) =
-  let id = browser.selectedId()
+  let id = browser.commentsStoryId
   if id notin browser.storyData or id == browser.threadStoryId or
       not browser.commentsPage.isNil or browser.commentsRequest != 0:
     return
@@ -541,12 +546,18 @@ proc accountPageDidLoad(
     browser.showThread(html, error, authenticated = true)
 
 proc storySelectionDidChange(browser: FixpointApp, sender: DynamicAgent) {.slot.} =
+  ## Moving the selection only marks a story. Enter or a click opens it.
   discard sender
   # Cards draw their own selection.
   browser.collection.reloadData()
-  let id = browser.selectedId()
-  if id in browser.storyData and id != browser.articleId:
-    browser.showStory(id)
+
+proc storyWasActivated(
+    browser: FixpointApp, sender: DynamicAgent, index: int, identifier: string
+) {.slot.} =
+  discard sender
+  discard index
+  if identifier in browser.storyData and identifier != browser.articleId:
+    browser.showStory(identifier)
 
 # Account
 
@@ -602,7 +613,7 @@ proc loginDidFinish(browser: FixpointApp, user, error: string) {.slot.} =
   else: "Logged in as " & user & ".")
   # Fetch the pages again, now with the reader's vote links.
   browser.reload(sessionChanged = true)
-  let id = browser.selectedId()
+  let id = browser.commentsStoryId
   if id in browser.storyData:
     browser.showComments(browser.storyData[id])
     if browser.tabs.selectedItem() == browser.commentsTab:
@@ -727,10 +738,175 @@ proc handleStoryKey(browser: FixpointApp, event: KeyEvent): bool =
   else:
     discard
 
+# Reader navigation: Enter steps into the article or thread and selects the
+# block or comment nearest the top. While one is selected, up and down move
+# between them, Enter folds the selection, and Escape steps back out.
+
+proc readerTopIndex(view: HtmlView): int =
+  ## The text index at the top of the part of `view` on screen.
+  let offset = view.scrollView().contentOffset()
+  view.textView().textIndexAtPoint(initPoint(0, offset.y + 1))
+
+proc clearReaderSelection(view: HtmlView) =
+  let textView = view.textView()
+  textView.selectedRange = initTextRange(int(textView.selectedRange().location), 0)
+
+proc sendMarkdownKey(view: HtmlView, key: Key): bool =
+  view.handleMarkdownNavigationKey(KeyEvent(key: key))
+
+proc enterArticle(browser: FixpointApp): bool =
+  ## Select the heading or paragraph at the top of the article.
+  let view = browser.viewer
+  view.textView().selectedRange = initTextRange(view.readerTopIndex(), 0)
+  view.sendMarkdownKey(keyJ)
+
+proc commentAnchors(browser: FixpointApp): seq[tuple[id: string, range: TextRange]] =
+  ## The comments shown, in thread order, each from its first line up to the
+  ## next comment. A comment's first line ends with the link that folds it.
+  let
+    storage = browser.comments.textView().textStorage()
+    total = storage.len()
+    text = storage.stringValue().toRunes()
+  var
+    starts: seq[tuple[id: string, start: int]]
+    index = 0
+  while index < total:
+    let run = storage.attributeRunAt(index)
+    if run.range.length <= 0:
+      break
+    let id = run.attributes.link.parseFoldHref()
+    if id.len > 0 and (starts.len == 0 or starts[^1].id != id):
+      var start = min(int(run.range.location), text.len)
+      while start > 0 and text[start - 1] != Rune('\n'):
+        dec start
+      starts.add (id, start)
+    index = run.range.maxIndex
+  for position, entry in starts:
+    var stop = (if position < starts.high: starts[position + 1].start
+    else: total)
+    while stop > entry.start and stop <= text.len and text[stop - 1] == Rune('\n'):
+      dec stop
+    result.add (entry.id, initTextRange(entry.start, stop - entry.start))
+
+proc selectedCommentIndex(
+    browser: FixpointApp, anchors: openArray[tuple[id: string, range: TextRange]]
+): int =
+  ## The keyboard's comment, while the text selection still shows it.
+  result = -1
+  if browser.selectedComment.len == 0:
+    return
+  let selection = browser.comments.textView().selectedRange()
+  for index, anchor in anchors:
+    if anchor.id == browser.selectedComment and anchor.range == selection:
+      return index
+
+proc selectComment(browser: FixpointApp, id: string, range: TextRange) =
+  let view = browser.comments
+  browser.selectedComment = id
+  view.scrollView().cancelKeyboardScroll()
+  view.selectMarkdownRange(range)
+  discard view.scrollView().scrollRectToVisible(
+      view.textView().characterRect(int(range.location))
+    )
+
+proc enterComments(browser: FixpointApp): bool =
+  ## Select the first comment that starts on screen, or else the one the
+  ## screen is part way through.
+  let anchors = browser.commentAnchors()
+  if anchors.len == 0:
+    return
+  let
+    view = browser.comments
+    top = view.readerTopIndex()
+    bottom = view.scrollView().contentOffset().y + view.scrollView().frame().size.height
+  var target = anchors.high
+  for index, anchor in anchors:
+    if int(anchor.range.location) >= top:
+      target = index
+      let header = view.textView().characterRect(int(anchor.range.location))
+      if index > 0 and header.minY >= bottom:
+        target = index - 1
+      break
+  browser.selectComment(anchors[target].id, anchors[target].range)
+  true
+
+proc moveCommentSelection(browser: FixpointApp, step: int): bool =
+  let
+    anchors = browser.commentAnchors()
+    current = browser.selectedCommentIndex(anchors)
+  if current < 0:
+    return
+  let target = clamp(current + step, 0, anchors.high)
+  browser.selectComment(anchors[target].id, anchors[target].range)
+  true
+
+proc reselectComment(browser: FixpointApp) =
+  ## Select the keyboard's comment again after the thread is redrawn.
+  if browser.selectedComment.len == 0:
+    return
+  for anchor in browser.commentAnchors():
+    if anchor.id == browser.selectedComment:
+      browser.selectComment(anchor.id, anchor.range)
+      return
+
+proc commentsDidRender(browser: FixpointApp) {.slot.} =
+  ## The view then restores its earlier selection in queued work, so select
+  ## the comment from work queued after that, once rendering settles.
+  if not browser.reselectsComment:
+    return
+  browser.reselectsComment = false
+  let view = browser.comments
+  scheduleMainThreadWork(
+    proc(): bool =
+      if view.isMarkdownRendering() or view.isMarkdownLayoutPending():
+        return true
+      browser.reselectComment()
+  )
+
+proc handleReaderKey(browser: FixpointApp, pane: int, event: KeyEvent): bool =
+  ## Enter, Escape, and up and down in the article (`pane` 1) or thread (2).
+  if event.modifiers != {} or pane notin 1 .. 2:
+    return
+  let step =
+    case event.key
+    of keyArrowDown, keyJ: 1
+    of keyArrowUp, keyK: -1
+    else: 0
+  if pane == 1:
+    let selected = browser.viewer.textView().selectedRange().length > 0
+    if event.key == keyEnter:
+      result = (
+        if selected: browser.viewer.sendMarkdownKey(keyEnter)
+        else: browser.enterArticle()
+      )
+    elif selected and event.key == keyEscape:
+      browser.viewer.clearReaderSelection()
+      result = true
+    elif selected and step != 0:
+      result = browser.viewer.sendMarkdownKey(if step > 0: keyJ else: keyK)
+  else:
+    let selected = browser.selectedCommentIndex(browser.commentAnchors()) >= 0
+    if event.key == keyEnter:
+      if selected:
+        browser.reselectsComment = true
+        browser.toggleComment(browser.selectedComment)
+        browser.reselectComment()
+        result = true
+      else:
+        result = browser.enterComments()
+    elif selected and event.key == keyEscape:
+      browser.selectedComment = ""
+      browser.comments.clearReaderSelection()
+      result = true
+    elif selected and step != 0:
+      result = browser.moveCommentSelection(step)
+
 proc handleColumnKey(browser: FixpointApp, window: Window, event: KeyEvent): bool =
   ## Move like Miller columns: left and right step between the story list,
   ## the article and the comments; up and down move within the focused one.
   if browser.focusedPane(window) >= 0 and browser.handleStoryKey(event):
+    return true
+  if browser.handleReaderKey(browser.focusedPane(window), event):
     return true
   let arrow = event.columnArrow()
   if arrow != keyUnknown and browser.focusedPane(window) >= 0:
@@ -1095,6 +1271,7 @@ proc newFixpointApp(
     markdownDidLayoutFirstViewport, result, articleViewportDidRender
   )
   result.viewer.connect(markdownDidLayoutDocument, result, articleDidRender)
+  result.comments.connect(markdownDidLayoutDocument, result, commentsDidRender)
   result.viewer.connect(markdownDocumentLayoutDidFail, result, articleDidFail)
   result.viewer.connect(markdownDidFinishParsing, result, articleDidParse)
   result.account.connect(accountDidFetchPage, result, accountPageDidLoad)
@@ -1103,6 +1280,7 @@ proc newFixpointApp(
   result.stories.selectionController.connect(
     selectionControllerDidChange, result, storySelectionDidChange
   )
+  result.collection.connect(collectionItemWasActivated, result, storyWasActivated)
 
 proc browserContent(browser: FixpointApp): StackView =
   let

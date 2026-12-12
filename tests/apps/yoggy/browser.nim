@@ -15,6 +15,27 @@ proc waitUntil(app: Application, condition: proc(): bool): bool =
   condition()
 
 suite "Yoggy browser":
+  test "the color mode button switches between light and dark reader themes":
+    let root = createTempDir("yoggy-color-mode-", "")
+    defer:
+      removeDir(root)
+    let browser = newYoggyBrowser(root / "library")
+    defer:
+      browser.close()
+    browser.readerTheme = "solarized-dark.toml"
+    require browser.usesDarkReaderTheme()
+    browser.toggleColorMode()
+    check browser.readerTheme == "solarized-light.toml"
+    check not browser.usesDarkReaderTheme()
+    browser.toggleColorMode()
+    check browser.readerTheme == "solarized-dark.toml"
+
+    # A theme without a light counterpart switches to GitHub's light theme.
+    browser.readerTheme = "dracula.toml"
+    require browser.usesDarkReaderTheme()
+    browser.toggleColorMode()
+    check browser.readerTheme == "gitHub-light.toml"
+
   test "searching, keyboard selection and links show documentation pages":
     let
       root = createTempDir("yoggy-browser-", "")

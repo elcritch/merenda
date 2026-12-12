@@ -42,14 +42,14 @@ const
   GitDiffFromRevisionIdentifierPrefix = "kosmo.gitDiff.from."
   GitDiffToRevisionIdentifierPrefix = "kosmo.gitDiff.to."
   GitDiffWorkingTreeSymbol = "^*"
-  GitDiffFirstCommitTitle = "First"
-  GitDiffFirstCommitSuffix = "~first" ## Resolved by Kosmo before running a diff.
+  GitDiffParentCommitTitle = "Parent"
+  GitDiffParentCommitSuffix = "~parent" ## Resolved by Kosmo before running a diff.
   GitDiffHistoryChoices = [
     (title: "-", suffix: ""),
     (title: "^", suffix: "^"),
     (title: "^2", suffix: "~2"),
     (title: "^3", suffix: "~3"),
-    (title: GitDiffFirstCommitTitle, suffix: GitDiffFirstCommitSuffix),
+    (title: GitDiffParentCommitTitle, suffix: GitDiffParentCommitSuffix),
   ]
 
 proc gitDiffTabIdentifier*(rootPath: string): string =
@@ -460,7 +460,7 @@ proc resolveDiffEndpoint(
     control: SharedPtr[GitDiffControl],
 ): tuple[commit, error: string] =
   let (base, suffix) = revision.splitHistoryRevision()
-  if suffix != GitDiffFirstCommitSuffix:
+  if suffix != GitDiffParentCommitSuffix:
     return resolveDiffCommit(snapshot.rootPath, revision, control)
   let tip = resolveDiffCommit(snapshot.rootPath, base, control)
   if tip.error.len > 0:
@@ -472,20 +472,25 @@ proc resolveDiffEndpoint(
       "refs/heads/" & defaultBranch[remotePrefix.len .. ^1]
     else:
       defaultBranch
+  if defaultBranch.len == 0:
+    return ("", branch & " has no parent commit without a default branch.")
+  if branch in [defaultBranch, localDefault]:
+    return ("", branch & " is the default branch, so it has no parent commit.")
   # Counting the first-parent range keeps command output bounded on long histories.
-  var args = @["rev-list", "--first-parent", "--count", tip.commit]
-  if defaultBranch.len > 0 and branch notin [defaultBranch, localDefault]:
-    args.add "^" & defaultBranch
-  args.add "--"
-  let count = executeGit(snapshot.rootPath, args, control)
+  let count = executeGit(
+    snapshot.rootPath,
+    ["rev-list", "--first-parent", "--count", tip.commit, "^" & defaultBranch, "--"],
+    control,
+  )
   if count.code != 0:
-    return (
-      "", "Could not read the first commit of " & branch & ".\n" & count.output.strip()
-    )
+    return
+      ("", "Could not read the history of " & branch & ".\n" & count.output.strip())
+  # The fork point is the parent of the branch's oldest own commit. A branch with
+  # no commits of its own still sits on its fork point.
   let commits = parseInt(count.output.strip())
   if commits == 0:
-    return ("", branch & " has no commits outside " & defaultBranch & ".")
-  resolveDiffCommit(snapshot.rootPath, tip.commit & "~" & $(commits - 1), control)
+    return tip
+  resolveDiffCommit(snapshot.rootPath, tip.commit & "~" & $commits, control)
 
 func workingFilePath*(snapshot: GitDiffSnapshot, path: string): string =
   ## Resolve a diff path against the snapshot root. Piped diffs may name files
@@ -714,8 +719,8 @@ proc readGitDiff(
         result.errorMessage = "Select both Git revisions for comparison."
         return
       let defaultBranch =
-        if comparison.fromRevision.endsWith(GitDiffFirstCommitSuffix) or
-            comparison.toRevision.endsWith(GitDiffFirstCommitSuffix):
+        if comparison.fromRevision.endsWith(GitDiffParentCommitSuffix) or
+            comparison.toRevision.endsWith(GitDiffParentCommitSuffix):
           defaultComparisonBranch(result.rootPath, control)
         else:
           ""
@@ -1459,7 +1464,7 @@ proc newGitDiffHistoryMenuItem(
     workingTree = false,
 ): nimkit.MenuItem =
   let action = nimkit.actionSelector(sig"kosmo.selectGitDiffHistory")
-  let caption = (if suffix == GitDiffFirstCommitSuffix: "First commit" else: title)
+  let caption = (if suffix == GitDiffParentCommitSuffix: "Parent commit" else: title)
   result = nimkit.newMenuItem(caption, action)
   result.identifier =
     (
@@ -1517,10 +1522,10 @@ proc syncHistoryControl(
     discard menu.add(item)
     button.enabled = true
     button.toolTip =
-      "Select a commit offset, the first commit, or the working tree (^*)"
+      "Select a commit offset, the branch's parent commit, or the working tree (^*)"
   else:
     button.enabled = enabled
-    button.toolTip = "Select a commit offset or the first commit on the branch"
+    button.toolTip = "Select a commit offset or the commit the branch started from"
 
 proc revisionTitle(panel: KosmoGitDiffPanel, revision: string): string =
   if panel.comparison.pullRequestRepository.len > 0:
@@ -1528,8 +1533,9 @@ proc revisionTitle(panel: KosmoGitDiffPanel, revision: string): string =
       return panel.comparison.pullRequestBaseBranch
     if revision == panel.comparison.toRevision:
       return panel.comparison.pullRequestHeadBranch
-  if revision.endsWith(GitDiffFirstCommitSuffix):
-    return panel.revisionTitle(revision.splitHistoryRevision().base) & " (first commit)"
+  if revision.endsWith(GitDiffParentCommitSuffix):
+    return
+      panel.revisionTitle(revision.splitHistoryRevision().base) & " (parent commit)"
   for choice in panel.snapshot.revisions:
     if choice.revision == revision:
       return choice.title

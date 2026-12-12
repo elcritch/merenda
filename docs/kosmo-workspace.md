@@ -8,8 +8,11 @@ on demand rather than recursively indexed.
 
 Scans run on NimKit's shared worker pool. Root changes and filesystem notifications
 invalidate older generations, and overlapping requests coalesce into one follow-up
-scan. A completed snapshot updates both views without resetting browser expansion
-or quick-open selection when the selected file still exists.
+scan. A completed snapshot preserves browser expansion. If you've scrolled in
+Quick Open, the same file stays at the top even when files are added or removed
+above it. If that file disappears, the list keeps the previous row position as
+far as the remaining results allow. The highlighted file stays selected if it
+still exists, even when it's off screen.
 
 ```mermaid
 flowchart TD

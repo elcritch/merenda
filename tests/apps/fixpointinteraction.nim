@@ -6,6 +6,18 @@ include fixpoint/fixpoint
 privateAccess(HnAccount)
 privateAccess(UrlAssetHandle)
 
+proc waitForReader(view: HtmlView): bool =
+  ## Wait for `view` to parse, render and lay out text after an HTML change.
+  let deadline = getMonoTime() + initDuration(seconds = 60)
+  while getMonoTime() < deadline:
+    discard view.waitForMarkdownParsing()
+    discard view.waitForMarkdownRendering()
+    discard view.waitForMarkdownLayout()
+    if view.textView().textStorage().len() > 0 and not view.isMarkdownParsing() and
+        not view.isMarkdownRendering():
+      return true
+    sleep(1)
+
 const ConfigEnvironment = (when defined(windows): "APPDATA" else: "XDG_CONFIG_HOME")
 
 suite "Fixpoint reader interaction":
@@ -382,6 +394,134 @@ suite "Fixpoint reader interaction":
         .get()
     check browser.account.pending.len == 1
     check "101" in browser.collapsed
+
+  test "Enter or a click opens a story, while moving the selection does not":
+    let
+      root = createTempDir("merenda-hn-activation-", "")
+      loader = newUrlAssetLoader("hn-activation-test", cacheDirectory = root)
+      browser = newFixpointApp(loader)
+      selection = browser.stories.selectionController()
+      first = Story(id: "201", url: "https://example.com/first.html")
+      second = Story(id: "202", url: "https://example.com/second.html")
+      rows = newCollectionRows(
+        browser.collection,
+        browser.stories,
+        proc(row: DirectView, controller: ArrayController, id: string) =
+          discard controller
+          row.storyCard(browser, id),
+      )
+    defer:
+      rows.close()
+      browser.stopArticleLoading()
+      browser.account.close()
+      loader.close()
+      removeDir(root)
+    for story in [first, second]:
+      browser.storyData[story.id] = story
+      writeFile(loader.cachedAssetPath(story.url), "<p>Article " & story.id & "</p>")
+    browser.collection.frame = rect(0, 0, 350, 240)
+    browser.stories.setItems([modelItem(first.id), modelItem(second.id)])
+    rows.flushBindings()
+
+    selection.selectIdentifier(second.id)
+    check browser.selectedId() == second.id
+    check browser.articleId.len == 0
+
+    browser.collection.activateItemAtIndex(1)
+    check browser.articleId == second.id
+    check browser.commentsStoryId == second.id
+    check browser.read.contains(second.id)
+
+  test "Enter selects comments, arrows follow the thread and Enter folds":
+    let browser = newFixpointApp()
+    defer:
+      browser.stopArticleLoading()
+      browser.account.close()
+      browser.loader.close()
+    let story = Story(id: "300", title: "Thread")
+    browser.storyData[story.id] = story
+    browser.threadStoryId = story.id
+    for (id, depth) in [("a", 0), ("b", 1), ("c", 2), ("d", 0)]:
+      browser.thread.add Comment(
+        id: id, user: "user-" & id, depth: depth, html: "<p>text " & id & "</p>"
+      )
+    browser.comments.frame = rect(0, 0, 600, 800)
+    browser.renderThread()
+    require browser.comments.waitForReader()
+    let anchors = browser.commentAnchors()
+    require anchors.len == 4
+    let text = browser.comments.textView().textStorage()
+    check "user-a" in text.substring(anchors[0].range)
+    check "text a" in text.substring(anchors[0].range)
+    check "text b" notin text.substring(anchors[0].range)
+
+    proc press(key: Key): bool =
+      browser.handleReaderKey(2, KeyEvent(key: key))
+
+    check not press(keyArrowDown) # Arrows scroll until Enter selects a comment.
+    require press(keyEnter)
+    check browser.selectedComment == "a"
+    for expected in ["b", "c", "d", "d"]:
+      require press(keyArrowDown)
+      check browser.selectedComment == expected
+    for expected in ["c", "b"]:
+      require press(keyK)
+      check browser.selectedComment == expected
+
+    require press(keyEnter)
+    check "b" in browser.collapsed
+    require browser.comments.waitForReader()
+    let reselected = getMonoTime() + initDuration(seconds = 60)
+    while browser.selectedCommentIndex(browser.commentAnchors()) < 0 and
+        getMonoTime() < reselected:
+      discard browser.comments.pollMarkdownParsing()
+      sleep(1)
+    check browser.selectedComment == "b"
+    check browser.selectedCommentIndex(browser.commentAnchors()) >= 0
+    # The folded comment's reply is hidden, so down goes on to d.
+    require press(keyArrowDown)
+    check browser.selectedComment == "d"
+
+    require press(keyEscape)
+    check browser.selectedComment.len == 0
+    check browser.comments.textView().selectedRange().length == 0
+
+  test "Enter selects article blocks, arrows step through them and Enter folds":
+    let browser = newFixpointApp()
+    defer:
+      browser.stopArticleLoading()
+      browser.account.close()
+      browser.loader.close()
+    browser.viewer.frame = rect(0, 0, 600, 800)
+    browser.viewer.html =
+      "<h2>Opening</h2><p>First paragraph.</p><h2>Closing</h2><p>Last paragraph.</p>"
+    require browser.viewer.waitForReader()
+    let textView = browser.viewer.textView()
+
+    proc press(key: Key): bool =
+      browser.handleReaderKey(1, KeyEvent(key: key))
+
+    proc selectedText(): string =
+      textView.textStorage().substring(textView.selectedRange())
+
+    check not press(keyArrowDown)
+    require press(keyEnter)
+    check "Opening" in selectedText()
+    require press(keyArrowDown)
+    check "First paragraph." in selectedText()
+    require press(keyArrowDown)
+    check "Closing" in selectedText()
+    require press(keyArrowUp)
+    check "First paragraph." in selectedText()
+
+    require press(keyEnter)
+    require browser.viewer.waitForReader()
+    let shown = textView.textStorage().stringValue()
+    check "First paragraph." notin shown
+    check "Last paragraph." in shown
+
+    require press(keyEscape)
+    check textView.selectedRange().length == 0
 
   test "the Comments tab ignores an old request for the same story":
     let
