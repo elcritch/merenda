@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixpoint and other HTML views keep table columns aligned when cells include
+  small print. Table text uses one size, with small print shown in a muted color.
 - `nim build_apps` and `nim install_apps` accept lists of Fixpoint, Yoggy, and
   Kosmo. The build task writes to fixed app folders under `build/`. Fixpoint
   and Yoggy use one build of the NimKit shared library and bindings.

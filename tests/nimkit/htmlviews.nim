@@ -26,6 +26,34 @@ proc attributesFor(storage: TextStorage, needle: string): TextAttributes =
   storage.attributesAt(text[0 ..< byteIndex].runeLen)
 
 suite "HtmlView":
+  test "small print in a multiline cell keeps the next column aligned":
+    # Isolate size changes from the system's choice of italic fallback font.
+    var style = initMarkdownStyle()
+    style.codeFontName = "JetBrainsMonoNerdFontMono-Regular.ttf.zip"
+    style.emphasisCodeFontName = style.codeFontName
+    let view = newHtmlView(
+      "<table><tr><th>Benchmark<br><small><em>Professional work</em></small></th>" &
+        "<td><strong>71.7%</strong><br><em>$15.94</em></td></tr></table>",
+      frame = rect(0, 0, 640, 240),
+      style = style,
+    )
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    view.layoutSubtreeIfNeeded()
+    let
+      storage = view.textStorage()
+      text = storage.stringValue()
+      label = storage.attributesFor("Professional work")
+    check label.foregroundColor != storage.attributesFor("Benchmark").foregroundColor
+    var dividers: seq[float32]
+    for index, rune in text.toRunes():
+      if rune == "│".runeAt(0):
+        let rects = view.textView().selectionRects(initTextRange(index, 1))
+        require rects.len == 1
+        dividers.add rects[0].minX
+    require dividers.len == 2
+    check abs(dividers[0] - dividers[1]) < 0.5'f32
+
   test "HTML tables paint every other body row under a dark theme":
     var style = initMarkdownStyle()
     style.backgroundColor = color(0.1, 0.1, 0.12, 1)
