@@ -1,9 +1,18 @@
 ## Build and install a Merenda desktop app for the current user.
 
-import std/[os, osproc, strutils, tempfiles]
+import std/[os, osproc, sequtils, strutils, tempfiles]
+
+when defined(linux) or defined(bsd) or defined(windows):
+  import std/sha1
+
+when defined(windows):
+  import std/winlean
+else:
+  proc lockFile(fd, operation: cint): cint {.importc: "flock", header: "<sys/file.h>".}
 
 type InstallApp = object
   command, name, source, icon, features, categories: string
+  sharedNimkit: bool
 
 const apps = [
   InstallApp(
@@ -13,6 +22,7 @@ const apps = [
     icon: "apps/fixpoint/fixpoint-icon.png",
     features: "chronos",
     categories: "Network;News;",
+    sharedNimkit: true,
   ),
   InstallApp(
     command: "yoggy",
@@ -21,6 +31,7 @@ const apps = [
     icon: "apps/yoggy/yoggy-icon.png",
     features: "yoggy",
     categories: "Development;Documentation;",
+    sharedNimkit: true,
   ),
   InstallApp(
     command: "kosmo",
@@ -32,6 +43,8 @@ const apps = [
   ),
 ]
 
+const nimkitLibraryName = "libmerenda_nimkit" & DynlibFormat.splitFile.ext
+
 proc run(tool: string, args: openArray[string], workingDir = "") =
   let process = startProcess(
     tool, workingDir = workingDir, args = args, options = {poParentStreams, poUsePath}
@@ -41,6 +54,28 @@ proc run(tool: string, args: openArray[string], workingDir = "") =
   let code = process.waitForExit()
   if code != 0:
     raise newException(IOError, tool & " exited with status " & $code)
+
+proc requireNewerTool(tool, versionPrefix: string, minimum: array[3, int]) =
+  let required = $minimum[0] & "." & $minimum[1] & "." & $minimum[2]
+  let (output, code) = execCmdEx(tool & " --version")
+  if code == 0:
+    for line in output.splitLines():
+      if line.startsWith(versionPrefix):
+        let fields = line[versionPrefix.len .. ^1].splitWhitespace()
+        if fields.len > 0:
+          let found = fields[0]
+          let parts = found.split('-', maxsplit = 1)[0].split('.')
+          if parts.len == 3:
+            let version =
+              (parts[0].parseInt(), parts[1].parseInt(), parts[2].parseInt())
+            if version > (minimum[0], minimum[1], minimum[2]):
+              return
+            raise newException(
+              IOError, tool & " must be newer than " & required & "; found " & found
+            )
+  raise newException(
+    IOError, "could not verify " & tool & " version (requires > " & required & ")"
+  )
 
 proc installDirectory(variable, default: string): string =
   let override = getEnv(variable)
@@ -65,17 +100,17 @@ proc replaceFile(source, target: string) =
   moveFile(stagedFile, target)
 
 when defined(macosx):
-  proc installMacBundle(app: InstallApp, binary, buildDir: string) =
+  proc buildMacBundle(app: InstallApp, binary, buildDir, library: string) =
     let
-      prefix = app.command.toUpperAscii()
-      appDir = installDirectory(prefix & "_INSTALL_DIR", getHomeDir() / "Applications")
-      binDir = installDirectory(prefix & "_BIN_DIR", getHomeDir() / ".local" / "bin")
       bundleName = app.name & ".app"
-      installedBundle = appDir / bundleName
-      installedCommand = binDir / app.command
-      iconbundler = buildDir / "iconbundler"
-      icon = buildDir / app.icon.extractFilename
+      stagingDir = buildDir / ".bundle"
+      bundle = stagingDir / bundleName
+      iconbundler = binary.parentDir / "iconbundler"
+      icon = binary.parentDir / app.icon.extractFilename
 
+    removeDir(stagingDir)
+    defer:
+      removeDir(stagingDir)
     run(
       "nim",
       [
@@ -87,20 +122,6 @@ when defined(macosx):
       ],
     )
     copyFile(app.icon, icon)
-    createDir(appDir)
-    createDir(binDir)
-    let
-      appStage = createTempDir("." & app.command & "-", "", appDir)
-      bundle = appStage / bundleName
-      previousBundle = appStage / "previous.app"
-    defer:
-      if not dirExists(previousBundle) and not symlinkExists(previousBundle):
-        removeDir(appStage)
-    let
-      binStage = createTempDir("." & app.command & "-", "", binDir)
-      link = binStage / app.command
-    defer:
-      removeDir(binStage)
     createDir(bundle)
     run(
       iconbundler,
@@ -116,8 +137,43 @@ when defined(macosx):
         bundle,
       ],
     )
+    if library.len > 0:
+      let frameworks = bundle / "Contents" / "Frameworks"
+      let installedLibrary = frameworks / library.extractFilename
+      createDir(frameworks)
+      copyFileWithPermissions(library, installedLibrary)
+      run("codesign", ["--force", "--sign", "-", installedLibrary])
     run("codesign", ["--force", "--sign", "-", bundle])
-    run("codesign", ["--verify", "--strict", bundle])
+    run("codesign", ["--verify", "--deep", "--strict", bundle])
+    let builtBundle = buildDir / bundleName
+    removeDir(builtBundle)
+    moveDir(bundle, builtBundle)
+    echo "Built ", builtBundle
+
+  proc installMacBundle(app: InstallApp, builtBundle: string) =
+    let
+      prefix = app.command.toUpperAscii()
+      appDir = installDirectory(prefix & "_INSTALL_DIR", getHomeDir() / "Applications")
+      binDir = installDirectory(prefix & "_BIN_DIR", getHomeDir() / ".local" / "bin")
+      bundleName = builtBundle.extractFilename
+      installedBundle = appDir / bundleName
+      installedCommand = binDir / app.command
+    createDir(appDir)
+    createDir(binDir)
+    let
+      appStage = createTempDir("." & app.command & "-", "", appDir)
+      bundle = appStage / bundleName
+      previousBundle = appStage / "previous.app"
+    defer:
+      if not dirExists(previousBundle) and not symlinkExists(previousBundle):
+        removeDir(appStage)
+    let
+      binStage = createTempDir("." & app.command & "-", "", binDir)
+      link = binStage / app.command
+    defer:
+      removeDir(binStage)
+    run("ditto", [builtBundle, bundle])
+    run("codesign", ["--verify", "--deep", "--strict", bundle])
     createSymlink(installedBundle / "Contents" / "MacOS" / app.command, link)
 
     let replacing = dirExists(installedBundle) or symlinkExists(installedBundle)
@@ -161,14 +217,17 @@ when defined(linux) or defined(bsd):
       icon = dataDir / "icons" / "hicolor" / "512x512" / "apps" / (iconName & ".png")
       filename = app.name & ".desktop"
       launcher = dataDir / "applications" / filename
-      entry = buildDir / filename
+      stage = createTempDir("merenda-desktop-", "")
+      entry = stage / filename
+    defer:
+      removeDir(stage)
     writeFile(
       entry,
       "[Desktop Entry]\nType=Application\nName=" & app.name & "\nExec=" &
         desktopExec(binary) & "\nIcon=" & iconName & "\nTerminal=false\nStartupWMClass=" &
         app.name & "\nCategories=" & app.categories & "\n",
     )
-    replaceFile(app.icon, icon)
+    replaceFile(buildDir / app.icon.extractFilename, icon)
     replaceFile(entry, launcher)
     echo "Installed ", launcher
 
@@ -201,39 +260,89 @@ Write-Output ('Installed ' + $link)
       ],
     )
 
-proc install(app: InstallApp) =
+proc build(app: InstallApp, buildDir: string) =
+  echo "Building ", app.name
   when defined(macosx):
     if app.command == "kosmo":
-      run("bash", ["packaging/macos/install-local.sh"])
+      run("bash", ["packaging/macos/install-local.sh", "build"])
       return
 
-  echo "Resolving ", app.name, " dependencies with Atlas"
-  run("atlas", ["install", "-tuk", "--features:" & app.features])
-  createDir("build")
+  createDir(buildDir)
   let
-    buildDir = createTempDir(app.command & "-", ".install", absolutePath("build"))
-    binary = buildDir / addFileExt(app.command, ExeExt)
-  defer:
-    removeDir(buildDir)
-  var flags = @[
-    "c",
-    "--hints:off",
-    "--nimcache:deps/.nimcache/" & app.command & "-local-install",
-    "--out:" & binary,
-  ]
+    cacheDir = absolutePath("deps/.nimcache" / (app.command & "-local-build"))
+    binary = cacheDir / addFileExt(app.command, ExeExt)
+  createDir(cacheDir)
+  var flags = @["c", "--hints:off", "--nimcache:" & cacheDir, "--out:" & binary]
+  var library: string
+  if app.sharedNimkit:
+    let builtLibrary = buildDir.parentDir / nimkitLibraryName
+    when defined(macosx):
+      library = cacheDir / builtLibrary.extractFilename
+      flags.add "-d:nativeLibrary=@executable_path/../Frameworks/" &
+        library.extractFilename
+    elif defined(linux) or defined(bsd) or defined(windows):
+      # Keep each executable paired with the library it was built against.
+      let fingerprint = $secureHashFile(builtLibrary)
+      library =
+        buildDir / (app.command & "-nimkit-" & fingerprint & builtLibrary.splitFile.ext)
+      flags.add "-d:nativeLibrary=" & library.extractFilename
+      when defined(linux) or defined(bsd):
+        flags.add "--passL:" & quoteShell("-Wl,-rpath,$ORIGIN")
+    copyFileWithPermissions(builtLibrary, library)
+    flags.add "-d:merenda.nimkitDynlib"
   when defined(windows):
-    flags.add ["--cc:gcc", "--passL:" & compileIcon(app, buildDir)]
+    flags.add ["--cc:gcc", "--passL:" & compileIcon(app, cacheDir)]
     if app.command != "yoggy":
       flags.add "--app:gui"
   when defined(freebsd):
     flags.add "--passL:-L/usr/local/lib -Wl,-rpath,/usr/local/lib"
   flags.add app.source
-  echo "Building ", app.name
   run("nim", flags)
 
   when defined(macosx):
-    installMacBundle(app, binary, buildDir)
+    buildMacBundle(app, binary, buildDir, library)
   elif defined(linux) or defined(bsd) or defined(windows):
+    when defined(linux) or defined(bsd):
+      copyFile(app.icon, buildDir / app.icon.extractFilename)
+    if app.command == "kosmo":
+      let docs = buildDir / "notices"
+      createDir(docs / "text-library-licenses")
+      copyFile("data/FONT-LICENSES.md", docs / "FONT-LICENSES.md")
+      copyDir("data/font-licenses", docs / "font-licenses")
+      copyFile("deps/harfnim/LICENSE", docs / "text-library-licenses" / "harfnim.txt")
+    let builtBinary = buildDir / binary.extractFilename
+    moveFile(binary, builtBinary)
+    if library.len > 0:
+      writeFile(buildDir / "nimkit-library.txt", library.extractFilename & "\n")
+    echo "Built ", builtBinary
+  else:
+    raise newException(IOError, "unsupported OS: " & hostOS)
+
+proc install(app: InstallApp, buildDir: string) =
+  let buildFirst = "run nim build_apps " & app.command & " first"
+  when defined(macosx):
+    let builtBundle = buildDir / (app.name & ".app")
+    if not dirExists(builtBundle):
+      raise newException(IOError, "missing " & builtBundle & "; " & buildFirst)
+    if app.command == "kosmo":
+      run("bash", ["packaging/macos/install-local.sh", "install"])
+    else:
+      installMacBundle(app, builtBundle)
+  elif defined(linux) or defined(bsd) or defined(windows):
+    let binary = buildDir / addFileExt(app.command, ExeExt)
+    if not fileExists(binary):
+      raise newException(IOError, "missing " & binary & "; " & buildFirst)
+    var library: string
+    if app.sharedNimkit:
+      let manifest = buildDir / "nimkit-library.txt"
+      if not fileExists(manifest):
+        raise newException(IOError, "missing " & manifest & "; " & buildFirst)
+      let libraryName = readFile(manifest).strip()
+      library = buildDir / libraryName
+      if libraryName != libraryName.extractFilename or not fileExists(library):
+        raise newException(
+          IOError, "missing NimKit library in " & buildDir & "; " & buildFirst
+        )
     when defined(windows):
       let defaultDir = getEnv("LOCALAPPDATA") / "Programs" / "Merenda" / "bin"
     else:
@@ -243,13 +352,19 @@ proc install(app: InstallApp) =
         installDirectory(app.command.toUpperAscii() & "_INSTALL_DIR", defaultDir)
       installed = installDir / binary.extractFilename
     if app.command == "kosmo":
+      let builtDocs = buildDir / "notices"
       let docs =
         installDirectory("KOSMO_DOC_DIR", installDataDirectory() / "doc" / app.command)
-      replaceFile("data/FONT-LICENSES.md", docs / "FONT-LICENSES.md")
-      copyDir("data/font-licenses", docs / "font-licenses")
+      replaceFile(builtDocs / "FONT-LICENSES.md", docs / "FONT-LICENSES.md")
+      copyDir(builtDocs / "font-licenses", docs / "font-licenses")
       replaceFile(
-        "deps/harfnim/LICENSE", docs / "text-library-licenses" / "harfnim.txt"
+        builtDocs / "text-library-licenses" / "harfnim.txt",
+        docs / "text-library-licenses" / "harfnim.txt",
       )
+    if library.len > 0:
+      let installedLibrary = installDir / library.extractFilename
+      if not fileExists(installedLibrary):
+        replaceFile(library, installedLibrary)
     replaceFile(binary, installed)
     echo "Installed ", installed
     when defined(windows):
@@ -259,13 +374,111 @@ proc install(app: InstallApp) =
   else:
     raise newException(IOError, "unsupported OS: " & hostOS)
 
+proc installDependencies(selected: openArray[InstallApp], sharedNimkit: bool) =
+  if sharedNimkit:
+    requireNewerTool("atlas", "version: ", [0, 16, 0])
+  var features: seq[string]
+  for app in selected:
+    for feature in app.features.split(','):
+      if feature notin features:
+        features.add feature
+  if sharedNimkit and "chronos" notin features:
+    features.add "chronos"
+
+  let featureArg = "--features:" & features.join(",")
+  try:
+    run("atlas", ["install", "-tk", featureArg])
+  except IOError:
+    stderr.writeLine "Atlas install failed, retrying with dependency updates"
+    run("atlas", ["install", "-tuk", featureArg])
+
+proc buildApps(selected: openArray[InstallApp], buildRoot: string, skipAtlas: bool) =
+  let sharedNimkit = selected.anyIt(it.sharedNimkit)
+  if sharedNimkit:
+    requireNewerTool("nim", "Nim Compiler Version ", [2, 4, 2])
+  if not skipAtlas:
+    installDependencies(selected, sharedNimkit)
+
+  let buildSharedNimkit =
+    sharedNimkit and (
+      not fileExists(buildRoot / nimkitLibraryName) or
+      not fileExists(
+        buildRoot / "libmerenda_nimkit_bindings" / "merenda_nimkit_abi.nim"
+      )
+    )
+  if buildSharedNimkit:
+    echo "Building the NimKit shared library"
+    run("nim", ["buildDynlib"])
+  for app in selected:
+    build(app, buildRoot / app.command)
+
+proc runApps(
+    action: string, selected: openArray[InstallApp], buildRoot: string, skipAtlas: bool
+) =
+  # Hold the workspace lock while publishing or reading app artifacts.
+  createDir(buildRoot)
+  let lockPath = buildRoot / ".local-apps.lock"
+  when defined(windows):
+    var handle: Handle
+    while true:
+      handle = createFileW(
+        newWideCString(lockPath),
+        GENERIC_WRITE,
+        0,
+        nil,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        Handle(0),
+      )
+      if handle != INVALID_HANDLE_VALUE:
+        break
+      let error = osLastError()
+      if error != OSErrorCode(32): # ERROR_SHARING_VIOLATION
+        raiseOSError(error, lockPath)
+      sleep(100)
+    defer:
+      discard closeHandle(handle)
+  else:
+    let lock = open(lockPath, fmAppend)
+    defer:
+      lock.close()
+    const lockExclusive = 2.cint # LOCK_EX
+    if lockFile(lock.getFileHandle(), lockExclusive) != 0:
+      raiseOSError(osLastError(), lockPath)
+
+  if action == "build":
+    buildApps(selected, buildRoot, skipAtlas)
+  else:
+    for app in selected:
+      install(app, buildRoot / app.command)
+
 when isMainModule:
-  if paramCount() == 1:
-    for app in apps:
-      if app.command == paramStr(1):
-        try:
-          install(app)
-          quit(QuitSuccess)
-        except CatchableError as error:
-          quit("install_" & app.command & ": " & error.msg, QuitFailure)
-  quit("Usage: install_local fixpoint|yoggy|kosmo", QuitFailure)
+  const usage =
+    "Usage: install_local build|install fixpoint|yoggy|kosmo [...] [--skip-atlas]"
+  if paramCount() < 2 or paramStr(1) notin ["build", "install"]:
+    quit(usage, QuitFailure)
+  let action = paramStr(1)
+  var skipAtlas = false
+  var selected: seq[InstallApp]
+  var names: seq[string]
+  for index in 2 .. paramCount():
+    let name = paramStr(index)
+    if name in ["--skip-atlas", "-d:skipAtlas"]:
+      skipAtlas = true
+      continue
+    if name notin names:
+      for app in apps:
+        if app.command == name:
+          selected.add app
+          names.add name
+          break
+      if name notin names:
+        quit(
+          "Unknown app: " & name & ". Choose fixpoint, yoggy, or kosmo.", QuitFailure
+        )
+  if selected.len == 0:
+    quit(usage, QuitFailure)
+  try:
+    runApps(action, selected, absolutePath("build"), skipAtlas)
+  except CatchableError as error:
+    quit(action & "_apps: " & error.msg, QuitFailure)

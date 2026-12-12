@@ -1,7 +1,7 @@
 # Fixpoint
 
-Fixpoint is Merenda's Hacker News reader. Run `nim install_fixpoint` from the
-repository root to build and install it with its icon. See the [source install
+Fixpoint is Merenda's Hacker News reader. Run `nim build_apps fixpoint` and then
+`nim install_apps fixpoint` from the repository root. See the [source install
 guide](install-apps.md) for platform requirements and install locations.
 
 Run these commands to build a standalone executable in the checkout.

@@ -15,6 +15,7 @@
     "merenda_nimkit_text": ["../text.nim"],
     "merenda_nimkit_themes": ["../themes.nim"],
     "merenda_nimkit_view": ["../view.nim"],
+    "merenda_nimkit_viewgeometry": ["../view/viewgeometry.nim"],
     "merenda_nimkit_mainthread": [
       "../../foundation/mainthreadwork.nim",
       "../../foundation/sourcedispatch.nim"
@@ -169,6 +170,7 @@
   "defaultImports": [
     {"name": "*", "source": "$pkg/merenda/nimkit/core/types.nim", "module": "merenda/nimkit/core/types"},
     {"name": "*", "source": "$pkg/merenda/nimkit/themes/stylevalues.nim", "module": "merenda/nimkit/themes/stylevalues"},
+    {"name": "*", "source": "$pkg/merenda/nimkit/themes/contentthemepalettes.nim", "module": "merenda/nimkit/themes/contentthemepalettes"},
     {"name": "*", "source": "$pkg/merenda/nimkit/resources/resrccore.nim", "module": "merenda/nimkit/resources/resrccore"},
     {"name": "*", "source": "$pkg/merenda/nimkit/app/animationtime.nim", "module": "merenda/nimkit/app/animationtime"},
     {"name": "*", "source": "$pkg/merenda/nimkit/app/pasteboardnames.nim", "module": "merenda/nimkit/app/pasteboardnames"},
@@ -179,6 +181,7 @@
   "typeImports": [
     {"name": "*", "source": "$pkg/merenda/nimkit/core/types.nim", "module": "merenda/nimkit/core/types"},
     {"name": "*", "source": "$pkg/merenda/nimkit/core/events.nim", "module": "merenda/nimkit/core/events"},
+    {"name": "*", "source": "$pkg/merenda/nimkit/themes/contentthemepalettes.nim", "module": "merenda/nimkit/themes/contentthemepalettes"},
     {"name": "*", "source": "$pkg/merenda/nimkit/themes/stylevalues.nim", "module": "merenda/nimkit/themes/stylevalues"},
     {"name": "*", "source": "$pkg/merenda/nimkit/resources/resrccore.nim", "module": "merenda/nimkit/resources/resrccore"},
     {"source": "$pkg/std/monotimes.nim", "module": "std/monotimes", "name": "MonoTime"},
@@ -201,6 +204,7 @@
     {"source": "$pkg/figdraw/extras/systemfonttypes.nim", "module": "figdraw/extras/systemfonttypes", "name": "SystemTypeface"},
     {"source": "$pkg/figdraw/extras/systemfonttypes.nim", "module": "figdraw/extras/systemfonttypes", "name": "SystemTypefaceFile"},
     {"name": "FigIdx", "source": "$pkg/figdraw/fignodes.nim", "module": "figdraw/fignodes"},
+    {"name": "SvgMtsdfResource", "source": "$pkg/figdraw/svgs/svgimages.nim", "module": "figdraw/svgs/svgimages"},
     {"name": "GlyphArrangement", "source": "$pkg/figdraw/common/fonttypes.nim", "module": "figdraw/common/fonttypes"},
     {"name": "ActionArgs", "source": "$pkg/merenda/nimkit/core/actiontypes.nim", "module": "merenda/nimkit/core/actiontypes"},
     {"name": "ActionSelector", "source": "$pkg/merenda/nimkit/core/actiontypes.nim", "module": "merenda/nimkit/core/actiontypes"},
@@ -214,6 +218,7 @@
     {"name": "SysCond", "module": "std/private/syslocks", "export": false},
     {"name": "AgentDelivery", "module": "sigils/agents", "source": "$pkg/sigils/agents.nim", "export": false},
     {"name": "Url", "module": "merenda/foundation/urls", "source": "$pkg/merenda/foundation/urls.nim"},
+    {"name": "UrlAssetLoader", "module": "merenda/services/urlassets", "source": "$pkg/merenda/services/urlassets.nim", "export": false},
     {"name": "Agent", "module": "sigils/agents", "source": "$pkg/sigils/agents.nim", "export": false},
     {"name": "Rect", "module": "bumpy", "source": "$pkg/bumpy.nim"},
     {"name": "Color", "module": "chroma", "source": "$pkg/chroma/colortypes.nim"},
@@ -242,7 +247,6 @@
     {"name": "MarkdownDocumentOwner", "source": "$pkg/merenda/nimkit/text/markdownviews.nim"},
     {"name": "MarkdownRetirement", "source": "$pkg/merenda/nimkit/text/markdownviews.nim"},
     {"name": "UndoManager", "source": "$pkg/merenda/foundation/undomanagers.nim"},
-    {"name": "UrlAssetLoader", "source": "$pkg/merenda/services/urlassets.nim"},
     {"name": "FrameAnimation", "source": "$pkg/merenda/nimkit/app/animationproperties.nim"},
     {"name": "AlphaValueAnimation", "source": "$pkg/merenda/nimkit/app/animationproperties.nim"},
     {"name": "ContentOffsetAnimation", "source": "$pkg/merenda/nimkit/app/animationproperties.nim"}

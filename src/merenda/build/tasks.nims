@@ -5,7 +5,7 @@ import ./dynlib
 when defined(merenda.nimkitDynlib) or defined(merendaNimkitDynlib):
   switch("define", "merendaNimkitDynlib")
   switch("path", merendaSourceDir)
-  switch("path", nimkitDynlibDir)
+  switch("path", nimkitBindingsDir)
   switch("mm", "arc")
   switch("exceptions", "goto")
   switch("define", "useMalloc")

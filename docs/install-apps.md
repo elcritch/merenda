@@ -1,13 +1,26 @@
 # Install desktop apps from source
 
-Run the task for the app you want from the Merenda repository root. The tasks
-use Atlas to resolve dependencies and install for the current user.
+Run the build and install tasks for the app you want from the repository root.
+The build tasks run `atlas install -tk` with the selected apps' features.
+If that fails, they retry once with `-tuk` to fetch dependency updates.
+The install tasks copy the existing build for the current user.
 
 ```sh
-nim install_fixpoint
-nim install_yoggy
-nim install_kosmo
+nim build_apps fixpoint yoggy kosmo
+nim install_apps fixpoint yoggy kosmo
 ```
+
+To reuse the dependencies and feature settings already in `deps/` and
+`nim.cfg`, append `--skip-atlas` after the app names, as in
+`nim build_apps fixpoint yoggy --skip-atlas`. This skips all Atlas calls,
+including the version check. Install tasks accept the same flag and always
+work without Atlas. You can also use `-d:skipAtlas` before any app task,
+including single-app shortcuts such as `nim -d:skipAtlas build_kosmo`.
+
+Pass any subset of the app names to either task. Artifacts stay in
+`build/fixpoint/`, `build/yoggy/`, and `build/kosmo/`. On
+macOS, each folder contains a signed `.app` bundle. On Linux and FreeBSD it
+contains the executable, and on Windows it contains the `.exe`.
 
 | Platform | Default install |
 | --- | --- |
@@ -20,10 +33,18 @@ app in a different directory. On macOS, the corresponding `*_BIN_DIR` variable
 controls where the command symlink goes. On Linux, FreeBSD, and Windows,
 `KOSMO_DOC_DIR` changes the location of Kosmo's font and text library notices.
 
-The tasks require Nim 2.2.12 or newer, a current Atlas, and your platform's
-native build tools. On macOS, the tasks use the Xcode command line tools.
-Fixpoint and Yoggy also use either ImageMagick or Python 3 with Pillow to build
-the Finder icon.
+Builds require your platform's native build tools.
+Fixpoint and Yoggy use one NimKit shared library and one generated Nim bindings
+directory at `build/libmerenda_nimkit_bindings/`. The build task creates these
+artifacts if they are missing and reuses them on later builds. Run
+`nim buildDynlib` directly to rebuild the library and bindings. Each app
+installs a copy of the library, inside the app bundle on macOS and next to the
+executable on Linux, FreeBSD, and Windows. Building either app requires
+Nim newer than 2.4.2 with `nifler`, `nifmake`, and the compiler sources.
+When using Atlas for either app, use a version newer than 0.16.0.
+Kosmo requires Nim 2.2.12 or newer.
+On macOS, the tasks use the Xcode command line tools. Fixpoint and Yoggy also
+use either ImageMagick or Python 3 with Pillow to build the Finder icon.
 On Linux and FreeBSD, install the system libraries used by your X11 or Wayland
 desktop and graphics driver. FreeBSD builds also use the system
 `libbacktrace` package. On Windows, run from a shell with MinGW-w64 GCC and

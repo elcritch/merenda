@@ -5,8 +5,8 @@ documentation sets and renders their pages natively with NimKit's Markdown view.
 
 ## Build and run
 
-Run `nim install_yoggy` from the repository root to build and install Yoggy with
-its icon. See the [source install guide](install-apps.md) for platform
+Run `nim build_apps yoggy` and then `nim install_apps yoggy` from the repository root.
+See the [source install guide](install-apps.md) for platform
 requirements and install locations.
 
 You can also build and run it from the checkout.
