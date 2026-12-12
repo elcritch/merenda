@@ -91,15 +91,18 @@ protocol QuickOpenProgressDrawing of nimkit.ViewDrawingProtocol:
 proc moveHighlight(panel: QuickOpenPanel, delta: int)
 proc activateHighlighted(panel: QuickOpenPanel)
 proc filterFiles(panel: QuickOpenPanel)
-proc scrollHighlightedToVisible(panel: QuickOpenPanel)
+proc clampFirstIndex(panel: QuickOpenPanel)
+
+func compareFilePaths(first, second: string): int =
+  result = cmpIgnoreCase(first, second)
+  if result == 0:
+    result = cmp(first, second)
 
 proc fuzzyFilterFiles*(files: openArray[string], query: string): seq[string] =
-  ## Return fuzzy matches ranked by score and then by their relative path.
+  ## Rank fuzzy matches by score, then alphabetically by displayed path.
   let normalizedQuery = query.strip()
   if normalizedQuery.len == 0:
-    result = @files
-    result.sort(system.cmp[string])
-    return
+    return files.sorted(compareFilePaths)
 
   var ranked: seq[RankedFile]
   for path in files:
@@ -109,38 +112,46 @@ proc fuzzyFilterFiles*(files: openArray[string], query: string): seq[string] =
   ranked.sort do(first, second: RankedFile) -> int:
     result = cmp(second.score, first.score)
     if result == 0:
-      result = cmp(first.path.len, second.path.len)
-    if result == 0:
-      result = cmp(first.path, second.path)
+      result = compareFilePaths(first.path, second.path)
   for match in ranked:
     result.add match.path
+
+proc highlightedFile*(panel: QuickOpenPanel): string =
+  if not panel.isNil and panel.xHighlightedIndex in 0 ..< panel.xFilteredFiles.len:
+    result = panel.xFilteredFiles[panel.xHighlightedIndex]
 
 proc applyProjectFiles(panel: QuickOpenPanel) {.slot.} =
   template files(): untyped =
     panel.xWorkspaceFiles.snapshot()
 
-  let highlighted =
-    if panel.xHighlightedIndex in 0 ..< panel.xFilteredFiles.len:
-      panel.xFilteredFiles[panel.xHighlightedIndex]
-    else:
-      ""
+  # Wheel scrolling can leave the highlighted file outside the visible rows.
+  let firstIndex = panel.xFirstIndex
+  var firstFile, highlighted: string
+  if panel.xRootPaths == files.roots:
+    highlighted = panel.highlightedFile()
+    if firstIndex in 1 ..< panel.xFilteredFiles.len:
+      firstFile = panel.xFilteredFiles[firstIndex]
   panel.xRootPaths = files.roots
   panel.xRootPath =
     if files.roots.len > 0:
       files.roots[0]
     else:
       ""
-  panel.xProjectFiles = files.labels
+  panel.xProjectFiles = files.labels.sorted(compareFilePaths)
   panel.xFilePaths.clear()
   for index, label in files.labels:
     panel.xFilePaths[label] = files.paths[index]
   panel.xLoading = false
   panel.progressIndicator.stopAnimation()
   panel.filterFiles()
-  let selected = panel.xFilteredFiles.find(highlighted)
-  if selected >= 0:
-    panel.xHighlightedIndex = selected
-    panel.scrollHighlightedToVisible()
+  if highlighted.len > 0:
+    let selected = panel.xFilteredFiles.find(highlighted)
+    if selected >= 0:
+      panel.xHighlightedIndex = selected
+  if firstFile.len > 0:
+    let first = panel.xFilteredFiles.find(firstFile)
+    panel.xFirstIndex = (if first >= 0: first else: firstIndex)
+    panel.clampFirstIndex()
 
 proc workspaceFiles*(panel: QuickOpenPanel): WorkspaceFiles =
   panel.xWorkspaceFiles
@@ -249,13 +260,15 @@ proc activateHighlighted(panel: QuickOpenPanel) =
     panel.activateIndex(panel.xHighlightedIndex)
 
 proc filterFiles(panel: QuickOpenPanel) =
+  let query = panel.queryField.text()
   panel.xSearchError = ""
-  if panel.xRegularExpression and panel.queryField.text().len > 0:
+  if query.len == 0:
+    panel.xFilteredFiles = panel.xProjectFiles
+  elif panel.xRegularExpression:
     panel.xFilteredFiles.setLen(0)
     try:
-      let pattern = initTextSearchPattern(
-        panel.queryField.text(), regularExpression = true, caseSensitive = false
-      )
+      let pattern =
+        initTextSearchPattern(query, regularExpression = true, caseSensitive = false)
       for path in panel.xProjectFiles:
         if pattern.contains(path):
           panel.xFilteredFiles.add path
@@ -263,9 +276,9 @@ proc filterFiles(panel: QuickOpenPanel) =
       panel.xFilteredFiles.setLen(0)
       panel.xSearchError = "Search error: " & error.msg
   else:
-    panel.xFilteredFiles = panel.xProjectFiles.fuzzyFilterFiles(panel.queryField.text())
+    panel.xFilteredFiles = panel.xProjectFiles.fuzzyFilterFiles(query)
   panel.xFirstIndex = 0
-  panel.xHighlightedIndex = if panel.xFilteredFiles.len > 0: 0 else: -1
+  panel.xHighlightedIndex = (if panel.xFilteredFiles.len > 0: 0 else: -1)
   panel.resultsView.needsDisplay = true
 
 func regularExpression*(panel: QuickOpenPanel): bool =
@@ -689,10 +702,6 @@ proc filteredFiles*(panel: QuickOpenPanel): seq[string] =
 
 proc highlightedIndex*(panel: QuickOpenPanel): int =
   if panel.isNil: -1 else: panel.xHighlightedIndex
-
-proc highlightedFile*(panel: QuickOpenPanel): string =
-  if not panel.isNil and panel.xHighlightedIndex in 0 ..< panel.xFilteredFiles.len:
-    result = panel.xFilteredFiles[panel.xHighlightedIndex]
 
 proc isOpen*(panel: QuickOpenPanel): bool =
   not panel.isNil and not panel.hidden()

@@ -22,6 +22,29 @@ proc renderedText(node: Fig): string =
     result.add node.textLayout.displayRune(glyphIndex)
 
 suite "Kosmo quick open":
+  test "displayed paths sort alphabetically across roots and break fuzzy ties":
+    let
+      root = createTempDir("kosmo-quick-open-order-", "")
+      panel = newQuickOpenPanel()
+    defer:
+      panel.workspaceFiles.close()
+      removeDir(root)
+    let
+      first = "able" / "main.nim"
+      weaker = "able" / "xmain.nim"
+      second = "Beta" / "main.nim"
+    createDir(root / "Beta")
+    createDir(root / "able")
+    for path in [first, weaker, second]:
+      writeFile(root / path, "")
+    panel.reloadProjectFiles([root / "Beta", root / "able"])
+    check panel.projectFiles() == @[first, weaker, second]
+    check panel.filteredFiles() == @[first, weaker, second]
+    panel.queryField.text = "main"
+    check panel.filteredFiles() == @[first, second, weaker]
+    panel.regularExpression = true
+    check panel.filteredFiles() == @[first, weaker, second]
+
   test "Control-wheel scrolls through quick open results faster":
     let root = createTempDir("kosmo-quick-open-scroll-", "")
     for index in 0 ..< 32:
@@ -50,6 +73,51 @@ suite "Kosmo quick open":
     require window.scrollWheelAt(point, deltaY = -1, modifiers = {nimkit.kmControl})
     check results.firstIndex() - start - normalRows ==
       normalRows * int(KosmoControlScrollMultiplier)
+
+  test "workspace refresh keeps the scrolled file independent of the highlight":
+    let root = createTempDir("kosmo-quick-open-refresh-", "")
+    for index in 10 .. 39:
+      writeFile(root / ("file" & $index & ".nim"), "")
+    let
+      panel = newQuickOpenPanel(root)
+      window = newWindow("Quick open refresh", frame = rect(0, 0, 640, 500))
+      results = panel.resultsView
+    defer:
+      window.close()
+      panel.workspaceFiles.close()
+      removeDir(root)
+    window.setContentView(panel)
+    require panel.present(window, root, nil)
+    require panel.waitForProjectFiles()
+    panel.layoutSubtreeIfNeeded()
+    require window.dispatchTextInput("file")
+    let point = results.pointToWindow(initPoint(20, 20))
+    require window.scrollWheelAt(point, deltaY = -1, modifiers = {nimkit.kmControl})
+    let
+      first = results.firstIndex()
+      visible = results.itemText(first)
+      highlighted = panel.highlightedFile()
+    require first > panel.highlightedIndex()
+
+    writeFile(root / visible, "updated")
+    panel.workspaceFiles.refresh()
+    require panel.workspaceFiles.waitForFiles()
+    check results.firstIndex() == first
+
+    writeFile(root / "file00.nim", "")
+    panel.workspaceFiles.refresh()
+    require panel.workspaceFiles.waitForFiles()
+    check results.firstIndex() == first + 1
+    check results.itemText(results.firstIndex()) == visible
+    check panel.highlightedFile() == highlighted
+
+    removeFile(root / visible)
+    panel.reloadProjectFiles()
+    check results.firstIndex() == first + 1
+    check results.itemText(results.firstIndex()) != visible
+    require window.dispatchTextInput("2")
+    check results.firstIndex() == 0
+    check panel.highlightedIndex() == 0
 
   test "filename expressions switch from fuzzy matching and report invalid patterns":
     let root = createTempDir("kosmo-quick-open-regex-", "")

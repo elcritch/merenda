@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Kosmo's Quick Open sorts paths alphabetically, ignoring case. Stronger fuzzy
+  matches still come first. Project updates keep the list scrolled to the same
+  file, even when the highlighted file is off screen.
 - Fixpoint opens a story when you press Enter on it or click it. Moving the
   selection with the arrow keys no longer loads each article. In the article or
   comments, Enter selects the paragraph, heading or comment nearest the top.
