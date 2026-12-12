@@ -1,4 +1,4 @@
-import std/[strutils, times, unicode, unittest]
+import std/[options, strutils, times, unicode, unittest]
 
 import figdraw
 import ./fixtures/rendergeometry
@@ -826,6 +826,20 @@ suite "nimkit text fields":
     discard field.send(insertText(), "x")
     check field.stringValue == "abcx"
     check field.selectedRange == initTextRange(4, 0)
+
+  test "the shared field editor requests a software keyboard only for an editable client":
+    let
+      window = newWindow("Keyboard")
+      field = newTextField("abc")
+      editor = window.fieldEditor()
+    window.setContentView(field)
+    check not editor.trySendLocal(wantsSoftwareKeyboard()).get()
+    require window.makeFirstResponder(field)
+    require window.firstResponder == editor
+    check editor.trySendLocal(wantsSoftwareKeyboard()).get()
+    field.editable = false
+    check not editor.trySendLocal(wantsSoftwareKeyboard()).get()
+    check not field.trySendLocal(wantsSoftwareKeyboard()).get()
 
   test "secure fields mask text, edit in place, paste and never copy":
     let

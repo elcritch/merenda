@@ -15,6 +15,8 @@ from ../../config import merendaConfig, MerendaConfig
 import ../../foundation/backrefs
 import ../accessibility/accessibility
 import ./backend as nimkitBackend
+when defined(ios):
+  import ./uikit
 import ./animations
 import ./diagnostics
 import ../responder/keybindings
@@ -171,6 +173,9 @@ type
     xUiScaleOverride: Option[float32]
     xHostWindow: HostWindow
     xHostFocused: bool
+    when defined(ios):
+      xKeyboardActive: bool
+      xContentInsets: EdgeInsets
     when defined(linux) or defined(bsd):
       xLayerSurface: Option[nimkitBackend.LayerSurfaceConfig]
     xThreadRenderer: ThreadRendererClient
@@ -929,14 +934,23 @@ proc boundedWindowSize(window: Window, size: Size): Size =
     min(max(size.height, minimum.height), maximum.height),
   )
 
+proc contentFrame(window: Window): Rect =
+  result = rect(initPoint(0, 0), window.xFrame.size)
+  when defined(ios):
+    result = result.inset(window.xContentInsets)
+
 proc setFrame*(window: Window, frame: Rect) =
+  when defined(ios):
+    if window.xHostWindow.isReady:
+      # The scene fixes the size and position, even for desktop apps with
+      # minimum or maximum window sizes.
+      return
   let boundedFrame = rect(frame.origin, window.boundedWindowSize(frame.size))
   if window.xFrame == boundedFrame:
     return
   window.xFrame = boundedFrame
   if not window.xContentView.isNil:
-    window.xContentView.frame =
-      rect(0.0, 0.0, boundedFrame.size.width, boundedFrame.size.height)
+    window.xContentView.frame = window.contentFrame()
   if not window.xHostWindow.isNil:
     window.xHostWindow.setLogicalSize(boundedFrame.size)
     window.xHostWindow.updatePresentationTarget()
@@ -1416,7 +1430,7 @@ proc setContentView*(window: Window, view: View) =
   window.xContentView = view
   window.clearMouseState()
   if not view.isNil:
-    view.frame = rect(0.0, 0.0, window.xFrame.size.width, window.xFrame.size.height)
+    view.frame = window.contentFrame()
     window.observeProtocol(view, WindowContentLayoutSlots)
     view.setNeedsLayout()
     view.setNeedsDisplaySubtree()
@@ -2841,15 +2855,26 @@ proc dispatchFlagsChanged*(window: Window, event: events.KeyEvent): bool =
 
 proc syncNativeGeometry(window: Window): Size =
   let nativeSize = window.xHostWindow.logicalSize(window.xFrame.size)
-  result = window.boundedWindowSize(nativeSize)
-  if nativeSize != result:
-    window.xHostWindow.setLogicalSize(result)
-    window.xHostWindow.updatePresentationTarget()
-  if window.xFrame.size != result:
-    window.xFrame.size = result
-    if not window.xContentView.isNil:
-      window.xContentView.frame = rect(0.0, 0.0, result.width, result.height)
-    discard window.saveFrameUsingName()
+  when defined(ios):
+    result = nativeSize
+    window.xFrame = rect(initPoint(0, 0), result)
+    let native = siwinshim.WindowUIKit(window.nativeWindowOrNil())
+    window.xContentInsets = contentInsets(
+      native.nativeMetalLayer(), native.contentScale() / window.nativeContentScale()
+    )
+    if not window.xContentView.isNil and
+        window.xContentView.frame != window.contentFrame():
+      window.xContentView.frame = window.contentFrame()
+  else:
+    result = window.boundedWindowSize(nativeSize)
+    if nativeSize != result:
+      window.xHostWindow.setLogicalSize(result)
+      window.xHostWindow.updatePresentationTarget()
+    if window.xFrame.size != result:
+      window.xFrame.size = result
+      if not window.xContentView.isNil:
+        window.xContentView.frame = window.contentFrame()
+      discard window.saveFrameUsingName()
 
 when defined(merenda.devControl):
   proc requestScreenshot*(
@@ -2909,7 +2934,12 @@ proc renderNativeWindow*(window: Window) =
     when defined(merenda.devControl):
       if not window.xDevCapture.isNil:
         window.xHostWindow.requestFrameCapture(window.xDevCaptureId)
-    window.xHostWindow.render(renderScene, logicalSize)
+    when defined(ios):
+      window.xHostWindow.render(
+        renderScene, logicalSize, window.xContentView.rootBackgroundColor()
+      )
+    else:
+      window.xHostWindow.render(renderScene, logicalSize)
     when defined(merenda.devControl):
       if not window.xDevCapture.isNil:
         window.completeDevCapture(window.xHostWindow.takeCapturedFrame())
@@ -3279,6 +3309,10 @@ proc dispatchMouseButton(window: Window, event: MouseEvent, pressed: bool): bool
     window.xMouseCaptureView = target
     if target.focusable():
       discard window.setFirstResponder(target, focusVisible = false)
+    else:
+      when defined(ios):
+        if window.xKeyboardActive:
+          discard window.makeFirstResponder(nil)
   else:
     target = window.xMouseCaptureView
     if target.isNil:
@@ -3590,6 +3624,11 @@ proc dispatchHostMouseButton(window: Window, event: MouseEvent, pressed: bool) =
   discard window.requestNativeDisplayUpdateIfNeeded()
 
 proc dispatchHostMouseMove(window: Window, event: MouseEvent, dragging: bool) =
+  when defined(ios):
+    # Siwin sets the pressed bit before reporting a touch's initial position.
+    # Only moves after mouseDown belong to a drag.
+    if window.xMouseCaptureView.isNil:
+      return
   discard window.dispatchMouseMove(event, dragging)
   discard window.requestNativeDisplayUpdateIfNeeded()
 
@@ -3814,7 +3853,13 @@ proc ensureNativeWindow*(window: Window) =
       # native window is destroyed; a veto keeps the window open.
       window.delegatePermitsClose(),
     onClose: proc() =
-      window.markHostClosed(),
+      when defined(ios):
+        # Scene disconnection releases the native surface only. Siwin can
+        # reconnect the same application with a fresh UIView and Metal layer.
+        window.xKeyboardActive = false
+        window.xHostWindow = nil
+      else:
+        window.markHostClosed(),
     onResize: proc() =
       discard window.syncNativeGeometry()
       window.logNativeResize(),
@@ -3823,6 +3868,9 @@ proc ensureNativeWindow*(window: Window) =
       discard window.saveFrameUsingName(),
     onMouseButton: proc(event: MouseEvent, pressed: bool) =
       window.dispatchHostMouseButton(event, pressed),
+    onMouseCancelled: proc() =
+      window.clearMouseState()
+      discard window.requestNativeDisplayUpdateIfNeeded(),
     onMouseMove: proc(event: MouseEvent, dragging: bool) =
       window.dispatchHostMouseMove(event, dragging),
     onScroll: proc(event: events.ScrollEvent) =
@@ -3911,6 +3959,16 @@ proc pumpNativeWindowFrameAt(window: Window, now: MonoTime) =
       window.xHostWindow.pump()
     return
   window.ensureNativeWindow()
+  when defined(ios):
+    # The keyboard can move without resizing the Metal drawable.
+    let target = window.firstResponder()
+    let wantsKeyboard =
+      window.xHostFocused and window.canReceiveKeyboardInput(target) and
+      target.trySendLocal(wantsSoftwareKeyboard()).get(false)
+    if wantsKeyboard != window.xKeyboardActive and
+        window.nativeWindowOrNil().setTextInputActive(wantsKeyboard):
+      window.xKeyboardActive = wantsKeyboard
+    discard window.syncNativeGeometry()
   discard window.drainThreadHostEvents()
   if window.xDeferredNativeRender and
       (window.xThreadHost.isNil or not window.xThreadHost.renderRequested):

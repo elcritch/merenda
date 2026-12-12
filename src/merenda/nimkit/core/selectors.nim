@@ -119,8 +119,10 @@ protocol MenuDelegateProtocol:
 protocol ApplicationDelegateProtocol:
   method appWillFinishLaunching*(app: DynamicAgent) {.optional.}
   method appDidFinishLaunching*(app: DynamicAgent) {.optional.}
+  method appWillEnterForeground*(app: DynamicAgent) {.optional.}
   method appDidBecomeActive*(app: DynamicAgent) {.optional.}
   method appDidResignActive*(app: DynamicAgent) {.optional.}
+  method appDidEnterBackground*(app: DynamicAgent) {.optional.}
   method appWillHide*(app: DynamicAgent) {.optional.}
   method appDidHide*(app: DynamicAgent) {.optional.}
   method appWillUnhide*(app: DynamicAgent) {.optional.}
@@ -132,6 +134,7 @@ protocol ButtonActionProtocol:
   method performClick*(args: ActionArgs) {.optional.}
 
 protocol TextInputProtocol:
+  method wantsSoftwareKeyboard*(): bool {.optional.}
   method insertText*(text: string) {.optional.}
   method setMarkedText*(
     text: string, selectedRange: TextRange, replacementRange: TextRange

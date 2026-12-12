@@ -33,6 +33,7 @@ import integrations/terminalwatch
 import integrations/terminals
 import integrations/resourcelifetimes
 import integrations/devcontrol
+import integrations/iossimulator
 import integrations/backgroundworkershutdown
 
 when isMainModule:

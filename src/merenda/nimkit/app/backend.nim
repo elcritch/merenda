@@ -1,8 +1,5 @@
 import
-  std/[
-    atomics, deques, isolation, locks, math, options, os, osproc, strutils, tables,
-    times,
-  ]
+  std/[atomics, deques, isolation, locks, math, options, os, strutils, tables, times]
 
 import threading/smartptrs
 import sigils/rchannels
@@ -36,11 +33,15 @@ import sigils/selectors
 from sigils/threadBase import SigilThreadPtr
 import sigils/threadExtras
 
-when defined(macosx):
+when defined(ios):
+  import ./uikit
+elif defined(macosx):
   import
     darwin/app_kit/[nscolor, nspasteboard, nsrunningapplication, nswindow, nsworkspace]
   import darwin/foundation/[nsarray, nsstring, nsurl]
   import darwin/objc/runtime
+elif not defined(windows):
+  import std/osproc
 
 import ../drawing/images
 import ../drawing/renderresources
@@ -53,7 +54,7 @@ import ./pasteboards
 import ./workspaces
 import ./windoweffects
 
-when defined(macosx):
+when defined(macosx) and not defined(ios):
   proc setOpaque(window: NSWindow, opaque: BOOL) {.objc: "setOpaque:".}
 
 var nativeEventLoopSigilThread {.threadvar.}: SigilThreadPtr
@@ -80,7 +81,7 @@ proc acknowledgeNativeEventLoopWake*() =
   ## AppKit may consume Siwin's posted event inside menu or panel tracking.
   ## Rearm before draining application work: a racing send is either consumed
   ## by that drain or posts a fresh notification for the next frame.
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     if nativeEventLoopWakerInstalled:
       siwinshim.sharedSiwinGlobals().consumeEventLoopWake()
 
@@ -169,6 +170,7 @@ type
     onResize*: proc() {.closure.}
     onMove*: proc(pos: Point) {.closure.}
     onMouseButton*: proc(event: events.MouseEvent, pressed: bool) {.closure.}
+    onMouseCancelled*: proc() {.closure.}
     onMouseMove*: proc(event: events.MouseEvent, dragging: bool) {.closure.}
     onScroll*: proc(event: events.ScrollEvent) {.closure.}
     onKey*: proc(event: HostKeyEvent) {.closure.}
@@ -912,7 +914,7 @@ proc addType(types: var seq[string], kind: string) =
 
 proc hostReportedChangeCount(provider: NativePasteboardProvider): Option[int] =
   discard provider
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     let pasteboard = NSPasteboard.generalPasteboard()
     if pasteboard != nil:
       return some(pasteboard.changeCount().int)
@@ -1280,7 +1282,7 @@ protocol NativeWorkspaceProviderProtocol of WorkspaceProviderProtocol:
   method workspaceFeatures(
       provider: NativeWorkspaceProvider, workspace: Workspace
   ): WorkspaceFeatures =
-    when defined(macosx):
+    when defined(macosx) and not defined(ios):
       {
         wfOpenUrls, wfOpenFiles, wfRevealFiles, wfLaunchApplications,
         wfActivateApplications,
@@ -1291,7 +1293,7 @@ protocol NativeWorkspaceProviderProtocol of WorkspaceProviderProtocol:
   method workspacePerformOperation(
       provider: NativeWorkspaceProvider, request: WorkspaceOperationRequest
   ): WorkspaceOperationResponse =
-    when defined(macosx):
+    when defined(macosx) and not defined(ios):
       result.handled = true
       let nativeWorkspace = NSWorkspace.sharedWorkspace()
       case request.kind
@@ -1511,7 +1513,8 @@ proc isFocused*(host: HostWindow): bool =
 proc supportsPopupWindows*(host: HostWindow): bool =
   if host.isNil or not host.hostReady:
     return
-  when defined(android) or defined(emscripten) or defined(js) or defined(wasm):
+  when defined(ios) or defined(android) or defined(emscripten) or defined(js) or
+      defined(wasm):
     false
   else:
     not host.xNativeWindow.isNil and not host.xPopupWindowsUnavailable
@@ -1595,6 +1598,8 @@ func sizeTitle(size: IVec2): string =
 proc windowSystemName(window: SiwinWindow): string =
   when defined(linux) or defined(bsd):
     window.siwinDisplayServerName()
+  elif defined(ios):
+    "uikit"
   elif defined(macosx):
     "cocoa"
   elif defined(windows):
@@ -1888,7 +1893,12 @@ proc render*(host: HostWindow, renders: var Renders, logicalSize: Size) =
     host.presentDeferred(host.xRenderer.takeDeferredPresent())
   inc host.xRenderCount
 
-proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
+proc render*(
+    host: HostWindow,
+    scene: RenderScene,
+    logicalSize: Size,
+    clearFrameColor = color(1.0, 1.0, 1.0, 1.0),
+) =
   if not host.isReady or host.xRenderer.isNil or not host.xNativeWindow.opened():
     return
   recordTerminalTrace("render-start", cast[uint64](host), host.xRenderCount.uint64 + 1)
@@ -1914,7 +1924,7 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
   if host.xTransparent:
     scene.renderFrame(host.xRenderer, size, clearFrameColor = clearColor)
   else:
-    scene.renderFrame(host.xRenderer, size)
+    scene.renderFrame(host.xRenderer, size, clearFrameColor = clearFrameColor)
   recordTerminalTrace("render-drawn", cast[uint64](host), host.xRenderCount.uint64 + 1)
   when defined(merenda.devControl):
     if host.captureNextFrame != 0:
@@ -1931,7 +1941,7 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
 
 proc dedicatedRendererSupported*(): bool =
   # Renderer commands retire source-thread ORC registrations before transfer.
-  when not defined(merenda.softwareRenderer):
+  when not defined(ios) and not defined(merenda.softwareRenderer):
     not figrender.runtimeForceOpenGlRequested() and
       siwinshim.backendSupportsDedicatedRenderThread(figrender.PreferredBackendKind)
 
@@ -1996,12 +2006,13 @@ proc configureTransparentPresentation(host: HostWindow) =
   if not host.xTransparent or host.xRenderer.isNil:
     return
   when defined(macosx):
-    if host.xNativeWindow of siwinshim.WindowCocoa:
-      let nativeWindow =
-        cast[NSWindow](siwinshim.WindowCocoa(host.xNativeWindow).nativeWindowHandle())
-      if not nativeWindow.isNil:
-        nativeWindow.setOpaque(false)
-        nativeWindow.setBackgroundColor(NSColor.clearColor())
+    when not defined(ios):
+      if host.xNativeWindow of siwinshim.WindowCocoa:
+        let nativeWindow =
+          cast[NSWindow](siwinshim.WindowCocoa(host.xNativeWindow).nativeWindowHandle())
+        if not nativeWindow.isNil:
+          nativeWindow.setOpaque(false)
+          nativeWindow.setBackgroundColor(NSColor.clearColor())
     when compiles(host.xRenderer.backendState.metalLayer.layer):
       if not host.xRenderer.backendState.metalLayer.layer.isNil:
         host.xRenderer.backendState.metalLayer.setOpaque(false)
@@ -2023,6 +2034,13 @@ proc dispatchMouseButton(host: HostWindow, event: siwinshim.MouseButtonEvent) =
   let nativeWindow = if event.window.isNil: host.xNativeWindow else: event.window
   if nativeWindow.isNil or host.xCallbacks.onMouseButton.isNil:
     return
+  when defined(ios):
+    # Siwin marks a cancelled primary touch as a generated release. Delivering
+    # mouseUp here could submit a button while the app is being suspended.
+    if event.generated and not event.pressed:
+      if not host.xCallbacks.onMouseCancelled.isNil:
+        host.xCallbacks.onMouseCancelled()
+      return
   host.xCallbacks.onMouseButton(
     events.MouseEvent(
       location: host.nativeMousePoint(nativeWindow),
@@ -2041,6 +2059,10 @@ proc dispatchMouseMove(host: HostWindow, event: siwinshim.MouseMoveEvent) =
   let dragging =
     event.kind == siwinshim.MouseMoveKind.moveWhileDragging or
     nativeWindow.mouse.pressed != {}
+  when defined(ios):
+    if not dragging:
+      # Touch input has no hover phase.
+      return
   host.xCallbacks.onMouseMove(
     events.MouseEvent(
       location: host.nativeMousePoint(nativeWindow, event.pos),
@@ -2314,33 +2336,42 @@ proc createHostWindow*(
       resizable = true,
       transparent = transparent,
     )
+    when defined(ios):
+      # The view already has its final scale when UIKit connects the scene.
+      result.configureHostUiScale(scaleOverride)
     result.xRenderer = figrender.newFigRenderer(
       atlasSize = 1024, backendState = siwinshim.SiwinRenderBackend()
     )
     result.xRenderer.setupBackend(result.xNativeWindow)
     result.xPresentationTarget = result.xRenderer.presentationTarget()
-  result.xNativeWindow.pos = ivec2(frame.origin.x.int32, frame.origin.y.int32)
-  result.configureHostUiScale(scaleOverride)
-  if scaleOverride.isNone and result.usesScaledBackingSize(result.xNativeWindow):
-    result.xNativeWindow.size = nativeWindowSize(frame.size, result.configuredUiScale())
+  when not defined(ios):
+    result.xNativeWindow.pos = ivec2(frame.origin.x.int32, frame.origin.y.int32)
+    result.configureHostUiScale(scaleOverride)
+    if scaleOverride.isNone and result.usesScaledBackingSize(result.xNativeWindow):
+      result.xNativeWindow.size =
+        nativeWindowSize(frame.size, result.configuredUiScale())
   result.configureTransparentPresentation()
   result.registerHost()
-  result.installNativeClipboardBridge()
+  when defined(ios):
+    installUIKitPasteboard()
+  else:
+    result.installNativeClipboardBridge()
   result.installEventHandlers()
   result.xNativeWindow.rendersResizeSynchronously = true
 
-  when defined(macosx):
-    # Cocoa's visible first step raises existing windows in creation order.
-    # Realize only this window, just as we do for context-menu popups.
-    result.xNativeWindow.firstStep(makeVisible = false)
-    result.xNativeWindow.visible = true
-  else:
-    result.xNativeWindow.firstStep()
-  # Re-assert the requested frame origin after mapping: the window manager
-  # applies its own placement when a window is mapped and ignores the position
-  # an app set before the window became visible.
-  result.xNativeWindow.pos = ivec2(frame.origin.x.int32, frame.origin.y.int32)
-  result.xNativeWindow.refreshUiScale(result.xAutoScale)
+  when not defined(ios):
+    when defined(macosx):
+      # Cocoa's visible first step raises existing windows in creation order.
+      # Realize only this window, just as we do for context-menu popups.
+      result.xNativeWindow.firstStep(makeVisible = false)
+      result.xNativeWindow.visible = true
+    else:
+      result.xNativeWindow.firstStep()
+    # Re-assert the requested frame origin after mapping: the window manager
+    # applies its own placement when a window is mapped and ignores the position
+    # an app set before the window became visible.
+    result.xNativeWindow.pos = ivec2(frame.origin.x.int32, frame.origin.y.int32)
+    result.xNativeWindow.refreshUiScale(result.xAutoScale)
   result.xReady = true
   when defined(linux) or defined(bsd):
     if scaleOverride.isSome and
@@ -2500,7 +2531,7 @@ proc createPopupHostWindow*(
   result.configureTransparentPresentation()
   result.registerHost()
   result.installEventHandlers()
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     # Cocoa's visible first step raises every existing window in creation order.
     # Show only the popup so its owner's document stacking order is preserved.
     result.xNativeWindow.firstStep(makeVisible = false)
@@ -2529,7 +2560,9 @@ proc pump*(host: HostWindow) =
     host.xRenderer.processImageMessages()
   if host.xRenderRequested:
     nativeWindow.redraw()
-  nativeWindow.serviceWindow()
+  when not defined(ios):
+    # UIKit is already servicing this window from its display link.
+    nativeWindow.serviceWindow()
   if host.isReady and nativeWindow.closed():
     host.markClosed(notify = true)
 

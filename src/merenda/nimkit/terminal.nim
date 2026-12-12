@@ -3,11 +3,15 @@
 when defined(merendaNimkitDynlib):
   include merenda_nimkit_terminal
 else:
-  import terminex/[compactscrollback, ringbuffer, termparser, termscreen, termsessions]
+  import terminex/[compactscrollback, ringbuffer, termparser, termscreen]
+  when not defined(ios):
+    import terminex/termsessions
+    export termsessions
 
   import ./terminal/[terminalfilelinks, terminalpalettes]
 
-  when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
+  when not defined(ios) and
+      (defined(features.merenda.terminal) or defined(features.merenda.kosmo)):
     import ./terminal/terminalviews
     export terminalviews
 
@@ -15,5 +19,4 @@ else:
   export ringbuffer
   export termparser
   export termscreen
-  export termsessions
   export terminalfilelinks, terminalpalettes

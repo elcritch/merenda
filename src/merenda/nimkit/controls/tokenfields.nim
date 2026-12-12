@@ -635,6 +635,9 @@ protocol DefaultTokenFieldEvents of ResponderEventProtocol:
     false
 
 protocol DefaultTokenFieldInput of TextInputProtocol:
+  method wantsSoftwareKeyboard(field: TokenField): bool =
+    field.isEnabled()
+
   method insertText(field: TokenField, text: string) =
     discard field.appendTokenText(text)
 

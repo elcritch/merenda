@@ -795,6 +795,9 @@ proc installTextFieldInputClientMethods(textField: TextField) =
   )
 
 protocol DefaultTextFieldInput of TextInputProtocol:
+  method wantsSoftwareKeyboard(textField: TextField): bool =
+    textField.isEnabled() and textField.isEditable()
+
   method insertText(textField: TextField, text: string) =
     if textField.isEditable() and text.isInsertableText:
       textField.replaceSelectedText(text)

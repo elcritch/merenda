@@ -43,6 +43,8 @@ type
     nkSelectionDidChange
     nkModelMutationDidChange
     nkApplicationDidStopWithoutWindows
+    nkApplicationWillEnterForeground
+    nkApplicationDidEnterBackground
 
   DefaultsChangeKind* = enum
     dckSet
@@ -79,6 +81,7 @@ type
     active*: bool
     hidden*: bool
     terminating*: bool
+    inBackground*: bool
 
   WindowNotificationPayload* = object
     keyWindow*: bool
@@ -216,10 +219,14 @@ func notificationName*(kind: NotificationKind): string =
     "nimkit.application.willFinishLaunching"
   of nkApplicationDidFinishLaunching:
     "nimkit.application.didFinishLaunching"
+  of nkApplicationWillEnterForeground:
+    "nimkit.application.willEnterForeground"
   of nkApplicationDidBecomeActive:
     "nimkit.application.didBecomeActive"
   of nkApplicationDidResignActive:
     "nimkit.application.didResignActive"
+  of nkApplicationDidEnterBackground:
+    "nimkit.application.didEnterBackground"
   of nkApplicationWillHide:
     "nimkit.application.willHide"
   of nkApplicationDidHide:
@@ -289,12 +296,15 @@ func initNotificationPayload*(): NotificationPayload =
   NotificationPayload(kind: npNone)
 
 func initApplicationNotificationPayload*(
-    active = false, hidden = false, terminating = false
+    active = false, hidden = false, terminating = false, inBackground = false
 ): NotificationPayload =
   NotificationPayload(
     kind: npApplication,
     application: ApplicationNotificationPayload(
-      active: active, hidden: hidden, terminating: terminating
+      active: active,
+      hidden: hidden,
+      terminating: terminating,
+      inBackground: inBackground,
     ),
   )
 

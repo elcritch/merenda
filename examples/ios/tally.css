@@ -1,0 +1,23 @@
+view { background: #101725; }
+text-field {
+  background: #1d283c;
+  border-color: #3a4b64;
+  border-radius: 12px;
+  color: #f1f5fb;
+  font-size: var(--font-size);
+  -nimkit-minimum-size: 0px 50px;
+  padding: 8px 12px;
+}
+#total { color: #f1f5fb; font-size: 84px; }
+button {
+  background: #28354c;
+  color: #f1f5fb;
+  border-width: 0;
+  border-radius: 14px;
+  font-size: var(--font-size);
+  -nimkit-minimum-size: 0px 52px;
+  -nimkit-chrome: flat-transparent;
+}
+button:pressed { background: #354765; }
+#add { background: #69e2c5; color: #072a2b; }
+#add:pressed { background: #44bca2; }

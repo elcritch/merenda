@@ -197,6 +197,10 @@ protocol DefaultFieldEditorEvents of ResponderEventProtocol:
       return true
 
 protocol DefaultFieldEditorInput of TextInputProtocol:
+  method wantsSoftwareKeyboard(editor: FieldEditor): bool =
+    let client = editor.client()
+    not client.isNil and client.trySendLocal(wantsSoftwareKeyboard()).get(true)
+
   method insertText(editor: FieldEditor, text: string) =
     if text.isInsertableText():
       TextView(editor).insertTextValue(text)

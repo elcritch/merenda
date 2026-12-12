@@ -179,7 +179,7 @@ proc toNativeState*(state: ButtonState): NativeMenuItemState =
   of bsOn: nmisOn
   of bsMixed: nmisMixed
 
-when defined(macosx):
+when defined(macosx) and not defined(ios):
   import std/tables
 
   import darwin/app_kit/[nsapplication, nsevent, nsimage, nsmenu]

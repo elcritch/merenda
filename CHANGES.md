@@ -12,6 +12,10 @@
   folds the selected section or comment, and Escape clears the selection.
 - Yoggy has a light/dark button beside its theme menu. It switches a theme to
   its `-light` or `-dark` counterpart, or to GitHub's theme when there is none.
+- Run single-window NimKit apps on [iPhone and iPad](docs/ios.md) with UIKit
+  and Metal. Content follows safe areas, the software keyboard and Dynamic
+  Type. Application delegates and notifications now distinguish entering
+  the background from temporarily losing activation.
 - The NimKit shared library exports NimKit's sun and moon icons, so Fixpoint and
   Yoggy draw them inside the library that renders them.
 - Fixpoint and other HTML views keep table columns aligned when cells include

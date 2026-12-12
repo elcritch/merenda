@@ -314,7 +314,7 @@ proc portableLocation(location: WorkspaceSystemLocation): string =
   of wslDownloads:
     getHomeDir() / "Downloads"
   of wslApplications:
-    when defined(macosx): "/Applications" else: ""
+    when defined(macosx) and not defined(ios): "/Applications" else: ""
   of wslApplicationData:
     getDataDir()
   of wslCaches:

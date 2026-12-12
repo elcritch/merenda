@@ -18,7 +18,13 @@
   "src/"
 --nimcache:
   "deps/.nimcache"
-when defined(windows) and defined(vcc):
+when defined(ios):
+  # libbacktrace builds for the host. Keep iOS binaries self-contained.
+  switch("stackTrace", "on")
+  switch("lineTrace", "on")
+  # The iOS arm64 baseline does not promise the CRC instructions used by zippy.
+  switch("define", "zippyNoSimd")
+elif defined(windows) and defined(vcc):
   # Use the configured Developer shell directly; vccexe expands response files
   # into command lines that exceed Windows' limit for large applications.
   switch("vcc.exe", "cl.exe")
@@ -51,7 +57,7 @@ switch("define", "vkCustomLoader")
 # Give bounded TextMate regex probes room for generated native declarations.
 switch("define", "MatterTimedRegexStepLimit=100000")
 
-when not defined(figdrawTextBackend):
+when not defined(ios) and not defined(figdrawTextBackend):
   when defined(harfbuzzyStatic) or defined(features.harfbuzzy.static):
     # FigDraw defaults static builds to Pixie; retain shaping in bundled builds.
     switch("define", "figdrawTextBackend=harfbuzzy")

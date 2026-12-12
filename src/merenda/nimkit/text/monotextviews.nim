@@ -1976,6 +1976,9 @@ protocol DefaultMonoTextViewKeyEquivalents of ResponderCommandDispatchProtocol:
     false
 
 protocol DefaultMonoTextViewInput of TextInputProtocol:
+  method wantsSoftwareKeyboard(view: MonoTextView): bool =
+    view.editable()
+
   method insertText(view: MonoTextView, text: string) =
     if view.xSuppressNextTextInput or mtreKeyDown in view.xCapturedRawEvents:
       view.xSuppressNextTextInput = false

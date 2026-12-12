@@ -5,6 +5,9 @@ export bumpy
 export chroma
 import sigils/features
 
+when defined(ios):
+  import ./iosfonts
+
 when defined(macosx):
   {.passc: "-Wno-incompatible-function-pointer-types".}
 
@@ -223,18 +226,22 @@ const
   LayoutPriorityLow* = LayoutPriority(250.0'f32)
   LayoutPriorityHigh* = LayoutPriority(750.0'f32)
   LayoutPriorityRequired* = LayoutPriority(1000.0'f32)
-  DefaultFontSize* = 13.0'f32
+  DefaultFontSize* = when defined(ios): 17.0'f32 else: 13.0'f32
   # Use standalone macOS faces so every FigDraw backend can both shape and
   # rasterize the defaults; Helvetica and Menlo resolve to font collections.
   DefaultFontName* =
-    when defined(macosx):
+    when defined(ios):
+      "system-ui"
+    elif defined(macosx):
       "SFNS.ttf"
     elif defined(windows):
       "Segoe UI"
     else:
       "Noto Sans"
   DefaultMonospaceFontName* =
-    when defined(macosx):
+    when defined(ios):
+      "SFUIMono.ttf"
+    elif defined(macosx):
       "SFNSMono.ttf"
     elif defined(windows):
       "Consolas"
@@ -344,7 +351,9 @@ proc fontSizeOverrideFromEnv*(): Option[FontSizeOverride] =
 proc defaultFontSize*(): float32 =
   let override = fontSizeOverrideFromEnv()
   if override.isSome:
-    override.get().size
+    return override.get().size
+  when defined(ios):
+    bodyFontSize()
   else:
     DefaultFontSize
 
