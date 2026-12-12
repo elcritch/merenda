@@ -29,7 +29,7 @@ import
     filesearchpanel, filetree, gitdiff, githubviewer, hintsmode, inputtranslation,
     matterworkers, moe, moehighlighting, panedocuments, panekeys, quickopen, recovery,
     scrolling, searchbar, settings, shortcutpresentation, shortcuts, stickies,
-    terminalsearch, textbackendlogging, viewersearch, updater, tmuxcontrol,
+    terminalsearch, textbackendlogging, viewersearch, updater, tmuxcontrol, workflows,
   ]
 
 export
@@ -92,3 +92,4 @@ include application_types
 include application_editor
 include application_dock
 include application_windows
+include application_workflows

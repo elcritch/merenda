@@ -19,6 +19,9 @@
 - `nim build_apps` and `nim install_apps` accept lists of Fixpoint, Yoggy, and
   Kosmo. The build task writes to fixed app folders under `build/`. Fixpoint
   and Yoggy use one build of the NimKit shared library and bindings.
+- Kosmo's **File > Workflows** menu can reopen the last project or save
+  several named layouts. Each opens in a new window with the saved file tabs,
+  editor splits, cursor positions, and sidebar.
 - Kosmo release builds use HarfNim 0.3.6 or newer for shaping and bidirectional
   text on all platforms, including the static Linux build.
 - Merenda Settings offers Off, Light, and Full font hinting with HarfNim.
