@@ -200,7 +200,7 @@ proc toggleSidebarTab(frontend: KosmoApplication, index: int) =
     discard frontend.showFindInFiles()
 
 proc showQuickOpen*(frontend: KosmoApplication): bool {.discardable.} =
-  ## Present the fuzzy project-file picker and open its selected file.
+  ## Search project files or type `>` to run a Kosmo command.
   if frontend.isNil or frontend.quickOpenPanel.isNil or frontend.fileTree.isNil:
     return
   let weakFrontend = frontend.unsafeWeakRef()
@@ -2527,6 +2527,14 @@ proc newKosmoApplication*(
   documentView.onQuickOpen = proc() =
     if not frontendRef.isNil:
       discard frontendRef{}.showQuickOpen()
+  quickOpenPanel.onUnhandledCommand = proc(identifier: string) =
+    # A sidebar can open Quick Open without an editor in its responder chain.
+    if not frontendRef.isNil:
+      let
+        frontend = frontendRef{}
+        item = frontend.application.mainMenu().findNestedMenuItem(identifier)
+      if not item.isNil:
+        discard item.perform(frontend.window.keyDispatchTarget())
   documentView.onNewTerminal = proc() =
     if not frontendRef.isNil:
       discard frontendRef{}.newTerminal()

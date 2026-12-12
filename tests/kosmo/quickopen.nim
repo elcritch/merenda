@@ -1,4 +1,4 @@
-import std/[options, os, osproc, tempfiles, unicode, unittest]
+import std/[options, os, osproc, tempfiles, times, unicode, unittest]
 
 import figdraw
 
@@ -22,6 +22,102 @@ proc renderedText(node: Fig): string =
     result.add node.textLayout.displayRune(glyphIndex)
 
 suite "Kosmo quick open":
+  test "command search survives project updates and preserves the file search mode":
+    let
+      root = createTempDir("kosmo-quick-open-commands-", "")
+      panel = newQuickOpenPanel(root)
+      window = newWindow("Quick open commands", frame = rect(0, 0, 640, 500))
+      results = panel.resultsView
+    defer:
+      window.close()
+      panel.workspaceFiles.close()
+      removeDir(root)
+    window.setContentView(panel)
+    panel.regularExpression = true
+    require panel.present(window, root, nil)
+    require panel.isLoading()
+    require window.dispatchTextInput(">")
+    check panel.boxTitle == "Run Command"
+    check not panel.progressIndicator.animating()
+    check results.choiceIndex("Select All") >= 0
+    require window.dispatchKeyDown(KeyEvent(key: keyBackspace))
+    check panel.progressIndicator.animating()
+    check results.itemText(0) == "Loading files…"
+    require window.dispatchTextInput("> split")
+    require results.itemCount() == 2
+    check results.itemText(0) == "Split Below"
+    require window.dispatchKeyDown(KeyEvent(key: keyArrowDown))
+    require panel.highlightedIndex() == 1
+    writeFile(root / "split.nim", "")
+    panel.workspaceFiles.refresh()
+    require panel.workspaceFiles.waitForFiles(timeoutMilliseconds = 60_000)
+    check not panel.isLoading()
+    check panel.highlightedIndex() == 1
+    check results.itemText(1) == "Split Right"
+    check panel.highlightedFile() == ""
+
+    require window.dispatchTextInput("[")
+    check panel.searchError() == ""
+    check results.itemText(0) == "No matching commands"
+    check not results.itemIsEnabled(0)
+    require window.dispatchKeyDown(KeyEvent(key: keyEnter))
+    check panel.isOpen()
+    panel.queryField.selectedRange = initTextRange(0, panel.queryField.text().runeLen)
+    require window.dispatchTextInput(r"\.nim$")
+    check panel.regularExpression
+    check panel.boxTitle == "Open File"
+    check panel.filteredFiles() == @["split.nim"]
+
+  test "command activation restores the prior editor and uses the configured actions":
+    let
+      root = createTempDir("kosmo-quick-open-dispatch-", "")
+      frontend = newKosmoApplication(
+        newApplication("Quick Open command test"),
+        filePath = root,
+        monitorsGitStatus = false,
+      )
+      window = frontend.window
+      panel = frontend.quickOpenPanel
+      results = panel.resultsView
+      editor = frontend.editorView.editor
+    defer:
+      frontend.close()
+      removeDir(root)
+    window.setContentView(frontend.contentView)
+    frontend.contentView.layoutSubtreeIfNeeded()
+    require window.makeFirstResponder(frontend.editorView)
+    require editor.handleKey("i")
+    require editor.handleTextInput("alpha beta")
+    require editor.handleKey("Esc")
+    require frontend.showQuickOpen()
+    require window.dispatchTextInput(">sElAll")
+    require results.itemText(0) == "Select All"
+    require window.dispatchKeyDown(KeyEvent(key: keyEnter))
+    check not panel.isOpen()
+    check window.firstResponder() == frontend.editorView
+    check editor.selectedText() == "alpha beta"
+
+    let bindings = root / "shortcuts.json"
+    writeFile(bindings, """{"kosmo.newFile": "ctrl-alt-n"}""")
+    require frontend.loadKosmoKeyBindings(bindings).applied == 1
+    let tabCount = editor.tabs().len
+    require window.makeFirstResponder(frontend.fileTree)
+    require frontend.showQuickOpen()
+    check panel.boxTitle == "Open File"
+    require window.dispatchTextInput(">quick open")
+    discard window.animationScheduler().tick(initDuration(seconds = 1))
+    frontend.contentView.layoutSubtreeIfNeeded()
+    require window.clickAt(results.pointToWindow(initPoint(20, 10)))
+    # The mouse-up must leave the newly opened picker intact.
+    require panel.isOpen()
+    check panel.queryField.text == ""
+    require window.dispatchTextInput("> KOSMO.newFile")
+    require results.itemText(0) == "New File"
+    check results.itemKeyEquivalentText(0) == "Ctrl+Option+N"
+    require window.dispatchKeyDown(KeyEvent(key: keyEnter))
+    check not panel.isOpen()
+    check editor.tabs().len == tabCount + 1
+
   test "displayed paths sort alphabetically across roots and break fuzzy ties":
     let
       root = createTempDir("kosmo-quick-open-order-", "")
