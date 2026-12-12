@@ -76,6 +76,7 @@ type
     ## viewer while documentation downloads.
     sectionBox: YoggySectionBox
     themeButton: nimkit.PopupMenuButton
+    colorModeButton: nimkit.Button
     smallerButton: nimkit.Button
     largerButton: nimkit.Button
     viewer: nimkit.MarkdownView
@@ -791,6 +792,24 @@ proc themeFiles(browser: YoggyBrowser): seq[string] =
 
 proc reloadThemeMenu(browser: YoggyBrowser)
 
+proc usesDarkReaderTheme*(browser: YoggyBrowser): bool =
+  ## Return whether the page currently shows a dark reader theme.
+  let background = browser.viewer.markdownStyle().backgroundColor
+  if background.a <= 0.0'f32:
+    return browser.usesDarkAppearance()
+  0.2126'f32 * background.r + 0.7152'f32 * background.g + 0.0722'f32 * background.b <
+    0.5'f32
+
+proc showColorMode(browser: YoggyBrowser) =
+  let button = browser.page.colorModeButton
+  if browser.usesDarkReaderTheme():
+    button.icon = sunIcon()
+    button.accessibilityLabel = "Switch to a light reader theme"
+  else:
+    button.icon = moonIcon()
+    button.accessibilityLabel = "Switch to a dark reader theme"
+  button.toolTip = button.accessibilityLabel()
+
 proc applyReaderTheme*(browser: YoggyBrowser) =
   ## Color pages with the chosen reader theme, or with a GitHub theme that
   ## matches the window's appearance when none is chosen.
@@ -812,6 +831,7 @@ proc applyReaderTheme*(browser: YoggyBrowser) =
     browser.viewer.contentTheme = nimkit.loadContentTheme(browser.themeDirectory / name)
   except CatchableError:
     discard
+  browser.showColorMode()
 
 func readerTheme*(browser: YoggyBrowser): string =
   ## Return the chosen theme file, or an empty string when following the appearance.
@@ -822,6 +842,20 @@ proc `readerTheme=`*(browser: YoggyBrowser, fileName: string) =
   browser.themeName = fileName
   browser.applyReaderTheme()
   browser.reloadThemeMenu()
+
+proc toggleColorMode*(browser: YoggyBrowser) =
+  ## Switch between light and dark reader themes. A theme with a `-dark` or
+  ## `-light` counterpart switches to it; any other theme switches to GitHub's.
+  let
+    dark = browser.usesDarkReaderTheme()
+    (current, wanted) = (if dark: ("-dark", "-light") else: ("-light", "-dark"))
+    name = browser.themeName.changeFileExt("")
+  if name.endsWith(current):
+    let counterpart = name[0 ..< name.len - current.len] & wanted & ".toml"
+    if fileExists(browser.themeDirectory / counterpart):
+      browser.readerTheme = counterpart
+      return
+  browser.readerTheme = "gitHub" & wanted & ".toml"
 
 proc newThemeItem(
     browser: WeakRef[YoggyBrowser], title, fileName: string
@@ -915,7 +949,8 @@ protocol YoggyPageLayout of nimkit.ViewLayoutProtocol:
       top = YoggyControlInset
       largerX = width - YoggyControlInset - YoggySizeButtonWidth
       smallerX = largerX - 4 - YoggySizeButtonWidth
-      themeX = smallerX - YoggyControlSpacing - YoggyThemeButtonWidth
+      colorModeX = smallerX - YoggyControlSpacing - YoggySizeButtonWidth
+      themeX = colorModeX - 4 - YoggyThemeButtonWidth
       sectionsWidth = clamp(
         themeX - YoggyControlSpacing - YoggyControlInset, 0, YoggySectionsMaxWidth
       )
@@ -925,6 +960,9 @@ protocol YoggyPageLayout of nimkit.ViewLayoutProtocol:
     )
     page.themeButton.setFrameFromLayout(
       nimkit.rect(max(themeX, 0), top, YoggyThemeButtonWidth, YoggyControlHeight)
+    )
+    page.colorModeButton.setFrameFromLayout(
+      nimkit.rect(max(colorModeX, 0), top, YoggySizeButtonWidth, YoggyControlHeight)
     )
     page.smallerButton.setFrameFromLayout(
       nimkit.rect(max(smallerX, 0), top, YoggySizeButtonWidth, YoggyControlHeight)
@@ -978,6 +1016,15 @@ proc newTextSizeButton(
     discard sender
     if not browser.isNil:
       browser[].changeTextSize(steps)
+
+proc newColorModeButton(browser: WeakRef[YoggyBrowser]): nimkit.Button =
+  result = nimkit.newButton("")
+  result.addStyleClass(nimkit.ToolbarButtonStyleClass)
+  result.action = nimkit.actionSelector("yoggy.toggleColorMode")
+  result.target = nimkit.newActionTarget(result.action) do(sender: nimkit.DynamicAgent):
+    discard sender
+    if not browser.isNil:
+      browser[].toggleColorMode()
 
 proc newYoggyBrowser*(libraryDirectory = defaultYoggyLibraryDirectory()): YoggyBrowser =
   ## Create a browser over the documentation sets installed in `libraryDirectory`.
@@ -1045,6 +1092,7 @@ proc newYoggyBrowser*(libraryDirectory = defaultYoggyLibraryDirectory()): YoggyB
   result.page = YoggyPage(
     sectionBox: result.newSectionBox(),
     themeButton: nimkit.newPopupMenuButton("Automatic", nimkit.newMenu("Theme")),
+    colorModeButton: newColorModeButton(result.unsafeWeakRef()),
     smallerButton:
       newTextSizeButton(result.unsafeWeakRef(), "A−", "Smaller text", steps = -1),
     largerButton:
@@ -1058,9 +1106,11 @@ proc newYoggyBrowser*(libraryDirectory = defaultYoggyLibraryDirectory()): YoggyB
   result.page.themeButton.accessibilityLabel = "Reader theme"
   result.page.themeButton.toolTip = "Reader theme"
   result.page.themeButton.controlScrollRows = int(YoggyControlScrollMultiplier)
+  result.showColorMode()
   for child in [
     nimkit.View(result.page.sectionBox), result.page.themeButton,
-    result.page.smallerButton, result.page.largerButton, result.viewer, spinner,
+    result.page.colorModeButton, result.page.smallerButton, result.page.largerButton,
+    result.viewer, spinner,
   ]:
     result.page.addSubview(child)
   result.textScaleIndex = YoggyDefaultTextScale

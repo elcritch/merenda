@@ -1259,6 +1259,42 @@ suite "Kosmo file browser item actions":
     check actions == @[(root, ftiaRemoveRoot)]
     require window.dispatchKeyDown(KeyEvent(key: keyEscape, keyCode: keyEscape.ord))
 
+  test "revealing the active file opens the sidebar and scrolls to its nested row":
+    let
+      root = createTempDir("kosmo-reveal-active-file-", "")
+      outer = root / "zz-outer"
+      inner = outer / "inner"
+      target = inner / "target.txt"
+    for index in 0 ..< 40:
+      createDir(root / ("folder-" & align($index, 2, '0')))
+    createDir(inner)
+    writeFile(target, "target")
+    let frontend = newKosmoApplication(
+      newApplication("Kosmo Reveal Active File"), root, monitorsGitStatus = false
+    )
+    defer:
+      frontend.close()
+      removeDir(root)
+    let tree = frontend.fileTree
+    require tree.workspaceFiles.waitForFiles()
+    frontend.window.setContentView(frontend.contentView)
+    frontend.contentView.layoutSubtreeIfNeeded()
+    frontend.splitView.setPaneCollapsed(0, true)
+    require frontend.openPath(target)
+    require not tree.isItemExpanded(outer)
+
+    require frontend.revealActiveFile()
+    check not frontend.splitView.isPaneCollapsed(0)
+    check tree.isItemExpanded(outer)
+    check tree.isItemExpanded(inner)
+    check tree.selectedItemIdentifier() == target
+    let targetRow = tree.rowForItem(target)
+    var visible: bool
+    for row in tree.visibleRowSummaries():
+      if row.index == targetRow:
+        visible = true
+    check visible
+
   test "copy path actions retain the clicked item and use its containing project root":
     let
       workspace = createTempDir("kosmo-copy-tree-path-", "")

@@ -1392,7 +1392,7 @@ suite "Kosmo Git diff":
     check panel.snapshot.comparison.toWorkingTree or
       panel.snapshot.comparison.kind == gdckWorkingTree
     check panel.fromHistoryButton.menu().len == 5
-    for index, title in ["-", "^", "^2", "^3", "First commit"]:
+    for index, title in ["-", "^", "^2", "^3", "Parent commit"]:
       check panel.fromHistoryButton.menu()[index].title == title
     check not panel.fromRevisionButton.hidden
     check not panel.toRevisionButton.hidden
@@ -1580,8 +1580,8 @@ suite "Kosmo Git diff":
     check panel.fromHistoryButton.title == "-"
     check panel.snapshot.files.len == 0
 
-  test "first commit selection follows the branch on either side of the diff":
-    let root = createTempDir("kosmo-git-diff-first-commit-", "")
+  test "parent commit selection finds where the branch forked on either side":
+    let root = createTempDir("kosmo-git-diff-parent-commit-", "")
     defer:
       removeDir(root)
     initRepository(root)
@@ -1599,6 +1599,7 @@ suite "Kosmo Git diff":
     writeFile(root / "main.txt", "main\n")
     git(root, "add", ".")
     git(root, "commit", "-qm", "main advances")
+    git(root, "branch", "topic")
     git(root, "checkout", "-q", "feature")
     git(root, "merge", "-q", "--no-edit", "main")
     writeFile(root / "working.txt", "working\n")
@@ -1608,40 +1609,53 @@ suite "Kosmo Git diff":
       panel.close()
     panel.frame = rect(0, 0, 300, 600)
     require panel.waitForDiff()
-    require panel.fromHistoryButton.menu()["kosmo.gitDiff.from.history.First"].perform(
+    require panel.fromHistoryButton.menu()["kosmo.gitDiff.from.history.Parent"].perform(
       panel
     )
     require panel.waitForDiff()
     check panel.snapshot.errorMessage == ""
     check panel.fromRevisionButton.title == "feature"
     panel.layoutSubtreeIfNeeded()
-    check "First" in panel.fromHistoryButton.renderedControlText()
+    check "Parent" in panel.fromHistoryButton.renderedControlText()
     check panel.toHistoryButton.title == "^*"
+    # The fork point is the base commit, so both feature commits and the merged
+    # main change appear, and feature.txt shows as newly added.
     require panel.snapshot.files.len == 3
+    check panel.snapshot.files[1].path == "main.txt"
     check panel.snapshot.files[2].path == "working.txt"
     require panel.snapshot.files[0].path == "feature.txt"
+    check panel.snapshot.files[0].status == gdfsAdded
     require panel.requestFilePatch(0)
     require panel.waitForDiff()
-    check "-first\n+second" in panel.snapshot.files[0].patch
+    check "+second" in panel.snapshot.files[0].patch
+    check "-first" notin panel.snapshot.files[0].patch
 
-    require panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.First"].perform(
+    require panel.toHistoryButton.menu()["kosmo.gitDiff.to.history.Parent"].perform(
       panel
     )
     require panel.waitForDiff()
     check panel.snapshot.errorMessage == ""
-    check panel.toHistoryButton.title == "First"
+    check panel.toHistoryButton.title == "Parent"
     check panel.snapshot.files.len == 0
 
+    # The default branch did not fork from another branch.
     require panel.toRevisionButton.menu()["kosmo.gitDiff.to.refs/heads/main"].perform(
       panel
     )
     require panel.waitForDiff()
-    check panel.snapshot.errorMessage == ""
     check panel.toRevisionButton.title == "main"
-    check panel.toHistoryButton.title == "First"
+    check panel.toHistoryButton.title == "Parent"
+    check "has no parent commit" in panel.snapshot.errorMessage
+
+    require panel.toRevisionButton.menu()["kosmo.gitDiff.to.refs/heads/topic"].perform(
+      panel
+    )
+    require panel.waitForDiff()
+    # A branch with no commits of its own sits on its fork point, main's tip.
+    check panel.snapshot.errorMessage == ""
     require panel.snapshot.files.len == 1
-    check panel.snapshot.files[0].path == "feature.txt"
-    check panel.snapshot.files[0].status == gdfsDeleted
+    check panel.snapshot.files[0].path == "main.txt"
+    check panel.snapshot.files[0].status == gdfsAdded
 
   test "working tree selection remains available without a branch or initial commit":
     for detached in [false, true]:

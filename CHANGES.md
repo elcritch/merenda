@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Fixpoint opens a story when you press Enter on it or click it. Moving the
+  selection with the arrow keys no longer loads each article. In the article or
+  comments, Enter selects the paragraph, heading or comment nearest the top.
+  Up and down then move between them, with comments in thread order. Enter
+  folds the selected section or comment, and Escape clears the selection.
+- Yoggy has a light/dark button beside its theme menu. It switches a theme to
+  its `-light` or `-dark` counterpart, or to GitHub's theme when there is none.
+- The NimKit shared library exports NimKit's sun and moon icons, so Fixpoint and
+  Yoggy draw them inside the library that renders them.
 - Fixpoint and other HTML views keep table columns aligned when cells include
   small print. Table text uses one size, with small print shown in a muted color.
 - `nim build_apps` and `nim install_apps` accept lists of Fixpoint, Yoggy, and
@@ -65,9 +74,10 @@
   News reader uses it for story votes.
 - Kosmo's Markdown preview buttons use the theme's standard padding. The font
   size buttons read `A−` and `A+`, as in Yoggy.
-- In Kosmo Git Diff, choose **First commit** from either history menu to select
-  the oldest first-parent commit on that branch outside the repository's default
-  branch. On the default branch, it selects the oldest available commit.
+- In Kosmo Git Diff, choose **Parent commit** from either history menu to select
+  the commit the branch forked from: the parent of its oldest first-parent commit
+  outside the repository's default branch. The default branch has no parent
+  commit.
 - The Hacker News reader can log in and vote. Arrows beside stories and
   comments, or `u` for the selected story, upvote, downvote where Hacker News
   allows it, and take votes back. Only the session cookie is saved, in a file
