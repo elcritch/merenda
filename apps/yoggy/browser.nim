@@ -8,7 +8,10 @@ import sigils/[core, threadProxies, threads]
 import merenda/foundation/[backgroundworkers, urls]
 import merenda/services/assetcache
 import merenda/nimkit as nimkit
-from merenda/nimkit/view/viewgeometry import setFrameFromLayout
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_viewgeometry import setFrameFromLayout
+else:
+  from merenda/nimkit/view/viewgeometry import setFrameFromLayout
 import merenda/nimkit/text/htmlmarkdown
 import ./docsets/[devdocs, markdowndocs]
 
@@ -341,8 +344,10 @@ proc showSectionText(box: YoggySectionBox, text: string) =
   if manager.isNil:
     box.stringValue = text
   else:
-    manager.withUndoRegistrationDisabled:
-      box.stringValue = text
+    manager.disableUndoRegistration()
+    defer:
+      manager.enableUndoRegistration()
+    box.stringValue = text
 
 proc filterSections(box: YoggySectionBox, filter: string) =
   ## Narrow the listed sections to those containing `filter` and show them.

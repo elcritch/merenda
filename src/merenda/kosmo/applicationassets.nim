@@ -291,11 +291,16 @@ proc composeAppearance*(
       builder[role, nimkit.StyleFontSize] = fontSize
   result.theme = builder.finish()
 
-func merendaTextRendering(config: KosmoConfig): nimkit.TextRenderingSettings =
-  result.positioning = parseEnum[nimkit.GlyphPositioning](
-    config.merendaGlyphPositioning, nimkit.gpAutomatic
+proc merendaTextRendering(config: KosmoConfig): nimkit.TextRenderingSettings =
+  result = nimkit.defaultTextRenderingSettings()
+  if config.merendaGlyphPositioning.len > 0:
+    result.positioning = parseEnum[nimkit.GlyphPositioning](
+      config.merendaGlyphPositioning, result.positioning
+    )
+    result.lcdFiltering = config.merendaLcdFiltering
+  result.hinting = parseEnum[nimkit.TextHinting](
+    config.merendaTextHinting.capitalizeAscii(), result.hinting
   )
-  result.lcdFiltering = config.merendaLcdFiltering
 
 proc applyKosmoAppearance(app: nimkit.Application, config: KosmoConfig) =
   if app.isNil:
@@ -306,7 +311,7 @@ proc applyKosmoAppearance(app: nimkit.Application, config: KosmoConfig) =
   app.invertScrolling = config.merendaInvertScrolling
   if config.merendaUiScale > 0.0'f32:
     app.uiScale = config.merendaUiScale
-  if config.merendaGlyphPositioning.len > 0:
+  if config.merendaGlyphPositioning.len > 0 or config.merendaTextHinting.len > 0:
     app.textRendering = config.merendaTextRendering()
   app.merendaSettingsAutoSaveDefaults = config.merendaAutoSaveDefaults
 

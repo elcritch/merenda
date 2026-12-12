@@ -94,19 +94,25 @@ suite "nimkit backend":
       check screenshot.width > 0 and screenshot.height > 0
       let pixel = screenshot[5, 5]
       check pixel.r > 200 and pixel.g < 30 and pixel.b < 30 and pixel.a == 255
-      let nativeWindow = host.nativeWindowOrNil()
+      let
+        nativeWindow = host.nativeWindowOrNil()
+        pendingHandlers = nativeWindow.eventsHandler
       host.close()
-      nativeWindow.eventsHandler.onResize(
-        figdrawSiwin.ResizeEvent(window: nativeWindow)
-      )
-      nativeWindow.eventsHandler.onStateBoolChanged(
+      check nativeWindow.eventsHandler.onResize.isNil
+      check nativeWindow.eventsHandler.onStateBoolChanged.isNil
+      check nativeWindow.eventsHandler.onPopupDone.isNil
+
+      # Callbacks already queued before close must ignore the closed host.
+      require not pendingHandlers.onResize.isNil
+      require not pendingHandlers.onStateBoolChanged.isNil
+      require not pendingHandlers.onPopupDone.isNil
+      pendingHandlers.onResize(figdrawSiwin.ResizeEvent(window: nativeWindow))
+      pendingHandlers.onStateBoolChanged(
         figdrawSiwin.StateBoolChangedEvent(
           window: nativeWindow, kind: figdrawSiwin.StateBoolChangedEventKind.focus
         )
       )
-      nativeWindow.eventsHandler.onPopupDone(
-        figdrawSiwin.PopupEvent(window: nativeWindow)
-      )
+      pendingHandlers.onPopupDone(figdrawSiwin.PopupEvent(window: nativeWindow))
 
   when defined(windows) and defined(figdrawTestVulkanInitFailure) and
       not defined(merendaTestGpuFailure):

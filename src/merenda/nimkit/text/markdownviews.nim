@@ -1434,10 +1434,14 @@ func tableAttributes(cell: MarkdownTableCell, index: int): TextAttributes =
       low = middle + 1
     else:
       high = middle
-  if low < cell.runs.len:
-    cell.runs[low].attributes
-  else:
-    cell.paddingAttributes
+  if low == cell.runs.len:
+    return cell.paddingAttributes
+  result = cell.runs[low].attributes
+  # Columns are padded in monospaced characters. Keep inline text on the
+  # same grid as the padding, even for small print and fallback scripts.
+  # Attachments use their font size to reserve vertical space.
+  if not result.hasAttachment:
+    result.fontSize = cell.paddingAttributes.fontSize
 
 func tableWhitespace(cell: MarkdownTableCell, index: int, value: Rune): bool =
   value.isWhiteSpace and not cell.tableAttributes(index).hasAttachment

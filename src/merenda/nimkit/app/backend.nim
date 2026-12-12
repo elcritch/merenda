@@ -191,6 +191,10 @@ type
     kind*: ThreadHostEventKind
     renderCount*: Natural
     renderId*: uint64
+    resizeCompletionExpired*: bool
+    deferredPresent*: siwinshim.SiwinDeferredPresent
+      ## A rendered frame the window's thread must present, because its
+      ## snapshot requested `synchronousPresent`.
     when defined(merenda.devControl):
       capture*: RenderCapture
 
@@ -210,10 +214,15 @@ type
       ## The window's device pixels per point when the frame was submitted.
     renderId*: uint64
     targetGeneration*: uint64
+    synchronousPresent*: bool
+      ## Leave presentation to the window's thread, which waits for this frame
+      ## while it handles a native resize.
+    resizeCompletion: siwinshim.ResizeCompletion
     usesFragments*: bool
     sceneUpdate*: RenderSceneUpdate
     when defined(merenda.devControl):
       captureNextFrame*: uint64
+      captureFirstRenderId: uint64
 
   ThreadRenderSnapshotStatus* = enum
     trssAccepted
@@ -267,6 +276,7 @@ type
     rendererWakeups: RChan[bool]
     when defined(merenda.devControl):
       captureNextFrame: uint64
+      captureFirstRenderId: uint64
 
   HostWindow* = ref object
     xNativeWindow: SiwinWindow
@@ -284,6 +294,7 @@ type
     xUiScaleOverride: float32
     xTransparent: bool
     xSoftwareRendering: bool
+    xSynchronousPresent: bool
     xResources: RenderResourceManager
     when defined(merenda.devControl):
       captureNextFrame: uint64
@@ -300,6 +311,8 @@ type
     logicalSize: Size
     pixelScale: float32
     transparent: bool
+    synchronousPresent: bool
+    resizeCompletion: siwinshim.ResizeCompletion
     renderCount: Natural
     lastScene: RenderScene
     lastSceneIdentity: uint64
@@ -307,6 +320,7 @@ type
     lastFragmentResources: RenderResourceSnapshot
     when defined(merenda.devControl):
       captureNextFrame: uint64
+      lastCaptureFirstRenderId: uint64
 
   ThreadRenderer* = ref object
     commands: RChan[ThreadRendererCommand]
@@ -458,6 +472,7 @@ proc runThreadRenderer(start: ThreadRendererStart) {.thread.} =
     try:
       start.renderer.run()
     finally:
+      figrender.clearThreadTextCaches()
       start.threadId[].store(-1, moRelease)
       start.finished[].store(true, moRelease)
 
@@ -523,9 +538,12 @@ proc submitRenders*(
     logicalSize: Size,
     resources: sink RenderResourceManifest = nil,
     pixelScale = figUiScale(),
+    synchronousPresent = false,
 ): bool {.discardable.} =
   ## Queues a frame for the render thread. `pixelScale` defaults to the scale
-  ## of the window whose geometry was synchronized last.
+  ## of the window whose geometry was synchronized last. With
+  ## `synchronousPresent`, the frame's `theRendered` event carries it for the
+  ## window's thread to present.
   if host.isNil or renders.isNil:
     return false
   inc host.nextRenderId
@@ -540,22 +558,61 @@ proc submitRenders*(
       pixelScale: pixelScale,
       renderId: renderId,
       targetGeneration: host.targetGeneration,
+      synchronousPresent: synchronousPresent,
     )
   )
   host.rendererWakeups.wakeRenderer()
   host.renderRequested = true
   true
 
+proc acknowledgeRender*(host: ThreadHostClient, renderId: uint64) =
+  if host.isNil or renderId == 0:
+    return
+  if renderId >= host.nextRenderId:
+    host.renderRequested = false
+  while host.pendingResources.len > 0 and
+      host.pendingResources.peekFirst().renderId <= renderId:
+    var lease = host.pendingResources.popFirst()
+    host.activeResources = move lease.resources
+    if not lease.scene.isNil:
+      lease.scene.acknowledgeRenderGeneration(lease.sceneGeneration)
+      host.acknowledgedSceneIdentity = lease.sceneIdentity
+      host.acknowledgedSceneGeneration = lease.sceneGeneration
+      host.forceFullSceneUpdate = false
+
+proc acknowledgeQueuedRenders(host: ThreadHostClient) =
+  # Cocoa may deliver multiple resize callbacks before the application pumps
+  # the result queue. Advance the leases now and leave event delivery to the pump.
+  let queue = host.channels.events
+  if queue.raw.isNil:
+    return
+  var renderId: uint64
+  withLock queue.raw[].lock:
+    for event in queue.raw[].pending:
+      # The pump must process rejection and target changes in order.
+      if event.kind != theRendered:
+        break
+      renderId = event.renderId
+  host.acknowledgeRender(renderId)
+
 proc submitRenderScene*(
     host: ThreadHostClient,
     scene: RenderScene,
     logicalSize: Size,
     pixelScale = figUiScale(),
+    synchronousPresent = false,
+    resizeCompletion: siwinshim.ResizeCompletion = default(siwinshim.ResizeCompletion),
 ): bool {.discardable.} =
   ## Submits a cumulative, independently owned fragment update. `pixelScale`
   ## defaults to the scale of the window whose geometry was synchronized last.
+  ## Pass `resizeCompletion` to synchronize a native resize through Siwin.
+  ## With `synchronousPresent` alone, the frame's `theRendered` event carries
+  ## any deferred presentation for the window's thread.
   if host.isNil or scene.isNil:
     return false
+
+  if synchronousPresent or not resizeCompletion.isNil:
+    host.acknowledgeQueuedRenders()
 
   inc host.nextRenderId
   let
@@ -581,31 +638,20 @@ proc submitRenderScene*(
     pixelScale: pixelScale,
     renderId: renderId,
     targetGeneration: host.targetGeneration,
+    synchronousPresent: synchronousPresent,
+    resizeCompletion: resizeCompletion,
     usesFragments: true,
     sceneUpdate: ensureMove update,
   )
   when defined(merenda.devControl):
+    # A newer resize snapshot can replace this one before it reaches the worker.
     snapshot.captureNextFrame = host.captureNextFrame
-    host.captureNextFrame = 0
+    snapshot.captureFirstRenderId = host.captureFirstRenderId
   host.channels.renders.pushLatest(ensureMove snapshot)
   host.rendererWakeups.wakeRenderer()
   host.renderRequested = true
   recordTerminalTrace("submit-end", host.id, renderId)
   true
-
-proc acknowledgeRender*(host: ThreadHostClient, renderId: uint64) =
-  if host.isNil or renderId == 0:
-    return
-  host.renderRequested = renderId < host.nextRenderId
-  while host.pendingResources.len > 0 and
-      host.pendingResources.peekFirst().renderId <= renderId:
-    var lease = host.pendingResources.popFirst()
-    host.activeResources = move lease.resources
-    if not lease.scene.isNil:
-      lease.scene.acknowledgeRenderGeneration(lease.sceneGeneration)
-      host.acknowledgedSceneIdentity = lease.sceneIdentity
-      host.acknowledgedSceneGeneration = lease.sceneGeneration
-      host.forceFullSceneUpdate = false
 
 proc rejectRenderUpdate*(host: ThreadHostClient, renderId: uint64) =
   ## Drops rejected leases and forces the next fragment submission to be full.
@@ -629,7 +675,13 @@ proc clearRenderResources*(host: ThreadHostClient) =
   host.forceFullSceneUpdate = true
 
 proc pollEvent*(host: ThreadHostClient, event: var ThreadHostEvent): bool =
-  not host.isNil and host.channels.events.poll(event)
+  if host.isNil or not host.channels.events.poll(event):
+    return false
+  when defined(merenda.devControl):
+    if event.kind == theRendered and event.capture.id == host.captureNextFrame and
+        event.renderId >= host.captureFirstRenderId:
+      host.captureNextFrame = 0
+  true
 
 proc pollLatestRender*(
     channels: ThreadHostChannels, snapshot: var ThreadRenderSnapshot
@@ -1493,6 +1545,24 @@ proc renderSubmitted*(host: HostWindow) =
   if not host.isNil:
     host.xRenderRequested = false
 
+proc synchronousPresent*(host: HostWindow): bool =
+  ## True while the host renders for a native resize. That frame must be
+  ## presented before the resize handler returns, so it appears together with
+  ## the new window size instead of exposing stale or blank edges.
+  not host.isNil and host.xSynchronousPresent
+
+proc deferResizeCompletion*(host: HostWindow): siwinshim.ResizeCompletion =
+  ## Coordinates a threaded frame during the host's synchronized render callback.
+  if host.synchronousPresent():
+    result =
+      siwinshim.deferResizeCompletion(siwinshim.RenderEvent(window: host.xNativeWindow))
+
+proc presentDeferred*(host: HostWindow, present: sink siwinshim.SiwinDeferredPresent) =
+  ## Presents a frame the renderer deferred, within the window thread's
+  ## current Core Animation transaction.
+  if not host.isNil and not present.isEmpty():
+    host.xPresentationTarget.presentWithTransaction(present)
+
 proc contentScale*(host: HostWindow): float32 =
   if host.xHasUiScaleOverride:
     return host.xUiScaleOverride
@@ -1751,6 +1821,7 @@ when defined(merenda.devControl):
 
   proc requestFrameCapture*(host: ThreadHostClient, id: uint64) =
     host.captureNextFrame = id
+    host.captureFirstRenderId = host.nextRenderId + 1
 
   proc takeCapturedFrame*(host: HostWindow): RenderCapture =
     result = move host.capturedFrame
@@ -1780,8 +1851,11 @@ proc render*(host: HostWindow, renders: var Renders, logicalSize: Size) =
       size = host.softwareFrameSize()
   if size.x <= 0 or size.y <= 0:
     return
+  let deferPresent = host.xSynchronousPresent and not host.xSoftwareRendering
   if not host.xSoftwareRendering:
     host.xRenderer.beginFrame()
+  if deferPresent:
+    host.xRenderer.synchronizeNextPresent()
   when defined(merenda.softwareRenderer) or defined(windows):
     if host.xSoftwareRendering and host.xTransparent:
       figrender.renderFrame(
@@ -1810,6 +1884,8 @@ proc render*(host: HostWindow, renders: var Renders, logicalSize: Size) =
       host.captureNextFrame = 0
   if not host.xSoftwareRendering:
     host.xRenderer.endFrame()
+  if deferPresent:
+    host.presentDeferred(host.xRenderer.takeDeferredPresent())
   inc host.xRenderCount
 
 proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
@@ -1829,8 +1905,11 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
   recordTerminalTrace(
     "render-prepared", cast[uint64](host), host.xRenderCount.uint64 + 1
   )
+  let deferPresent = host.xSynchronousPresent and not host.xSoftwareRendering
   if not host.xSoftwareRendering:
     host.xRenderer.beginFrame()
+  if deferPresent:
+    host.xRenderer.synchronizeNextPresent()
   recordTerminalTrace("render-begun", cast[uint64](host), host.xRenderCount.uint64 + 1)
   if host.xTransparent:
     scene.renderFrame(host.xRenderer, size, clearFrameColor = clearColor)
@@ -1845,6 +1924,8 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
       host.captureNextFrame = 0
   if not host.xSoftwareRendering:
     host.xRenderer.endFrame()
+  if deferPresent:
+    host.presentDeferred(host.xRenderer.takeDeferredPresent())
   inc host.xRenderCount
   recordTerminalTrace("present", cast[uint64](host), host.xRenderCount.uint64)
 
@@ -1934,6 +2015,9 @@ proc close*(host: HostWindow) =
   host.markClosed(notify = false)
   if shouldClose:
     siwinshim.close(nativeWindow)
+  if not nativeWindow.isNil:
+    # Native backends can keep the closed window alive for pending events.
+    nativeWindow.eventsHandler = default(siwinshim.WindowEventsHandler)
 
 proc dispatchMouseButton(host: HostWindow, event: siwinshim.MouseButtonEvent) =
   let nativeWindow = if event.window.isNil: host.xNativeWindow else: event.window
@@ -2073,9 +2157,12 @@ proc installEventHandlers(host: HostWindow) =
       host.updatePresentationTarget()
       if not host.xCallbacks.onResize.isNil:
         host.xCallbacks.onResize()
-      if not host.xCallbacks.onRender.isNil:
-        host.xCallbacks.onRender()
-      siwinshim.presentNow(nativeWindow),
+      # Where siwin renders resizes itself, its render event follows this one.
+      if not nativeWindow.rendersResizeSynchronously:
+        if not host.xCallbacks.onRender.isNil:
+          host.xCallbacks.onRender()
+        siwinshim.presentNow(nativeWindow)
+    ,
     onWindowMove: proc(event: siwinshim.WindowMoveEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
       if not host.isNil and not host.xCallbacks.onMove.isNil:
@@ -2098,9 +2185,15 @@ proc installEventHandlers(host: HostWindow) =
     ,
     onRender: proc(event: siwinshim.RenderEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
-      if not host.isNil and not host.xCallbacks.onRender.isNil:
+      if host.isNil or host.xCallbacks.onRender.isNil:
+        return
+      # A native resize's frame must reach the screen with the new window size,
+      # so the window never shows that size around a stale frame.
+      host.xSynchronousPresent = not event.window.isNil and event.window.renderingResize
+      try:
         host.xCallbacks.onRender()
-    ,
+      finally:
+        host.xSynchronousPresent = false,
     onKey: proc(event: SiwinKeyEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
       if not host.isNil:
@@ -2234,6 +2327,7 @@ proc createHostWindow*(
   result.registerHost()
   result.installNativeClipboardBridge()
   result.installEventHandlers()
+  result.xNativeWindow.rendersResizeSynchronously = true
 
   when defined(macosx):
     # Cocoa's visible first step raises existing windows in creation order.
@@ -2449,6 +2543,9 @@ proc acceptPendingRender(state: ThreadRendererHost): bool =
   var snapshot: ThreadRenderSnapshot
   if not state.channels.pollLatestRender(snapshot):
     return
+  defer:
+    # A rejected snapshot has no frame to present. Release any waiting resize.
+    discard snapshot.resizeCompletion.complete()
   let snapshotStatus = snapshot.status(
     state.targetGeneration, state.lastRenderId, state.lastSceneIdentity,
     state.lastSceneGeneration,
@@ -2490,10 +2587,15 @@ proc acceptPendingRender(state: ThreadRendererHost): bool =
     state.lastSceneGeneration = 0
     state.lastFragmentResources = default(RenderResourceSnapshot)
   when defined(merenda.devControl):
-    state.captureNextFrame = snapshot.captureNextFrame
+    if snapshot.captureNextFrame != 0 and
+        snapshot.captureFirstRenderId > state.lastCaptureFirstRenderId:
+      state.captureNextFrame = snapshot.captureNextFrame
+      state.lastCaptureFirstRenderId = snapshot.captureFirstRenderId
   state.lastRenderId = snapshot.renderId
   state.logicalSize = snapshot.logicalSize
   state.pixelScale = snapshot.pixelScale
+  state.synchronousPresent = snapshot.synchronousPresent
+  state.resizeCompletion = move snapshot.resizeCompletion
   true
 
 proc renderLatest(state: ThreadRendererHost) =
@@ -2513,6 +2615,9 @@ proc renderLatest(state: ThreadRendererHost) =
   recordTerminalTrace("render-prepared", state.id, state.lastRenderId)
   state.renderer.beginFrame()
   recordTerminalTrace("render-begun", state.id, state.lastRenderId)
+  let resizeCompletion = move state.resizeCompletion
+  if state.synchronousPresent or not resizeCompletion.isNil:
+    state.renderer.synchronizeNextPresent()
   if not state.lastScene.isNil:
     if state.transparent:
       state.lastScene.renderFrame(state.renderer, size, clearFrameColor = clearColor)
@@ -2530,12 +2635,17 @@ proc renderLatest(state: ThreadRendererHost) =
         state.renderer, state.captureNextFrame, state.lastRenderId, state.logicalSize
       )
       state.captureNextFrame = 0
-  state.renderer.endFrame()
+  let resizeCompleted = state.renderer.endFrame(resizeCompletion)
   recordTerminalTrace("present", state.id, state.lastRenderId)
   inc state.renderCount
   var event = ThreadHostEvent(
-    kind: theRendered, renderCount: state.renderCount, renderId: state.lastRenderId
+    kind: theRendered,
+    renderCount: state.renderCount,
+    renderId: state.lastRenderId,
+    resizeCompletionExpired: not resizeCompleted,
   )
+  if state.synchronousPresent and resizeCompletion.isNil:
+    event.deferredPresent = state.renderer.takeDeferredPresent()
   when defined(merenda.devControl):
     event.capture = move capture
   state.postEvent(ensureMove event)

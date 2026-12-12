@@ -5,6 +5,7 @@ const
   merendaSourceDir* = currentSourcePath.parentDir.parentDir
   merendaRoot = merendaSourceDir.parentDir.parentDir
   nimkitDynlibDir* = merendaRoot / "build"
+  nimkitBindingsDir* = nimkitDynlibDir / "libmerenda_nimkit_bindings"
   urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
 
 proc addDownloadFlags(args: var seq[string]) =
@@ -45,7 +46,7 @@ when isMainModule:
     "libmerenda_nimkit",
     sourceRoot = kitSources / "bindings",
     buildRoot = merendaRoot / ".nimcache/merenda-native",
-    bindingsPath = nimkitDynlibDir / "merenda_nimkit_abi.nim",
+    bindingsPath = nimkitBindingsDir / "merenda_nimkit_abi.nim",
     exportConfigPath = kitSources / "bindings/native_dynlib.json",
   )
   # Binny matches the Nim C backend's names when it promotes archive symbols.
@@ -63,8 +64,8 @@ when isMainModule:
     config.linkerArgs = @[
       "-framework", "Cocoa", "-framework", "CoreFoundation", "-framework",
       "CoreGraphics", "-framework", "CoreServices", "-framework", "CoreText",
-      "-framework", "Metal", "-framework", "QuartzCore", "-framework", "Security",
-      "-lobjc", "-lc++",
+      "-framework", "Metal", "-framework", "OpenGL", "-framework", "QuartzCore",
+      "-framework", "Security", "-lobjc", "-lc++",
     ]
   elif defined(linux):
     config.linkerArgs =
@@ -90,4 +91,8 @@ when isMainModule:
     if dirExists(producerCache):
       rmDir(producerCache)
     config.buildNativeDynlib()
-  config.stageNativeDynlib(nimkitDynlibDir)
+  let stagedLibrary = nimkitDynlibDir / config.libraryName
+  mkDir(nimkitDynlibDir)
+  mkDir(nimkitBindingsDir)
+  cpFile(config.nativeLibraryPath, stagedLibrary)
+  config.generateNativeDynlibBindings(libraryPath = stagedLibrary)

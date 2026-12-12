@@ -617,6 +617,7 @@ suite "Kosmo configuration":
         merendaUiScale: 1.25'f32,
         merendaGlyphPositioning: "subpixel-glyphs",
         merendaLcdFiltering: true,
+        merendaTextHinting: "full",
         merendaAutoSaveDefaults: true,
         fileTreeIndentation: 8.0'f32,
       )
@@ -648,7 +649,9 @@ suite "Kosmo configuration":
     check app.invertScrolling == config.merendaInvertScrolling
     check abs(app.uiScale - config.merendaUiScale) < 0.0001'f32
     check app.textRendering ==
-      TextRenderingSettings(positioning: gpSubpixelGlyphs, lcdFiltering: true)
+      TextRenderingSettings(
+        positioning: gpSubpixelGlyphs, lcdFiltering: true, hinting: TextHinting.Full
+      )
     check app.merendaSettingsAutoSaveDefaults == config.merendaAutoSaveDefaults
     check app.merendaSettingsThemeIdentifier == config.merendaTheme
 
@@ -667,8 +670,9 @@ suite "Kosmo configuration":
       manager.close()
       removeDir(root)
 
-    app.textRendering =
-      TextRenderingSettings(positioning: gpStandard, lcdFiltering: true)
+    app.textRendering = TextRenderingSettings(
+      positioning: gpStandard, lcdFiltering: true, hinting: TextHinting.None
+    )
     app.showMerendaSettings()
     let settingsWindow = app.windows[^1]
     let
@@ -709,6 +713,7 @@ suite "Kosmo configuration":
     check saved.merendaInvertScrolling
     check saved.merendaGlyphPositioning == "standard"
     check saved.merendaLcdFiltering
+    check saved.merendaTextHinting == "none"
     check saved.merendaAutoSaveDefaults == false
     check saved.merendaFont.len == 0
     check saved.merendaMonoFont.len == 0
@@ -724,6 +729,7 @@ suite "Kosmo configuration":
     check app2.merendaSettingsThemeIdentifier == "aqua"
     check abs(app2.uiScale - saved.merendaUiScale) < 0.0001'f32
     check app2.invertScrolling
+    check app2.textRendering.hinting == TextHinting.None
 
   test "Kosmo Settings themes Kosmo windows without changing Merenda's theme":
     let

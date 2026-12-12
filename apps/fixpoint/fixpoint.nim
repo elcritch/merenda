@@ -34,7 +34,11 @@ import sigils/[core, reactive, threadProxies, threads]
 
 import merenda/nimkit
 import merenda/nimkit/directviews
-from merenda/nimkit/view/viewgeometry import setFrameFromLayout
+when defined(merendaNimkitDynlib):
+  from merenda_nimkit_viewgeometry import setFrameFromLayout
+else:
+  from merenda/nimkit/view/viewgeometry import setFrameFromLayout
+from merenda/nimkit/drawing/svgimages import moonIcon, sunIcon
 import merenda/foundation/[backgroundworkers, urls]
 import merenda/services/urlassets
 

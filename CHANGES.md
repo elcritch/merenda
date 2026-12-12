@@ -1,5 +1,29 @@
 # Changes
 
+## Unreleased
+
+- Fixpoint and other HTML views keep table columns aligned when cells include
+  small print. Table text uses one size, with small print shown in a muted color.
+- `nim build_apps` and `nim install_apps` accept lists of Fixpoint, Yoggy, and
+  Kosmo. The build task writes to fixed app folders under `build/`. Fixpoint
+  and Yoggy use one build of the NimKit shared library and bindings.
+- Kosmo release builds use HarfNim 0.3.6 or newer for shaping and bidirectional
+  text on all platforms, including the static Linux build.
+- Merenda Settings offers Off, Light, and Full font hinting with HarfNim.
+  Hinting defaults to Off on macOS and Light elsewhere. Changes apply to open
+  windows, and Kosmo can save the selection.
+- Resizing a window on macOS no longer exposes white or stale edges. Each
+  resize step shows the window's new size together with the frame rendered
+  for it, as in Cocoa and Qt apps. When frames are slow, the resize slows down
+  instead of showing mismatched content.
+- X11 resize steps on Linux and BSD wait for the render thread before
+  acknowledging the window manager. Compositors that support extended X11
+  resize synchronization keep showing the previous frame until the resize
+  is acknowledged. Vulkan uses a presentation wait on drivers that support it.
+- Wayland schedules one render for the latest resize after acknowledging the
+  configure. This lets the render thread draw the new size before the next
+  buffer commit.
+
 ## 0.36.3
 
 - Merenda uses HarfNim 0.3.0 or newer by default with automatic font fallback.

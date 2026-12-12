@@ -1,5 +1,5 @@
 name: Set up MinGW
-description: Install one UCRT64 toolchain and its shared text libraries
+description: Install the UCRT64 toolchain
 runs:
   using: composite
   steps:
@@ -11,8 +11,6 @@ runs:
         install: >-
           mingw-w64-ucrt-x86_64-gcc
           mingw-w64-ucrt-x86_64-pkgconf
-          mingw-w64-ucrt-x86_64-harfbuzz
-          mingw-w64-ucrt-x86_64-fribidi
     - name: Select MinGW tools for native Windows builds
       shell: pwsh
       env:
@@ -20,6 +18,5 @@ runs:
       run: |
         $prefix = Join-Path $env:MSYS2_LOCATION 'ucrt64'
         "$prefix/bin" >> $env:GITHUB_PATH
-        "MERENDA_MINGW_PREFIX=$prefix" >> $env:GITHUB_ENV
         & "$prefix/bin/gcc.exe" -dumpmachine
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

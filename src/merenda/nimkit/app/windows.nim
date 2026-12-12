@@ -2871,12 +2871,16 @@ when defined(merenda.devControl):
     window.xDevCapture = nil
     window.xDevCaptureSubmitted = false
     inc window.xDevCaptureId
+    if not window.xThreadHost.isNil:
+      window.xThreadHost.requestFrameCapture(0)
 
   proc completeDevCapture(window: Window, capture: RenderCapture) =
     if window.xDevCapture.isNil or capture.id != window.xDevCaptureId:
       return
     let complete = move window.xDevCapture
     window.xDevCaptureSubmitted = false
+    if not window.xThreadHost.isNil:
+      window.xThreadHost.requestFrameCapture(0)
     complete(capture)
 
   proc auxiliaryWindows*(window: Window): seq[Window] =
@@ -2887,7 +2891,9 @@ proc renderNativeWindow*(window: Window) =
   if not window.nativeReady:
     return
 
-  if not window.xThreadHost.isNil and window.xThreadHost.renderRequested:
+  let synchronousPresent = window.xHostWindow.synchronousPresent()
+  if not window.xThreadHost.isNil and window.xThreadHost.renderRequested and
+      not synchronousPresent:
     window.xDeferredNativeRender = true
     return
   window.xDeferredNativeRender = false
@@ -2917,7 +2923,11 @@ proc renderNativeWindow*(window: Window) =
       if not window.xDevCapture.isNil and not window.xDevCaptureSubmitted:
         window.xThreadHost.requestFrameCapture(window.xDevCaptureId)
         window.xDevCaptureSubmitted = true
-    discard window.xThreadHost.submitRenderScene(renderScene, logicalSize)
+    let resizeCompletion = window.xHostWindow.deferResizeCompletion()
+    if not window.xThreadHost.submitRenderScene(
+      renderScene, logicalSize, resizeCompletion = resizeCompletion
+    ):
+      discard resizeCompletion.complete()
     window.xHostWindow.renderSubmitted()
     if needsFollowUpRender:
       window.requestNativeDisplayUpdate()
@@ -3760,6 +3770,9 @@ proc drainThreadHostEvents(window: Window): int =
     of theRendered:
       window.xThreadHost.acknowledgeRender(event.renderId)
       window.xThreadHost.renderCount = event.renderCount
+      window.xHostWindow.presentDeferred(move event.deferredPresent)
+      if event.resizeCompletionExpired and not window.xThreadHost.renderRequested:
+        window.requestNativeDisplayUpdate()
       when defined(merenda.devControl):
         if event.capture.png.len > 0 or event.capture.error.len > 0:
           window.completeDevCapture(event.capture)

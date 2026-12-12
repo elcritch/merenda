@@ -14,6 +14,12 @@ import merenda/nimkit/drawing
 import merenda/nimkit/drawing/renderscenes as retainedScenes
 import merenda/nimkit/view/views
 
+when defined(linux) or defined(bsd):
+  import siwin/platforms/wayland/window as siwinWayland
+  import siwin/platforms/x11/[window as siwinX11, x11api]
+  import x11/x as x11types
+  from x11/xlib import XQueryExtension
+
 type
   RaisingDrawView = ref object of View
   ThreadResourceView = ref object of View
@@ -146,10 +152,11 @@ proc newRectangleRenders(): Renders =
     Fig(kind: nkRectangle, screenBox: figdraw.rect(0.0, 0.0, 40.0, 20.0))
   )
 
-proc waitForRenderedFrame(
+proc waitForRenderedEvent(
     host: nimkitBackend.HostWindow,
     client: nimkitBackend.ThreadHostClient,
     renderId: uint64,
+    rendered: var nimkitBackend.ThreadHostEvent,
 ): bool =
   let deadline = getMonoTime() + initDuration(seconds = 60)
   while getMonoTime() < deadline:
@@ -159,8 +166,17 @@ proc waitForRenderedFrame(
     while client.pollEvent(event):
       if event.kind == nimkitBackend.theRendered and event.renderId == renderId:
         client.acknowledgeRender(event.renderId)
+        rendered = move event
         return true
     sleep(1)
+
+proc waitForRenderedFrame(
+    host: nimkitBackend.HostWindow,
+    client: nimkitBackend.ThreadHostClient,
+    renderId: uint64,
+): bool =
+  var event: nimkitBackend.ThreadHostEvent
+  host.waitForRenderedEvent(client, renderId, event)
 
 suite "NimKit threading":
   test "dedicated renderer support follows the active FigDraw build":
@@ -252,6 +268,198 @@ suite "NimKit threading":
       check host.nativeWindowOrNil().opened()
       host.close()
       check not host.nativeWindowOrNil().opened()
+
+  test "synchronous frames return to the window thread for presentation":
+    if not nimkitBackend.dedicatedRendererSupported():
+      skip()
+    else:
+      var runtime = nimkitBackend.newThreadRendererRuntime()
+      var host: nimkitBackend.HostWindow
+      runtime.start()
+      defer:
+        runtime.stop()
+        runtime.join()
+        if not host.isNil:
+          host.close()
+      require runtime.client.waitForRendererThread() >= 0
+      host = nimkitBackend.createHostWindow(
+        nimkitTypes.rect(20, 20, 80, 60),
+        "Synchronous resize frames",
+        nimkitBackend.HostWindowCallbacks(),
+      )
+      host.setVisible(true)
+      let client =
+        host.attachThreadRenderer(runtime.client, nimkitTypes.initSize(80, 60))
+      require not client.isNil
+      var event: nimkitBackend.ThreadHostEvent
+      doAssert client.submitRenders(
+        newRectangleRenders(), nimkitTypes.initSize(80, 60), synchronousPresent = true
+      )
+      require host.waitForRenderedEvent(client, 1, event)
+      when defined(macosx):
+        if PreferredBackendKind == rbMetal:
+          check not event.deferredPresent.isEmpty()
+      host.presentDeferred(move event.deferredPresent)
+      # Deferral covers one frame; later frames present themselves.
+      doAssert client.submitRenders(newRectangleRenders(), nimkitTypes.initSize(80, 60))
+      require host.waitForRenderedEvent(client, 2, event)
+      check event.deferredPresent.isEmpty()
+
+  when defined(macosx) and UseMetalBackend:
+    test "threaded Metal resize returns presentation through Siwin":
+      if not nimkitBackend.dedicatedRendererSupported() or
+          PreferredBackendKind != rbMetal:
+        skip()
+      else:
+        var
+          runtime = nimkitBackend.newThreadRendererRuntime()
+          host: nimkitBackend.HostWindow
+          client: nimkitBackend.ThreadHostClient
+          submitted: bool
+        runtime.start()
+        defer:
+          runtime.stop()
+          runtime.join()
+          if not host.isNil:
+            host.close()
+            host = nil
+        require runtime.client.waitForRendererThread() >= 0
+        let root = newView(frame = nimkitTypes.rect(0, 0, 120, 90))
+        root.backgroundColor = color(0.3, 0.2, 0.6)
+        host = nimkitBackend.createHostWindow(
+          nimkitTypes.rect(20, 20, 80, 60),
+          "Threaded Metal resize completion",
+          nimkitBackend.HostWindowCallbacks(
+            onRender: proc() =
+              if not client.isNil and host.synchronousPresent() and not submitted:
+                let completion = host.deferResizeCompletion()
+                doAssert not completion.isNil
+                submitted = client.submitRenderScene(
+                  root.buildRenderScene(),
+                  nimkitTypes.initSize(120, 90),
+                  resizeCompletion = completion,
+                )
+          ),
+        )
+        host.setVisible(true)
+        client = host.attachThreadRenderer(runtime.client, nimkitTypes.initSize(80, 60))
+        require not client.isNil
+        host.nativeWindowOrNil().size = ivec2(120, 90)
+        require submitted
+        var event: nimkitBackend.ThreadHostEvent
+        require host.waitForRenderedEvent(client, 1, event)
+        check not event.resizeCompletionExpired
+        check event.deferredPresent.isEmpty()
+
+  test "native resize renders once with synchronous presentation":
+    when defined(macosx) or defined(linux) or defined(bsd):
+      block resize:
+        var
+          host: nimkitBackend.HostWindow
+          renders, synchronousRenders: int
+          trackingResize: bool
+          expectedSize: IVec2
+        host = nimkitBackend.createHostWindow(
+          nimkitTypes.rect(20, 20, 80, 60),
+          "Synchronous resize renders",
+          nimkitBackend.HostWindowCallbacks(
+            onRender: proc() =
+              if trackingResize and
+                  (expectedSize.x == 0 or host.nativeWindowOrNil().size == expectedSize):
+                inc renders
+                if host.synchronousPresent():
+                  inc synchronousRenders
+          ),
+        )
+        let native = host.nativeWindowOrNil()
+        defer:
+          host.close()
+          check native.eventsHandler.onRender.isNil
+          host = nil
+        discard nimkitBackend.pollNativeEvents()
+        host.pump()
+        trackingResize = true
+        when defined(macosx):
+          native.size = ivec2(120, 90)
+          check synchronousRenders == 1
+        else:
+          let requestedSize = ivec2(120, 90)
+          if native of siwinWayland.WindowWayland:
+            expectedSize = siwinWayland.WindowWayland(native).bufferSize(requestedSize)
+            native.size = requestedSize
+            host.pump()
+          elif native of siwinX11.WindowX11:
+            expectedSize = requestedSize
+            let window = siwinX11.WindowX11(native)
+            let display = cast[x11api.PDisplay](window.nativeDisplayHandle())
+            let handle = x11types.Window(window.nativeWindowHandle())
+            var opcode, firstEvent, firstError: cint
+            if XQueryExtension(
+              display, "SYNC", opcode.addr, firstEvent.addr, firstError.addr
+            ) == 0:
+              skip()
+              break resize
+            # Send the same request and ConfigureNotify pair as an X11 window manager.
+            var event: x11api.XEvent
+            event.xclient.theType = x11types.ClientMessage
+            event.xclient.window = handle
+            event.xclient.message_type = x11api.XInternAtom(display, "WM_PROTOCOLS", 0)
+            event.xclient.format = 32
+            event.xclient.data.l[0] =
+              x11api.XInternAtom(display, "_NET_WM_SYNC_REQUEST", 0).clong
+            event.xclient.data.l[2] = 240
+            event.xclient.data.l[4] = 1
+            require x11api.XSendEvent(
+              display, handle, 0, x11types.NoEventMask, event.addr
+            ) != 0
+            discard x11api.XResizeWindow(
+              display, handle, requestedSize.x.cuint, requestedSize.y.cuint
+            )
+            discard x11api.XFlush(display)
+          else:
+            skip()
+            break resize
+          let deadline = getMonoTime() + initDuration(seconds = 60)
+          while synchronousRenders == 0 and getMonoTime() < deadline:
+            discard nimkitBackend.pollNativeEvents()
+            host.pump()
+            if synchronousRenders == 0:
+              sleep(1)
+        discard nimkitBackend.pollNativeEvents()
+        host.pump()
+        check renders == 1
+        check synchronousRenders == 1
+        check not host.synchronousPresent()
+    else:
+      skip()
+
+  when defined(merenda.devControl):
+    test "screenshot requests survive replacement of queued render snapshots":
+      let
+        runtime = nimkitBackend.newThreadRenderer()
+        host = nimkitBackend.newThreadHostClient(runtime.client)
+        scene = newView(frame = nimkitTypes.rect(0, 0, 40, 30)).buildRenderScene()
+        logicalSize = nimkitTypes.initSize(40, 30)
+      host.requestFrameCapture(41)
+      for _ in 1 .. 4:
+        require host.submitRenderScene(scene, logicalSize, synchronousPresent = true)
+      var snapshot: nimkitBackend.ThreadRenderSnapshot
+      require host.channels.pollLatestRender(snapshot)
+      check snapshot.renderId == 4
+      check snapshot.captureNextFrame == 41
+
+      host.channels.events.post(
+        nimkitBackend.ThreadHostEvent(
+          kind: nimkitBackend.theRendered,
+          renderId: snapshot.renderId,
+          capture: nimkitBackend.RenderCapture(id: 41),
+        )
+      )
+      var event: nimkitBackend.ThreadHostEvent
+      require host.pollEvent(event)
+      require host.submitRenderScene(scene, logicalSize)
+      require host.channels.pollLatestRender(snapshot)
+      check snapshot.captureNextFrame == 0
 
   test "render snapshots move through a bounded channel":
     let
@@ -530,3 +738,47 @@ suite "NimKit threading":
     view.invalidateRenderCache()
     scene = nil
     clearImageCache()
+
+  test "resize submissions release acknowledged images before the event pump":
+    clearImageCache()
+    let
+      runtime = nimkitBackend.newThreadRenderer()
+      host = nimkitBackend.newThreadHostClient(runtime.client)
+      first = newImageResource(pixie.newImage(2, 2))
+      second = newImageResource(pixie.newImage(3, 3))
+      third = newImageResource(pixie.newImage(4, 4))
+      logicalSize = nimkitTypes.initSize(40, 30)
+      view = newThreadResourceView(nimkitTypes.rect(0, 0, 40, 30), first)
+      scene = view.buildRenderScene()
+    defer:
+      host.clearRenderResources()
+      view.invalidateRenderCache()
+      clearImageCache()
+
+    var snapshot: nimkitBackend.ThreadRenderSnapshot
+    for image in [first, second]:
+      view.image = image
+      view.needsDisplay = true
+      discard view.buildRenderScene()
+      require host.submitRenderScene(scene, logicalSize, synchronousPresent = true)
+      require host.channels.pollLatestRender(snapshot)
+      host.channels.events.post(
+        nimkitBackend.ThreadHostEvent(
+          kind: nimkitBackend.theRendered, renderId: snapshot.renderId
+        )
+      )
+    check hasImage(first.imageId())
+    view.image = third
+    view.needsDisplay = true
+    discard view.buildRenderScene()
+    require host.submitRenderScene(scene, logicalSize, synchronousPresent = true)
+    check not hasImage(first.imageId())
+    check hasImage(second.imageId())
+    check hasImage(third.imageId())
+    check scene.retiredResourceCount() == 1
+
+    var event: nimkitBackend.ThreadHostEvent
+    require host.pollEvent(event)
+    check event.renderId == 2
+    host.acknowledgeRender(event.renderId)
+    check host.renderRequested

@@ -9,6 +9,11 @@ import std/[atomics, os, strutils]
 
 import figdraw
 
+export TextHinting
+
+const DefaultTextHinting =
+  when defined(macosx): TextHinting.None else: TextHinting.Light
+
 type
   GlyphPositioning* = enum
     ## How glyphs are placed between device pixels.
@@ -25,6 +30,7 @@ type
     ## Glyph rendering choices presented in Merenda Settings.
     positioning*: GlyphPositioning
     lcdFiltering*: bool
+    hinting*: TextHinting = DefaultTextHinting
 
   ResolvedTextRendering* = object
     ## The FigDraw text flags a renderer uses for a particular pixel density.
@@ -47,9 +53,14 @@ const
 
 var
   publishedTextRendering: Atomic[uint32]
+  textHintingRevision: Atomic[uint64]
   realizedTextRenderingSupport: Atomic[uint32]
     ## 0 until a renderer draws, then 1 when the last renderer honored the
     ## options and 2 when it ignored them.
+
+when defined(macosx):
+  # Apply the platform default before shaping starts, even without saved settings.
+  setTextHinting(DefaultTextHinting)
 
 let
   environmentSetsSubpixelPositioning =
@@ -66,9 +77,10 @@ func resolutionTitle*(pixelScale: float32): string =
   if pixelScale.isHighResolution: "high resolution" else: "low resolution"
 
 proc defaultTextRenderingSettings*(): TextRenderingSettings =
-  ## Automatic positioning, with LCD filtering from FigDraw's environment flag.
-  result.positioning = gpAutomatic
-  result.lcdFiltering = runtimeTextLcdFilteringRequested()
+  ## Platform hinting and automatic positioning, with FigDraw's LCD environment flag.
+  TextRenderingSettings(
+    positioning: gpAutomatic, lcdFiltering: runtimeTextLcdFilteringRequested()
+  )
 
 func encode(settings: TextRenderingSettings): uint32 =
   result = TextRenderingPublishedBit or settings.positioning.ord.uint32
@@ -79,12 +91,26 @@ proc currentTextRendering*(): TextRenderingSettings =
   ## The settings most recently published for all renderers.
   let packed = publishedTextRendering.load(moAcquire)
   if (packed and TextRenderingPublishedBit) == 0:
-    return defaultTextRenderingSettings()
-  result.positioning = GlyphPositioning(packed and TextRenderingPositioningMask)
-  result.lcdFiltering = (packed and TextRenderingLcdBit) != 0
+    result = defaultTextRenderingSettings()
+  else:
+    result.positioning = GlyphPositioning(packed and TextRenderingPositioningMask)
+    result.lcdFiltering = (packed and TextRenderingLcdBit) != 0
+  result.hinting = textHinting()
+
+func textHintingSupported*(): bool =
+  ## HarfNim fits glyph outlines during layout, independently of the renderer.
+  figdrawTextBackend == "harfnim"
+
+proc currentTextHintingRevision*(): uint64 =
+  ## Identifies the hinting setting used to build retained text layouts.
+  textHintingRevision.load(moAcquire)
 
 proc publishTextRendering*(settings: TextRenderingSettings) =
   ## Make `settings` apply to the next frame of every renderer.
+  if settings.hinting != textHinting():
+    setTextHinting(settings.hinting)
+    when textHintingSupported():
+      discard textHintingRevision.fetchAdd(1, moRelease)
   publishedTextRendering.store(settings.encode(), moRelease)
 
 proc resolve*(

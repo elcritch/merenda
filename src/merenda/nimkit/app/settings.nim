@@ -134,6 +134,7 @@ type
     uiScaleValue: Label
     uiScaleStepper: Stepper
     glyphPositioningPicker: ComboBox
+    hintingPicker: ComboBox
     lcdFilteringButton: Button
     glyphPositioningDetail: Label
     textRenderingDisplay: Label
@@ -176,6 +177,7 @@ const
   SettingsInvertScrollingIdentifier* = "settings-invert-scrolling"
   SettingsUiScaleIdentifier* = "settings-ui-scale-stepper"
   SettingsGlyphPositioningIdentifier* = "settings-glyph-positioning"
+  SettingsTextHintingIdentifier* = "settings-text-hinting"
   SettingsLcdFilteringIdentifier* = "settings-lcd-filtering"
   SettingsTextRenderingDisplayIdentifier* = "settings-text-rendering-display"
 
@@ -796,7 +798,7 @@ proc textRenderingStatus*(
 ): string =
   ## Describe the glyph rendering in effect at `scale` for the settings panel.
   if not supported:
-    return "Text rendering options apply only to the OpenGL and Vulkan renderers."
+    return "Glyph positioning and LCD filtering apply only to OpenGL and Vulkan."
   "Using " & rendering.resolve(scale).summary() & " at " & uiScaleTitle(scale) &
     " scale (" & scale.resolutionTitle() & ")."
 
@@ -832,6 +834,8 @@ proc `textRendering=`*(
   settings.appliedTextRendering = rendering
   if not settings.glyphPositioningPicker.isNil:
     settings.glyphPositioningPicker.selectedIndex = rendering.positioning.ord
+  if not settings.hintingPicker.isNil:
+    settings.hintingPicker.selectedIndex = rendering.hinting.ord
   if not settings.lcdFilteringButton.isNil:
     settings.lcdFilteringButton.state = if rendering.lcdFiltering: bsOn else: bsOff
   settings.updateTextRenderingDisplay()
@@ -1012,6 +1016,14 @@ proc glyphPositioningDidChange(
     if index in GlyphPositioning.low.ord .. GlyphPositioning.high.ord:
       var rendering = settings.appliedTextRendering
       rendering.positioning = GlyphPositioning(index)
+      settings.commitTextRendering(rendering)
+
+proc textHintingDidChange(settings: MerendaSettingsController, sender: DynamicAgent) =
+  if sender of ComboBox:
+    let index = ComboBox(sender).selectedIndex()
+    if index in TextHinting.low.ord .. TextHinting.high.ord:
+      var rendering = settings.appliedTextRendering
+      rendering.hinting = TextHinting(index)
       settings.commitTextRendering(rendering)
 
 proc lcdFilteringDidChange(settings: MerendaSettingsController, sender: DynamicAgent) =
@@ -1265,7 +1277,7 @@ proc initMerendaSettingsController(
       increment = 0.1,
     )
     invertScrollingButton = newCheckBox("Invert scrolling direction")
-    textRenderingLabel = newFormLabel("Text Rendering")
+    textRenderingLabel = newFormLabel("Glyph Positioning")
     textRenderingOptions = newStackView(laVertical)
     glyphPositioningTitles = block:
       var titles: seq[string]
@@ -1480,6 +1492,21 @@ proc initMerendaSettingsController(
   if includesUiScale:
     appearanceForm.addRow(uiScaleLabel, uiScaleControl)
   if includesTextRendering:
+    if textHintingSupported():
+      let
+        hintingChanged = actionSelector(sig"textHintingChanged")
+        hintingPicker = newComboBox(["Off", "Light", "Full"])
+      result.hintingPicker = hintingPicker
+      hintingPicker.identifier = SettingsTextHintingIdentifier
+      hintingPicker.accessibilityLabel = "Font hinting"
+      hintingPicker.selectedIndex = result.appliedTextRendering.hinting.ord
+      hintingPicker.target = newActionTarget(
+        hintingChanged,
+        proc(sender: DynamicAgent) =
+          settings.textHintingDidChange(sender),
+      )
+      hintingPicker.action = hintingChanged
+      appearanceForm.addRow(newFormLabel("Font Hinting"), hintingPicker)
     # The options sit in a label-less row so the form label stays centered on
     # the picker, like the Theme row.
     appearanceForm.addRow(textRenderingLabel, glyphPositioningPicker)

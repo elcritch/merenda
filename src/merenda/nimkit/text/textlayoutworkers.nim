@@ -88,6 +88,10 @@ proc requestTextLayout(
     buildSnapshot: bool,
     firstViewportHeight: float32,
 ) {.slot.} =
+  # A shared pool worker can retire after this request. Release its text
+  # caches while the worker still owns them.
+  defer:
+    clearThreadTextCaches()
   var layoutResult = TextLayoutWorkerResult(generation: generation)
   try:
     let storage = newTextLayoutStorage(source[])

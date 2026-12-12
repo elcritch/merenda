@@ -45,9 +45,7 @@ jobs:
         echo "$nimRoot/bin" >> "$GITHUB_PATH"
 
     - name: Install dependencies
-      run: |
-        brew install harfbuzz fribidi
-        bash .github/scripts/install-deps.sh -tu
+      run: bash .github/scripts/install-deps.sh -tu
 
     - name: Build NimKit shared library
       run: nim buildDynlib
@@ -113,9 +111,9 @@ jobs:
     - name: Check shared test runner coverage
       run: nim e --skipParentCfg:on --skipProjCfg:on .github/scripts/check_test_imports.nims
 
-    - name: Install macOS text rendering libraries and tmux
+    - name: Install tmux on macOS
       if: runner.os == 'macOS'
-      run: brew install harfbuzz fribidi tmux
+      run: brew install tmux
 
     - name: Setup software OpenGL (Mesa)
       if: runner.os == 'Windows'
@@ -147,8 +145,6 @@ jobs:
           libgl1-mesa-dev \
           libgles2-mesa-dev \
           libegl1-mesa-dev \
-          libharfbuzz-dev \
-          libfribidi-dev \
           mesa-utils \
           vulkan-tools \
           mesa-vulkan-drivers \
@@ -164,37 +160,14 @@ jobs:
     - name: Clean generated examples
       run: bash .github/scripts/clean_generated_examples.sh
 
-    - name: Verify optional text library fallback
+    - name: Verify the HarfNim default
       run: |
+        extra_args=()
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          extra_args+=(-d:figdrawTestMissingVulkan -d:figdrawVulkanDynlib=merenda-missing-vulkan)
+        fi
         atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- \
-          -d:figdrawTextBackend=runtime \
-          -d:harfbuzzDynlib=merenda-missing-harfbuzz \
-          -d:merendaTestTextBackend=pixie \
-          '-d:merendaTestTextDiagnostic=HarfBuzz could not be loaded'
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- \
-          -d:figdrawTextBackend=runtime \
-          -d:harfbuzzyFribidiDynlib=merenda-missing-fribidi \
-          -d:merendaTestTextBackend=pixie \
-          '-d:merendaTestTextDiagnostic=FriBidi could not be loaded'
-
-    - name: Verify missing Vulkan loader is recoverable
-      if: runner.os == 'Linux'
-      run: |
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- \
-          -d:merendaTestTextBackend=harfnim \
-          -d:figdrawTestMissingVulkan \
-          -d:figdrawVulkanDynlib=merenda-missing-vulkan
-
-    - name: Verify old HarfBuzz diagnostic
-      if: runner.os == 'Linux'
-      run: |
-        cc -shared -fPIC tests/integrations/fixtures/oldharfbuzz.c \
-          -o "$RUNNER_TEMP/merenda-old-harfbuzz.so"
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- \
-          -d:figdrawTextBackend=runtime \
-          -d:harfbuzzDynlib="$RUNNER_TEMP/merenda-old-harfbuzz.so" \
-          -d:merendaTestTextBackend=pixie \
-          '-d:merendaTestTextDiagnostic=HarfBuzz 6.0.0 is too old'
+          -d:merendaTestTextBackend=harfnim "${extra_args[@]}"
 
     - name: Record macOS test crash-report boundary
       if: runner.os == 'macOS'
@@ -347,10 +320,6 @@ jobs:
         echo "$nimPath"
         nim -v
 
-    - name: Install macOS text rendering libraries
-      if: runner.os == 'macOS'
-      run: brew install harfbuzz fribidi
-
     - name: Setup software OpenGL/Vulkan (Mesa) + Xvfb (X11)
       if: runner.os == 'Linux' && matrix.display == 'x11'
       timeout-minutes: 30
@@ -368,8 +337,6 @@ jobs:
           libgl1-mesa-dev \
           libgles2-mesa-dev \
           libegl1-mesa-dev \
-          libharfbuzz-dev \
-          libfribidi-dev \
           mesa-utils \
           vulkan-tools \
           mesa-vulkan-drivers \
@@ -482,8 +449,6 @@ jobs:
           libgl1-mesa-dev \
           libgles2-mesa-dev \
           libegl1-mesa-dev \
-          libharfbuzz-dev \
-          libfribidi-dev \
           mesa-utils \
           vulkan-tools \
           mesa-vulkan-drivers \
@@ -532,16 +497,6 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
-    - name: Install macOS text rendering libraries
-      if: runner.os == 'macOS'
-      run: brew install harfbuzz fribidi
-
-    - name: Install Linux text rendering libraries
-      if: runner.os == 'Linux'
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends libharfbuzz-dev libfribidi-dev
-
     - name: Cache packages
       uses: actions/cache@v4
       with:
@@ -560,7 +515,7 @@ jobs:
         bash .github/scripts/install-atlas.sh
         "$HOME/.local/bin/atlas" env "${{ matrix.nimversion }}" --binary --github-path
 
-    - name: Set up MinGW and text libraries
+    - name: Set up MinGW
       if: runner.os == 'Windows'
       uses: ./.github/actions/setup-mingw
 
@@ -620,15 +575,9 @@ jobs:
         atlas-run tests --nimcache:deps/.nimcache/ --jobs:2 --compile-only --only-errors "examples/all_compile.nim" -- --cc:gcc
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    - name: Verify Windows optional text backends
+    - name: Verify the HarfNim default and missing Vulkan loader on Windows
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
         atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:merendaTestTextBackend=harfnim" "-d:figdrawTestMissingVulkan" "-d:figdrawVulkanDynlib=merenda-missing-vulkan"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:figdrawTextBackend=runtime" "-d:merendaTestTextBackend=harfbuzzy"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:figdrawTextBackend=runtime" "-d:harfbuzzDynlib=merenda-missing-harfbuzz" "-d:merendaTestTextBackend=pixie"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:figdrawTextBackend=runtime" "-d:harfbuzzyFribidiDynlib=merenda-missing-fribidi" "-d:merendaTestTextBackend=pixie"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

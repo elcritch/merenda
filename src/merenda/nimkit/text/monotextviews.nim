@@ -1813,6 +1813,7 @@ proc drawMonoText(view: MonoTextView, context: DrawContext) =
         metrics.cellWidth,
         figUiScale(),
         selectedTextBackend(),
+        currentTextHintingRevision(),
         textColor.r,
         textColor.g,
         textColor.b,
