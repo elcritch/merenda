@@ -3,7 +3,12 @@
 import std/strutils
 
 import ../nimkit as nimkit
-import ./[settings, shortcuts]
+import ./shortcuts
+
+type KosmoShortcutSetting* = object
+  action*: string
+  description*: string
+  keys*: string
 
 func shortcutKeyTitle(stroke: nimkit.KeyStroke): string =
   if stroke.text.len > 0:
@@ -103,21 +108,27 @@ func shortcutSequenceTitle(sequence: nimkit.KeySequence): string =
       result.add " "
     result.add stroke.shortcutStrokeTitle()
 
+func kosmoShortcutKeys*(bindings: nimkit.KeyBindingTable, identifier: string): string =
+  ## Shared shortcut labels for Settings and Quick Open.
+  var keys: seq[string]
+  for binding in bindings.bindings:
+    if $binding.selector.name == identifier:
+      keys.add binding.sequence.shortcutSequenceTitle()
+  if identifier == KosmoSplitHorizontalAction:
+    keys.add "Ctrl+W S / Ctrl+W Ctrl+S"
+  elif identifier == KosmoSplitVerticalAction:
+    keys.add "Ctrl+W V / Ctrl+W Ctrl+V"
+  keys.join(", ")
+
 func kosmoShortcutSettings*(
     bindings: nimkit.KeyBindingTable
 ): seq[KosmoShortcutSetting] =
   ## Build display rows for Kosmo's currently resolved shortcut bindings.
   for action in kosmoActions():
-    var keys: seq[string]
-    for binding in bindings.bindings:
-      if $binding.selector.name == action.identifier:
-        keys.add binding.sequence.shortcutSequenceTitle()
-    if action.identifier == KosmoSplitHorizontalAction:
-      keys.add "Ctrl+W S / Ctrl+W Ctrl+S"
-    elif action.identifier == KosmoSplitVerticalAction:
-      keys.add "Ctrl+W V / Ctrl+W Ctrl+V"
     result.add KosmoShortcutSetting(
-      action: action.identifier, description: action.description, keys: keys.join(", ")
+      action: action.identifier,
+      description: action.description,
+      keys: bindings.kosmoShortcutKeys(action.identifier),
     )
 
 func focusPanelNumber*(selector: nimkit.CommandSelector): int =

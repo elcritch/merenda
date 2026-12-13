@@ -53,7 +53,7 @@ uses `primary`; Settings and menus show its resolved physical spelling.
 | `primary-Shift-[` / `primary-Shift-]` | Previous / next tab | `gT` / `gt` remain Moe tab commands. |
 | `primary-Shift-E` / `primary-Shift-F` | Show and focus Files / Find in Files | |
 | `primary-Alt-Shift-F` | Replace in Files | Expands replacement controls; `primary-Shift-F` returns to search only. |
-| `primary-P` | Quick Open | |
+| `primary-P` | Quick Open | Type `>` to search commands. |
 | `primary-Shift-T` | New terminal tab | |
 | `primary-Shift-D` | Show Git diff tab | |
 | `primary-Shift-H` | Show GitHub issues and PRs | In Files, focus a project root to open its repository. |
@@ -70,6 +70,17 @@ uses `primary`; Settings and menus show its resolved physical spelling.
 The scoped Vim pane commands are described below. They are handled only by a
 focused Kosmo editor in the applicable Moe mode; they are not global window
 bindings.
+
+### Running commands in Quick Open
+
+Press `primary-P` and type `>` to list Kosmo commands with their current
+shortcuts. Type part of a name, such as `>split`, or an action identifier such
+as `>kosmo.newFile`. Use the arrow keys and Enter, or click a command. Quick
+Open restores focus before running it, so `>Select All` selects text in the
+editor you came from.
+
+Delete the leading `>` to search files again with your previous regular
+expression setting. Escape closes Quick Open without running a command.
 
 ### Menus supplied by the application shell
 

@@ -1,14 +1,16 @@
-## Fuzzy project-file picker used by Kosmo's quick-open command.
+## Kosmo's file and command picker.
 
 import std/[algorithm, math, monotimes, os, strutils, tables, times]
 
 import sigils/[core, threads]
 from figdraw import ZLevel
 
+import ../foundation/backrefs
 import ../nimkit as nimkit
 import ./scrolling
 import ../services/filesystem/workspacefiles
 import ./searchbuttons
+import ./shortcutpresentation
 import ./shortcuts
 import ../services/[fuzzymatch, textsearch]
 from ../nimkit/view/viewgeometry import setFrameFromLayout
@@ -30,6 +32,7 @@ const
   QuickOpenFieldStyleId = "kosmo.quick-open.field"
   QuickOpenResultsStyleId = "kosmo.quick-open.results"
   NoMatchingFilesTitle = "No matching files"
+  NoMatchingCommandsTitle = "No matching commands"
   LoadingFilesTitle = "Loading files…"
 
 type
@@ -37,15 +40,23 @@ type
 
   QuickOpenProgressIndicator = ref object of nimkit.ProgressIndicator
 
+  RankedCommand = object
+    action: KosmoAction
+    score: int
+    keys: string
+
   QuickOpenPanel* = ref object of nimkit.Box
     queryField*: nimkit.TextField
     resultsView*: nimkit.PopupListView
     progressIndicator*: nimkit.ProgressIndicator
+    xCommandTarget: backrefs.BackRef[nimkit.Responder]
     xRootPath: string
     xRootPaths: seq[string]
     xFilePaths: Table[string, string]
     xProjectFiles: seq[string]
     xFilteredFiles: seq[string]
+    xCommandMode: bool
+    xCommands: seq[RankedCommand]
     xHighlightedIndex: int
     xFirstIndex: int
     xOnOpen: QuickOpenHandler
@@ -90,7 +101,7 @@ protocol QuickOpenProgressDrawing of nimkit.ViewDrawingProtocol:
 
 proc moveHighlight(panel: QuickOpenPanel, delta: int)
 proc activateHighlighted(panel: QuickOpenPanel)
-proc filterFiles(panel: QuickOpenPanel)
+proc filterResults(panel: QuickOpenPanel)
 proc clampFirstIndex(panel: QuickOpenPanel)
 
 func compareFilePaths(first, second: string): int =
@@ -115,6 +126,33 @@ proc fuzzyFilterFiles*(files: openArray[string], query: string): seq[string] =
       result = compareFilePaths(first.path, second.path)
   for match in ranked:
     result.add match.path
+
+proc filterCommands(panel: QuickOpenPanel, query: string) =
+  let
+    owner = panel.window()
+    searchIdentifiers = query.toLowerAscii().startsWith("kosmo.")
+  var bindings: nimkit.KeyBindingTable
+  if owner of nimkit.Window:
+    bindings = nimkit.Window(owner).keyBindings()
+  for action in kosmoActions():
+    let score =
+      if searchIdentifiers:
+        action.identifier.fuzzyMatchScore(query)
+      else:
+        action.title.fuzzyMatchScore(query, {' '})
+    if score != low(int):
+      panel.xCommands.add RankedCommand(
+        action: action,
+        score: score,
+        keys: bindings.kosmoShortcutKeys(action.identifier),
+      )
+  panel.xCommands.sort do(first, second: RankedCommand) -> int:
+    result = cmp(second.score, first.score)
+    if result == 0:
+      result = cmpIgnoreCase(first.action.title, second.action.title)
+
+func matchCount(panel: QuickOpenPanel): int =
+  if panel.xCommandMode: panel.xCommands.len else: panel.xFilteredFiles.len
 
 proc highlightedFile*(panel: QuickOpenPanel): string =
   if not panel.isNil and panel.xHighlightedIndex in 0 ..< panel.xFilteredFiles.len:
@@ -143,7 +181,10 @@ proc applyProjectFiles(panel: QuickOpenPanel) {.slot.} =
     panel.xFilePaths[label] = files.paths[index]
   panel.xLoading = false
   panel.progressIndicator.stopAnimation()
-  panel.filterFiles()
+  # A completed scan updates the file index without moving a command selection.
+  if panel.xCommandMode:
+    return
+  panel.filterResults()
   if highlighted.len > 0:
     let selected = panel.xFilteredFiles.find(highlighted)
     if selected >= 0:
@@ -170,7 +211,7 @@ proc beginProjectFileLoad(panel: QuickOpenPanel, rootPaths: openArray[string]) =
   panel.xWorkspaceFiles.setRoots(rootPaths)
   panel.applyProjectFiles()
   panel.xLoading = panel.xWorkspaceFiles.isLoading()
-  if panel.xLoading:
+  if panel.xLoading and not panel.xCommandMode:
     panel.progressIndicator.startAnimation()
   panel.resultsView.needsDisplay = true
 
@@ -180,12 +221,11 @@ proc visibleItemCount(panel: QuickOpenPanel): int =
   min(availableRows, QuickOpenMaximumVisibleItems)
 
 proc itemCount(panel: QuickOpenPanel): int =
-  max(panel.xFilteredFiles.len, 1)
+  max(panel.matchCount(), 1)
 
 proc clampFirstIndex(panel: QuickOpenPanel) =
   panel.xFirstIndex = max(
-    0,
-    min(panel.xFirstIndex, max(panel.xFilteredFiles.len - panel.visibleItemCount(), 0)),
+    0, min(panel.xFirstIndex, max(panel.matchCount() - panel.visibleItemCount(), 0))
   )
 
 proc scrollHighlightedToVisible(panel: QuickOpenPanel) =
@@ -197,10 +237,10 @@ proc scrollHighlightedToVisible(panel: QuickOpenPanel) =
 
 proc setHighlightedIndex(panel: QuickOpenPanel, index: int) =
   let boundedIndex =
-    if panel.xFilteredFiles.len == 0:
+    if panel.matchCount() == 0:
       -1
     else:
-      max(0, min(index, panel.xFilteredFiles.high))
+      max(0, min(index, panel.matchCount() - 1))
   if panel.xHighlightedIndex == boundedIndex:
     return
   panel.xHighlightedIndex = boundedIndex
@@ -208,7 +248,7 @@ proc setHighlightedIndex(panel: QuickOpenPanel, index: int) =
   panel.resultsView.needsDisplay = true
 
 proc moveHighlight(panel: QuickOpenPanel, delta: int) =
-  if panel.isNil or panel.xFilteredFiles.len == 0:
+  if panel.isNil or panel.matchCount() == 0:
     return
   let current = max(panel.xHighlightedIndex, 0)
   panel.setHighlightedIndex(current + delta)
@@ -245,8 +285,29 @@ proc dismiss*(panel: QuickOpenPanel, reason = nimkit.tdrProgrammatic) =
     discard nimkit.Window(owner).endTransientSession(reason)
   panel.finishDismiss()
 
+proc commandTarget*(panel: QuickOpenPanel): nimkit.Responder =
+  ## The fallback for commands the restored responder chain did not handle.
+  panel.xCommandTarget{}
+
+proc `commandTarget=`*(panel: QuickOpenPanel, target: nimkit.Responder) =
+  ## The panel holds a weak reference to the target.
+  panel.xCommandTarget{} = target
+
 proc activateIndex(panel: QuickOpenPanel, index: int) =
-  if panel.isNil or index notin 0 ..< panel.xFilteredFiles.len:
+  if panel.isNil or index notin 0 ..< panel.matchCount():
+    return
+  if panel.xCommandMode:
+    let
+      owner = panel.window()
+      selector = nimkit.actionSelector(panel.xCommands[index].action.identifier)
+    # Restore focus before routing editing commands to the original responder.
+    panel.dismiss()
+    if owner of nimkit.Window and not nimkit.Window(owner).sendAction(selector, panel):
+      let target = panel.commandTarget()
+      if not target.isNil:
+        discard target.tryToPerform(selector, panel)
+    return
+  if panel.xLoading:
     return
   let
     path = panel.xFilePaths[panel.xFilteredFiles[index]]
@@ -259,10 +320,24 @@ proc activateHighlighted(panel: QuickOpenPanel) =
   if not panel.isNil:
     panel.activateIndex(panel.xHighlightedIndex)
 
-proc filterFiles(panel: QuickOpenPanel) =
+proc filterResults(panel: QuickOpenPanel) =
   let query = panel.queryField.text()
+  let commands = query.startsWith('>')
+  if commands != panel.xCommandMode:
+    panel.xCommandMode = commands
+    panel.boxTitle = (if commands: "Run Command" else: "Open File")
+    panel.expressionButton.hidden = commands
+    if commands:
+      panel.progressIndicator.stopAnimation()
+    elif panel.xLoading:
+      panel.progressIndicator.startAnimation()
+    panel.needsLayout = true
   panel.xSearchError = ""
-  if query.len == 0:
+  panel.xCommands.setLen(0)
+  if commands:
+    panel.xFilteredFiles.setLen(0)
+    panel.filterCommands(query[1 .. ^1].strip())
+  elif query.len == 0:
     panel.xFilteredFiles = panel.xProjectFiles
   elif panel.xRegularExpression:
     panel.xFilteredFiles.setLen(0)
@@ -278,7 +353,7 @@ proc filterFiles(panel: QuickOpenPanel) =
   else:
     panel.xFilteredFiles = panel.xProjectFiles.fuzzyFilterFiles(query)
   panel.xFirstIndex = 0
-  panel.xHighlightedIndex = (if panel.xFilteredFiles.len > 0: 0 else: -1)
+  panel.xHighlightedIndex = (if panel.matchCount() > 0: 0 else: -1)
   panel.resultsView.needsDisplay = true
 
 func regularExpression*(panel: QuickOpenPanel): bool =
@@ -291,13 +366,13 @@ proc `regularExpression=`*(panel: QuickOpenPanel, enabled: bool) =
   ## Switch between fuzzy filename ranking and Reni expressions.
   panel.xRegularExpression = enabled
   panel.expressionButton.state = if enabled: nimkit.bsOn else: nimkit.bsOff
-  panel.filterFiles()
+  panel.filterResults()
 
 proc quickOpenQueryDidChange(
     panel: QuickOpenPanel, sender: nimkit.DynamicAgent
 ) {.slot.} =
   discard sender
-  panel.filterFiles()
+  panel.filterResults()
 
 protocol QuickOpenFieldCellEditing of nimkit.CellEditingProtocol:
   method fieldEditorForView(
@@ -335,11 +410,14 @@ protocol QuickOpenLayout of nimkit.ViewLayoutProtocol:
     panel.contentView().setFrameFromLayout(contentFrame)
     let bounds = panel.contentView().bounds()
     let expressionWidth = min(QuickOpenFieldHeight, bounds.size.width)
+    let reserved =
+      (if panel.xCommandMode: 0.0'f32
+      else: expressionWidth + QuickOpenSpacing)
     panel.queryField.setFrameFromLayout(
       nimkit.rect(
         0,
         0,
-        max(bounds.size.width - expressionWidth - QuickOpenSpacing, 0),
+        max(bounds.size.width - reserved, 0),
         min(QuickOpenFieldHeight, bounds.size.height),
       )
     )
@@ -573,10 +651,17 @@ protocol QuickOpenPopupDataSource of nimkit.PopupListDataSource:
   method rowAtIndex(
       panel: QuickOpenPanel, popupList: nimkit.PopupListView, index: int
   ): nimkit.PopupListItem =
-    result.disabled = panel.xLoading or index notin 0 ..< panel.xFilteredFiles.len
-    if panel.xSearchError.len > 0:
+    result.disabled = index notin 0 ..< panel.matchCount()
+    if panel.xCommandMode:
+      if result.disabled:
+        result.text = NoMatchingCommandsTitle
+      else:
+        result.text = panel.xCommands[index].action.title
+        result.keyEquivalentText = panel.xCommands[index].keys
+    elif panel.xSearchError.len > 0:
       result.text = panel.xSearchError
     elif panel.xLoading:
+      result.disabled = true
       result.text = LoadingFilesTitle
     elif panel.xFilteredFiles.len == 0:
       result.text = NoMatchingFilesTitle
@@ -606,6 +691,12 @@ protocol QuickOpenPopupDelegate of nimkit.PopupListDelegate:
       panel: QuickOpenPanel, popupList: nimkit.PopupListView, index: int
   ) =
     panel.activateIndex(index)
+
+  method dismissAfterActivation(
+      panel: QuickOpenPanel, popupList: nimkit.PopupListView
+  ): bool =
+    # activateIndex already dismissed the picker. A command may have opened another.
+    false
 
   method dismissList(panel: QuickOpenPanel, popupList: nimkit.PopupListView) =
     panel.dismiss()
@@ -640,7 +731,8 @@ proc newQuickOpenPanel*(rootPath = "", files: WorkspaceFiles = nil): QuickOpenPa
   # Preserve the panel-assigned frame when descendant constraints are solved.
   result.queryField.autoresizingMaskConstraints = true
   result.queryField.styleId = QuickOpenFieldStyleId
-  result.queryField.accessibilityLabel = "Open file by name"
+  result.queryField.placeholder = "Search files or type > for commands"
+  result.queryField.accessibilityLabel = result.queryField.placeholder
   result.expressionButton = newExpressionButton()
   result.expressionButton.action =
     nimkit.actionSelector(sig"kosmo.quickOpenExpressions")
@@ -673,7 +765,7 @@ proc newQuickOpenPanel*(rootPath = "", files: WorkspaceFiles = nil): QuickOpenPa
   result.queryField.connect(nimkit.textDidChange, result, quickOpenQueryDidChange)
   result.applyQuickOpenAppearance(result.effectiveAppearance())
   result.hidden = true
-  result.filterFiles()
+  result.filterResults()
 
   result.workspaceFiles =
     if files.isNil:

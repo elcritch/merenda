@@ -202,7 +202,7 @@ proc toggleSidebarTab(frontend: KosmoApplication, index: int) =
     discard frontend.showFindInFiles()
 
 proc showQuickOpen*(frontend: KosmoApplication): bool {.discardable.} =
-  ## Present the fuzzy project-file picker and open its selected file.
+  ## Search project files or type `>` to run a Kosmo command.
   if frontend.isNil or frontend.quickOpenPanel.isNil or frontend.fileTree.isNil:
     return
   let weakFrontend = frontend.unsafeWeakRef()
@@ -1988,6 +1988,17 @@ proc unregister(manager: KosmoWindowManager, frontend: KosmoApplication) =
     if manager.frontends.len == 0:
       manager.closeAbout()
 
+protocol KosmoQuickOpenCommands of nimkit.ResponderCommandDispatchProtocol:
+  method dispatchCommand(
+      lifecycle: KosmoWindowLifecycle, args: nimkit.TryToPerformArgs
+  ): bool =
+    # A sidebar can open Quick Open without an editor in its responder chain.
+    let frontend = lifecycle.frontend{}
+    if frontend.isNil or frontend.xClosed:
+      return false
+    let item = frontend.application.mainMenu().findNestedMenuItem($args.selector.name)
+    not item.isNil and item.perform(frontend.window.keyDispatchTarget())
+
 protocol KosmoWindowLifecycleDelegate of nimkit.WindowDelegateProtocol:
   method windowShouldClose(
       lifecycle: KosmoWindowLifecycle, window: nimkit.Window
@@ -2501,7 +2512,9 @@ proc newKosmoApplication*(
     KosmoWindowLifecycle(frontend: frontendRef, monitorsGitStatus: monitorsGitStatus)
   nimkit.initResponder(result.xWindowLifecycle)
   discard result.xWindowLifecycle.withProtocol(KosmoWindowLifecycleDelegate)
+  discard result.xWindowLifecycle.withProtocol(KosmoQuickOpenCommands)
   result.window.delegate = result.xWindowLifecycle
+  quickOpenPanel.commandTarget = result.xWindowLifecycle
   manager.frontends.add result
   controller.frontend = result.unsafeWeakRef()
   sidebarPane.dockController = controller.unsafeWeakRef()
