@@ -8,6 +8,7 @@ import ./themetargets
 export themetargets
 
 import ./moe
+import ./shortcutpresentation
 import ./shortcuts
 import ./terminalinput
 import ./vscodegrammars as vscodeGrammars
@@ -15,6 +16,7 @@ import ./vscodegrammars as vscodeGrammars
 export vscodeGrammars
 
 export shortcuts
+export shortcutpresentation.KosmoShortcutSetting
 export terminalinput.KosmoTerminalInputPolicy
 
 const
@@ -89,11 +91,6 @@ type
   KosmoEditorInputPolicyHandler* = proc(policy: KosmoEditorInputPolicy) {.closure.}
   KosmoForceInputModeHandler* = proc(enabled: bool) {.closure.}
   KosmoVscodeGrammarInstalledHandler* = proc() {.closure.}
-
-  KosmoShortcutSetting* = object
-    action*: string
-    description*: string
-    keys*: string
 
   KosmoMoeThemeSetting* = object
     identifier*: string
