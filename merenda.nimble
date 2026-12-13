@@ -16,7 +16,7 @@ requires "gh:elcritch/figdraw#ios-windows [siwin]"
 # Release HarfNim's hinting caches when a background layout finishes.
 requires "gh:nimbase/harfnim >= 0.3.6"
 requires "gh:elcritch/harfbuzzy >= 0.8.3 [runtime]"
-requires "gh:elcritch/sigils == 0.41.2 [sigNameAsString, closures, siwin]"
+requires "gh:elcritch/sigils == 0.42.0 [sigNameAsString, closures, siwin]"
 requires "gh:elcritch/thetos >= 0.17.0"
 requires "gh:elcritch/variant#fix/ic-type-ids"
 requires "kiwiberry ^= 0.6.1"
