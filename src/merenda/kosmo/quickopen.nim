@@ -5,6 +5,7 @@ import std/[algorithm, math, monotimes, os, strutils, tables, times]
 import sigils/[core, threads]
 from figdraw import ZLevel
 
+import ../foundation/backrefs
 import ../nimkit as nimkit
 import ./scrolling
 import ../services/filesystem/workspacefiles
@@ -48,7 +49,7 @@ type
     queryField*: nimkit.TextField
     resultsView*: nimkit.PopupListView
     progressIndicator*: nimkit.ProgressIndicator
-    onUnhandledCommand*: proc(identifier: string) {.closure.}
+    xCommandTarget: backrefs.BackRef[nimkit.Responder]
     xRootPath: string
     xRootPaths: seq[string]
     xFilePaths: Table[string, string]
@@ -284,19 +285,27 @@ proc dismiss*(panel: QuickOpenPanel, reason = nimkit.tdrProgrammatic) =
     discard nimkit.Window(owner).endTransientSession(reason)
   panel.finishDismiss()
 
+proc commandTarget*(panel: QuickOpenPanel): nimkit.Responder =
+  ## The fallback for commands the restored responder chain did not handle.
+  panel.xCommandTarget{}
+
+proc `commandTarget=`*(panel: QuickOpenPanel, target: nimkit.Responder) =
+  ## The panel holds a weak reference to the target.
+  panel.xCommandTarget{} = target
+
 proc activateIndex(panel: QuickOpenPanel, index: int) =
   if panel.isNil or index notin 0 ..< panel.matchCount():
     return
   if panel.xCommandMode:
     let
       owner = panel.window()
-      identifier = panel.xCommands[index].action.identifier
+      selector = nimkit.actionSelector(panel.xCommands[index].action.identifier)
     # Restore focus before routing editing commands to the original responder.
     panel.dismiss()
-    if owner of nimkit.Window:
-      if not nimkit.Window(owner).sendAction(nimkit.actionSelector(identifier), panel) and
-          not panel.onUnhandledCommand.isNil:
-        panel.onUnhandledCommand(identifier)
+    if owner of nimkit.Window and not nimkit.Window(owner).sendAction(selector, panel):
+      let target = panel.commandTarget()
+      if not target.isNil:
+        discard target.tryToPerform(selector, panel)
     return
   if panel.xLoading:
     return

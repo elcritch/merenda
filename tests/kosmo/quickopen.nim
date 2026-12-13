@@ -118,6 +118,38 @@ suite "Kosmo quick open":
     check not panel.isOpen()
     check editor.tabs().len == tabCount + 1
 
+  test "the command target is weak and only receives unhandled actions":
+    let
+      panel = newQuickOpenPanel()
+      window = newWindow("Quick Open fallback", frame = rect(0, 0, 640, 500))
+      action = actionSelector(KosmoNewFileAction)
+    defer:
+      window.close()
+      panel.workspaceFiles.close()
+    window.setContentView(panel)
+    var calls: seq[string]
+    block:
+      let target = newActionTarget(action) do(sender: DynamicAgent):
+        check sender == DynamicAgent(panel)
+        check not panel.isOpen()
+        calls.add "fallback"
+      panel.commandTarget = target
+      require panel.present(window, [], nil)
+      require window.dispatchTextInput(">new file")
+      require window.dispatchKeyDown(KeyEvent(key: keyEnter))
+      check calls == @["fallback"]
+
+      require window.addMethod(
+        action,
+        proc(_: Window, args: ActionArgs) =
+          calls.add("window"),
+      )
+      require panel.present(window, [], nil)
+      require window.dispatchTextInput(">new file")
+      require window.dispatchKeyDown(KeyEvent(key: keyEnter))
+      check calls == @["fallback", "window"]
+    check panel.commandTarget().isNil
+
   test "displayed paths sort alphabetically across roots and break fuzzy ties":
     let
       root = createTempDir("kosmo-quick-open-order-", "")
