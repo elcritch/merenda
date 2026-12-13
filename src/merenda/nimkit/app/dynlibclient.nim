@@ -1,5 +1,8 @@
 ## Executable-side support included by the shared-library application module.
 
+type ApplicationAboutLink* = typeof(default(ApplicationAboutInfo).creditLinks[0])
+  ## Binny exposes the underlying link type through the credits field.
+
 type PropertyAnimation*[T: float32 | Point | Rect] = typeof(
   (
     when T is Rect: default(FrameAnimation)

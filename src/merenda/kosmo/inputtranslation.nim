@@ -4,7 +4,7 @@ import std/strutils
 
 import moepkg/celina_backend as celina
 
-import ../nimkit as nimkit
+import merenda/nimkit/[core as nimkit, text]
 import ./moe
 
 func toMoeModifiers*(modifiers: set[nimkit.KeyModifier]): set[moe.KeyModifier] =
@@ -104,23 +104,23 @@ func toNimkitColor(color: celina.ColorValue): nimkit.Color =
     1.0'f32,
   )
 
-func toMonoTextCellStyle*(cell: RenderCell): nimkit.MonoTextCellStyle =
+func toMonoTextCellStyle*(cell: RenderCell): MonoTextCellStyle =
   ## Convert a rendered Moe cell's colors without retaining its symbol.
   var
     foreground = cell.style.fg
     background = cell.style.bg
   if celina.Reversed in cell.style.modifiers:
     swap foreground, background
-  nimkit.MonoTextCellStyle(
+  MonoTextCellStyle(
     foregroundColor: foreground.toNimkitColor,
     backgroundColor: background.toNimkitColor,
     hasForegroundColor: foreground.kind != celina.Default,
     hasBackgroundColor: background.kind != celina.Default,
   )
 
-func toMonoTextCell*(cell: RenderCell): nimkit.MonoTextCell =
+func toMonoTextCell*(cell: RenderCell): MonoTextCell =
   let style = cell.toMonoTextCellStyle()
-  nimkit.initMonoTextCell(
+  initMonoTextCell(
     cell.symbol, style.foregroundColor, style.backgroundColor, style.hasForegroundColor,
     style.hasBackgroundColor,
   )

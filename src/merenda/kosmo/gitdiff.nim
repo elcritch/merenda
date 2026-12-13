@@ -4,18 +4,16 @@ import std/[atomics, isolation, monotimes, os, sets, strutils, tables, times, un
 from std/options import Option, some
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
-import ../nimkit as nimkit
+import merenda/nimkit
+import merenda/nimkit/[core as nimkitSelectors, mainthread, viewgeometry]
 import ../foundation/backgroundworkers
 import ../services/git/processes
 import ../services/backgroundprocesses
-import ../nimkit/core/selectors as nimkitSelectors
-from ../nimkit/view/viewgeometry import setFrameFromLayout
-import ../foundation/mainthreadwork
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
 
-import ./[hintsmode, searchbar, viewerbuttons, viewersearch, vscodegrammars]
+import ./[hintsmode, viewerbuttons, viewersearch, vscodegrammars]
 
 const
   KosmoGitDiffTabIdentifier* = "kosmo.gitDiff"

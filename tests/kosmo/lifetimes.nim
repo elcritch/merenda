@@ -2,7 +2,8 @@ import std/[importutils, monotimes, options, os, tempfiles, times, unittest]
 
 from moepkg/buffer/core import SearchMatch
 import sigils/threads
-import merenda/foundation/[backrefs, mainthreadwork]
+import merenda/foundation/backrefs
+import merenda/nimkit/mainthread
 import merenda/nimkit
 import merenda/kosmo/kosmo
 

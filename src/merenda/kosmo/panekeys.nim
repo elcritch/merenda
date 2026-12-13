@@ -1,6 +1,6 @@
 ## Shared Vim pane commands for editors, previews and hybrid terminals.
 
-import ../nimkit/core/events
+import merenda/nimkit/core
 
 type KosmoPaneCommand* = enum
   kpcNone

@@ -2,6 +2,8 @@
 
 when defined(merendaNimkitDynlib):
   include merenda_nimkit_text
+  import ./text/[searchmatching, syntaxhighlighting]
+  export searchmatching, syntaxhighlighting
 else:
   import
     ./text/[

@@ -4,7 +4,6 @@ import figdraw
 import sigils/threads
 
 import merenda/nimkit
-import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 import fixtures/ui
 
@@ -25,7 +24,7 @@ proc numberedLines(prefix: string, count: Natural): string =
   lines.join("\n")
 
 proc displayedText(view: KosmoEditorView): string =
-  monoTextViews.stringValue(MonoTextView(view))
+  nimkit.stringValue(MonoTextView(view))
 
 proc signalSubscriptionCount(source: Agent, signal: string): int =
   for _ in source.getSubscriptions(toSigilName(signal)):

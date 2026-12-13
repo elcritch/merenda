@@ -3,7 +3,7 @@
 import std/[algorithm, os, strutils]
 
 import ../foundation/backrefs
-import ../nimkit as nimkit
+import merenda/nimkit
 import ./themetargets
 export themetargets
 

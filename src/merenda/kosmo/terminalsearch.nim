@@ -5,9 +5,9 @@ import std/[strutils, unicode]
 import sigils/core
 
 import ../foundation/backrefs
-import ../nimkit as nimkit except performKeyEquivalent
-from ../nimkit/core/selectors import performKeyEquivalent
-import ../nimkit/text/searchmatching
+import merenda/nimkit/app except performKeyEquivalent
+import merenda/nimkit/controls except performKeyEquivalent
+import merenda/nimkit/[core as nimkitCore, responder, terminal, text, view]
 import ./[hintsmode, terminalinput]
 import ./scrolling
 
@@ -31,13 +31,13 @@ type
   TerminalShortcutObserver = ref object of Agent
     owner: BackRef[KosmoTerminalView]
 
-  KosmoTerminalView* = ref object of nimkit.TerminalView
-    search: nimkit.TextSearchController
+  KosmoTerminalView* = ref object of TerminalView
+    search: TextSearchController
     searchSnapshot: TerminalSearchSnapshot
     xInputPolicy: KosmoTerminalInputPolicy
     xShortcutState: TerminalShortcutState
     xPaneCommandHandler: proc(command: KosmoPaneCommand): bool {.closure.}
-    xShortcutWindow: backrefs.BackRef[nimkit.Window]
+    xShortcutWindow: backrefs.BackRef[Window]
     xShortcutObserver: TerminalShortcutObserver
 
 proc terminalShortcutFocusLost(observer: TerminalShortcutObserver) {.slot.} =
@@ -45,13 +45,13 @@ proc terminalShortcutFocusLost(observer: TerminalShortcutObserver) {.slot.} =
   if not view.isNil:
     view.xShortcutState.reset()
 
-proc observeShortcutWindow*(view: KosmoTerminalView, window: nimkit.Window) =
+proc observeShortcutWindow*(view: KosmoTerminalView, window: Window) =
   ## Reset incomplete shortcuts when the owning window loses keyboard focus.
   if view.xShortcutWindow.target == window:
     return
   if not view.xShortcutWindow.isNil:
     view.xShortcutWindow.target.disconnect(
-      nimkit.didResignKeyWindow, view.xShortcutObserver, terminalShortcutFocusLost
+      didResignKeyWindow, view.xShortcutObserver, terminalShortcutFocusLost
     )
   view.xShortcutWindow.target = window
   if not window.isNil:
@@ -60,7 +60,7 @@ proc observeShortcutWindow*(view: KosmoTerminalView, window: nimkit.Window) =
       view.xShortcutObserver = TerminalShortcutObserver()
       view.xShortcutObserver.owner.target = view
     window.connect(
-      nimkit.didResignKeyWindow, view.xShortcutObserver, terminalShortcutFocusLost
+      didResignKeyWindow, view.xShortcutObserver, terminalShortcutFocusLost
     )
 
 proc terminalInputPolicy*(view: KosmoTerminalView): KosmoTerminalInputPolicy =
@@ -80,7 +80,7 @@ proc `paneCommandHandler=`*(
   view.xPaneCommandHandler = handler
   view.xShortcutState.reset()
 
-proc interceptTerminalKey(view: KosmoTerminalView, event: nimkit.KeyEvent): bool =
+proc interceptTerminalKey(view: KosmoTerminalView, event: KeyEvent): bool =
   let owner = view.window()
   let route = view.xShortcutState.routeTerminalKey(
     event, view.xInputPolicy, panesEnabled = not view.xPaneCommandHandler.isNil
@@ -96,40 +96,34 @@ proc interceptTerminalKey(view: KosmoTerminalView, event: nimkit.KeyEvent): bool
   of tkrCopy, tkrPaste:
     let selector =
       if route.kind == tkrCopy:
-        nimkit.copy()
+        copy()
       else:
-        nimkit.paste()
-    discard view.sendLocalIfHandled(selector, nimkit.ActionArgs(sender: view))
+        paste()
+    discard view.sendLocalIfHandled(selector, ActionArgs(sender: view))
     result = true
   of tkrRaw:
     for key in route.keys:
-      let bytes = nimkit.terminalKeyInput(
-        key, view.session().screenInfo().modes, view.optionAsMeta
-      )
+      let bytes =
+        terminalKeyInput(key, view.session().screenInfo().modes, view.optionAsMeta)
       if bytes.len > 0:
         discard view.sendTerminalKeyInput(key)
     result =
-      nimkit.terminalKeyInput(
-        event, view.session().screenInfo().modes, view.optionAsMeta
-      ).len > 0
-  if result and event.modifiers - {nimkit.kmShift} == {}:
+      terminalKeyInput(event, view.session().screenInfo().modes, view.optionAsMeta).len >
+      0
+  if result and event.modifiers - {kmShift} == {}:
     let textKey =
-      event.key in nimkit.keyA .. nimkit.keyZ or
-      event.key in {nimkit.keyEqual, nimkit.keyMinus, nimkit.keyComma, nimkit.keyDot}
-    if owner of nimkit.Window and
-        (event.text.len > 0 or (route.kind == tkrPane and textKey)):
-      nimkit.Window(owner).suppressShortcutText(event.text)
+      event.key in keyA .. keyZ or event.key in {keyEqual, keyMinus, keyComma, keyDot}
+    if owner of Window and (event.text.len > 0 or (route.kind == tkrPane and textKey)):
+      Window(owner).suppressShortcutText(event.text)
 
 proc dismissSearch*(view: KosmoTerminalView)
 proc findPrevious*(view: KosmoTerminalView)
 proc findNext*(view: KosmoTerminalView)
 
-func lineEndsAtRightMargin(line: nimkit.TerminexLine): bool =
+func lineEndsAtRightMargin(line: TerminexLine): bool =
   line.len > 0 and (line[^1].text.len > 0 or line[^1].continuation)
 
-proc terminalSearchSnapshot(
-    session: nimkit.TerminalViewSession
-): TerminalSearchSnapshot =
+proc terminalSearchSnapshot(session: TerminalViewSession): TerminalSearchSnapshot =
   let info = session.screenInfo()
   var offset = 0
   for row in 0 ..< info.totalLineCount:
@@ -165,9 +159,9 @@ proc terminalSearchSnapshot(
 
 proc terminalPosition(
     snapshot: TerminalSearchSnapshot, index: int, endPosition: bool
-): nimkit.TerminexPosition =
+): TerminexPosition =
   if snapshot.rows.len == 0:
-    return nimkit.initTerminalPosition(0, 0)
+    return initTerminalPosition(0, 0)
   let target = min(index, snapshot.rows[^1].last - 1)
   var low = 0
   var high = snapshot.rows.len
@@ -180,35 +174,35 @@ proc terminalPosition(
   let row = snapshot.rows[low]
   let local = target - row.first
   if row.hasNewline and target == row.last - 1:
-    return nimkit.initTerminalPosition(row.row, row.columns)
+    return initTerminalPosition(row.row, row.columns)
   var column = local
   for exception in row.exceptions:
     if local < exception.first:
       break
     if local < exception.last:
-      return nimkit.initTerminalPosition(
+      return initTerminalPosition(
         row.row,
         if endPosition or index > target: exception.endColumn else: exception.column,
       )
     column = exception.endColumn + local - exception.last
   if endPosition or index > target:
     inc column
-  nimkit.initTerminalPosition(row.row, column)
+  initTerminalPosition(row.row, column)
 
 proc terminalSelection(
-    snapshot: TerminalSearchSnapshot, range: nimkit.TextRange
-): nimkit.TerminalSelection =
+    snapshot: TerminalSearchSnapshot, range: TextRange
+): TerminalSelection =
   let anchor = snapshot.terminalPosition(int(range.location), false)
   let extent =
     if range.length > 0:
       snapshot.terminalPosition(range.maxIndex - 1, true)
     else:
       anchor
-  nimkit.TerminalSelection(anchor: anchor, extent: extent)
+  TerminalSelection(anchor: anchor, extent: extent)
 
 proc terminalSearchMatches*(
-    session: nimkit.TerminalViewSession, query: string, regularExpression = false
-): seq[nimkit.TerminalSelection] =
+    session: TerminalViewSession, query: string, regularExpression = false
+): seq[TerminalSelection] =
   ## Search screen and scrollback with Reni, retaining terminal cell positions.
   ## Invalid expressions raise TextSearchError; empty queries have no matches.
   if not session.isNil and query.len > 0:
@@ -240,36 +234,36 @@ proc showSearch*(view: KosmoTerminalView): bool {.discardable.} =
     view.search.bar.query = ""
   view.search.showSearch()
 
-protocol KosmoTerminalKeyEquivalents of nimkit.ResponderCommandDispatchProtocol:
-  method interceptKeyEquivalent(view: KosmoTerminalView, event: nimkit.KeyEvent): bool =
+protocol KosmoTerminalKeyEquivalents of ResponderCommandDispatchProtocol:
+  method interceptKeyEquivalent(view: KosmoTerminalView, event: KeyEvent): bool =
     view.interceptTerminalKey(event)
 
-  method performKeyEquivalent(view: KosmoTerminalView, event: nimkit.KeyEvent): bool =
-    if event.key == nimkit.keyF and event.modifiers == nimkit.terminalShortcutModifiers():
+  method performKeyEquivalent(view: KosmoTerminalView, event: KeyEvent): bool =
+    if event.key == keyF and event.modifiers == terminalShortcutModifiers():
       return view.showSearch()
-    if not view.search.bar.hidden() and event.key == nimkit.keyG:
-      if event.modifiers == nimkit.shortcutModifiers():
+    if not view.search.bar.hidden() and event.key == keyG:
+      if event.modifiers == shortcutModifiers():
         view.findPrevious()
         return true
-      if event.modifiers == nimkit.shortcutModifiers() + {nimkit.kmShift}:
+      if event.modifiers == shortcutModifiers() + {kmShift}:
         view.findNext()
         return true
     let owner = view.window()
-    if owner of nimkit.Window:
-      let binding = nimkit.Window(owner).keyBindings().match([event])
+    if owner of Window:
+      let binding = Window(owner).keyBindings().match([event])
       let terminalInputShortcut =
-        event.key in {nimkit.keyA, nimkit.keyC, nimkit.keyX, nimkit.keyV} and (
-          event.modifiers == nimkit.terminalShortcutModifiers() or
-          event.modifiers == {nimkit.kmControl}
+        event.key in {keyA, keyC, keyX, keyV} and (
+          event.modifiers == terminalShortcutModifiers() or
+          event.modifiers == {kmControl}
         )
       # Clipboard shortcuts and bare Ctrl input belong to the focused terminal.
       # Other Kosmo commands still route through the window's bindings.
-      if not terminalInputShortcut and binding.kind == nimkit.kbmCommand and
+      if not terminalInputShortcut and binding.kind == kbmCommand and
           binding.selector.name.startsWith("kosmo."):
         return false
-    nimkit.performTerminalKeyEquivalent(nimkit.TerminalView(view), event)
+    performTerminalKeyEquivalent(TerminalView(view), event)
 
-protocol KosmoTerminalViewLayout of nimkit.ViewLayoutProtocol:
+protocol KosmoTerminalViewLayout of ViewLayoutProtocol:
   method layoutSubviews(view: KosmoTerminalView) =
     view.resizeToFit()
 
@@ -301,22 +295,21 @@ protocol KosmoTerminalHintSurface of KosmoHintSurfaceProtocol:
       discard runKosmoHintAction(hint, request.action, request.activation)
 
 proc kosmoTerminalRawAction(
-    view: nimkit.MonoTextView, event: nimkit.MonoTextRawEvent
+    view: MonoTextView, event: MonoTextRawEvent
 ): bool {.nimcall.} =
   let terminal = KosmoTerminalView(view)
-  if event.kind == nimkit.mtreKeyDown and terminal.interceptTerminalKey(event.keyEvent):
+  if event.kind == mtreKeyDown and terminal.interceptTerminalKey(event.keyEvent):
     return true
-  if event.kind == nimkit.mtreScrollWheel and
-      nimkit.kmControl in event.scrollEvent.modifiers:
+  if event.kind == mtreScrollWheel and kmControl in event.scrollEvent.modifiers:
     var accelerated = event
     accelerated.scrollEvent.deltaY *= KosmoControlScrollMultiplier
     return terminal.handleTerminalRawEvent(accelerated)
   terminal.handleTerminalRawEvent(event)
 
 proc newKosmoTerminalView*(
-    session: nimkit.TerminalViewSession = nil,
-    frame: nimkit.Rect = nimkit.AutoRect,
-    palette = nimkit.initTerminalPalette(),
+    session: TerminalViewSession = nil,
+    frame: Rect = AutoRect,
+    palette = initTerminalPalette(),
 ): KosmoTerminalView =
   ## Create a terminal view with Kosmo's in-buffer search widget.
   result = KosmoTerminalView()
@@ -324,10 +317,10 @@ proc newKosmoTerminalView*(
   var terminalOwner: BackRef[KosmoTerminalView]
   terminalOwner.target = result
   result.rawEventAction = kosmoTerminalRawAction
-  let focusHandler = result.localMethod(nimkit.didResignFirstResponder())
+  let focusHandler = result.localMethod(didResignFirstResponder())
   discard result.replaceMethod(
-    nimkit.didResignFirstResponder(),
-    proc(self: nimkit.DynamicAgent, invocation: var nimkit.Invocation) =
+    didResignFirstResponder(),
+    proc(self: DynamicAgent, invocation: var Invocation) =
       KosmoTerminalView(self).xShortcutState.reset()
       if not focusHandler.isNil:
         focusHandler(self, invocation)
@@ -337,17 +330,17 @@ proc newKosmoTerminalView*(
   discard result.withProtocol(KosmoTerminalViewLayout)
   discard result.withProtocol(KosmoTerminalHintSurface)
 
-  result.search = nimkit.newTextSearchController(
+  result.search = newTextSearchController(
     result,
     "terminal output",
-    nimkit.TextSearchAdapter(
+    TextSearchAdapter(
       sources: proc(): seq[string] =
         let terminal = terminalOwner.target
         if not terminal.isNil:
           terminal.searchSnapshot = terminal.session().terminalSearchSnapshot()
           result = @[terminal.searchSnapshot.text]
       ,
-      reveal: proc(match: nimkit.TextSearchLocation) =
+      reveal: proc(match: TextSearchLocation) =
         let terminal = terminalOwner.target
         if not terminal.isNil:
           terminal.selectTerminalRange(
@@ -366,7 +359,7 @@ proc newKosmoTerminalView*(
     backwardsSearch = true,
   )
 
-func searchField*(view: KosmoTerminalView): nimkit.TextField =
+func searchField*(view: KosmoTerminalView): TextField =
   if not view.isNil:
     result = view.search.bar.queryField()
 

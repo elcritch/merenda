@@ -9,9 +9,9 @@ import std/[json, os, strutils, times]
 from figdraw import ZLevel, drawableFilledQuad, toDrawOps, vec2
 
 import ../foundation/atomicfiles
-import ../nimkit as nimkit
-from ../foundation/mainthreadwork import scheduleMainThreadTimer
-from ../nimkit/view/viewgeometry import pointFromView, setFrameFromLayout
+import
+  merenda/nimkit/
+    [accessibility, app, core, drawing, mainthread, text, view, viewgeometry]
 
 const
   StickyDrawLevel* = ZLevel(95)
@@ -41,24 +41,24 @@ type
     sdmResize
     sdmClose
 
-  KosmoStickyView* = ref object of nimkit.View
+  KosmoStickyView* = ref object of View
     note: KosmoStickyNote
-    textView: nimkit.TextView
+    textView: TextView
     board: WeakRef[KosmoStickyBoard]
     dragMode: StickyDragMode
-    dragOrigin: nimkit.Point
+    dragOrigin: Point
     dragStartNote: KosmoStickyNote
     order: int
 
   KosmoStickyBoard* = ref object
     ## The notes for one window, hosted as floating subviews of `host`.
-    host: WeakRef[nimkit.View]
+    host: WeakRef[View]
     storageDirectory: string
     folder: string
     views: seq[KosmoStickyView]
     nextOrder: int
     nextIdentifier: int
-    cancelSave: proc() {.closure, gcsafe.}
+    cancelSave: proc() {.closure.}
 
 # Persistence
 
@@ -140,43 +140,43 @@ func stickyNote*(view: KosmoStickyView): KosmoStickyNote =
   if not view.isNil:
     result = view.note
 
-func textView*(view: KosmoStickyView): nimkit.TextView =
+func textView*(view: KosmoStickyView): TextView =
   ## Return the editable text area of the note.
   if not view.isNil:
     result = view.textView
 
-func closeBoxRect(bounds: nimkit.Rect): nimkit.Rect =
-  nimkit.rect(
+func closeBoxRect(bounds: Rect): Rect =
+  rect(
     bounds.maxX - StickyCloseBoxSize - 5.0'f32,
     (StickyHeaderHeight - StickyCloseBoxSize) * 0.5'f32,
     StickyCloseBoxSize,
     StickyCloseBoxSize,
   )
 
-func resizeGripRect(bounds: nimkit.Rect): nimkit.Rect =
-  nimkit.rect(
+func resizeGripRect(bounds: Rect): Rect =
+  rect(
     bounds.maxX - StickyGripSize,
     bounds.maxY - StickyGripSize,
     StickyGripSize,
     StickyGripSize,
   )
 
-func insideFoldedCorner(point: nimkit.Point): bool =
+func insideFoldedCorner(point: Point): bool =
   ## The folded-away corner shows the workspace, so clicks pass through it.
   point.x + point.y < StickyFoldSize
 
-func clampedStickyFrame*(note: KosmoStickyNote, bounds: nimkit.Rect): nimkit.Rect =
+func clampedStickyFrame*(note: KosmoStickyNote, bounds: Rect): Rect =
   ## Keep a note fully visible in `bounds` when it fits, else pinned to its top-left.
   let
     width = max(note.width, StickyMinimumWidth)
     height = max(note.height, StickyMinimumHeight)
     x = max(min(note.x, bounds.maxX - width), bounds.minX)
     y = max(min(note.y, bounds.maxY - height), bounds.minY)
-  nimkit.rect(x, y, width, height)
+  rect(x, y, width, height)
 
 # Board
 
-proc host(board: KosmoStickyBoard): nimkit.View =
+proc host(board: KosmoStickyBoard): View =
   if not board.isNil and not board.host.isNil:
     result = board.host[]
 
@@ -236,7 +236,7 @@ proc bringToFront(board: KosmoStickyBoard, view: KosmoStickyView) =
   view.order = board.nextOrder
   inc board.nextOrder
   host.sortSubviews(
-    proc(a, b: nimkit.View): int =
+    proc(a, b: View): int =
       let
         aOrder =
           if a of KosmoStickyView:
@@ -267,7 +267,7 @@ proc removeSticky*(board: KosmoStickyBoard, view: KosmoStickyView) =
   view.removeFromSuperview()
   board.scheduleStickySave()
 
-proc stickyTextDidChange(view: KosmoStickyView, sender: nimkit.DynamicAgent) {.slot.} =
+proc stickyTextDidChange(view: KosmoStickyView, sender: DynamicAgent) {.slot.} =
   discard sender
   let text = view.textView.stringValue()
   if text == view.note.text:
@@ -276,18 +276,18 @@ proc stickyTextDidChange(view: KosmoStickyView, sender: nimkit.DynamicAgent) {.s
   if not view.board.isNil:
     view.board[].scheduleStickySave()
 
-proc superviewPoint(view: KosmoStickyView, point: nimkit.Point): nimkit.Point =
+proc superviewPoint(view: KosmoStickyView, point: Point): Point =
   let parent = view.superview()
   if parent.isNil:
     point
   else:
     parent.pointFromView(point, view)
 
-protocol KosmoStickyLayout of nimkit.ViewLayoutProtocol:
+protocol KosmoStickyLayout of ViewLayoutProtocol:
   method layoutSubviews(view: KosmoStickyView) =
     let bounds = view.bounds()
     view.textView.setFrameFromLayout(
-      nimkit.rect(
+      rect(
         StickyTextInset,
         StickyHeaderHeight + 4.0'f32,
         max(bounds.size.width - StickyTextInset * 2.0'f32, 0.0'f32),
@@ -295,22 +295,22 @@ protocol KosmoStickyLayout of nimkit.ViewLayoutProtocol:
       )
     )
 
-protocol KosmoStickyHitTesting of nimkit.ViewProtocol:
-  method pointInside(view: KosmoStickyView, point: nimkit.Point): bool =
+protocol KosmoStickyHitTesting of ViewProtocol:
+  method pointInside(view: KosmoStickyView, point: Point): bool =
     view.bounds().contains(point) and not point.insideFoldedCorner()
 
-  method hitTestLevel(view: KosmoStickyView, point: nimkit.Point): int =
+  method hitTestLevel(view: KosmoStickyView, point: Point): int =
     discard point
     StickyDrawLevel.int
 
-protocol KosmoStickyDrawing of nimkit.ViewDrawingProtocol:
+protocol KosmoStickyDrawing of ViewDrawingProtocol:
   method drawLevel(view: KosmoStickyView): ZLevel =
     StickyDrawLevel
 
   method drawsStyledBackground(view: KosmoStickyView): bool =
     true
 
-  method draw(view: KosmoStickyView, context: nimkit.DrawContext) =
+  method draw(view: KosmoStickyView, context: DrawContext) =
     let bounds = view.bounds()
     if bounds.isEmpty:
       return
@@ -320,37 +320,37 @@ protocol KosmoStickyDrawing of nimkit.ViewDrawingProtocol:
       width = bounds.size.width
       height = bounds.size.height
       fold = StickyFoldSize
-      paper = nimkit.color(1.0, 0.93, 0.48, 0.58)
-      header = nimkit.color(0.98, 0.86, 0.30, 0.42)
-      flap = nimkit.color(0.93, 0.80, 0.30, 0.96)
-      edge = nimkit.fill(nimkit.color(0.45, 0.36, 0.05, 0.35))
-      ink = nimkit.fill(nimkit.color(0.30, 0.24, 0.04, 0.70))
+      paper = color(1.0, 0.93, 0.48, 0.58)
+      header = color(0.98, 0.86, 0.30, 0.42)
+      flap = color(0.93, 0.80, 0.30, 0.96)
+      edge = fill(color(0.45, 0.36, 0.05, 0.35))
+      ink = fill(color(0.30, 0.24, 0.04, 0.70))
     # Two blurred panes leave the folded-away corner clear of paper and blur.
     context.addRenderBackdropBlur(
       layer,
       parent,
-      context.renderRectFor(nimkit.rect(fold, 0, width - fold, height)),
-      nimkit.fill(paper),
+      context.renderRectFor(rect(fold, 0, width - fold, height)),
+      fill(paper),
       StickyBlurRadius,
     )
     context.addRenderBackdropBlur(
       layer,
       parent,
-      context.renderRectFor(nimkit.rect(0, fold, fold, height - fold)),
-      nimkit.fill(paper),
+      context.renderRectFor(rect(0, fold, fold, height - fold)),
+      fill(paper),
       StickyBlurRadius,
     )
     discard context.addRenderRectangle(
       layer,
       parent,
-      context.renderRectFor(nimkit.rect(fold, 0, width - fold, StickyHeaderHeight)),
-      nimkit.fill(header),
+      context.renderRectFor(rect(fold, 0, width - fold, StickyHeaderHeight)),
+      fill(header),
     )
     # The flap is the corner folded down onto the note: its back side, opaque.
     discard context.addRenderDrawable(
       layer,
       parent,
-      nimkit.rect(0, 0, fold, fold),
+      rect(0, 0, fold, fold),
       toDrawOps(
         @[
           drawableFilledQuad(
@@ -358,14 +358,14 @@ protocol KosmoStickyDrawing of nimkit.ViewDrawingProtocol:
           )
         ]
       ),
-      nimkit.fill(flap),
+      fill(flap),
     )
     let
-      topLeft = nimkit.initPoint(fold, 0.5)
-      topRight = nimkit.initPoint(width - 0.5, 0.5)
-      bottomRight = nimkit.initPoint(width - 0.5, height - 0.5)
-      bottomLeft = nimkit.initPoint(0.5, height - 0.5)
-      leftTop = nimkit.initPoint(0.5, fold)
+      topLeft = initPoint(fold, 0.5)
+      topRight = initPoint(width - 0.5, 0.5)
+      bottomRight = initPoint(width - 0.5, height - 0.5)
+      bottomLeft = initPoint(0.5, height - 0.5)
+      leftTop = initPoint(0.5, fold)
     for (start, stop) in [
       (topLeft, topRight),
       (topRight, bottomRight),
@@ -378,16 +378,16 @@ protocol KosmoStickyDrawing of nimkit.ViewDrawingProtocol:
     discard context.addRenderLine(
       layer,
       parent,
-      nimkit.initPoint(close.minX + 2, close.minY + 2),
-      nimkit.initPoint(close.maxX - 2, close.maxY - 2),
+      initPoint(close.minX + 2, close.minY + 2),
+      initPoint(close.maxX - 2, close.maxY - 2),
       ink,
       1.25'f32,
     )
     discard context.addRenderLine(
       layer,
       parent,
-      nimkit.initPoint(close.maxX - 2, close.minY + 2),
-      nimkit.initPoint(close.minX + 2, close.maxY - 2),
+      initPoint(close.maxX - 2, close.minY + 2),
+      initPoint(close.minX + 2, close.maxY - 2),
       ink,
       1.25'f32,
     )
@@ -396,15 +396,15 @@ protocol KosmoStickyDrawing of nimkit.ViewDrawingProtocol:
       discard context.addRenderLine(
         layer,
         parent,
-        nimkit.initPoint(grip.maxX - offset, grip.maxY - 2),
-        nimkit.initPoint(grip.maxX - 2, grip.maxY - offset),
+        initPoint(grip.maxX - offset, grip.maxY - 2),
+        initPoint(grip.maxX - 2, grip.maxY - offset),
         edge,
         1.0'f32,
       )
 
-protocol KosmoStickyEvents of nimkit.ResponderEventProtocol:
-  method mouseDown(view: KosmoStickyView, event: nimkit.MouseEvent): bool =
-    if event.button != nimkit.mbPrimary:
+protocol KosmoStickyEvents of ResponderEventProtocol:
+  method mouseDown(view: KosmoStickyView, event: MouseEvent): bool =
+    if event.button != mbPrimary:
       return false
     let bounds = view.bounds()
     view.dragMode =
@@ -420,7 +420,7 @@ protocol KosmoStickyEvents of nimkit.ResponderEventProtocol:
       view.board[].bringToFront(view)
     true
 
-  method mouseDragged(view: KosmoStickyView, event: nimkit.MouseEvent): bool =
+  method mouseDragged(view: KosmoStickyView, event: MouseEvent): bool =
     if view.dragMode notin {sdmMove, sdmResize}:
       return view.dragMode == sdmClose
     let
@@ -451,7 +451,7 @@ protocol KosmoStickyEvents of nimkit.ResponderEventProtocol:
       view.board[].placeSticky(view)
     true
 
-  method mouseUp(view: KosmoStickyView, event: nimkit.MouseEvent): bool =
+  method mouseUp(view: KosmoStickyView, event: MouseEvent): bool =
     let mode = view.dragMode
     view.dragMode = sdmNone
     case mode
@@ -470,17 +470,17 @@ proc newKosmoStickyView(
 ): KosmoStickyView =
   result = KosmoStickyView(note: note, board: board.unsafeWeakRef())
   result.initViewFields()
-  result.background = nimkit.color(0.0, 0.0, 0.0, 0.0)
+  result.background = color(0.0, 0.0, 0.0, 0.0)
   result.clipsToBounds = true
   result.accessibilityLabel = "Sticky note"
-  result.textView = nimkit.newTextView(note.text)
-  result.textView.background = nimkit.color(0.0, 0.0, 0.0, 0.0)
+  result.textView = newTextView(note.text)
+  result.textView.background = color(0.0, 0.0, 0.0, 0.0)
   result.textView.editable = true
-  result.textView.textColor = nimkit.color(0.16, 0.13, 0.03, 1.0)
-  result.textView.insertionPointColor = nimkit.color(0.16, 0.13, 0.03, 1.0)
+  result.textView.textColor = color(0.16, 0.13, 0.03, 1.0)
+  result.textView.insertionPointColor = color(0.16, 0.13, 0.03, 1.0)
   result.textView.accessibilityLabel = "Sticky note text"
   result.addSubview(result.textView)
-  result.textView.connect(nimkit.textDidChange, result, stickyTextDidChange)
+  result.textView.connect(textDidChange, result, stickyTextDidChange)
   discard result.withProtocol(KosmoStickyLayout)
   discard result.withProtocol(KosmoStickyHitTesting)
   discard result.withProtocol(KosmoStickyDrawing)
@@ -541,12 +541,10 @@ proc addSticky*(board: KosmoStickyBoard): KosmoStickyView {.discardable.} =
   )
   board.scheduleStickySave()
   let window = host.window()
-  if window of nimkit.Window and not result.isNil:
-    discard nimkit.Window(window).makeFirstResponder(result.textView)
+  if window of Window and not result.isNil:
+    discard Window(window).makeFirstResponder(result.textView)
 
-proc newKosmoStickyBoard*(
-    host: nimkit.View, storageDirectory: string
-): KosmoStickyBoard =
+proc newKosmoStickyBoard*(host: View, storageDirectory: string): KosmoStickyBoard =
   ## Create a board whose notes float over `host` and persist in `storageDirectory`.
   ## An empty `storageDirectory` keeps notes in memory only.
   KosmoStickyBoard(host: host.unsafeWeakRef(), storageDirectory: storageDirectory)

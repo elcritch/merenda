@@ -5,7 +5,7 @@ import std/[json, monotimes, os, strutils, tempfiles, times, unittest]
 import sigils/[core, threads]
 import merenda/nimkit
 import merenda/kosmo/kosmo
-import merenda/foundation/mainthreadwork
+import merenda/nimkit/mainthread
 when defined(posix):
   from std/posix import mkfifo
 

@@ -3,7 +3,6 @@ import std/[monotimes, options, os, strutils, tempfiles, times, unittest]
 import sigils
 
 import merenda/nimkit
-import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 
 proc command(frontend: KosmoApplication, view: KosmoEditorView, text: string): bool =
@@ -17,7 +16,7 @@ proc currentText(editor: KosmoEditor): string =
       return editor.bufferText(tab.id).get("")
 
 proc displayedText(view: KosmoEditorView): string =
-  monoTextViews.stringValue(MonoTextView(view))
+  nimkit.stringValue(MonoTextView(view))
 
 suite "Kosmo Moe host commands":
   test "split commands duplicate the selected buffer into native panes":

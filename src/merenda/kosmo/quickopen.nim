@@ -6,14 +6,13 @@ import sigils/[core, threads]
 from figdraw import ZLevel
 
 import ../foundation/backrefs
-import ../nimkit as nimkit
+import merenda/nimkit
+import merenda/nimkit/viewgeometry
 import ./scrolling
 import ../services/filesystem/workspacefiles
-import ./searchbuttons
 import ./shortcutpresentation
 import ./shortcuts
 import ../services/[fuzzymatch, textsearch]
-from ../nimkit/view/viewgeometry import setFrameFromLayout
 
 const
   QuickOpenRowHeight = 24.0'f32

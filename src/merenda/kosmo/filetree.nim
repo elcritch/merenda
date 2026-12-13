@@ -5,14 +5,13 @@ import std/[algorithm, options, os, sets, strutils, tables, times, unicode]
 when defined(windows):
   import winim/lean
 
-import ../nimkit as nimkit except performKeyEquivalent
+import merenda/nimkit except performKeyEquivalent
+from merenda/nimkit/core import MenuDelegateProtocol, performKeyEquivalent
+import merenda/nimkit/viewgeometry
 import ./config
 import ../services/filesystem/[listings, workspacefiles]
 import ../services/git/status as gitstatus
-import ./searchbuttons
 import ../services/textsearch
-from ../nimkit/core/selectors import MenuDelegateProtocol, performKeyEquivalent
-from ../nimkit/view/viewgeometry import setFrameFromLayout
 
 type
   FileTreeDisplayMode* {.pure.} = enum

@@ -22,6 +22,15 @@ proc recordAction(observer: ActionObserver, sender: DynamicAgent) =
   observer.sender = sender
 
 suite "NimKit shared-library protocols":
+  test "client search patterns and the library return the same rune ranges":
+    let
+      pattern: TextSearchPattern = initTextSearchPattern("λ")
+      ranges = pattern.searchRanges("α λ")
+
+    require ranges.len == 1
+    check ranges[0].location == 2
+    check ranges == plainSearchRanges("α λ", "λ")
+
   test "the resource area shares the toolkit's native bindings":
     let
       bundle = initResourceBundle("tests.nimkit-dynlib")

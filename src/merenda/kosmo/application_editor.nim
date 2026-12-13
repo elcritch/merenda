@@ -2,7 +2,6 @@
 
 import std/algorithm
 
-import ../nimkit/text/markdownparsing
 import ./markdownpreviewbudget
 
 const DefaultMarkdownPreviewByteBudget = 128 * 1024 * 1024

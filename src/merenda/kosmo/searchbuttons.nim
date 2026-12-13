@@ -1,4 +1,5 @@
 ## Compact toolbar buttons shared with NimKit search controls.
 
-import ../nimkit/controls/searchbuttons
-export searchbuttons
+from merenda/nimkit/controls import
+  newSearchButton, newExpressionButton, showSearchDisclosure
+export newSearchButton, newExpressionButton, showSearchDisclosure

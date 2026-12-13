@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Kosmo uses NimKit's area imports for search, layout, and main-thread work.
+  Custom containers can import `setFrameFromLayout` from
+  `merenda/nimkit/viewgeometry` in both static and shared-library builds.
 - In Kosmo's Quick Open, type `>` to browse editor commands and their shortcuts.
   Type part of a name, then press Enter or click a command to run it.
 - Kosmo's Quick Open sorts paths alphabetically, ignoring case. Stronger fuzzy

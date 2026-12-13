@@ -180,6 +180,8 @@
     {"name": "color", "source": "$pkg/chroma/colortypes.nim", "module": "chroma/colortypes"}
   ],
   "typeImports": [
+    {"name": "*", "source": "$pkg/merenda/services/textsearch.nim", "module": "merenda/services/textsearch"},
+    {"name": "*", "source": "$pkg/merenda/nimkit/terminal/terminalfilelinks.nim", "module": "merenda/nimkit/terminal/terminalfilelinks"},
     {"name": "*", "source": "$pkg/merenda/nimkit/core/types.nim", "module": "merenda/nimkit/core/types"},
     {"name": "*", "source": "$pkg/merenda/nimkit/core/events.nim", "module": "merenda/nimkit/core/events"},
     {"name": "*", "source": "$pkg/merenda/nimkit/themes/contentthemepalettes.nim", "module": "merenda/nimkit/themes/contentthemepalettes"},
