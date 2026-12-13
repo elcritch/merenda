@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In Kosmo's Quick Open, type `>` to browse editor commands and their shortcuts.
+  Type part of a name, then press Enter or click a command to run it.
 - Kosmo's Quick Open sorts paths alphabetically, ignoring case. Stronger fuzzy
   matches still come first. Project updates keep the list scrolled to the same
   file, even when the highlighted file is off screen.
