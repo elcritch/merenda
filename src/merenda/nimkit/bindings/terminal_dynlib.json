@@ -1,0 +1,26 @@
+{
+  "includeProcs": [
+    {"source": "$pkg/merenda/nimkit/terminal/terminalviews.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/terminal/terminalsessions.nim", "name": "newTerminalViewSession"},
+    {"source": "$pkg/merenda/nimkit/terminal/terminalsessions.nim", "name": "spawnTerminalViewSession"},
+    {"source": "$pkg/terminex/threaded.nim", "name": "screenInfo"},
+    {"source": "$pkg/terminex/threaded.nim", "name": "workerIdentity"},
+    {"source": "$pkg/terminex/threaded.nim", "name": "lineAtAbsolute"},
+    {"source": "$pkg/terminex/threaded.nim", "name": "close"},
+    {"source": "$pkg/terminex/threaded.nim", "name": "resize"},
+    {"source": "$pkg/terminex/threaded.nim", "name": "processOutput"},
+    {"source": "$pkg/terminex/threaded.nim", "name": "clearScrollback"}
+  ],
+  "typeImports": [
+    {"name": "*", "source": "$pkg/terminex/termscreen.nim", "module": "terminex/termscreen"},
+    {"name": "*", "source": "$pkg/terminex/termsessions.nim", "module": "terminex/termsessions"},
+    {"name": "TerminalPalette", "source": "$pkg/merenda/nimkit/terminal/terminalpalettes.nim", "module": "merenda/nimkit/terminal/terminalpalettes"}
+  ],
+  "defaultImports": [
+    {"name": "initTerminalSpawnOptions", "source": "$pkg/terminex/termsessions.nim", "module": "terminex/termsessions"},
+    {"name": "initTerminalPalette", "source": "$pkg/merenda/nimkit/terminal/terminalpalettes.nim", "module": "merenda/nimkit/terminal/terminalpalettes"}
+  ],
+  "opaqueTypes": [
+    {"name": "ThreadedTerminalSession", "source": "$pkg/terminex/threaded.nim"}
+  ]
+}

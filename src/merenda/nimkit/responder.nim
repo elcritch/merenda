@@ -2,6 +2,8 @@
 
 when defined(merendaNimkitDynlib):
   include merenda_nimkit_responder
+  import ./responder/keybindingresults
+  export keybindingresults
 else:
   import ./responder/[actiontargets, keybindingjson, keybindings, responders]
 

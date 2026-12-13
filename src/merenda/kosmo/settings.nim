@@ -1019,6 +1019,7 @@ proc newKosmoSettingsWindow*(
         "Choose the interface theme for Kosmo windows. Merenda Settings styles other windows.",
       supplementalFonts = supplementalFonts,
       initialTheme = interfaceTheme,
+      initialDefaults = nimkit.MerendaSettings(),
       saveDefaultsHandler = interfaceStyleHandler,
       autoSaveDefaults = true,
     ),

@@ -7,6 +7,8 @@ when defined(merendaNimkitDynlib):
   import ./core/[events, types]
 
   export collections, selectors, sigilCore, events, types
+
+  type KeyEventSelector* = Selector[KeyEvent, bool]
 else:
   import ./core/[events, objectvalues, selectors, types]
 

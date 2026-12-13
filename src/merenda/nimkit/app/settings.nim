@@ -150,6 +150,9 @@ type
     xWindow: Panel
     xContentView: View
 
+import ./settingsidentifiers
+export settingsidentifiers
+
 const
   FontCatalogBatchSize = 1
   FontCatalogBatchesPerReload = 1
@@ -159,27 +162,10 @@ const
   SettingsMinimumUiScale = 0.5'f32
   SettingsMaximumUiScale = 3.0'f32
   SettingsDefaultUiScale = 1.0'f32
-  SettingsThemePickerIdentifier* = "settings-theme-picker"
-  SettingsUIFontButtonIdentifier* = "settings-ui-font-button"
-  SettingsMonospaceFontButtonIdentifier* = "settings-monospace-font-button"
-  SettingsFontPickerIdentifier* = "settings-font-picker"
-  SettingsRefreshThemeIdentifier* = "settings-refresh-theme"
   SettingsFontPreviewIdentifier = "settings-font-preview"
   SettingsOnlyMonospaceFontsIdentifier = "settings-only-monospace-fonts"
   SettingsOnlyDisplayableFontsIdentifier = "settings-only-displayable-fonts"
-  SettingsResetIdentifier* = "settings-reset"
-  SettingsSaveDefaultsIdentifier* = "settings-save-defaults"
-  SettingsAutoSaveDefaultsIdentifier* = "settings-auto-save-defaults"
-  SettingsAppearanceTabIdentifier* = "appearance"
-  SettingsTypographyTabIdentifier* = "typography"
-  SettingsBehaviorTabIdentifier* = "behavior"
   SettingsInheritedThemeTitle = "Use Merenda Settings"
-  SettingsInvertScrollingIdentifier* = "settings-invert-scrolling"
-  SettingsUiScaleIdentifier* = "settings-ui-scale-stepper"
-  SettingsGlyphPositioningIdentifier* = "settings-glyph-positioning"
-  SettingsTextHintingIdentifier* = "settings-text-hinting"
-  SettingsLcdFilteringIdentifier* = "settings-lcd-filtering"
-  SettingsTextRenderingDisplayIdentifier* = "settings-text-rendering-display"
 
 proc fontCatalogLoadRequested(controller: FontPickerController) {.signal.}
 proc fontCatalogBatchLoaded(

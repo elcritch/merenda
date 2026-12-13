@@ -43,6 +43,17 @@ executable on Linux, FreeBSD, and Windows. Building either app requires
 Nim newer than 2.4.2 with `nifler`, `nifmake`, and the compiler sources.
 When using Atlas for either app, use a version newer than 0.16.0.
 Kosmo requires Nim 2.2.12 or newer.
+For a local Kosmo build using the shared library, install Atlas dependencies
+with `atlas install -tuk --features:kosmo` and use the same toolchain as Fixpoint
+and Yoggy. Build the library and bindings before compiling the executable.
+The generated bindings require `nim c` for subclasses of shared NimKit views.
+
+```sh
+nim buildDynlib
+nim c -d:merenda.nimkitDynlib --out:build/kosmo-dynlib src/merenda/kosmo/kosmo.nim
+build/kosmo-dynlib --version
+```
+
 On macOS, the tasks use the Xcode command line tools. Fixpoint and Yoggy also
 use either ImageMagick or Python 3 with Pillow to build the Finder icon.
 On Linux and FreeBSD, install the system libraries used by your X11 or Wayland

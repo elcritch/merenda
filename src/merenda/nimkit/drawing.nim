@@ -1,5 +1,7 @@
 when defined(merendaNimkitDynlib):
   include merenda_nimkit_drawing
+  import ./drawing/drawlevels
+  export drawlevels
   from ./themes/stylevalues import fill, linear
 
   export fill, linear
