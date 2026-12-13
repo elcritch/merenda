@@ -3,8 +3,11 @@ import std/strutils
 
 from pkg/pixie import resize
 
-import ../nimkit
-import ../nimkit/directviews
+import
+  merenda/nimkit/[
+    accessibility, app, containers, controls, core, directviews, drawing, responder,
+    text, themes, view,
+  ]
 
 proc newKosmoAboutWindow*(app: Application): Window =
   let

@@ -9,8 +9,7 @@ import moepkg/syntax/matter_backend as moeMatter
 import merenda/kosmo/kosmo
 import merenda/kosmo/matterworkers
 import merenda/nimkit
-from merenda/foundation/mainthreadwork import
-  drainMainThreadWork, hasPendingMainThreadWork
+from merenda/nimkit/mainthread import drainMainThreadWork, hasPendingMainThreadWork
 import ../fixtures/nimbindings
 
 type MatterBatchSpy = ref object of Agent

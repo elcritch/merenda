@@ -1,0 +1,20 @@
+## Identifiers for the controls and tabs in Merenda Settings.
+
+const
+  SettingsThemePickerIdentifier* = "settings-theme-picker"
+  SettingsUIFontButtonIdentifier* = "settings-ui-font-button"
+  SettingsMonospaceFontButtonIdentifier* = "settings-monospace-font-button"
+  SettingsFontPickerIdentifier* = "settings-font-picker"
+  SettingsRefreshThemeIdentifier* = "settings-refresh-theme"
+  SettingsResetIdentifier* = "settings-reset"
+  SettingsSaveDefaultsIdentifier* = "settings-save-defaults"
+  SettingsAutoSaveDefaultsIdentifier* = "settings-auto-save-defaults"
+  SettingsAppearanceTabIdentifier* = "appearance"
+  SettingsTypographyTabIdentifier* = "typography"
+  SettingsBehaviorTabIdentifier* = "behavior"
+  SettingsInvertScrollingIdentifier* = "settings-invert-scrolling"
+  SettingsUiScaleIdentifier* = "settings-ui-scale-stepper"
+  SettingsGlyphPositioningIdentifier* = "settings-glyph-positioning"
+  SettingsTextHintingIdentifier* = "settings-text-hinting"
+  SettingsLcdFilteringIdentifier* = "settings-lcd-filtering"
+  SettingsTextRenderingDisplayIdentifier* = "settings-text-rendering-display"

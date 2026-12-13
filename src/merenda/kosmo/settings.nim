@@ -3,7 +3,7 @@
 import std/[algorithm, os, strutils]
 
 import ../foundation/backrefs
-import ../nimkit as nimkit
+import merenda/nimkit
 import ./themetargets
 export themetargets
 
@@ -1019,6 +1019,7 @@ proc newKosmoSettingsWindow*(
         "Choose the interface theme for Kosmo windows. Merenda Settings styles other windows.",
       supplementalFonts = supplementalFonts,
       initialTheme = interfaceTheme,
+      initialDefaults = nimkit.MerendaSettings(),
       saveDefaultsHandler = interfaceStyleHandler,
       autoSaveDefaults = true,
     ),

@@ -2,7 +2,7 @@
 
 import std/[json, options, os, strutils]
 
-import ../nimkit as nimkit
+import merenda/nimkit/[core as nimkit, responder, text]
 
 const
   KosmoNewFileAction* = "kosmo.newFile"
@@ -66,13 +66,11 @@ proc nativeEditingCommand*(
 # Translate Kosmo's namespaced editing actions to NimKit commands so the
 # focused text field handles them before they reach the underlying editor.
 protocol KosmoFieldEditorCommandDispatch of nimkit.ResponderCommandDispatchProtocol:
-  method dispatchCommand(
-      editor: nimkit.FieldEditor, args: nimkit.TryToPerformArgs
-  ): bool =
+  method dispatchCommand(editor: FieldEditor, args: nimkit.TryToPerformArgs): bool =
     let selector = args.selector.nativeEditingCommand().get(args.selector)
     editor.sendLocalIfHandled(selector, nimkit.ActionArgs(sender: args.sender))
 
-proc installKosmoFieldEditorCommands*(editor: nimkit.FieldEditor) =
+proc installKosmoFieldEditorCommands*(editor: FieldEditor) =
   discard editor.withProtocol(KosmoFieldEditorCommandDispatch)
 
 type
@@ -104,7 +102,7 @@ type
   KosmoShortcutConfiguration* = object
     profile*: KosmoShortcutProfile
     editorInput*: KosmoEditorInputPolicy
-    bindings*: nimkit.KeyBindingTable
+    bindings*: KeyBindingTable
 
   KosmoShortcutLoadResult* = object
     configuration*: KosmoShortcutConfiguration
@@ -433,11 +431,11 @@ proc parseKosmoKeySequence*(
     description: string,
     profile: KosmoShortcutProfile,
     platform = currentKosmoShortcutPlatform(),
-): nimkit.KeySequence =
-  nimkit.parseKeySequence(description.resolveSymbolicShortcut(profile, platform))
+): KeySequence =
+  parseKeySequence(description.resolveSymbolicShortcut(profile, platform))
 
 proc addBinding(
-    table: var nimkit.KeyBindingTable,
+    table: var KeyBindingTable,
     description, action: string,
     profile: KosmoShortcutProfile,
     platform: KosmoShortcutPlatform,
@@ -448,7 +446,7 @@ proc addBinding(
 
 proc initKosmoKeyBindings*(
     profile: KosmoShortcutProfile, platform = currentKosmoShortcutPlatform()
-): nimkit.KeyBindingTable =
+): KeyBindingTable =
   ## Return the resolved defaults for `profile` on `platform`.
   result.addBinding("primary-n", KosmoNewFileAction, profile, platform)
   result.addBinding("primary-o", KosmoOpenFileAction, profile, platform)
@@ -519,7 +517,7 @@ proc initKosmoShortcutConfiguration*(
     bindings: initKosmoKeyBindings(profile, platform),
   )
 
-func initKosmoKeyBindings*(): nimkit.KeyBindingTable =
+func initKosmoKeyBindings*(): KeyBindingTable =
   ## Return Kosmo's platform-specific shortcut defaults.
   initKosmoKeyBindings(defaultKosmoShortcutProfile())
 
@@ -527,7 +525,7 @@ func defaultKosmoKeyBindingsPath*(): string =
   ## Return the standalone editor's user key bindings file path.
   getConfigDir() / "kosmo" / "keybindings.json"
 
-func equivalent(left, right: nimkit.KeyStroke): bool =
+func equivalent(left, right: KeyStroke): bool =
   if left.modifiers != right.modifiers:
     return false
   if left.key != nimkit.keyUnknown and right.key != nimkit.keyUnknown:
@@ -537,7 +535,7 @@ func equivalent(left, right: nimkit.KeyStroke): bool =
   left.text.len > 0 and right.text.len > 0 and
     left.text.toLowerAscii() == right.text.toLowerAscii()
 
-func isPrefix(left, right: nimkit.KeySequence): bool =
+func isPrefix(left, right: KeySequence): bool =
   if left.strokes.len > right.strokes.len:
     return false
   for index, stroke in left.strokes:
@@ -546,9 +544,7 @@ func isPrefix(left, right: nimkit.KeySequence): bool =
   true
 
 proc addUnique(
-    table: var nimkit.KeyBindingTable,
-    sequence: nimkit.KeySequence,
-    selector: nimkit.CommandSelector,
+    table: var KeyBindingTable, sequence: KeySequence, selector: nimkit.CommandSelector
 ) =
   for binding in table.bindings:
     if sequence.isPrefix(binding.sequence) or binding.sequence.isPrefix(sequence):
@@ -582,7 +578,7 @@ proc applyKosmoBindingOverrides(
     configuration: var KosmoShortcutConfiguration,
     node: JsonNode,
     platform: KosmoShortcutPlatform,
-): nimkit.KeyBindingJsonResult =
+): KeyBindingJsonResult =
   if node.kind != JObject:
     result.errors.add "Key bindings JSON must be an object"
     return
@@ -598,7 +594,7 @@ proc applyKosmoBindingOverrides(
       if descriptionError.len > 0:
         result.errors.add descriptionError
         continue
-      var sequences: seq[nimkit.KeySequence]
+      var sequences: seq[KeySequence]
       try:
         for description in descriptions:
           sequences.add description.parseKosmoKeySequence(
@@ -608,7 +604,7 @@ proc applyKosmoBindingOverrides(
         result.errors.add "Invalid shortcut for '" & command & "': " & error.msg
         continue
       let selector = nimkit.actionSelector(command)
-      var updated: nimkit.KeyBindingTable
+      var updated: KeyBindingTable
       try:
         for binding in configuration.bindings.bindings:
           if binding.selector != selector:

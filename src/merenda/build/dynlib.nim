@@ -7,6 +7,8 @@ const
   nimkitDynlibDir* = merendaRoot / "build"
   nimkitBindingsDir* = nimkitDynlibDir / "libmerenda_nimkit_bindings"
   urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
+  terminalEnabled =
+    defined(features.merenda.terminal) or defined(features.merenda.kosmo)
 
 proc addDownloadFlags(args: var seq[string]) =
   when defined(features.merenda.chronos):
@@ -26,6 +28,8 @@ proc buildNimkitDynlib*() =
   when defined(merenda.bindingsOnly):
     args.add "-d:merenda.bindingsOnly"
   args.addDownloadFlags()
+  when terminalEnabled:
+    args.add "-d:features.merenda.terminal"
   args.add currentSourcePath
   exec quoteShellCommand(args)
 
@@ -33,6 +37,8 @@ proc buildNimkitDynlib*() =
 # in a fresh NimScript VM so both compiler passes see the complete configuration.
 when isMainModule:
   import binny/native_dynlib/build
+  when terminalEnabled:
+    import std/json
 
   when defined(linux):
     import std/strutils
@@ -60,6 +66,18 @@ when isMainModule:
   when defined(merenda.devControl):
     config.nimArgs.add "-d:merenda.devControl"
   config.nimArgs.addDownloadFlags()
+  when terminalEnabled:
+    config.nimArgs.add "-d:features.merenda.terminal"
+    let
+      exports = parseJson(readFile(config.exportConfigPath))
+      terminalExports =
+        parseJson(readFile(kitSources / "bindings" / "terminal_dynlib.json"))
+    for section, entries in terminalExports.pairs:
+      for entry in entries.items:
+        exports[section].add entry
+    mkDir(config.nativeBuildDir)
+    config.exportConfigPath = config.nativeBuildDir / "nimkit_exports.json"
+    writeFile(config.exportConfigPath, $exports)
   when defined(macosx):
     config.linkerArgs = @[
       "-framework", "Cocoa", "-framework", "CoreFoundation", "-framework",

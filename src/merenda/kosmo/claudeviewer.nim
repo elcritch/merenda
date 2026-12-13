@@ -7,16 +7,17 @@
 import std/[atomics, monotimes, options, os, strutils, tables, times]
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
-import ../nimkit as nimkit
-import ../foundation/[backgroundworkers, mainthreadwork]
+import merenda/nimkit/core as nimkitCore
+import
+  merenda/nimkit/
+    [accessibility, app, controls, mainthread, responder, text, view, viewgeometry]
+import ../foundation/backgroundworkers
 import ../services/claudecode
-import ../nimkit/core/selectors as nimkitSelectors
-from ../nimkit/view/viewgeometry import setFrameFromLayout
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
 
-import ./[github, githubviewer, searchbar, viewerbuttons, viewersearch, vscodegrammars]
+import ./[github, githubviewer, viewerbuttons, viewersearch, vscodegrammars]
 
 export claudecode
 
@@ -38,7 +39,7 @@ type
 
   ClaudeWorker = ref object of AgentActor
 
-  ClaudeLinkDelegate = ref object of nimkit.DynamicAgent
+  ClaudeLinkDelegate = ref object of DynamicAgent
     panel: WeakRef[KosmoClaudePanel]
 
   ClaudeDiffHandler* = proc(title, rootPath, patch: string): bool {.closure.}
@@ -46,13 +47,13 @@ type
 
   ClaudeOpenFileHandler* = proc(path: string): bool {.closure.}
 
-  ClaudeKeyEquivalentHandler* = proc(event: nimkit.KeyEvent): bool {.closure.}
+  ClaudeKeyEquivalentHandler* = proc(event: KeyEvent): bool {.closure.}
 
-  KosmoClaudePanel* = ref object of nimkit.View
-    markdownView*: nimkit.MarkdownView
-    sessionButton*: nimkit.PopupMenuButton
-    refreshButton*: nimkit.Button
-    statusLabel: nimkit.Label
+  KosmoClaudePanel* = ref object of View
+    markdownView*: MarkdownView
+    sessionButton*: PopupMenuButton
+    refreshButton*: Button
+    statusLabel: Label
     search: KosmoViewerSearch
     worker: AgentProxy[ClaudeWorker]
     control: SharedPtr[ClaudeRequestControl]
@@ -73,7 +74,7 @@ type
     diffHandler: ClaudeDiffHandler
     openFileHandler: ClaudeOpenFileHandler
     keyEquivalentHandler: ClaudeKeyEquivalentHandler
-    pendingSearchRange: Option[nimkit.TextRange]
+    pendingSearchRange: Option[TextRange]
 
 proc refresh*(panel: KosmoClaudePanel)
 
@@ -292,14 +293,12 @@ proc render(panel: KosmoClaudePanel, preserveHeadingState: bool) =
   )
   panel.syncControls()
 
-proc newSessionItem(
-    panel: WeakRef[KosmoClaudePanel], title, path: string
-): nimkit.MenuItem =
+proc newSessionItem(panel: WeakRef[KosmoClaudePanel], title, path: string): MenuItem =
   # A separate call owns each captured path; loop closures share locals.
-  let action = nimkit.actionSelector(sig"kosmo.selectClaudeSession")
-  result = nimkit.newMenuItem(title, action)
+  let action = actionSelector(sig"kosmo.selectClaudeSession")
+  result = newMenuItem(title, action)
   result.validates = false
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
+  result.target = newActionTarget(action) do(sender: DynamicAgent):
     if not panel.isNil and not panel[].closed:
       panel[].selectedPath = path
       panel[].refresh()
@@ -511,7 +510,7 @@ proc waitForClaudeSessions*(
       return true
     sleep(1)
 
-proc `markdownStyle=`*(panel: KosmoClaudePanel, style: nimkit.MarkdownStyle) =
+proc `markdownStyle=`*(panel: KosmoClaudePanel, style: MarkdownStyle) =
   panel.markdownView.markdownStyle = style.gitHubReaderStyle()
 
 proc `diffHandler=`*(panel: KosmoClaudePanel, handler: ClaudeDiffHandler) =
@@ -531,34 +530,31 @@ proc showSearch*(panel: KosmoClaudePanel): bool {.discardable.} =
 proc searchMatchCount*(panel: KosmoClaudePanel): int =
   panel.search.searchMatchCount()
 
-proc toggleToolbarFocus*(panel: KosmoClaudePanel, focused: nimkit.Responder): bool =
+proc toggleToolbarFocus*(panel: KosmoClaudePanel, focused: Responder): bool =
   ## Toggle keyboard focus between the session content and the panel toolbar.
   if panel.isNil or panel.markdownView.isNil:
     return false
   let owner = panel.window()
-  if not (owner of nimkit.Window):
+  if not (owner of Window):
     return false
-  let window = nimkit.Window(owner)
-  for control in [nimkit.Control(panel.sessionButton), panel.refreshButton]:
+  let window = Window(owner)
+  for control in [Control(panel.sessionButton), panel.refreshButton]:
     if not control.isNil and not control.hidden():
-      if focused == nimkit.Responder(control):
+      if focused == Responder(control):
         return window.makeFirstResponder(panel.markdownView.textView())
       if control.enabled:
         return window.makeFirstResponder(control)
   false
 
-protocol ClaudeToolbarFocus of nimkit.ToolbarFocusProtocol:
+protocol ClaudeToolbarFocus of ToolbarFocusProtocol:
   method requestToolbarFocus(
-      panel: KosmoClaudePanel, focused: nimkit.Responder
+      panel: KosmoClaudePanel, focused: Responder
   ): Option[bool] =
     some(panel.toggleToolbarFocus(focused))
 
-protocol ClaudeLinks of nimkit.TextViewDelegateProtocol:
+protocol ClaudeLinks of TextViewDelegateProtocol:
   method tvClickedLink(
-      delegate: ClaudeLinkDelegate,
-      textView: nimkit.TextView,
-      link: string,
-      range: nimkit.TextRange,
+      delegate: ClaudeLinkDelegate, textView: TextView, link: string, range: TextRange
   ): bool =
     if not delegate.panel.isNil and link.startsWith(ClaudeLinkPrefix):
       return delegate.panel[].openLink(link)
@@ -569,7 +565,7 @@ proc parsingFinished(panel: KosmoClaudePanel, workerThreadId: int) {.slot.} =
     panel.search.refreshSearch()
 
 proc searchLayoutFinished(
-    panel: KosmoClaudePanel, snapshot: nimkit.TextLayoutSnapshot
+    panel: KosmoClaudePanel, snapshot: TextLayoutSnapshot
 ) {.slot.} =
   discard snapshot
   if panel.closed:
@@ -580,9 +576,9 @@ proc searchLayoutFinished(
       panel.markdownView.textView(), panel.markdownView.scrollView(), range
     ):
       panel.markdownView.selectMarkdownRange(range)
-      panel.pendingSearchRange = none(nimkit.TextRange)
+      panel.pendingSearchRange = none(TextRange)
 
-protocol ClaudeLayout of nimkit.ViewLayoutProtocol:
+protocol ClaudeLayout of ViewLayoutProtocol:
   method layoutSubviews(panel: KosmoClaudePanel) =
     let
       bounds = panel.bounds()
@@ -594,18 +590,18 @@ protocol ClaudeLayout of nimkit.ViewLayoutProtocol:
       refreshX = bounds.size.width - inset - refreshWidth
       statusX = refreshX - gap - statusWidth
       sessionWidth = max(min(statusX - gap - inset, 420), 0)
-    panel.sessionButton.setFrameFromLayout(nimkit.rect(inset, 8, sessionWidth, 28))
-    panel.statusLabel.setFrameFromLayout(nimkit.rect(statusX, 8, statusWidth, 28))
-    panel.refreshButton.setFrameFromLayout(nimkit.rect(refreshX, 8, refreshWidth, 28))
+    panel.sessionButton.setFrameFromLayout(rect(inset, 8, sessionWidth, 28))
+    panel.statusLabel.setFrameFromLayout(rect(statusX, 8, statusWidth, 28))
+    panel.refreshButton.setFrameFromLayout(rect(refreshX, 8, refreshWidth, 28))
     panel.markdownView.setFrameFromLayout(
-      nimkit.rect(0, 44, bounds.size.width, max(bounds.size.height - 44, 0))
+      rect(0, 44, bounds.size.width, max(bounds.size.height - 44, 0))
     )
 
 protocol ClaudeReaderPresentation of KosmoReaderPresentationProtocol:
   method readerThemeTarget(panel: KosmoClaudePanel): Option[KosmoThemeTarget] =
     some(KosmoThemeTarget.Markdown)
 
-  method applyReaderStyle(panel: KosmoClaudePanel, style: nimkit.MarkdownStyle) =
+  method applyReaderStyle(panel: KosmoClaudePanel, style: MarkdownStyle) =
     panel.markdownStyle = style
 
 protocol ClaudeSearchHost of TextSearchHostProtocol:
@@ -618,15 +614,15 @@ protocol ClaudeSearchHost of TextSearchHostProtocol:
       panel.markdownView.textView(), panel.markdownView.scrollView(), match.range
     ):
       panel.markdownView.selectMarkdownRange(match.range)
-      panel.pendingSearchRange = none(nimkit.TextRange)
+      panel.pendingSearchRange = none(TextRange)
 
   method clearTextSearchMatch(panel: KosmoClaudePanel) =
-    panel.pendingSearchRange = none(nimkit.TextRange)
-    panel.markdownView.selectMarkdownRange(nimkit.initTextRange(0, 0))
+    panel.pendingSearchRange = none(TextRange)
+    panel.markdownView.selectMarkdownRange(initTextRange(0, 0))
 
 proc newKosmoClaudePanel*(
     projectPath: string,
-    markdownStyle = nimkit.initMarkdownStyle(),
+    markdownStyle = initMarkdownStyle(),
     configDirectory = claudeConfigDirectory(),
     reads = true,
 ): KosmoClaudePanel =
@@ -634,11 +630,10 @@ proc newKosmoClaudePanel*(
   ## disabled, the panel only displays sessions passed to `applySessions`.
   startLocalThreadDefault()
   result = KosmoClaudePanel(
-    markdownView: nimkit.newMarkdownView(),
-    sessionButton:
-      nimkit.newPopupMenuButton("Latest session", nimkit.newMenu("Claude Sessions")),
+    markdownView: newMarkdownView(),
+    sessionButton: newPopupMenuButton("Latest session", newMenu("Claude Sessions")),
     refreshButton: newViewerRefreshButton("Refresh Claude sessions"),
-    statusLabel: nimkit.newLabel(),
+    statusLabel: newLabel(),
     projectPath: projectPath,
     configDirectory: configDirectory,
   )
@@ -658,7 +653,7 @@ proc newKosmoClaudePanel*(
   result.sessionButton.accessibilityIdentifier = "kosmo.claude.session"
   result.statusLabel.accessibilityIdentifier = "kosmo.claude.status"
   for view in [
-    nimkit.View(result.sessionButton), result.statusLabel, result.refreshButton,
+    View(result.sessionButton), result.statusLabel, result.refreshButton,
     result.markdownView,
   ]:
     result.addSubview(view)
@@ -667,14 +662,12 @@ proc newKosmoClaudePanel*(
   discard linkDelegate.withProtocol(ClaudeLinks)
   result.markdownView.textView().delegate = linkDelegate
   result.search = newKosmoViewerSearch(result, "Claude session")
-  result.markdownView.connect(nimkit.markdownDidFinishParsing, result, parsingFinished)
+  result.markdownView.connect(markdownDidFinishParsing, result, parsingFinished)
   result.markdownView.textView().layoutManager().connect(
-    nimkit.layoutDidComplete, result, searchLayoutFinished
+    layoutDidComplete, result, searchLayoutFinished
   )
-  let keyHandler: nimkit.DynamicMethod = proc(
-      self: nimkit.DynamicAgent, invocation: var nimkit.Invocation
-  ) =
-    let event = invocation.argsAs(nimkit.KeyEvent)
+  let keyHandler: DynamicMethod = proc(self: DynamicAgent, invocation: var Invocation) =
+    let event = invocation.argsAs(KeyEvent)
     if not weakPanel.isNil and not weakPanel[].closed:
       if weakPanel[].search.handleSearchKey(event):
         invocation.setResult(true)
@@ -685,15 +678,12 @@ proc newKosmoClaudePanel*(
         invocation.setResult(
           weakPanel[].markdownView.handleMarkdownNavigationKey(event)
         )
-  discard result.markdownView.replaceMethod(
-    nimkitSelectors.performKeyEquivalent(), keyHandler
-  )
-  discard result.replaceMethod(nimkitSelectors.performKeyEquivalent(), keyHandler)
-  let refreshAction = nimkit.actionSelector(sig"kosmo.refreshClaudeSessions")
+  discard
+    result.markdownView.replaceMethod(nimkitCore.performKeyEquivalent(), keyHandler)
+  discard result.replaceMethod(nimkitCore.performKeyEquivalent(), keyHandler)
+  let refreshAction = actionSelector(sig"kosmo.refreshClaudeSessions")
   result.refreshButton.action = refreshAction
-  result.refreshButton.target = nimkit.newActionTarget(refreshAction) do(
-    sender: nimkit.DynamicAgent
-  ):
+  result.refreshButton.target = newActionTarget(refreshAction) do(sender: DynamicAgent):
     if not weakPanel.isNil:
       weakPanel[].refresh()
   result.applySessions(@[], ClaudeSession())

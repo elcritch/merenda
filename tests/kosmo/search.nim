@@ -5,7 +5,6 @@ import sigils/threads
 
 import merenda/services/filesystem/filesearch
 import merenda/nimkit
-import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 import merenda/kosmo/viewersearch
 import fixtures/ui

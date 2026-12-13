@@ -4,7 +4,7 @@ import std/[options, os, strutils]
 
 from figdraw/extras/systemfonttypes import SystemTypeface, initSystemTypeface
 
-import ../nimkit as nimkit
+import merenda/nimkit/[app, controls, core, drawing, themes]
 import ../services/assetcache
 import ./config
 
@@ -72,10 +72,9 @@ $1
 Licensed under the GNU General Public License v3.0 (GPL-3.0).""" %
     [KosmoMoeUrl]
   KosmoConfigTextStyleRoles = [
-    nimkit.srBox, nimkit.srButton, nimkit.srCheckBox, nimkit.srRadioButton,
-    nimkit.srTextField, nimkit.srTextView, nimkit.srComboBox, nimkit.srComboBoxItem,
-    nimkit.srTab, nimkit.srTableHeaderCell, nimkit.srRowItem, nimkit.srCascadingRowItem,
-    nimkit.srTooltip, nimkit.srMonoTextView,
+    srBox, srButton, srCheckBox, srRadioButton, srTextField, srTextView, srComboBox,
+    srComboBoxItem, srTab, srTableHeaderCell, srRowItem, srCascadingRowItem, srTooltip,
+    srMonoTextView,
   ]
 
 type KosmoBundledFontInstall* = object
@@ -86,10 +85,10 @@ type KosmoBundledFontInstall* = object
   monospaceFont*: EmbeddedAssetInstallResult
 
 proc installKosmoBundledFonts*(
-    cacheDirectory = "", roles = {nimkit.frUI, nimkit.frMonospace}
+    cacheDirectory = "", roles = {frUI, frMonospace}
 ): KosmoBundledFontInstall =
   ## Install Kosmo's statically embedded fonts in NimKit's application cache.
-  if nimkit.frUI in roles:
+  if frUI in roles:
     result.interfaceFont = installEmbeddedZipAsset(
       initEmbeddedZipAsset(
         KosmoInterfaceFontFileName, KosmoInterfaceFontZip, KosmoInterfaceFontSha256
@@ -113,7 +112,7 @@ proc installKosmoBundledFonts*(
       KosmoApplicationIdentifier,
       cacheDirectory,
     )
-  if nimkit.frMonospace in roles:
+  if frMonospace in roles:
     result.monospaceFont = installEmbeddedZipAsset(
       initEmbeddedZipAsset(
         KosmoMonospaceFontFileName, KosmoMonospaceFontZip, KosmoMonospaceFontSha256
@@ -126,16 +125,14 @@ func installedTypeface(installResult: EmbeddedAssetInstallResult): SystemTypefac
   if installResult.succeeded():
     result = initSystemTypeface(installResult.path)
 
-func installedInterfaceFaces(fonts: KosmoBundledFontInstall): nimkit.FontFaceSet =
-  nimkit.FontFaceSet(
+func installedInterfaceFaces(fonts: KosmoBundledFontInstall): FontFaceSet =
+  FontFaceSet(
     regular: fonts.interfaceFont.installedTypeface(),
     italic: fonts.interfaceItalicFont.installedTypeface(),
     bold: fonts.interfaceBoldFont.installedTypeface(),
   )
 
-proc kosmoBundledFontCatalog(
-    fonts: KosmoBundledFontInstall
-): seq[nimkit.FontCatalogEntry] =
+proc kosmoBundledFontCatalog(fonts: KosmoBundledFontInstall): seq[FontCatalogEntry] =
   var paths: seq[string]
   for installed in [
     fonts.interfaceFont, fonts.interfaceItalicFont, fonts.interfaceBoldFont,
@@ -143,13 +140,13 @@ proc kosmoBundledFontCatalog(
   ]:
     if installed.succeeded():
       paths.add installed.path
-  for entry in nimkit.buildFontCatalog(paths):
+  for entry in buildFontCatalog(paths):
     var faces = entry.faces
     for faceIndex in 0 ..< faces.len:
       faces[faceIndex].identifier =
         "kosmo-bundled-font-face:" & faces[faceIndex].path.extractFilename()
       faces[faceIndex].fontName = entry.family
-    result.add nimkit.initFontCatalogEntry(
+    result.add initFontCatalogEntry(
       entry.family,
       entry.path,
       identifier = "kosmo-bundled-font:" & entry.family,
@@ -157,39 +154,37 @@ proc kosmoBundledFontCatalog(
       faces = faces,
     )
 
-proc applyKosmoBundledFontDefaults(
-    app: nimkit.Application, fonts: KosmoBundledFontInstall
-) =
+proc applyKosmoBundledFontDefaults(app: Application, fonts: KosmoBundledFontInstall) =
   if app.isNil:
     return
   var
     appearance = app.effectiveAppearance()
-    builder = nimkit.initThemeBuilder(appearance.theme)
-  for role in nimkit.FontRole:
+    builder = initThemeBuilder(appearance.theme)
+  for role in FontRole:
     let
       installed =
         case role
-        of nimkit.frUI: fonts.interfaceFont
-        of nimkit.frMonospace: fonts.monospaceFont
+        of frUI: fonts.interfaceFont
+        of frMonospace: fonts.monospaceFont
       bundledFontName =
         case role
-        of nimkit.frUI: KosmoInterfaceFontName
-        of nimkit.frMonospace: KosmoMonospaceFontName
-    if nimkit.fontOverrideFromEnv(role).isSome:
-      builder.setFontName(role, nimkit.defaultFontName(role))
-      builder.setFontFaces(role, nimkit.FontFaceSet())
+        of frUI: KosmoInterfaceFontName
+        of frMonospace: KosmoMonospaceFontName
+    if fontOverrideFromEnv(role).isSome:
+      builder.setFontName(role, defaultFontName(role))
+      builder.setFontFaces(role, FontFaceSet())
     elif installed.succeeded():
       builder.setFontName(role, bundledFontName)
       let bundledFaces =
         case role
-        of nimkit.frUI:
+        of frUI:
           fonts.installedInterfaceFaces()
-        of nimkit.frMonospace:
-          nimkit.FontFaceSet(regular: fonts.monospaceFont.installedTypeface())
+        of frMonospace:
+          FontFaceSet(regular: fonts.monospaceFont.installedTypeface())
       builder.setFontFaces(role, bundledFaces)
     else:
-      builder.setFontName(role, nimkit.platformDefaultFontName(role))
-      builder.setFontFaces(role, nimkit.FontFaceSet())
+      builder.setFontName(role, platformDefaultFontName(role))
+      builder.setFontFaces(role, FontFaceSet())
   appearance.theme = builder.finish()
   app.setAppearance(appearance)
 
@@ -204,50 +199,45 @@ func isAdaptiveMerendaTheme*(identifier: string): bool =
 type KosmoInterfaceStyle* = object
   ## A Merenda theme and fonts layered over an inherited appearance.
   theme*: string ## Theme identifier; empty keeps the inherited theme.
-  fontNames*: array[nimkit.FontRole, string] ## Empty names keep inherited fonts.
-  fontFaces*: array[nimkit.FontRole, nimkit.FontFaceSet]
+  fontNames*: array[FontRole, string] ## Empty names keep inherited fonts.
+  fontFaces*: array[FontRole, FontFaceSet]
     ## Exact faces chosen this session; empty faces resolve `fontNames` by name.
   fontSize*: float32 ## Control text size; zero keeps the inherited size.
 
 func isEmpty*(style: KosmoInterfaceStyle): bool =
   ## Whether the style leaves the inherited appearance unchanged.
-  style.theme.len == 0 and style.fontSize <= 0.0'f32 and
-    style.fontNames[nimkit.frUI].len == 0 and
-    style.fontNames[nimkit.frMonospace].len == 0
+  style.theme.len == 0 and style.fontSize <= 0.0'f32 and style.fontNames[frUI].len == 0 and
+    style.fontNames[frMonospace].len == 0
 
 func merendaInterfaceStyle(config: KosmoConfig): KosmoInterfaceStyle =
   result.theme = config.merendaTheme
-  result.fontNames[nimkit.frUI] = config.merendaFont
-  result.fontNames[nimkit.frMonospace] = config.merendaMonoFont
+  result.fontNames[frUI] = config.merendaFont
+  result.fontNames[frMonospace] = config.merendaMonoFont
   result.fontSize = config.merendaFontSize
 
 func kosmoInterfaceStyle*(config: KosmoConfig): KosmoInterfaceStyle =
   ## Return the persisted theme and fonts that apply only to Kosmo windows.
   result.theme = config.kosmoTheme
-  result.fontNames[nimkit.frUI] = config.kosmoFont
-  result.fontNames[nimkit.frMonospace] = config.kosmoMonoFont
+  result.fontNames[frUI] = config.kosmoFont
+  result.fontNames[frMonospace] = config.kosmoMonoFont
   result.fontSize = config.kosmoFontSize
 
 proc storeKosmoInterfaceStyle*(config: var KosmoConfig, style: KosmoInterfaceStyle) =
   ## Persist the Kosmo-only theme and font names; exact faces are session-only.
   config.kosmoTheme = style.theme
-  config.kosmoFont = style.fontNames[nimkit.frUI]
-  config.kosmoMonoFont = style.fontNames[nimkit.frMonospace]
+  config.kosmoFont = style.fontNames[frUI]
+  config.kosmoMonoFont = style.fontNames[frMonospace]
   config.kosmoFontSize = style.fontSize
 
-proc controlFontSize(appearance: nimkit.Appearance): float32 =
-  appearance.resolveLength(
-    nimkit.controlStyle(nimkit.srTextView),
-    nimkit.StyleFontSize,
-    nimkit.defaultFontSize(),
-  )
+proc controlFontSize(appearance: Appearance): float32 =
+  appearance.resolveLength(controlStyle(srTextView), StyleFontSize, defaultFontSize())
 
 proc interfaceStyle*(
-    settings: nimkit.MerendaSettings, inherited: nimkit.Appearance
+    settings: MerendaSettings, inherited: Appearance
 ): KosmoInterfaceStyle =
   ## Return the parts of committed settings that differ from `inherited`.
   result.theme = settings.theme
-  for role in nimkit.FontRole:
+  for role in FontRole:
     let name = settings.appearance.fontName(role)
     if name != inherited.fontName(role):
       result.fontNames[role] = name
@@ -257,21 +247,21 @@ proc interfaceStyle*(
     result.fontSize = size
 
 proc composeAppearance*(
-    inherited: nimkit.Appearance, style: KosmoInterfaceStyle, inheritsFontSize = false
-): nimkit.Appearance =
+    inherited: Appearance, style: KosmoInterfaceStyle, inheritsFontSize = false
+): Appearance =
   ## Layer `style` over `inherited`. A replacement theme keeps the inherited fonts,
   ## and keeps the inherited text size when `inheritsFontSize` is set.
   result =
     if style.theme.len > 0:
-      nimkit.initAppearance(nimkit.initThemeByName(style.theme))
+      initAppearance(initThemeByName(style.theme))
     else:
       inherited
-  var builder = nimkit.initThemeBuilder(result.theme)
+  var builder = initThemeBuilder(result.theme)
   if style.theme.len > 0:
-    for role in nimkit.FontRole:
+    for role in FontRole:
       builder.setFontName(role, inherited.fontName(role))
       builder.setFontFaces(role, inherited.fontFaces(role))
-  for role in nimkit.FontRole:
+  for role in FontRole:
     if style.fontNames[role].len == 0:
       continue
     builder.setFontName(role, style.fontNames[role])
@@ -288,21 +278,19 @@ proc composeAppearance*(
       0.0'f32
   if fontSize > 0.0'f32:
     for role in KosmoConfigTextStyleRoles:
-      builder[role, nimkit.StyleFontSize] = fontSize
+      builder[role, StyleFontSize] = fontSize
   result.theme = builder.finish()
 
-proc merendaTextRendering(config: KosmoConfig): nimkit.TextRenderingSettings =
-  result = nimkit.defaultTextRenderingSettings()
+proc merendaTextRendering(config: KosmoConfig): TextRenderingSettings =
+  result = defaultTextRenderingSettings()
   if config.merendaGlyphPositioning.len > 0:
-    result.positioning = parseEnum[nimkit.GlyphPositioning](
-      config.merendaGlyphPositioning, result.positioning
-    )
+    result.positioning =
+      parseEnum[GlyphPositioning](config.merendaGlyphPositioning, result.positioning)
     result.lcdFiltering = config.merendaLcdFiltering
-  result.hinting = parseEnum[nimkit.TextHinting](
-    config.merendaTextHinting.capitalizeAscii(), result.hinting
-  )
+  result.hinting =
+    parseEnum[TextHinting](config.merendaTextHinting.capitalizeAscii(), result.hinting)
 
-proc applyKosmoAppearance(app: nimkit.Application, config: KosmoConfig) =
+proc applyKosmoAppearance(app: Application, config: KosmoConfig) =
   if app.isNil:
     return
   let style = config.merendaInterfaceStyle()
@@ -316,16 +304,15 @@ proc applyKosmoAppearance(app: nimkit.Application, config: KosmoConfig) =
   app.merendaSettingsAutoSaveDefaults = config.merendaAutoSaveDefaults
 
 proc configureKosmoApplicationAssets*(
-    app: nimkit.Application, config: KosmoConfig, assetCacheDirectory: string
+    app: Application, config: KosmoConfig, assetCacheDirectory: string
 ) =
   if app.isNil:
     return
-  var roles: set[nimkit.FontRole]
-  if config.merendaFont.len == 0 and nimkit.fontOverrideFromEnv(nimkit.frUI).isNone:
-    roles.incl nimkit.frUI
-  if config.merendaMonoFont.len == 0 and
-      nimkit.fontOverrideFromEnv(nimkit.frMonospace).isNone:
-    roles.incl nimkit.frMonospace
+  var roles: set[FontRole]
+  if config.merendaFont.len == 0 and fontOverrideFromEnv(frUI).isNone:
+    roles.incl frUI
+  if config.merendaMonoFont.len == 0 and fontOverrideFromEnv(frMonospace).isNone:
+    roles.incl frMonospace
   let bundledFonts = installKosmoBundledFonts(assetCacheDirectory, roles)
   app.applyKosmoBundledFontDefaults(bundledFonts)
   app.applyKosmoAppearance(config)
@@ -333,7 +320,7 @@ proc configureKosmoApplicationAssets*(
     if config.merendaTheme.len > 0:
       config.merendaTheme
     else:
-      nimkit.configuredThemeName()
+      configuredThemeName()
   let normalizedTheme =
     case configuredTheme.strip().toLowerAscii()
     of "aqua":
@@ -356,7 +343,7 @@ proc configureKosmoApplicationAssets*(
     else:
       "darkbsd"
   app.merendaSettingsThemeIdentifier = normalizedTheme
-  app.merendaSettingsDefaults = nimkit.MerendaSettings(
+  app.merendaSettingsDefaults = MerendaSettings(
     theme: normalizedTheme,
     appearance: app.effectiveAppearance(),
     invertScrolling: app.invertScrolling(),
@@ -364,12 +351,12 @@ proc configureKosmoApplicationAssets*(
     textRendering: app.textRendering(),
     autoSaveDefaults: config.merendaAutoSaveDefaults,
   )
-  app.supplementalFontCatalogProvider = proc(): seq[nimkit.FontCatalogEntry] =
+  app.supplementalFontCatalogProvider = proc(): seq[FontCatalogEntry] =
     installKosmoBundledFonts(assetCacheDirectory).kosmoBundledFontCatalog()
-  app.icon = nimkit.newImageResourceFromData(KosmoIconPng, name = "kosmo-icon")
-  app.aboutInfo = nimkit.ApplicationAboutInfo(
+  app.icon = newImageResourceFromData(KosmoIconPng, name = "kosmo-icon")
+  app.aboutInfo = ApplicationAboutInfo(
     version: KosmoVersion,
     buildVersion: KosmoGitHash,
     credits: KosmoAboutCredits,
-    creditLinks: @[nimkit.ApplicationAboutLink(text: KosmoMoeUrl, url: KosmoMoeUrl)],
+    creditLinks: @[ApplicationAboutLink(text: KosmoMoeUrl, url: KosmoMoeUrl)],
   )

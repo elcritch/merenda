@@ -5,30 +5,30 @@ import std/unicode
 import moepkg/syntax/tokenizer as moeTokenizer
 from moepkg/syntax/dispatch import getNextToken
 
-import ../nimkit as nimkit
+import merenda/nimkit/text
 
-func syntaxTokenClass(token: moeTokenizer.TokenClass): nimkit.SyntaxTokenClass =
+func syntaxTokenClass(token: moeTokenizer.TokenClass): SyntaxTokenClass =
   case token
   of gtKeyword, gtBoolean, gtPragma, gtCommand:
-    nimkit.stcKeyword
+    stcKeyword
   of gtIdentifier, gtSpecialVar, gtBuiltin, gtFunctionName, gtTypeName, gtKey, gtValue,
       gtLabel, gtReference, gtTable:
-    nimkit.stcIdentifier
+    stcIdentifier
   of gtStringLit, gtLongStringLit, gtCharLit, gtEscapeSequence, gtRegularExpression,
       gtRawData, gtCData, gtHyperlink, gtDate:
-    nimkit.stcString
+    stcString
   of gtDecNumber, gtBinNumber, gtHexNumber, gtOctNumber, gtFloatNumber:
-    nimkit.stcNumber
+    stcNumber
   of gtComment, gtLongComment, gtDocComment, gtDocLongComment:
-    nimkit.stcComment
+    stcComment
   of gtOperator:
-    nimkit.stcOperator
+    stcOperator
   of gtPunctuation, gtTagStart, gtTagEnd:
-    nimkit.stcPunctuation
+    stcPunctuation
   of gtAssembler, gtPreprocessor, gtDirective:
-    nimkit.stcPreprocessor
+    stcPreprocessor
   else:
-    nimkit.stcOther
+    stcOther
 
 proc byteRuneMap(source: string): seq[int] =
   result = newSeq[int](source.len + 1)
@@ -44,10 +44,10 @@ proc byteRuneMap(source: string): seq[int] =
   result[source.len] = runeIndex
 
 proc addSpan(
-    spans: var seq[nimkit.SyntaxTokenSpan],
+    spans: var seq[SyntaxTokenSpan],
     byteToRune: openArray[int],
     startByte, stopByte: int,
-    tokenClass: nimkit.SyntaxTokenClass,
+    tokenClass: SyntaxTokenClass,
 ) =
   let
     start = max(0, min(startByte, byteToRune.high))
@@ -61,12 +61,11 @@ proc addSpan(
     spans[^1].range.length =
       (int(spans[^1].range.length) + stopRune - startRune).Natural
   else:
-    spans.add nimkit.SyntaxTokenSpan(
-      range: nimkit.initTextRange(startRune, stopRune - startRune),
-      tokenClass: tokenClass,
+    spans.add SyntaxTokenSpan(
+      range: initTextRange(startRune, stopRune - startRune), tokenClass: tokenClass
     )
 
-proc moeSyntaxHighlighter*(source, language: string): seq[nimkit.SyntaxTokenSpan] =
+proc moeSyntaxHighlighter*(source, language: string): seq[SyntaxTokenSpan] =
   ## Classify `source` with Moe without exposing Moe values to NimKit.
   let sourceLanguage = moeTokenizer.getSourceLanguage(language)
   if source.len == 0 or sourceLanguage == moeTokenizer.langNone:
@@ -86,12 +85,12 @@ proc moeSyntaxHighlighter*(source, language: string): seq[nimkit.SyntaxTokenSpan
       tokenizer.kind.syntaxTokenClass(),
     )
 
-proc installMoeSyntaxHighlighter*(view: nimkit.SynEditView) =
+proc installMoeSyntaxHighlighter*(view: SynEditView) =
   ## Install Moe classification on a NimKit source editor.
   if not view.isNil:
     view.syntaxHighlighter = moeSyntaxHighlighter
 
-proc installMoeSyntaxHighlighter*(view: nimkit.MarkdownView) =
+proc installMoeSyntaxHighlighter*(view: MarkdownView) =
   ## Install Moe classification for language-tagged Markdown code fences.
   if not view.isNil:
     view.syntaxHighlighter = moeSyntaxHighlighter

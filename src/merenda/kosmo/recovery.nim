@@ -1,32 +1,33 @@
 ## Native listing and actions for work preserved by the editor engine.
 
-import ../nimkit as nimkit
-from ../nimkit/view/viewgeometry import setFrameFromLayout
+import
+  merenda/nimkit/
+    [app, containers, controls, core, responder, tables, text, view, viewgeometry]
 import ./moe
 import ./scrolling
 
 type
-  KosmoRecoveryList = ref object of nimkit.OutlineView
+  KosmoRecoveryList = ref object of OutlineView
     entries: seq[KosmoRecoveryEntry]
 
-  KosmoRecoveryView* = ref object of nimkit.View
+  KosmoRecoveryView* = ref object of View
     editor: KosmoEditor
     list: KosmoRecoveryList
-    restoreButton, discardButton, refreshButton: nimkit.Button
-    statusLabel: nimkit.Label
+    restoreButton, discardButton, refreshButton: Button
+    statusLabel: Label
     armedDiscard: string
     onRestore*: proc(copyPath: string): FileOpenResult {.closure.}
 
-protocol KosmoRecoveryDataSource of nimkit.OutlineViewDataSource:
+protocol KosmoRecoveryDataSource of OutlineViewDataSource:
   method numberOfChildren(
-      list: KosmoRecoveryList, outline: nimkit.OutlineView, parentIdentifier: string
+      list: KosmoRecoveryList, outline: OutlineView, parentIdentifier: string
   ): int =
     if parentIdentifier.len == 0:
       result = list.entries.len
 
   method childIdentifier(
       list: KosmoRecoveryList,
-      outline: nimkit.OutlineView,
+      outline: OutlineView,
       parentIdentifier: string,
       index: int,
   ): string =
@@ -34,12 +35,12 @@ protocol KosmoRecoveryDataSource of nimkit.OutlineViewDataSource:
       result = list.entries[index].copyPath
 
   method outlineItem(
-      list: KosmoRecoveryList, outline: nimkit.OutlineView, identifier: string
-  ): nimkit.OutlineItem =
+      list: KosmoRecoveryList, outline: OutlineView, identifier: string
+  ): OutlineItem =
     for entry in list.entries:
       if entry.copyPath == identifier:
         let title = if entry.originalPath.len > 0: entry.originalPath else: "Untitled"
-        return nimkit.initOutlineItem(
+        return initOutlineItem(
           identifier,
           title & "  —  " & entry.savedAt & "  " & entry.note,
           leaf = true,
@@ -90,27 +91,25 @@ proc discardSelected(view: KosmoRecoveryView) =
   if not outcome.loaded:
     view.statusLabel.text = outcome.message
 
-proc preferredResponder*(view: KosmoRecoveryView): nimkit.View =
+proc preferredResponder*(view: KosmoRecoveryView): View =
   ## The list accepts keyboard navigation and activation inside a native tab.
   view.list
 
-proc recoveryRowWasActivated(
-    view: KosmoRecoveryView, sender: nimkit.DynamicAgent
-) {.slot.} =
+proc recoveryRowWasActivated(view: KosmoRecoveryView, sender: DynamicAgent) {.slot.} =
   discard view.restoreSelected()
 
-protocol KosmoRecoveryLayout of nimkit.ViewLayoutProtocol:
+protocol KosmoRecoveryLayout of ViewLayoutProtocol:
   method layout(view: KosmoRecoveryView) =
     let bounds = view.bounds()
     view.list.setFrameFromLayout(
-      nimkit.rect(0, 0, bounds.size.width, max(bounds.size.height - 72, 0))
+      rect(0, 0, bounds.size.width, max(bounds.size.height - 72, 0))
     )
     let y = max(bounds.size.height - 64, 0)
-    view.restoreButton.setFrameFromLayout(nimkit.rect(8, y, 90, 28))
-    view.discardButton.setFrameFromLayout(nimkit.rect(106, y, 132, 28))
-    view.refreshButton.setFrameFromLayout(nimkit.rect(246, y, 90, 28))
+    view.restoreButton.setFrameFromLayout(rect(8, y, 90, 28))
+    view.discardButton.setFrameFromLayout(rect(106, y, 132, 28))
+    view.refreshButton.setFrameFromLayout(rect(246, y, 90, 28))
     view.statusLabel.setFrameFromLayout(
-      nimkit.rect(8, y + 34, max(bounds.size.width - 16, 0), 22)
+      rect(8, y + 34, max(bounds.size.width - 16, 0), 22)
     )
 
 proc newKosmoRecoveryView*(editor: KosmoEditor): KosmoRecoveryView =
@@ -124,33 +123,33 @@ proc newKosmoRecoveryView*(editor: KosmoEditor): KosmoRecoveryView =
   result.list.outlineDataSource = result.list
   result.list.outlineColumn().title = "Preserved work"
   result.list.outlineColumn().width = 640
-  result.list.selectionMode = nimkit.tsmSingle
-  result.list.connect(nimkit.rowWasActivated, result, recoveryRowWasActivated)
-  result.restoreButton = nimkit.newButton("Restore")
-  result.discardButton = nimkit.newButton("Discard")
-  result.refreshButton = nimkit.newButton("Refresh")
-  result.statusLabel = nimkit.newLabel("")
+  result.list.selectionMode = tsmSingle
+  result.list.connect(rowWasActivated, result, recoveryRowWasActivated)
+  result.restoreButton = newButton("Restore")
+  result.discardButton = newButton("Discard")
+  result.refreshButton = newButton("Refresh")
+  result.statusLabel = newLabel("")
   for child in [
-    nimkit.View(result.list), result.restoreButton, result.discardButton,
-    result.refreshButton, result.statusLabel,
+    View(result.list), result.restoreButton, result.discardButton, result.refreshButton,
+    result.statusLabel,
   ]:
     result.addSubview(child)
   let view = result.unsafeWeakRef()
-  result.restoreButton.action = nimkit.actionSelector(sig"kosmo.restoreRecovery")
-  result.restoreButton.target = nimkit.newActionTarget(result.restoreButton.action) do(
-    sender: nimkit.DynamicAgent
+  result.restoreButton.action = actionSelector(sig"kosmo.restoreRecovery")
+  result.restoreButton.target = newActionTarget(result.restoreButton.action) do(
+    sender: DynamicAgent
   ):
     if not view.isNil:
       discard view[].restoreSelected()
-  result.discardButton.action = nimkit.actionSelector(sig"kosmo.discardRecovery")
-  result.discardButton.target = nimkit.newActionTarget(result.discardButton.action) do(
-    sender: nimkit.DynamicAgent
+  result.discardButton.action = actionSelector(sig"kosmo.discardRecovery")
+  result.discardButton.target = newActionTarget(result.discardButton.action) do(
+    sender: DynamicAgent
   ):
     if not view.isNil:
       view[].discardSelected()
-  result.refreshButton.action = nimkit.actionSelector(sig"kosmo.refreshRecovery")
-  result.refreshButton.target = nimkit.newActionTarget(result.refreshButton.action) do(
-    sender: nimkit.DynamicAgent
+  result.refreshButton.action = actionSelector(sig"kosmo.refreshRecovery")
+  result.refreshButton.target = newActionTarget(result.refreshButton.action) do(
+    sender: DynamicAgent
   ):
     if not view.isNil:
       view[].refresh()

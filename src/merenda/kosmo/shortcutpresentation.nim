@@ -2,7 +2,7 @@
 
 import std/strutils
 
-import ../nimkit as nimkit
+import merenda/nimkit/[core as nimkit, responder]
 import ./shortcuts
 
 type KosmoShortcutSetting* = object
@@ -10,7 +10,7 @@ type KosmoShortcutSetting* = object
   description*: string
   keys*: string
 
-func shortcutKeyTitle(stroke: nimkit.KeyStroke): string =
+func shortcutKeyTitle(stroke: KeyStroke): string =
   if stroke.text.len > 0:
     return stroke.text.toUpperAscii()
   if stroke.key >= nimkit.keyA and stroke.key <= nimkit.keyZ:
@@ -86,7 +86,7 @@ func shortcutKeyTitle(stroke: nimkit.KeyStroke): string =
     else:
       name
 
-func shortcutStrokeTitle(stroke: nimkit.KeyStroke): string =
+func shortcutStrokeTitle(stroke: KeyStroke): string =
   var parts: seq[string]
   if nimkit.kmCommand in stroke.modifiers:
     when defined(macosx) or defined(macos):
@@ -102,13 +102,13 @@ func shortcutStrokeTitle(stroke: nimkit.KeyStroke): string =
   parts.add stroke.shortcutKeyTitle()
   parts.join("+")
 
-func shortcutSequenceTitle(sequence: nimkit.KeySequence): string =
+func shortcutSequenceTitle(sequence: KeySequence): string =
   for index, stroke in sequence.strokes:
     if index > 0:
       result.add " "
     result.add stroke.shortcutStrokeTitle()
 
-func kosmoShortcutKeys*(bindings: nimkit.KeyBindingTable, identifier: string): string =
+func kosmoShortcutKeys*(bindings: KeyBindingTable, identifier: string): string =
   ## Shared shortcut labels for Settings and Quick Open.
   var keys: seq[string]
   for binding in bindings.bindings:
@@ -120,9 +120,7 @@ func kosmoShortcutKeys*(bindings: nimkit.KeyBindingTable, identifier: string): s
     keys.add "Ctrl+W V / Ctrl+W Ctrl+V"
   keys.join(", ")
 
-func kosmoShortcutSettings*(
-    bindings: nimkit.KeyBindingTable
-): seq[KosmoShortcutSetting] =
+func kosmoShortcutSettings*(bindings: KeyBindingTable): seq[KosmoShortcutSetting] =
   ## Build display rows for Kosmo's currently resolved shortcut bindings.
   for action in kosmoActions():
     result.add KosmoShortcutSetting(

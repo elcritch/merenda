@@ -2,6 +2,14 @@
 
 when defined(merendaNimkitDynlib):
   include merenda_nimkit_text
+  import ./text/[matterhighlighting, searchmatching, syntaxhighlighting]
+  export matterhighlighting, searchmatching, syntaxhighlighting
+
+  const AllMonoTextRawEvents* =
+    {low(MonoTextRawEventKind) .. high(MonoTextRawEventKind)}
+  type MonoTextRowProvider* =
+    proc(row: int, builder: var MonoTextRowBuilder) {.closure.}
+
 else:
   import
     ./text/[

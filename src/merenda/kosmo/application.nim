@@ -16,13 +16,11 @@ from sigils/hom import findFirst, isSome
 
 import ./readerpresentation
 import ../foundation/[backrefs, urls]
-import ../nimkit as nimkit
+import merenda/nimkit
+import merenda/nimkit/[core as nimkitSelectors, mainthread, viewgeometry]
+from merenda/nimkit/text/textruneutils import utf8RunesForText
 import ../services/filesystem/[filesearch, listings, workspacefiles]
 import ../services/git/status as gitstatus
-from ../nimkit/text/textruneutils import utf8RunesForText
-from ../foundation/mainthreadwork import scheduleMainThreadWork, scheduleMainThreadTimer
-from ../nimkit/view/viewgeometry import setFrameFromLayout
-import ../nimkit/core/selectors as nimkitSelectors
 import
   ./[
     about, applicationassets, claudeviewer, cliopen, config, contextpanel,

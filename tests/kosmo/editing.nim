@@ -5,7 +5,6 @@ from celina/core/colors import `==`
 import sigils/threads
 
 import merenda/nimkit
-import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 import fixtures/ui
 
@@ -29,7 +28,7 @@ proc renderedText(buffer: RenderBuffer): string =
     result.add '\n'
 
 proc displayedText(view: KosmoEditorView): string =
-  monoTextViews.stringValue(MonoTextView(view))
+  nimkit.stringValue(MonoTextView(view))
 
 proc gridPoint(view: KosmoEditorView, row, column: int): Point =
   let metrics = view.monoTextMetrics()
@@ -425,7 +424,7 @@ suite "Kosmo":
     check frontend.window.dispatchTextInput("set number")
     check ":set number" in frontend.editorView.displayedText()
     check ":set number" in
-      monoTextViews.stringValue(MonoTextView(frontend.editorPane.commandBar))
+      nimkit.stringValue(MonoTextView(frontend.editorPane.commandBar))
     check frontend.window.dispatchKeyDown(
       KeyEvent(text: "\n", key: keyEnter, keyCode: keyEnter.ord)
     )
