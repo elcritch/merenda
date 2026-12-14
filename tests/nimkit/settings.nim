@@ -45,6 +45,8 @@ suite "nimkit settings":
     check appliedAppearance.theme.isInitialized
     require settings.window().chooseItem(picker, "Aqua")
     check appliedTheme == "aqua"
+    require settings.window().chooseItem(picker, "Seafoam Dark")
+    check appliedTheme == "seafoam-dark"
     require settings.window().chooseItem(picker, "Punch")
     check appliedTheme == "punch"
     check appliedAppearance.theme.resolveButtonStyle(controlStyle(srButton)).box.borderWidth ==

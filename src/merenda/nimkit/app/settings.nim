@@ -30,10 +30,11 @@ type
     stMacOS
     stMacOSDark
     stMacOSAdaptive
-    stNebula
     stPeachy
     stSynthwave83
     stPunch
+    stSeafoam
+    stSeafoamDark
 
   AppearanceHandler* = proc(appearance: Appearance) {.closure.}
   InvertScrollingHandler* = proc(inverted: bool) {.closure.}
@@ -592,10 +593,11 @@ func title(theme: SettingsTheme): string =
   of stMacOS: "macOS"
   of stMacOSDark: "macOS Dark"
   of stMacOSAdaptive: "macOS Adaptive"
-  of stNebula: "Nebula"
   of stPeachy: "Peachy"
   of stSynthwave83: "Synthwave '83"
   of stPunch: "Punch"
+  of stSeafoam: "Seafoam"
+  of stSeafoamDark: "Seafoam Dark"
 
 func themeIdentifier(theme: SettingsTheme): string =
   case theme
@@ -604,10 +606,11 @@ func themeIdentifier(theme: SettingsTheme): string =
   of stMacOS: "macos"
   of stMacOSDark: "macos-dark"
   of stMacOSAdaptive: "macos-adaptive"
-  of stNebula: "nebula"
   of stPeachy: "peachy"
   of stSynthwave83: "synthwave83"
   of stPunch: "punch"
+  of stSeafoam: "seafoam"
+  of stSeafoamDark: "seafoam-dark"
 
 func settingsTheme(identifier: string): SettingsTheme =
   case identifier.strip().toLowerAscii()
@@ -619,12 +622,14 @@ func settingsTheme(identifier: string): SettingsTheme =
     stMacOSDark
   of "macos-adaptive", "macosadaptive", "mac-os-adaptive", "adaptive", "adaptive-macos":
     stMacOSAdaptive
-  of "nebula":
-    stNebula
   of "peachy":
     stPeachy
   of "punch":
     stPunch
+  of "seafoam", "seafoam-light":
+    stSeafoam
+  of "seafoam-dark", "dark-seafoam":
+    stSeafoamDark
   of "synthwave83", "synthwave-83", "synthwave":
     stSynthwave83
   else:
@@ -668,14 +673,16 @@ proc appearance(theme: SettingsTheme): Appearance =
     initAppearance(initMacOSDarkTheme())
   of stMacOSAdaptive:
     initAppearance(initMacOSAdaptiveTheme())
-  of stNebula:
-    initAppearance(initNebulaTheme())
   of stPeachy:
     initAppearance(initPeachyTheme())
   of stSynthwave83:
     initAppearance(initSynthwave83Theme())
   of stPunch:
     initAppearance(initPunchTheme())
+  of stSeafoam:
+    initAppearance(initSeafoamTheme())
+  of stSeafoamDark:
+    initAppearance(initSeafoamDarkTheme())
 
 proc appearanceFor(
     baseAppearance: Appearance,

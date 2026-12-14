@@ -89,8 +89,6 @@ windows:
             displayText: macOS
           - objectValue: macos-dark
             displayText: macOS Dark
-          - objectValue: nebula
-            displayText: Nebula
           - objectValue: peachy
             displayText: Peachy
           - objectValue: synthwave83

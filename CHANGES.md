@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- NimKit adds the Seafoam and Seafoam Dark themes: cool slate surfaces, rounded
+  fields and glossy buttons, with a mint accent for default buttons, checkboxes
+  and selection. Choose them in Merenda Settings, set `NIMKIT_THEME=seafoam` or
+  `seafoam-dark`, or call `initSeafoamTheme()` or `initSeafoamDarkTheme()`.
+- Text views that paint a content theme's background, such as Markdown and HTML
+  readers, keep the Merenda theme's selection hue but adjust its lightness and
+  opacity for that background. Selections stay readable on light and dark
+  reading themes. An explicit `selectionColor` still takes precedence.
+- Fixpoint highlights the selected story with the theme's selection color
+  instead of a fixed orange, and story cards follow theme changes made in
+  Merenda Settings.
+- NimKit removes the Nebula theme. Saved settings and `NIMKIT_THEME` values
+  that name `nebula` now fall back to the default DarkBSD theme.
 - Kosmo uses NimKit's area imports for search, layout, and main-thread work.
   Custom containers can import `setFrameFromLayout` from
   `merenda/nimkit/viewgeometry` in both static and shared-library builds.

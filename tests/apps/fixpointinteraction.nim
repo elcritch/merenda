@@ -173,6 +173,27 @@ suite "Fixpoint reader interaction":
     check Label(marker).stringValue() == "read"
     check builds == 0
 
+  test "story cards take their selection color from every bundled theme":
+    let
+      clear = fill(color(0, 0, 0, 0))
+      card = controlStyle(srView, classes = @[StoryCardClass])
+      selected = controlStyle(srView, {ssSelected}, classes = @[StoryCardClass])
+    for name in [
+      "aqua", "banner", "darkbsd", "macos", "macos-dark", "macos-adaptive", "peachy",
+      "punch", "seafoam", "seafoam-dark", "synthwave83",
+    ]:
+      checkpoint(name)
+      let
+        base = initThemeByName(name)
+        styled = parseCssTheme(FixpointCss, base)
+        selection = base.resolveColor(
+          controlStyle(srTextView), StyleSelectionColor, color(0, 0, 0)
+        )
+      check styled.diagnostics.len == 0
+      check styled.theme.resolveFill(selected, clear, StyleBackgroundFill) ==
+        fill(selection)
+      check styled.theme.resolveFill(card, clear, StyleBackgroundFill) != clear
+
   test "story page buttons follow More and return to the previous page":
     const
       firstPage =

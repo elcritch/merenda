@@ -1,0 +1,357 @@
+/* seafoam overrides the macos theme with cool slate surfaces and a mint accent. */
+
+:root {
+  --compact-button-tint-rgb: 74, 92, 120;
+  --accent: #1fa985;
+  --accent-pressed: #178a6c;
+  --box-border-color: #d3dbe6;
+  --box-fill: #ffffff;
+  --button-border-color: #c3cdda;
+  --button-border-color-accent: #3fbf9c;
+  --button-border-color-accent-highlighted: #2a9f80;
+  --button-border-color-accent-hovered: #35b893;
+  --button-border-color-disabled: #dde3eb;
+  --button-border-color-highlighted: #b0bccc;
+  --button-border-color-hovered: #b5c1d1;
+  --button-fill: linear-gradient(to bottom, #ffffff, #f1f4f8 50%, #e6ebf1);
+  --button-fill-accent: linear-gradient(to bottom, #a3eed8, #7fdfc3 50%, #63d0b1);
+  --button-fill-accent-highlighted: linear-gradient(to bottom, #5cc7a8, #6dd3b6 50%, #7bdbbf);
+  --button-fill-accent-hovered: linear-gradient(to bottom, #b4f3e1, #8ee6cc 50%, #70d8ba);
+  --button-fill-disabled: #eef1f5;
+  --button-fill-highlighted: linear-gradient(to bottom, #dde3eb, #e5eaf0 50%, #ecf0f4);
+  --button-fill-hovered: linear-gradient(to bottom, #ffffff, #f6f8fb 50%, #edf1f5);
+  --button-focus-ring-color: var(--focus-ring-color);
+  --button-shadows: 0px 1px 3px 0px rgba(20, 32, 51, 0.12), inset 0px 1px 0px 0px rgba(255, 255, 255, 0.9);
+  --button-shadows-accent: 0px 1px 3px 0px rgba(16, 92, 72, 0.22), inset 0px 1px 0px 0px rgba(255, 255, 255, 0.55), inset 0px -2px 3px 0px rgba(16, 92, 72, 0.16);
+  --button-shadows-disabled: none;
+  --button-shadows-highlighted: inset 0px 1px 3px 0px rgba(20, 32, 51, 0.16);
+  --button-text-color: #1c2738;
+  --button-text-color-accent: #053329;
+  --choice-indicator-border-color: #b7c3d3;
+  --choice-indicator-border-color-disabled: #dde3eb;
+  --choice-indicator-border-color-highlighted: #8fa0b6;
+  --choice-indicator-border-color-selected: #178a6c;
+  --choice-indicator-fill: #ffffff;
+  --choice-indicator-fill-disabled: #f1f4f8;
+  --choice-indicator-fill-highlighted: #f4f7fa;
+  --choice-indicator-fill-selected: linear-gradient(to bottom, #35c39e, #1fa985);
+  --choice-indicator-fill-selected-disabled: #a9dccd;
+  --choice-indicator-fill-selected-highlighted: linear-gradient(to bottom, #2bb592, #178a6c);
+  --choice-mark-color: #ffffff;
+  --choice-mark-color-disabled: rgba(255, 255, 255, 0.8);
+  --choice-text-color: #1c2738;
+  --choice-text-color-disabled: var(--disabled-text-color);
+  --combo-box-arrow-color: #4a5970;
+  --combo-box-arrow-fill: rgba(28, 39, 56, 0.04);
+  --combo-box-border-color: var(--button-border-color);
+  --combo-box-border-color-open: var(--accent);
+  --combo-box-fill: var(--button-fill);
+  --combo-box-item-fill: #ffffff;
+  --combo-box-item-fill-highlighted: #edf2f7;
+  --combo-box-item-fill-selected: #c4f0e3;
+  --combo-box-item-fill-selected-highlighted: #aee8d7;
+  --combo-box-item-text-color: #172133;
+  --combo-box-item-text-color-selected: #053329;
+  --combo-box-text-color: var(--text-field-text-color);
+  --disabled-fill: #eef1f5;
+  --disabled-text-color: #9aa5b5;
+  --document-tab-accent-color: var(--accent);
+  --document-tab-fill-pressed: rgba(28, 39, 56, 0.1);
+  --focus-ring-color: rgba(31, 169, 133, 0.5);
+  --indicator-size: 16px;
+  --mono-text-cursor-color: var(--accent);
+  --progress-border-color: var(--accent-pressed);
+  --progress-fill: linear-gradient(to bottom, #7fdfc3, #3fbf9c);
+  --row-item-fill: rgba(255, 255, 255, 0);
+  --row-item-fill-disabled: rgba(28, 39, 56, 0.025);
+  --row-item-fill-highlighted: rgba(28, 39, 56, 0.055);
+  --row-item-fill-selected: #c4f0e3;
+  --row-item-fill-selected-highlighted: #aee8d7;
+  --row-item-separator-color: rgba(28, 39, 56, 0.08);
+  --row-item-text-color: var(--text-field-text-color);
+  --row-item-text-color-disabled: var(--disabled-text-color);
+  --row-item-text-color-selected: #053329;
+  --scroll-view-border-color: var(--table-view-border-color);
+  --scroll-view-fill: var(--table-view-fill);
+  --scroller-knob-border-color: rgba(28, 39, 56, 0.06);
+  --scroller-knob-fill: rgba(74, 89, 112, 0.42);
+  --scroller-knob-shadows: none;
+  --scroller-track-border-color: rgba(0, 0, 0, 0);
+  --scroller-track-fill: rgba(0, 0, 0, 0);
+  --scroller-track-shadows: none;
+  --split-view-divider-border-color: #d3dbe6;
+  --split-view-divider-fill: #e4e9f0;
+  --split-view-divider-mark-color: #8fa0b6;
+  --tab-border-color: rgba(0, 0, 0, 0);
+  --tab-border-color-disabled: rgba(0, 0, 0, 0);
+  --tab-border-color-highlighted: #d3dbe6;
+  --tab-border-color-selected: #c3cdda;
+  --tab-fill: rgba(0, 0, 0, 0);
+  --tab-fill-disabled: rgba(28, 39, 56, 0.025);
+  --tab-fill-highlighted: rgba(28, 39, 56, 0.06);
+  --tab-fill-selected: #ffffff;
+  --tab-highlight-fill: rgba(0, 0, 0, 0);
+  --tab-highlight-fill-disabled: rgba(0, 0, 0, 0);
+  --tab-panel-border-color: #d3dbe6;
+  --tab-panel-fill: #f7f9fc;
+  --tab-segment-border-color: #d3dbe6;
+  --tab-segment-fill: #e4e9f0;
+  --tab-segment-fill-highlighted: #dae0e9;
+  --tab-text-color: #4a5970;
+  --tab-text-color-disabled: var(--disabled-text-color);
+  --tab-text-color-selected: #172133;
+  --table-view-border-color: #d3dbe6;
+  --table-view-column-hover-fill: rgba(28, 39, 56, 0.035);
+  --table-view-column-selection-fill: rgba(31, 169, 133, 0.1);
+  --table-view-fill: #ffffff;
+  --text-field-border-color: #c9d2de;
+  --text-field-fill: #ffffff;
+  --text-field-selection-color: rgba(31, 169, 133, 0.28);
+  --text-field-text-color: #172133;
+  --tooltip-border-color: #c9d2de;
+  --tooltip-fill: #ffffff;
+  --tooltip-text-color: #172133;
+}
+
+box {
+  border-radius: 12px;
+}
+
+button {
+  border-radius: 10px;
+  -nimkit-minimum-size: 0px 30px;
+  -nimkit-text-insets: 0px 14px;
+}
+
+button:accent,
+button:hover:accent,
+button:highlighted:accent,
+button:active:accent {
+  color: var(--button-text-color-accent);
+}
+
+button:accent {
+  box-shadow: var(--button-shadows-accent);
+}
+
+button:highlighted:accent,
+button:active:accent {
+  box-shadow: var(--button-shadows-highlighted);
+}
+
+button:disabled:accent {
+  box-shadow: var(--button-shadows-disabled);
+}
+
+check-box {
+  border-radius: 5px;
+}
+
+text-field {
+  border-radius: 8px;
+  -nimkit-minimum-size: 8e+01px 30px;
+}
+
+combo-box {
+  box-shadow: var(--button-shadows);
+  border-radius: 10px;
+  -nimkit-minimum-size: 9e+01px 30px;
+}
+
+date-picker {
+  border-radius: 12px;
+}
+
+tab {
+  border-radius: 8px;
+}
+
+tooltip {
+  box-shadow: 0px 4px 12px 0px rgba(20, 32, 51, 0.16);
+  border-radius: 8px;
+}
+
+table-header-cell {
+  border-color: rgba(28, 39, 56, 0.1);
+  -nimkit-mark-color: #4a5970;
+  color: #4a5970;
+}
+
+row-item {
+  -nimkit-alternating-fill: #1c273806;
+}
+
+mono-text-view {
+  border-radius: 10px;
+}
+
+view {
+  -nimkit-window-background-color: #eef2f7;
+  -nimkit-window-background: #eef2f7;
+}
+
+stepper {
+  border-color: #c3cdda;
+  box-shadow: var(--button-shadows);
+  border-radius: 9px;
+  background: linear-gradient(to bottom, #ffffff, #e6ebf1);
+  color: #1c2738;
+}
+
+stepper:highlighted {
+  box-shadow: none;
+  background: #dde3eb;
+}
+
+stepper:disabled {
+  color: var(--disabled-text-color);
+}
+
+switch {
+  border-color: rgba(28, 39, 56, 0.08);
+  background: #c9d2de;
+  -nimkit-knob-border-color: rgba(28, 39, 56, 0.08);
+  -nimkit-knob-fill: #ffffff;
+  -nimkit-knob-shadows: 0px 1px 3px 0px rgba(20, 32, 51, 0.22);
+}
+
+switch:selected {
+  border-color: #2a9f80;
+  background: linear-gradient(to bottom, #6fdcbd, #3fbf9c);
+}
+
+switch:disabled {
+  border-color: rgba(28, 39, 56, 0.05);
+  background: #e4e9f0;
+  -nimkit-knob-fill: #f7f9fc;
+  -nimkit-knob-shadows: none;
+}
+
+switch:disabled:selected {
+  background: #a9dccd;
+}
+
+slider,
+progress-indicator {
+  border-color: rgba(28, 39, 56, 0.06);
+  background: #d3dbe6;
+  -nimkit-highlight-fill: linear-gradient(to bottom, #6fdcbd, #3fbf9c);
+  -nimkit-knob-border-color: rgba(28, 39, 56, 0.14);
+  -nimkit-knob-fill: #ffffff;
+  -nimkit-knob-shadows: 0px 1px 3px 0px rgba(20, 32, 51, 0.22);
+}
+
+progress-indicator {
+  -nimkit-highlight-fill: var(--progress-fill);
+}
+
+tab-panel {
+  border-radius: 12px;
+}
+
+document-tab {
+  border-radius: 8px;
+}
+
+document-tab-bar {
+  border-radius: 10px;
+}
+
+scroll-view {
+  border-radius: 10px;
+}
+
+table-view,
+cascading-view,
+cascading-column {
+  box-shadow: none;
+  border-radius: 10px;
+  -nimkit-drop-indicator-fill: #1fa985f2;
+}
+
+table-header {
+  border-color: rgba(28, 39, 56, 0.1);
+  background: #f4f7fa;
+  -nimkit-insertion-indicator-fill: #1fa985f2;
+}
+
+table-header-cell:hover {
+  background: #1c27380a;
+}
+
+table-header-cell:pressed {
+  background: #1c273814;
+}
+
+/* Class styles override the general control states. */
+
+box.popover-box {
+  background: var(--text-field-fill);
+}
+
+button.toolbar-button {
+  border-color: var(--text-field-border-color);
+  border-width: 1px;
+  box-shadow: none;
+  -nimkit-chrome: default;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0);
+  font-size: var(--font-size);
+  -nimkit-minimum-size: 24px 24px;
+  color: var(--text-field-text-color);
+  -nimkit-text-highlight-color: rgba(0, 0, 0, 0);
+  -nimkit-text-insets: 0px 4px;
+  -nimkit-text-shadow-color: rgba(0, 0, 0, 0);
+}
+
+button.toolbar-button:hover {
+  background: var(--tab-fill-highlighted);
+}
+
+button.toolbar-button:highlighted {
+  background: var(--document-tab-fill-pressed);
+}
+
+button.toolbar-button:selected {
+  border-color: var(--button-border-color-accent);
+  box-shadow: inset 0px 1px 2px 0px rgba(16, 92, 72, 0.2);
+  background: var(--row-item-fill-selected);
+  color: var(--row-item-text-color-selected);
+}
+
+button.toolbar-button:hover:selected {
+  background: var(--row-item-fill-selected-highlighted);
+}
+
+button.toolbar-button:disabled {
+  color: var(--button-text-color-disabled);
+}
+
+button.toolbar-button.toolbar-symbol {
+  font-size: 16px;
+}
+
+text-field.label {
+  color: #172133;
+}
+
+text-field.label-title {
+  color: #101827;
+}
+
+text-field.label-heading {
+  color: #66748a;
+}
+
+text-field.label-status {
+  color: #5b6779;
+}
+
+text-field.label-form {
+  color: #5b6779;
+}
+
+text-field.label.icon-label {
+  -nimkit-mark-color: var(--accent);
+  color: #1c2738;
+}

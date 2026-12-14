@@ -48,11 +48,40 @@ suite "NimKit CSS themes":
       check style.box.borderColor == warm.box.borderColor
       check style.box.fill != aqua.resolveButtonStyle(context).box.fill
 
+  test "Seafoam light and dark keep mint accents on their own surfaces":
+    let
+      light = initSeafoamTheme()
+      dark = initSeafoamDarkTheme()
+    func luminance(c: Color): float32 =
+      0.2126'f32 * c.r + 0.7152'f32 * c.g + 0.0722'f32 * c.b
+    for theme in [light, dark]:
+      let
+        regular = theme.resolveButtonStyle(controlStyle(srButton))
+        accent = theme.resolveButtonStyle(controlStyle(srButton, {ssAccent}))
+        pressed =
+          theme.resolveButtonStyle(controlStyle(srButton, {ssAccent, ssHighlighted}))
+      check accent.box.fill != regular.box.fill
+      check pressed.box.fill != accent.box.fill
+      check pressed.box.shadows != accent.box.shadows
+      # Mint buttons carry dark captions in both modes.
+      check accent.text.color.luminance < 0.25'f32
+    let
+      lightWindow =
+        light.resolveColor(controlStyle(srView), StyleBackgroundColor, color(0, 0, 0))
+      darkWindow =
+        dark.resolveColor(controlStyle(srView), StyleBackgroundColor, color(1, 1, 1))
+      lightText = light.resolveButtonStyle(controlStyle(srButton)).text.color
+      darkText = dark.resolveButtonStyle(controlStyle(srButton)).text.color
+    check lightWindow.luminance > 0.8'f32
+    check darkWindow.luminance < 0.15'f32
+    check lightText.luminance < 0.25'f32
+    check darkText.luminance > 0.8'f32
+
   test "compact buttons retain small metrics and state feedback across themes":
     let classes = @[CompactButtonStyleClass]
     for name in [
-      "aqua", "macos", "macos-dark", "macos-adaptive", "darkbsd", "banner", "nebula",
-      "peachy", "punch", "synthwave83",
+      "aqua", "macos", "macos-dark", "macos-adaptive", "darkbsd", "banner", "peachy",
+      "punch", "seafoam", "seafoam-dark", "synthwave83",
     ]:
       checkpoint(name)
       let theme = initThemeByName(name)
@@ -248,8 +277,8 @@ suite "NimKit CSS themes":
 
   test "application CSS overrides every bundled theme including specific state defaults":
     for name in [
-      "aqua", "banner", "macos", "macos-dark", "darkbsd", "nebula", "peachy",
-      "synthwave83", "punch",
+      "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "synthwave83",
+      "punch", "seafoam", "seafoam-dark",
     ]:
       checkpoint(name)
       let base = initThemeByName(name)
@@ -926,8 +955,8 @@ suite "NimKit CSS themes":
 
   test "all bundled themes rebuild from their on disk CSS inheritance chain":
     for name in [
-      "aqua", "banner", "macos", "macos-dark", "darkbsd", "nebula", "peachy",
-      "synthwave83", "punch",
+      "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "synthwave83",
+      "punch", "seafoam", "seafoam-dark",
     ]:
       checkpoint(name)
       let loaded = reloadThemeCss(name, BuiltinThemeCssDirectory)

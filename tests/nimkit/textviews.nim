@@ -263,6 +263,26 @@ suite "nimkit text views":
     textView.clearSelectionColorOverride()
     check textView.selectionColor == firstColor
 
+  test "content backgrounds keep the theme's selection hue but stay readable":
+    let
+      textView = newTextView("Selected", frame = rect(0, 0, 240, 60))
+      opaqueSelection = color(0.34, 0.18, 0.23, 0.92)
+    var appearance = initAppearance()
+    appearance[srTextView, StyleSelectionColor] = opaqueSelection
+    textView.appearance = appearance
+    check textView.selectionColor == opaqueSelection
+    textView.backgroundColor = color(1, 1, 1, 1)
+    let light = textView.selectionColor
+    textView.backgroundColor = color(0.12, 0.12, 0.13, 1)
+    let dark = textView.selectionColor
+    for adapted in [light, dark]:
+      check adapted.a < 0.5'f32
+      check abs(adapted.hsl().h - opaqueSelection.hsl().h) < 1.0'f32
+    check dark.a > light.a
+    let custom = color(0.2, 0.8, 0.4, 0.5)
+    textView.selectionColor = custom
+    check textView.selectionColor == custom
+
   test "text view inserts and replaces selected text":
     let textView = newTextView("abcdef", frame = rect(0, 0, 160, 24))
 

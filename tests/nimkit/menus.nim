@@ -935,7 +935,6 @@ suite "nimkit menus":
       initDarkBSDTheme(),
       initMacOSTheme(),
       initMacOSDarkTheme(),
-      initNebulaTheme(),
       initPeachyTheme(),
       initSynthwave83Theme(),
     ]:
