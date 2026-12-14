@@ -520,7 +520,7 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           bash .github/scripts/install-atlas.sh
-          atlas -v
+          "$HOME/.local/bin/atlas" -v
 
       - name: Install Nim
         run: atlas env "$NIM_VERSION" --binary --github-path
