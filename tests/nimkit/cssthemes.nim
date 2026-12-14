@@ -80,8 +80,8 @@ suite "NimKit CSS themes":
   test "compact buttons retain small metrics and state feedback across themes":
     let classes = @[CompactButtonStyleClass]
     for name in [
-      "aqua", "macos", "macos-dark", "macos-adaptive", "darkbsd", "banner", "nebula",
-      "peachy", "punch", "seafoam", "seafoam-dark", "synthwave83",
+      "aqua", "macos", "macos-dark", "macos-adaptive", "darkbsd", "banner", "peachy",
+      "punch", "seafoam", "seafoam-dark", "synthwave83",
     ]:
       checkpoint(name)
       let theme = initThemeByName(name)
@@ -277,8 +277,8 @@ suite "NimKit CSS themes":
 
   test "application CSS overrides every bundled theme including specific state defaults":
     for name in [
-      "aqua", "banner", "macos", "macos-dark", "darkbsd", "nebula", "peachy",
-      "synthwave83", "punch", "seafoam", "seafoam-dark",
+      "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "synthwave83",
+      "punch", "seafoam", "seafoam-dark",
     ]:
       checkpoint(name)
       let base = initThemeByName(name)
@@ -955,8 +955,8 @@ suite "NimKit CSS themes":
 
   test "all bundled themes rebuild from their on disk CSS inheritance chain":
     for name in [
-      "aqua", "banner", "macos", "macos-dark", "darkbsd", "nebula", "peachy",
-      "synthwave83", "punch", "seafoam", "seafoam-dark",
+      "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "synthwave83",
+      "punch", "seafoam", "seafoam-dark",
     ]:
       checkpoint(name)
       let loaded = reloadThemeCss(name, BuiltinThemeCssDirectory)

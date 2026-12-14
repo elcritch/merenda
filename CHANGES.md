@@ -13,6 +13,8 @@
 - Fixpoint highlights the selected story with the theme's selection color
   instead of a fixed orange, and story cards follow theme changes made in
   Merenda Settings.
+- NimKit removes the Nebula theme. Saved settings and `NIMKIT_THEME` values
+  that name `nebula` now fall back to the default DarkBSD theme.
 - Kosmo uses NimKit's area imports for search, layout, and main-thread work.
   Custom containers can import `setFrameFromLayout` from
   `merenda/nimkit/viewgeometry` in both static and shared-library builds.

@@ -332,8 +332,6 @@ proc configureKosmoApplicationAssets*(
     of "macos-adaptive", "macosadaptive", "mac-os-adaptive", "adaptive",
         "adaptive-macos":
       "macos-adaptive"
-    of "nebula", "nebula-glass":
-      "nebula"
     of "punch":
       "punch"
     of "seafoam", "seafoam-light":

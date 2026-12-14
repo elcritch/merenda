@@ -68,9 +68,6 @@
               (attrs (kv "value" "macos-dark"))
               "macOS Dark")
             (option
-              (attrs (kv "value" "nebula"))
-              "Nebula")
-            (option
               (attrs (kv "value" "peachy"))
               "Peachy")
             (option

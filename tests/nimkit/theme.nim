@@ -447,8 +447,8 @@ suite "nimkit theme":
     button.action = action
 
     for index, name in [
-      "aqua", "banner", "darkbsd", "macos", "macos-dark", "nebula", "peachy",
-      "synthwave83", "punch", "seafoam", "seafoam-dark",
+      "aqua", "banner", "darkbsd", "macos", "macos-dark", "peachy", "synthwave83",
+      "punch", "seafoam", "seafoam-dark",
     ]:
       checkpoint("theme: " & name)
       window.setAppearance(initAppearance(initThemeByName(name)))

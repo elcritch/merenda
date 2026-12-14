@@ -12,7 +12,6 @@ else:
   import ./themes/darkbsdtheme
   import ./themes/macostheme
   import ./themes/adaptivetheme
-  import ./themes/nebulatheme
   import ./themes/peachytheme
   import ./themes/punchtheme
   import ./themes/seafoamtheme
@@ -23,5 +22,5 @@ else:
     LayoutStyleSelection, layoutStyleSelection, constraintCount, validStyleConstraint,
     layoutAttributeCategory
   export
-    defaulttheme, darkbsdtheme, macostheme, adaptivetheme, nebulatheme, peachytheme,
-    punchtheme, seafoamtheme, synthwave83theme, cssthemes
+    defaulttheme, darkbsdtheme, macostheme, adaptivetheme, peachytheme, punchtheme,
+    seafoamtheme, synthwave83theme, cssthemes

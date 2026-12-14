@@ -30,7 +30,6 @@ type
     stMacOS
     stMacOSDark
     stMacOSAdaptive
-    stNebula
     stPeachy
     stSynthwave83
     stPunch
@@ -594,7 +593,6 @@ func title(theme: SettingsTheme): string =
   of stMacOS: "macOS"
   of stMacOSDark: "macOS Dark"
   of stMacOSAdaptive: "macOS Adaptive"
-  of stNebula: "Nebula"
   of stPeachy: "Peachy"
   of stSynthwave83: "Synthwave '83"
   of stPunch: "Punch"
@@ -608,7 +606,6 @@ func themeIdentifier(theme: SettingsTheme): string =
   of stMacOS: "macos"
   of stMacOSDark: "macos-dark"
   of stMacOSAdaptive: "macos-adaptive"
-  of stNebula: "nebula"
   of stPeachy: "peachy"
   of stSynthwave83: "synthwave83"
   of stPunch: "punch"
@@ -625,8 +622,6 @@ func settingsTheme(identifier: string): SettingsTheme =
     stMacOSDark
   of "macos-adaptive", "macosadaptive", "mac-os-adaptive", "adaptive", "adaptive-macos":
     stMacOSAdaptive
-  of "nebula":
-    stNebula
   of "peachy":
     stPeachy
   of "punch":
@@ -678,8 +673,6 @@ proc appearance(theme: SettingsTheme): Appearance =
     initAppearance(initMacOSDarkTheme())
   of stMacOSAdaptive:
     initAppearance(initMacOSAdaptiveTheme())
-  of stNebula:
-    initAppearance(initNebulaTheme())
   of stPeachy:
     initAppearance(initPeachyTheme())
   of stSynthwave83:

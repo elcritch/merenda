@@ -35,7 +35,7 @@ The caller decides whether diagnostics should prevent installation.
 The embedded definitions live in
 [`themes/stylesheets`](../src/merenda/nimkit/themes/stylesheets). `base.css`
 shares text resource bindings and widget metrics; `aqua.css` supplies the base
-palette and surfaces. Banner, macOS, macOS Dark, DarkBSD, Nebula, Peachy,
+palette and surfaces. Banner, macOS, macOS Dark, DarkBSD, Peachy,
 Synthwave83, Punch, Seafoam and Seafoam Dark layer their styles over their
 existing parent theme. The public constructors and `NIMKIT_THEME` names remain
 available. Stylesheets are embedded in the executable, compiled once per
