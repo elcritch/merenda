@@ -2953,11 +2953,9 @@ proc renderNativeWindow*(window: Window) =
       if not window.xDevCapture.isNil and not window.xDevCaptureSubmitted:
         window.xThreadHost.requestFrameCapture(window.xDevCaptureId)
         window.xDevCaptureSubmitted = true
-    let resizeCompletion = window.xHostWindow.deferResizeCompletion()
-    if not window.xThreadHost.submitRenderScene(
-      renderScene, logicalSize, resizeCompletion = resizeCompletion
-    ):
-      discard resizeCompletion.complete()
+    window.xThreadHost.submitRenderScene(
+      renderScene, logicalSize, frame = window.xHostWindow.currentRenderFrame()
+    )
     window.xHostWindow.renderSubmitted()
     if needsFollowUpRender:
       window.requestNativeDisplayUpdate()

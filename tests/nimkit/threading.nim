@@ -305,6 +305,24 @@ suite "NimKit threading":
       require host.waitForRenderedEvent(client, 2, event)
       check event.deferredPresent.isEmpty()
 
+  test "replacing a queued scene cancels its delayed Siwin frame":
+    let
+      runtime = nimkitBackend.newThreadRenderer()
+      client = nimkitBackend.newThreadHostClient(runtime.client)
+      scene = newView(frame = nimkitTypes.rect(0, 0, 40, 30)).buildRenderScene()
+      size = nimkitTypes.initSize(40, 30)
+      native = figdrawSiwin.Window()
+    native.eventsHandler.onRender = proc(event: figdrawSiwin.RenderEvent) =
+      doAssert client.submitRenderScene(scene, size, frame = event.frame)
+    native.redraw()
+    check not native.serviceRender()
+    require native.hasRenderFrame()
+    # Leave the worker stopped and fill both slots with newer snapshots.
+    for _ in 1 .. 2:
+      require client.submitRenderScene(scene, size)
+    check not native.serviceRender()
+    check not native.hasRenderFrame()
+
   when defined(macosx) and UseMetalBackend:
     test "threaded Metal resize returns presentation through Siwin":
       if not nimkitBackend.dedicatedRendererSupported() or
@@ -332,12 +350,10 @@ suite "NimKit threading":
           nimkitBackend.HostWindowCallbacks(
             onRender: proc() =
               if not client.isNil and host.synchronousPresent() and not submitted:
-                let completion = host.deferResizeCompletion()
-                doAssert not completion.isNil
+                let frame = host.currentRenderFrame()
+                doAssert frame.renderingResize
                 submitted = client.submitRenderScene(
-                  root.buildRenderScene(),
-                  nimkitTypes.initSize(120, 90),
-                  resizeCompletion = completion,
+                  root.buildRenderScene(), nimkitTypes.initSize(120, 90), frame = frame
                 )
           ),
         )
@@ -346,12 +362,13 @@ suite "NimKit threading":
         require not client.isNil
         host.nativeWindowOrNil().size = ivec2(120, 90)
         require submitted
+        check not host.nativeWindowOrNil().hasRenderFrame()
         var event: nimkitBackend.ThreadHostEvent
         require host.waitForRenderedEvent(client, 1, event)
         check not event.resizeCompletionExpired
         check event.deferredPresent.isEmpty()
 
-  test "native resize renders once with synchronous presentation":
+  test "main-thread resize renders once without delaying the Siwin frame":
     when defined(macosx) or defined(linux) or defined(bsd):
       block resize:
         var
@@ -369,6 +386,9 @@ suite "NimKit threading":
                 inc renders
                 if host.synchronousPresent():
                   inc synchronousRenders
+                  var nodes = newRectangleRenders()
+                  host.render(nodes, host.logicalSize(nimkitTypes.initSize(120, 90)))
+                  doAssert not host.nativeWindowOrNil().hasRenderFrame()
           ),
         )
         let native = host.nativeWindowOrNil()
@@ -429,6 +449,7 @@ suite "NimKit threading":
         host.pump()
         check renders == 1
         check synchronousRenders == 1
+        check host.renderCount() == 1
         check not host.synchronousPresent()
     else:
       skip()

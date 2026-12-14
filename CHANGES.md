@@ -23,6 +23,11 @@
   and Metal. Content follows safe areas, the software keyboard and Dynamic
   Type. Application delegates and notifications now distinguish entering
   the background from temporarily losing activation.
+- NimKit uses Siwin's frame API for threaded rendering and live resize.
+  Replacing a queued frame cancels it. UIKit, OpenGL and software rendering
+  continue to draw directly on the window thread.
+- On macOS, the OpenGL fallback can draw its first frame as soon as the
+  window opens, even before AppKit delivers the first event.
 - The NimKit shared library exports NimKit's sun and moon icons, so Fixpoint and
   Yoggy draw them inside the library that renders them.
 - Fixpoint and other HTML views keep table columns aligned when cells include
