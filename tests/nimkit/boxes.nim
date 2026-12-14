@@ -359,8 +359,8 @@ suite "nimkit boxes":
     root.addSubview(box)
 
     for name in [
-      "aqua", "banner", "macos", "macos-dark", "darkbsd", "nebula", "peachy",
-      "synthwave83",
+      "aqua", "banner", "macos", "macos-dark", "darkbsd", "nebula", "peachy", "seafoam",
+      "seafoam-dark", "synthwave83",
     ]:
       checkpoint("theme: " & name)
       let

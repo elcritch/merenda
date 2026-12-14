@@ -36,10 +36,11 @@ The embedded definitions live in
 [`themes/stylesheets`](../src/merenda/nimkit/themes/stylesheets). `base.css`
 shares text resource bindings and widget metrics; `aqua.css` supplies the base
 palette and surfaces. Banner, macOS, macOS Dark, DarkBSD, Nebula, Peachy,
-Synthwave83 and Punch layer their styles over their existing parent theme. The public
-constructors and `NIMKIT_THEME` names remain available. Stylesheets are embedded
-in the executable, compiled once per thread, and cached until font settings or
-registered native theme extensions change.
+Synthwave83, Punch, Seafoam and Seafoam Dark layer their styles over their
+existing parent theme. The public constructors and `NIMKIT_THEME` names remain
+available. Stylesheets are embedded in the executable, compiled once per
+thread, and cached until font settings or registered native theme extensions
+change.
 
 macOS Adaptive keeps the macOS Dark structure and derives every chrome color
 from a shared content palette such as Catppuccin Mocha. Choose **macOS Adaptive**
@@ -50,6 +51,16 @@ the palette's function color. Applications can supply the live palette with
 `registerAdaptivePaletteProvider`; without a provider the shared default
 palette applies. Kosmo registers its selected editor palette, so the chrome
 recolors whenever the editor theme changes.
+
+Seafoam pairs a light and a dark mode built on the macOS structure: slate
+surfaces, rounded fields, glossy gradient buttons with soft shadows, and a mint
+accent for default buttons, checkboxes, switches and selection. Choose
+**Seafoam** or **Seafoam Dark** in Merenda Settings, set
+`NIMKIT_THEME=seafoam` or `NIMKIT_THEME=seafoam-dark`, or call
+`initSeafoamTheme()` or `initSeafoamDarkTheme()`. Seafoam Dark layers over
+Seafoam, so both share metrics and only their palettes differ. Default buttons
+use `--button-text-color-accent` and `--button-shadows-accent` for their dark
+caption and raised mint face.
 
 Punch is adapted from [RUI2’s Punch theme](https://github.com/kobi2187/rui2/blob/main/docs/theme_punch.png),
 with its orange/cream palette, 3px ink outlines, 4px hard shadows and 46px buttons.
@@ -164,7 +175,7 @@ control drawing. `-nimkit-minimum-size` is an intrinsic/control metric;
 
 | Extended property | StyleKey | Consumer | Metric state dependency |
 | --- | --- | --- | --- |
-| `-nimkit-selection-color` | `StyleSelectionColor` | TextField/TextView selection | No |
+| `-nimkit-selection-color` | `StyleSelectionColor` | TextField/TextView selection; on a text view's own opaque background, as content-themed readers paint, the hue is kept with readable lightness and opacity | No |
 | `-nimkit-cursor-color` | `StyleCursorColor` | MonoTextView cursor | No |
 | `-nimkit-mark-color` | `StyleMarkColor` | CheckBox/Radio marks, ComboBox arrow, SplitView grip | No |
 | `-nimkit-text-highlight-color` | `StyleTextHighlightColor` | Button text highlight | No |

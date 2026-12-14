@@ -1,0 +1,205 @@
+/* seafoam-dark overrides the seafoam theme with navy surfaces and glossy slate controls. */
+
+:root {
+  --compact-button-tint-rgb: 150, 170, 200;
+  --accent: #6ee0c3;
+  --accent-pressed: #47c3a4;
+  --box-border-color: #2c374c;
+  --box-fill: #1e2739;
+  --button-border-color: #1a2232;
+  --button-border-color-accent: #3fae92;
+  --button-border-color-accent-highlighted: #2f8f77;
+  --button-border-color-accent-hovered: #4cbfa2;
+  --button-border-color-disabled: #1f283a;
+  --button-border-color-highlighted: #151c29;
+  --button-border-color-hovered: #222c3e;
+  --button-fill: linear-gradient(to bottom, #4a5569, #303a4e 50%, #283245);
+  --button-fill-accent: linear-gradient(to bottom, #a6eed9, #80dcc0 50%, #6ccfb2);
+  --button-fill-accent-highlighted: linear-gradient(to bottom, #55b99c, #67c8ab 50%, #74d2b6);
+  --button-fill-accent-hovered: linear-gradient(to bottom, #b6f3e2, #90e4ca 50%, #79d8bb);
+  --button-fill-disabled: #232c3d;
+  --button-fill-highlighted: linear-gradient(to bottom, #222b3c, #2a3447 50%, #313c51);
+  --button-fill-hovered: linear-gradient(to bottom, #556178, #374257 50%, #2e384c);
+  --button-shadows: 0px 2px 5px 0px rgba(0, 0, 0, 0.38), inset 0px 1px 0px 0px rgba(255, 255, 255, 0.14), inset 0px -2px 3px 0px rgba(0, 0, 0, 0.16);
+  --button-shadows-accent: 0px 2px 6px 0px rgba(0, 0, 0, 0.4), inset 0px 1px 0px 0px rgba(255, 255, 255, 0.45), inset 0px -3px 4px 0px rgba(18, 96, 78, 0.3);
+  --button-shadows-highlighted: inset 0px 2px 4px 0px rgba(0, 0, 0, 0.32);
+  --button-text-color: #eef3fa;
+  --button-text-color-accent: #06302a;
+  --choice-indicator-border-color: #46577a;
+  --choice-indicator-border-color-disabled: #2c374c;
+  --choice-indicator-border-color-highlighted: #5d6f93;
+  --choice-indicator-border-color-selected: #47c3a4;
+  --choice-indicator-fill: #1a2233;
+  --choice-indicator-fill-disabled: #1c2433;
+  --choice-indicator-fill-highlighted: #222c40;
+  --choice-indicator-fill-selected: linear-gradient(to bottom, #8fe6cf, #5fd3b5);
+  --choice-indicator-fill-selected-disabled: #2f5a54;
+  --choice-indicator-fill-selected-highlighted: linear-gradient(to bottom, #7fdcc2, #47c3a4);
+  --choice-mark-color: #06302a;
+  --choice-mark-color-disabled: rgba(6, 48, 42, 0.6);
+  --choice-text-color: #eef3fa;
+  --combo-box-arrow-color: #a9b5c7;
+  --combo-box-arrow-fill: rgba(255, 255, 255, 0.04);
+  --combo-box-item-fill: #1e2739;
+  --combo-box-item-fill-highlighted: #2a3550;
+  --combo-box-item-fill-selected: #6ee0c3;
+  --combo-box-item-fill-selected-highlighted: #5cd3b5;
+  --combo-box-item-text-color: #eef3fa;
+  --combo-box-item-text-color-selected: #06302a;
+  --disabled-fill: #1c2433;
+  --disabled-text-color: #66738a;
+  --document-tab-fill-pressed: rgba(255, 255, 255, 0.08);
+  --focus-ring-color: rgba(110, 224, 195, 0.55);
+  --progress-fill: linear-gradient(to bottom, #a6eed9, #6ccfb2);
+  --row-item-fill-disabled: rgba(255, 255, 255, 0.02);
+  --row-item-fill-highlighted: rgba(255, 255, 255, 0.055);
+  --row-item-fill-selected: rgba(110, 224, 195, 0.24);
+  --row-item-fill-selected-highlighted: rgba(110, 224, 195, 0.32);
+  --row-item-separator-color: rgba(255, 255, 255, 0.06);
+  --row-item-text-color-selected: #f4fbf9;
+  --scroller-knob-border-color: rgba(255, 255, 255, 0.06);
+  --scroller-knob-fill: rgba(169, 181, 199, 0.4);
+  --split-view-divider-border-color: #0c111b;
+  --split-view-divider-fill: #1a2233;
+  --split-view-divider-mark-color: #5d6f93;
+  --tab-border-color-highlighted: #2c374c;
+  --tab-border-color-selected: #3a4b64;
+  --tab-fill-disabled: rgba(255, 255, 255, 0.02);
+  --tab-fill-highlighted: rgba(255, 255, 255, 0.06);
+  --tab-fill-selected: #2a3550;
+  --tab-panel-border-color: #2c374c;
+  --tab-panel-fill: #182032;
+  --tab-segment-border-color: #2c374c;
+  --tab-segment-fill: #1a2233;
+  --tab-segment-fill-highlighted: #222c40;
+  --tab-text-color: #a9b5c7;
+  --tab-text-color-selected: #f1f5fb;
+  --table-view-border-color: #2c374c;
+  --table-view-column-hover-fill: rgba(255, 255, 255, 0.04);
+  --table-view-column-selection-fill: rgba(110, 224, 195, 0.12);
+  --table-view-fill: #182032;
+  --text-field-border-color: #3a4b64;
+  --text-field-fill: #1e2739;
+  --text-field-selection-color: rgba(110, 224, 195, 0.32);
+  --text-field-text-color: #f1f5fb;
+  --tooltip-border-color: #3a4b64;
+  --tooltip-fill: #1e2739;
+  --tooltip-text-color: #eef3fa;
+}
+
+tooltip {
+  box-shadow: 0px 4px 14px 0px rgba(0, 0, 0, 0.45);
+}
+
+table-header-cell {
+  border-color: rgba(255, 255, 255, 0.07);
+  -nimkit-mark-color: #a9b5c7;
+  color: #a9b5c7;
+}
+
+row-item {
+  -nimkit-alternating-fill: #ffffff05;
+}
+
+view {
+  -nimkit-window-background-color: #121826;
+  -nimkit-window-background: #121826;
+}
+
+stepper {
+  border-color: #1a2232;
+  box-shadow: var(--button-shadows);
+  background: linear-gradient(to bottom, #4a5569, #283245);
+  color: #eef3fa;
+}
+
+stepper:highlighted {
+  background: #222b3c;
+}
+
+switch {
+  border-color: #2c374c;
+  background: #2a3447;
+  -nimkit-knob-border-color: rgba(255, 255, 255, 0.1);
+  -nimkit-knob-fill: linear-gradient(to bottom, #f1f5fb, #cfd8e5);
+  -nimkit-knob-shadows: 0px 1px 4px 0px rgba(0, 0, 0, 0.5);
+}
+
+switch:selected {
+  border-color: #3fae92;
+  background: linear-gradient(to bottom, #8fe6cf, #5fd3b5);
+}
+
+switch:disabled {
+  border-color: #1f283a;
+  background: #1c2433;
+  -nimkit-knob-fill: #3a4558;
+}
+
+switch:disabled:selected {
+  background: #2f5a54;
+}
+
+slider,
+progress-indicator {
+  border-color: rgba(255, 255, 255, 0.05);
+  background: #2a3447;
+  -nimkit-highlight-fill: linear-gradient(to bottom, #8fe6cf, #5fd3b5);
+  -nimkit-knob-border-color: rgba(255, 255, 255, 0.12);
+  -nimkit-knob-fill: linear-gradient(to bottom, #f1f5fb, #cfd8e5);
+  -nimkit-knob-shadows: 0px 1px 4px 0px rgba(0, 0, 0, 0.5);
+}
+
+progress-indicator {
+  -nimkit-highlight-fill: var(--progress-fill);
+}
+
+table-view,
+cascading-view,
+cascading-column {
+  -nimkit-drop-indicator-fill: #6ee0c3f2;
+}
+
+table-header {
+  border-color: rgba(255, 255, 255, 0.07);
+  background: #1e2739;
+  -nimkit-insertion-indicator-fill: #6ee0c3f2;
+}
+
+table-header-cell:hover {
+  background: #ffffff0d;
+}
+
+table-header-cell:pressed {
+  background: #ffffff17;
+}
+
+/* Class styles override the general control states. */
+
+button.toolbar-button:selected {
+  box-shadow: inset 0px 1px 2px 0px rgba(0, 0, 0, 0.3);
+}
+
+text-field.label {
+  color: #e6ecf5;
+}
+
+text-field.label-title {
+  color: #f4f7fc;
+}
+
+text-field.label-heading {
+  color: #8d9ab0;
+}
+
+text-field.label-status {
+  color: #a9b5c7;
+}
+
+text-field.label-form {
+  color: #a9b5c7;
+}
+
+text-field.label.icon-label {
+  color: #e6ecf5;
+}

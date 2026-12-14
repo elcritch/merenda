@@ -35,6 +35,10 @@ proc reloadThemeCss*(name: string, directory = themeCssDirectory()): CssThemeRes
   of "macos-adaptive", "adaptive", "adaptive-macos":
     files.add ["macos", "macos-dark"]
     adaptiveCss = adaptiveThemeCss(adaptiveContentPalette())
+  of "seafoam", "seafoam-light":
+    files.add ["macos", "seafoam"]
+  of "seafoam-dark", "dark-seafoam":
+    files.add ["macos", "seafoam", "seafoam-dark"]
   of "darkbsd", "dark-bsd":
     files.add ["macos", "macos-dark", "darkbsd"]
   of "banner", "nebula", "peachy", "punch", "synthwave83":

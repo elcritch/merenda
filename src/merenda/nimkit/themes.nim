@@ -15,6 +15,7 @@ else:
   import ./themes/nebulatheme
   import ./themes/peachytheme
   import ./themes/punchtheme
+  import ./themes/seafoamtheme
   import ./themes/synthwave83theme
   import ./themes/cssthemes
 
@@ -23,4 +24,4 @@ else:
     layoutAttributeCategory
   export
     defaulttheme, darkbsdtheme, macostheme, adaptivetheme, nebulatheme, peachytheme,
-    punchtheme, synthwave83theme, cssthemes
+    punchtheme, seafoamtheme, synthwave83theme, cssthemes

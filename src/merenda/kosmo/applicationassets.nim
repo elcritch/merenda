@@ -336,6 +336,10 @@ proc configureKosmoApplicationAssets*(
       "nebula"
     of "punch":
       "punch"
+    of "seafoam", "seafoam-light":
+      "seafoam"
+    of "seafoam-dark", "dark-seafoam":
+      "seafoam-dark"
     of "peachy", "peach", "peachy83":
       "peachy"
     of "synthwave83", "synthwave-83", "synthwave":
