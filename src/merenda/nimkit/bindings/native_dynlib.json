@@ -38,6 +38,10 @@
     ]
   },
   "includeProcs": [
+    {"source": "$pkg/merenda/nimkit/app/notifications.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/containers/compacttabviews.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/containers/dockviews.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/controls/popuplists.nim", "name": "*"},
     {"source": "$pkg/figdraw/svgs/svgimages.nim", "name": "*"},
     {"source": "$pkg/merenda/foundation/mainthreadwork.nim", "name": "*"},
     {"source": "$pkg/merenda/foundation/sourcedispatch.nim", "name": "*"},
@@ -133,6 +137,7 @@
     {"source": "$pkg/merenda/nimkit/text/texttypes.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/textviewintegrations.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/text/textviews.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/themes/adaptivetheme.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/themes/cssthemes.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/themes/defaulttheme.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/themes/themecore.nim", "name": "*"},
@@ -180,6 +185,12 @@
     {"name": "color", "source": "$pkg/chroma/colortypes.nim", "module": "chroma/colortypes"}
   ],
   "typeImports": [
+    {"name": "DrawableOp", "source": "$pkg/figdraw/fignodes.nim", "module": "figdraw/fignodes"},
+    {"name": "DrawOps", "source": "$pkg/figdraw/fignodes.nim", "module": "figdraw/fignodes"},
+    {"name": "RenderStroke", "source": "$pkg/figdraw/figbasics.nim", "module": "figdraw/figbasics"},
+    {"name": "MatterGrammarSource", "source": "$pkg/merenda/nimkit/text/matterhighlighting.nim", "module": "merenda/nimkit/text/matterhighlighting"},
+    {"name": "*", "source": "$pkg/merenda/services/textsearch.nim", "module": "merenda/services/textsearch"},
+    {"name": "*", "source": "$pkg/merenda/nimkit/terminal/terminalfilelinks.nim", "module": "merenda/nimkit/terminal/terminalfilelinks"},
     {"name": "*", "source": "$pkg/merenda/nimkit/core/types.nim", "module": "merenda/nimkit/core/types"},
     {"name": "*", "source": "$pkg/merenda/nimkit/core/events.nim", "module": "merenda/nimkit/core/events"},
     {"name": "*", "source": "$pkg/merenda/nimkit/themes/contentthemepalettes.nim", "module": "merenda/nimkit/themes/contentthemepalettes"},

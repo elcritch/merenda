@@ -1,42 +1,41 @@
 ## Generic documents hosted by a Kosmo editor pane.
 
-import ../nimkit as nimkit
+import merenda/nimkit/[containers, controls, view]
 
 type KosmoPaneDocument* = ref object
   ## An identity-bearing document with content and tab presentation.
   identifier*: string
   title*: string
   tooltip*: string
-  contentView*: nimkit.View
-  preferredFirstResponder*: nimkit.View
+  contentView*: View
+  preferredFirstResponder*: View
   closeable*: bool
   modified*: bool
-  style*: nimkit.DocumentTabStyle
+  style*: DocumentTabStyle
   styleClasses*: seq[string]
-  onActivate*: proc(document: KosmoPaneDocument, pane: nimkit.View) {.closure.}
+  onActivate*: proc(document: KosmoPaneDocument, pane: View) {.closure.}
   onClose*: proc(document: KosmoPaneDocument): bool {.closure.}
   onSave*: proc(document: KosmoPaneDocument): bool {.closure.}
   onDuplicate*: proc(document: KosmoPaneDocument): KosmoPaneDocument {.closure.}
-  onTabContextMenu*: proc(document: KosmoPaneDocument, menu: nimkit.Menu) {.closure.}
+  onTabContextMenu*: proc(document: KosmoPaneDocument, menu: Menu) {.closure.}
     ## Add actions for this document when its tab context menu opens.
-  onPresentationChanged*:
-    proc(document: KosmoPaneDocument, pane: nimkit.View) {.closure.}
+  onPresentationChanged*: proc(document: KosmoPaneDocument, pane: View) {.closure.}
     ## Refresh pane-specific fonts and colors when the host updates its content.
 
 proc newKosmoPaneDocument*(
     identifier, title: string,
-    contentView: nimkit.View,
-    preferredFirstResponder: nimkit.View = nil,
+    contentView: View,
+    preferredFirstResponder: View = nil,
     tooltip = "",
     closeable = true,
-    style = nimkit.dtsAutomatic,
+    style = dtsAutomatic,
     styleClasses: openArray[string] = [],
-    onActivate: proc(document: KosmoPaneDocument, pane: nimkit.View) {.closure.} = nil,
+    onActivate: proc(document: KosmoPaneDocument, pane: View) {.closure.} = nil,
     onClose: proc(document: KosmoPaneDocument): bool {.closure.} = nil,
     onSave: proc(document: KosmoPaneDocument): bool {.closure.} = nil,
     onDuplicate: proc(document: KosmoPaneDocument): KosmoPaneDocument {.closure.} = nil,
-    onPresentationChanged:
-      proc(document: KosmoPaneDocument, pane: nimkit.View) {.closure.} = nil,
+    onPresentationChanged: proc(document: KosmoPaneDocument, pane: View) {.closure.} =
+      nil,
 ): KosmoPaneDocument =
   ## Create a pane document that can participate in Kosmo's tab lifecycle.
   KosmoPaneDocument(
@@ -56,11 +55,11 @@ proc newKosmoPaneDocument*(
     onPresentationChanged: onPresentationChanged,
   )
 
-func documentTabModel*(document: KosmoPaneDocument): nimkit.DocumentTabModel =
+func documentTabModel*(document: KosmoPaneDocument): DocumentTabModel =
   ## Return the native tab presentation for `document`.
   if document.isNil:
     return
-  nimkit.initDocumentTabModel(
+  initDocumentTabModel(
     identifier = document.identifier,
     title = document.title,
     closeable = document.closeable,
@@ -78,12 +77,12 @@ proc close*(document: KosmoPaneDocument): bool {.discardable.} =
     return true
   document.onClose(document)
 
-proc activate*(document: KosmoPaneDocument, pane: nimkit.View) =
+proc activate*(document: KosmoPaneDocument, pane: View) =
   ## Notify a document when it becomes active in a pane.
   if not document.isNil and not document.onActivate.isNil:
     document.onActivate(document, pane)
 
-proc updatePresentation*(document: KosmoPaneDocument, pane: nimkit.View) =
+proc updatePresentation*(document: KosmoPaneDocument, pane: View) =
   ## Let a document apply the hosting pane's current presentation settings.
   if not document.isNil and not document.onPresentationChanged.isNil:
     document.onPresentationChanged(document, pane)

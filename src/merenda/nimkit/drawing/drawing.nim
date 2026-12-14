@@ -32,11 +32,10 @@ export fontfallbacks
 export images
 export renderresources
 
+import ./drawlevels
+export drawlevels
+
 const
-  DefaultDrawLevel* = 50.ZLevel
-  FocusRingDrawLevel* = 90.ZLevel
-  PopupDrawLevel* = 100.ZLevel
-  TooltipDrawLevel* = 110.ZLevel
   DefaultTypefaceFallbackNames* =
     when defined(ios):
       ["IBMPlexSans-Regular.ttf", "Arial"]

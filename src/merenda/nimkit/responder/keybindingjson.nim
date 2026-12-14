@@ -5,13 +5,8 @@ import std/json
 import ../core/selectors
 import ./keybindings
 
-type KeyBindingJsonResult* = object
-  ## Outcome of applying a JSON command-to-shortcut map.
-  applied*: int
-  errors*: seq[string]
-
-func succeeded*(outcome: KeyBindingJsonResult): bool =
-  outcome.errors.len == 0
+import ./keybindingresults
+export keybindingresults
 
 func commandAllowed(command: string, allowedCommands: openArray[string]): bool =
   if allowedCommands.len == 0:

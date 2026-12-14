@@ -3,6 +3,9 @@ import sigils/[core, selectors]
 import merenda/nimkit
 import merenda/nimkit/resources
 
+when declared(TerminalView):
+  import std/[monotimes, os, times]
+
 type
   ChangeObserver = ref object of Agent
     sender: DynamicAgent
@@ -22,6 +25,45 @@ proc recordAction(observer: ActionObserver, sender: DynamicAgent) =
   observer.sender = sender
 
 suite "NimKit shared-library protocols":
+  when declared(TerminalView):
+    test "a terminal view uses the session created by the shared library":
+      let session = newTerminalViewSession(20, 4)
+      let terminal = newTerminalView(session)
+      defer:
+        terminal.close()
+
+      check not terminal.session().isNil
+      check terminal.session().workerIdentity() == session.workerIdentity()
+      var written: string
+      terminal.inputWriter = proc(bytes: string): bool =
+        written.add bytes
+        true
+      check terminal.sendInput("abc")
+      check written == "abc"
+
+      var viewport: tuple[columns, rows: int]
+      terminal.viewportResized = proc(columns, rows: int) =
+        viewport = (columns, rows)
+      terminal.resizeToFit()
+      check viewport.columns > 0
+      check viewport.rows > 0
+
+      session.processOutput("\e]0;Shared library\a")
+      let deadline = getMonoTime() + initDuration(seconds = 60)
+      while session.screenInfo().title != "Shared library" and getMonoTime() < deadline:
+        discard terminal.poll()
+        sleep(5)
+      check session.screenInfo().title == "Shared library"
+
+  test "client search patterns and the library return the same rune ranges":
+    let
+      pattern: TextSearchPattern = initTextSearchPattern("λ")
+      ranges = pattern.searchRanges("α λ")
+
+    require ranges.len == 1
+    check ranges[0].location == 2
+    check ranges == plainSearchRanges("α λ", "λ")
+
   test "the resource area shares the toolkit's native bindings":
     let
       bundle = initResourceBundle("tests.nimkit-dynlib")

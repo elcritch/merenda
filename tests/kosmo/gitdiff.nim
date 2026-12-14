@@ -5,7 +5,7 @@ import sigils/[core, threads]
 import merenda/nimkit
 import merenda/kosmo/kosmo
 import merenda/services/filesystem/workspacefiles
-from merenda/foundation/mainthreadwork import drainMainThreadWork
+from merenda/nimkit/mainthread import drainMainThreadWork
 
 proc git(root: string, args: varargs[string]) =
   var arguments = @["-c", "commit.gpgsign=false", "-C", root]

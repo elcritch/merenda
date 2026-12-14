@@ -9,41 +9,8 @@ import ../view/viewprotos
 export types
 export viewbase.View
 
-const
-  AccessibilityAttributeRole* = "role"
-  AccessibilityAttributeSubrole* = "subrole"
-  AccessibilityAttributeLabel* = "label"
-  AccessibilityAttributeValue* = "value"
-  AccessibilityAttributeHelp* = "help"
-  AccessibilityAttributeInvalid* = "invalid"
-  AccessibilityAttributeValidationError* = "validationError"
-  AccessibilityAttributeIdentifier* = "identifier"
-  AccessibilityAttributeEnabled* = "enabled"
-  AccessibilityAttributeFocused* = "focused"
-  AccessibilityAttributeSelected* = "selected"
-  AccessibilityAttributeFrame* = "frame"
-  AccessibilityAttributeParent* = "parent"
-  AccessibilityAttributeChildren* = "children"
-  AccessibilityAttributeWindow* = "window"
-  AccessibilityAttributeNumberOfCharacters* = "numberOfCharacters"
-  AccessibilityAttributeSelectedTextRange* = "selectedTextRange"
-  AccessibilityAttributeSelectedTextRanges* = "selectedTextRanges"
-  AccessibilityAttributeVisibleCharacterRange* = "visibleCharacterRange"
-  AccessibilityAttributeInsertionPoint* = "insertionPoint"
-  AccessibilityAttributeInsertionPointLine* = "insertionPointLine"
-  AccessibilityParameterizedAttributeAttributedStringForRange* =
-    "attributedStringForRange"
-  AccessibilityParameterizedAttributeRangeForLine* = "rangeForLine"
-  AccessibilityParameterizedAttributeRangeForPosition* = "rangeForPosition"
-  AccessibilityParameterizedAttributeBoundsForRange* = "boundsForRange"
-
-  AccessibilityActionPress* = "press"
-  AccessibilityActionIncrement* = "increment"
-  AccessibilityActionDecrement* = "decrement"
-  AccessibilityActionShowMenu* = "showMenu"
-  AccessibilityActionExpand* = "expand"
-  AccessibilityActionCollapse* = "collapse"
-  AccessibilityActionDelete* = "delete"
+import ./accessibilitynames
+export accessibilitynames
 
 type
   AccessibilityValueKind* = enum

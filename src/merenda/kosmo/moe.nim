@@ -11,7 +11,6 @@ export panekeys.KosmoPaneCommand
 from std/times import initDuration
 
 import matter/grammarpackages as matterPackages
-from ../nimkit/text/matterhighlighting import nil
 import moepkg/celina_backend as celina
 import pkg/results as pkgResults
 import pkg/chronos as moeAsync
@@ -71,22 +70,16 @@ import moepkg/types as moeTypes
 import sigils/threads
 import sigils/weakrefs
 
-import ../nimkit/text/mattergrammarassets
+import merenda/nimkit/[terminal, themes]
+from merenda/nimkit/text import applyContentTheme, toSynEditTheme, `contentTheme=`
+from merenda/nimkit/text/mattergrammarassets import bundledMatterGrammarContents
 import ../services/textsearch
-import ./matterworkers
-import ./moelogging
-import ./cli
-import ../nimkit/themes/contentthemepalettes
-from ../nimkit/text/markdownviews import applyContentTheme, `contentTheme=`
-from ../nimkit/text/syneditviews import toSynEditTheme, `contentTheme=`
-from ../nimkit/terminal/terminalpalettes import toTerminalPalette
-when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
-  from ../nimkit/terminal/terminalviews import `contentTheme=`
 from ../services/assetcache import assetCacheDirectory
+import ./[cli, matterworkers, moelogging, vscodegrammars]
+
 export
-  contentthemepalettes, applyContentTheme, toSynEditTheme, toTerminalPalette,
+  themes.contentthemepalettes, applyContentTheme, toSynEditTheme, toTerminalPalette,
   `contentTheme=`
-import ./vscodegrammars
 
 when not defined(moe.embedded):
   when hasAsyncSupport:
@@ -156,7 +149,7 @@ type
     textMateGrammars: seq[KosmoTextMateGrammar]
     matterSources: seq[moeMatter.MatterGrammarSource]
     matterFileTypes: seq[MatterGrammarFileType]
-    viewerSources: seq[matterhighlighting.MatterGrammarSource]
+    viewerSources: seq[text.MatterGrammarSource]
     viewerGrammarRevision: uint64
     matterHighlighting: MatterHighlighting
     matterRequests: Table[BufferId, tuple[contentVersion: int, requestId: uint64]]
@@ -564,7 +557,7 @@ proc installedGrammarState(): tuple[
   grammars: seq[KosmoTextMateGrammar],
   sources: seq[moeMatter.MatterGrammarSource],
   fileTypes: seq[MatterGrammarFileType],
-  viewerSources: seq[matterhighlighting.MatterGrammarSource],
+  viewerSources: seq[text.MatterGrammarSource],
 ] =
   let installations = installedVscodeGrammars()
   result.viewerSources = installations.viewerGrammarSources()
@@ -600,7 +593,7 @@ proc kosmoMatterGrammarState(): tuple[
   grammars: seq[KosmoTextMateGrammar],
   sources: seq[moeMatter.MatterGrammarSource],
   fileTypes: seq[MatterGrammarFileType],
-  viewerSources: seq[matterhighlighting.MatterGrammarSource],
+  viewerSources: seq[text.MatterGrammarSource],
 ] =
   result.grammars = builtInTextMateGrammars()
   result.sources = newKosmoMatterGrammarSources()
@@ -626,9 +619,7 @@ proc availableTextMateGrammars*(editor: KosmoEditor): seq[KosmoTextMateGrammar] 
   if not editor.isNil and not editor.editor.isNil:
     result = editor.textMateGrammars
 
-proc viewerGrammarSources*(
-    editor: KosmoEditor
-): seq[matterhighlighting.MatterGrammarSource] =
+proc viewerGrammarSources*(editor: KosmoEditor): seq[text.MatterGrammarSource] =
   ## Return installed TextMate grammar snapshots for native document viewers.
   if not editor.isNil:
     result = editor.viewerSources

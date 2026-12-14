@@ -6,7 +6,7 @@ import crunchy/[common, sha256]
 import matter/rawgrammar
 import zippy/ziparchives
 import sigils/core
-import ../nimkit as nimkit
+from merenda/nimkit/text import MatterGrammarSource
 import ../services/[textsearch, urlassets]
 
 const
@@ -75,11 +75,11 @@ func defaultKosmoVscodeGrammarDirectory*(): string =
 
 proc viewerGrammarSources*(
     installed: openArray[InstalledVscodeGrammar]
-): seq[nimkit.MatterGrammarSource] =
+): seq[MatterGrammarSource] =
   ## Convert validated installations to value snapshots for viewer workers.
   for grammar in installed:
     for source in grammar.sources:
-      var converted = nimkit.MatterGrammarSource(
+      var converted = MatterGrammarSource(
         path: source.path, content: source.content, scopeName: source.scopeName
       )
       if source.path == grammar.directory / grammar.candidate.rootPath:

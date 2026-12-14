@@ -1,5 +1,6 @@
 import std/unittest
-import merenda/nimkit/[controls, view]
+import merenda/nimkit/[controls, view, viewgeometry]
+from merenda/nimkit/core import rect, size
 
 static:
   doAssert not declared(newApplication)
@@ -19,3 +20,13 @@ suite "NimKit shared-library area imports":
     check scope.isActive()
     scope.dispose()
     check not scope.isActive()
+
+  test "a custom container can lay out shared search controls":
+    let
+      root = view.newView()
+      button = controls.newExpressionButton()
+    root.addSubview(button)
+    button.setFrameFromLayout(rect(0, 0, SearchBarHeight, SearchBarHeight))
+
+    check button.title == ".*"
+    check button.frame().size.height == SearchBarHeight

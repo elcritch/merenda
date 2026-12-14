@@ -4,10 +4,12 @@ import std/[options, os, strutils, tables]
 import ../foundation/atomicfiles
 import ../services/textsearch
 
-import ../nimkit as nimkit
-from ../nimkit/view/viewgeometry import setFrameFromLayout
+import merenda/nimkit/tables as nimkitTables
+import
+  merenda/nimkit/[
+    accessibility, app, containers, controls, core, responder, text, view, viewgeometry
+  ]
 import ./filetree
-import ./searchbuttons
 import ../services/filesystem/[filesearch, workspacefiles]
 
 const
@@ -29,7 +31,7 @@ type
     matchIndexes: seq[int]
     visibleCount: int
 
-  KosmoSearchResults* = ref object of nimkit.OutlineView
+  KosmoSearchResults* = ref object of OutlineView
     xMatches: seq[filesearch.FileSearchMatch]
     xGroups: seq[SearchResultGroup]
     xGroupIndexes: Table[string, int]
@@ -39,13 +41,13 @@ type
     xRootPaths: seq[string]
     xResultsPerFile: int
 
-  KosmoFileSearchPanel* = ref object of nimkit.View
-    queryField*: nimkit.TextField
-    replacementField*: nimkit.TextField
+  KosmoFileSearchPanel* = ref object of View
+    queryField*: TextField
+    replacementField*: TextField
     xReplacementVisible: bool
-    disclosureButton: nimkit.Button
-    expressionButton: nimkit.Button
-    replaceButton*, replaceAllButton*: nimkit.Button
+    disclosureButton: Button
+    expressionButton: Button
+    replaceButton*, replaceAllButton*: Button
     canReplaceFile*: proc(path: string): bool {.closure.}
     onFileReplaced*: proc(path: string) {.closure.}
     xPattern: string
@@ -53,9 +55,9 @@ type
     xRegularExpression: bool
     xReplacementSummary: string
     resultsView*: KosmoSearchResults
-    statusLabel*: nimkit.Label
-    progressIndicator*: nimkit.ProgressIndicator
-    cancelButton*: nimkit.Button
+    statusLabel*: Label
+    progressIndicator*: ProgressIndicator
+    cancelButton*: Button
     xRootPath: string
     xSearchOptions: filesearch.FileSearchOptions
     xRootPaths: seq[string]
@@ -100,11 +102,9 @@ func loadMoreTitle(group: SearchResultGroup, resultsPerFile: int): string =
     nextCount = min(remaining, resultsPerFile)
   "Load " & $nextCount & " more results (" & $remaining & " remaining)"
 
-protocol KosmoSearchResultsDataSource of nimkit.OutlineViewDataSource:
+protocol KosmoSearchResultsDataSource of OutlineViewDataSource:
   method numberOfChildren(
-      results: KosmoSearchResults,
-      outlineView: nimkit.OutlineView,
-      parentIdentifier: string,
+      results: KosmoSearchResults, outlineView: OutlineView, parentIdentifier: string
   ): int =
     discard outlineView
     if parentIdentifier.len == 0:
@@ -118,7 +118,7 @@ protocol KosmoSearchResultsDataSource of nimkit.OutlineViewDataSource:
 
   method childIdentifier(
       results: KosmoSearchResults,
-      outlineView: nimkit.OutlineView,
+      outlineView: OutlineView,
       parentIdentifier: string,
       index: int,
   ): string =
@@ -137,18 +137,20 @@ protocol KosmoSearchResultsDataSource of nimkit.OutlineViewDataSource:
       result = loadMoreIdentifier(groupIndex)
 
   method outlineItem(
-      results: KosmoSearchResults, outlineView: nimkit.OutlineView, identifier: string
-  ): nimkit.OutlineItem =
+      results: KosmoSearchResults, outlineView: OutlineView, identifier: string
+  ): OutlineItem =
     discard outlineView
     let groupIndex = identifier.identifierIndex(SearchFileIdentifierPrefix)
     if groupIndex in 0 ..< results.xGroups.len:
       let group = results.xGroups[groupIndex]
-      return nimkit.initOutlineItem(
+      return initOutlineItem(
         identifier,
         group.path.searchFileTitle(results.xRootPaths),
         expandable = true,
         tooltip = group.path.projectRelativePath(results.xRootPaths),
-        decoration = nimkit.initOutlineItemDecoration(badge = $group.matchIndexes.len),
+        decoration = initOutlineItemDecoration(
+          badge = $group.matchIndexes.len, color = none(Color)
+        ),
       )
 
     let matchIndex = identifier.identifierIndex(SearchResultIdentifierPrefix)
@@ -156,7 +158,7 @@ protocol KosmoSearchResultsDataSource of nimkit.OutlineViewDataSource:
       let
         match = results.xMatches[matchIndex]
         parentIndex = results.xMatchGroupIndexes[matchIndex]
-      return nimkit.initOutlineItem(
+      return initOutlineItem(
         identifier,
         match.searchResultTitle(),
         parentIdentifier = fileIdentifier(parentIndex),
@@ -170,7 +172,7 @@ protocol KosmoSearchResultsDataSource of nimkit.OutlineViewDataSource:
     if loadMoreIndex in 0 ..< results.xGroups.len:
       let group = results.xGroups[loadMoreIndex]
       if group.visibleCount < group.matchIndexes.len:
-        return nimkit.initOutlineItem(
+        return initOutlineItem(
           identifier,
           group.loadMoreTitle(results.xResultsPerFile),
           parentIdentifier = fileIdentifier(loadMoreIndex),
@@ -180,12 +182,9 @@ protocol KosmoSearchResultsDataSource of nimkit.OutlineViewDataSource:
             group.path.projectRelativePath(results.xRootPaths),
         )
 
-protocol KosmoSearchResultsTableDelegate of nimkit.TableViewDelegate:
+protocol KosmoSearchResultsTableDelegate of TableViewDelegate:
   method shouldEditCell(
-      results: KosmoSearchResults,
-      tableView: nimkit.TableView,
-      row: int,
-      column: nimkit.TableColumn,
+      results: KosmoSearchResults, tableView: TableView, row: int, column: TableColumn
   ): bool =
     discard results
     discard tableView
@@ -193,21 +192,21 @@ protocol KosmoSearchResultsTableDelegate of nimkit.TableViewDelegate:
     discard column
     false
 
-protocol KosmoSearchResultsEvents of nimkit.ResponderEventProtocol:
-  method mouseUp(results: KosmoSearchResults, event: nimkit.MouseEvent): bool =
+protocol KosmoSearchResultsEvents of ResponderEventProtocol:
+  method mouseUp(results: KosmoSearchResults, event: MouseEvent): bool =
     results.xOpenDisposition = if event.clickCount >= 2: fodPermanent else: fodTemporary
     defer:
       results.xOpenDisposition = fodPermanent
-    let next = results.performNext(nimkit.mouseUp, event)
+    let next = results.performNext(mouseUp, event)
     if next.isSome:
       next.get()
     else:
       false
 
 proc searchResultWasActivated(
-    results: KosmoSearchResults, sender: nimkit.DynamicAgent
+    results: KosmoSearchResults, sender: DynamicAgent
 ) {.slot.} =
-  if sender != nimkit.DynamicAgent(results):
+  if sender != DynamicAgent(results):
     return
   let identifier = results.selectedItemIdentifier()
   let groupIndex = identifier.identifierIndex(SearchFileIdentifierPrefix)
@@ -302,16 +301,16 @@ proc newKosmoSearchResults(): KosmoSearchResults =
   result.initOutlineViewFields()
   discard result.withProtocol(KosmoSearchResultsDataSource)
   discard result.withProtocol(KosmoSearchResultsTableDelegate)
-  discard nimkit.DynamicAgent(result).pushMethods(KosmoSearchResultsEvents.init())
+  discard DynamicAgent(result).pushMethods(KosmoSearchResultsEvents.init())
   result.outlineDataSource = result
   result.outlineColumn().title = "Matches"
   result.outlineColumn().width = 320.0'f32
   result.showsHeader = false
   result.rowHeight = 24.0'f32
-  result.selectionMode = nimkit.tsmSingle
+  result.selectionMode = tsmSingle
   result.usesAlternatingRowBackgrounds = false
   result.showsRowSeparators = false
-  result.connect(nimkit.rowWasActivated, result, searchResultWasActivated)
+  result.connect(rowWasActivated, result, searchResultWasActivated)
 
 proc updateSearchControls(panel: KosmoFileSearchPanel, searching: bool) =
   panel.replaceButton.enabled = not searching and panel.resultsView.matches.len > 0
@@ -392,7 +391,7 @@ proc cancelSearch*(panel: KosmoFileSearchPanel): bool {.discardable.} =
   panel.statusLabel.text = "Cancelling…"
   result = true
 
-proc cancelFileSearch(panel: KosmoFileSearchPanel, sender: nimkit.DynamicAgent) =
+proc cancelFileSearch(panel: KosmoFileSearchPanel, sender: DynamicAgent) =
   discard sender
   discard panel.cancelSearch()
 
@@ -516,14 +515,14 @@ proc replaceMatches*(panel: KosmoFileSearchPanel, all = false): int {.discardabl
     panel.xReplacementSummary.add "; skipped " & $skipped & " files (" & firstError & ")"
   discard panel.performSearch()
 
-proc submitFileSearch(panel: KosmoFileSearchPanel, sender: nimkit.DynamicAgent) =
+proc submitFileSearch(panel: KosmoFileSearchPanel, sender: DynamicAgent) =
   discard sender
   discard panel.performSearch()
   let owner = panel.window()
-  if owner of nimkit.Window:
-    discard nimkit.Window(owner).makeFirstResponder(panel.queryField)
+  if owner of Window:
+    discard Window(owner).makeFirstResponder(panel.queryField)
 
-protocol KosmoFileSearchPanelLayout of nimkit.ViewLayoutProtocol:
+protocol KosmoFileSearchPanelLayout of ViewLayoutProtocol:
   method layoutSubviews(panel: KosmoFileSearchPanel) =
     let
       bounds = panel.bounds()
@@ -543,29 +542,23 @@ protocol KosmoFileSearchPanelLayout of nimkit.ViewLayoutProtocol:
         else:
           progressSize + cancelSize + 6.0'f32
     panel.disclosureButton.setFrameFromLayout(
-      nimkit.rect(horizontalPadding, 8, disclosureWidth, 26)
+      rect(horizontalPadding, 8, disclosureWidth, 26)
     )
-    panel.queryField.setFrameFromLayout(
-      nimkit.rect(fieldX, 8.0'f32, fieldWidth, 26.0'f32)
-    )
-    panel.expressionButton.setFrameFromLayout(
-      nimkit.rect(fieldX + fieldWidth + 6, 8, 28, 26)
-    )
-    panel.replacementField.setFrameFromLayout(
-      nimkit.rect(fieldX, 40, replacementWidth, 26)
-    )
+    panel.queryField.setFrameFromLayout(rect(fieldX, 8.0'f32, fieldWidth, 26.0'f32))
+    panel.expressionButton.setFrameFromLayout(rect(fieldX + fieldWidth + 6, 8, 28, 26))
+    panel.replacementField.setFrameFromLayout(rect(fieldX, 40, replacementWidth, 26))
     let buttonWidth = max((replacementWidth - 6) / 2, 1)
-    panel.replaceButton.setFrameFromLayout(nimkit.rect(fieldX, 72, buttonWidth, 26))
+    panel.replaceButton.setFrameFromLayout(rect(fieldX, 72, buttonWidth, 26))
     panel.replaceAllButton.setFrameFromLayout(
-      nimkit.rect(fieldX + buttonWidth + 6, 72, buttonWidth, 26)
+      rect(fieldX + buttonWidth + 6, 72, buttonWidth, 26)
     )
     panel.statusLabel.setFrameFromLayout(
-      nimkit.rect(
+      rect(
         horizontalPadding, statusY, max(contentWidth - trailingWidth, 0.0'f32), 18.0'f32
       )
     )
     panel.progressIndicator.setFrameFromLayout(
-      nimkit.rect(
+      rect(
         horizontalPadding +
           max(contentWidth - progressSize - cancelSize - 4.0'f32, 0.0'f32),
         statusY,
@@ -574,7 +567,7 @@ protocol KosmoFileSearchPanelLayout of nimkit.ViewLayoutProtocol:
       )
     )
     panel.cancelButton.setFrameFromLayout(
-      nimkit.rect(
+      rect(
         horizontalPadding + max(contentWidth - cancelSize, 0.0'f32),
         statusY - 1,
         cancelSize,
@@ -582,7 +575,7 @@ protocol KosmoFileSearchPanelLayout of nimkit.ViewLayoutProtocol:
       )
     )
     panel.resultsView.setFrameFromLayout(
-      nimkit.rect(
+      rect(
         0.0'f32,
         resultsY,
         bounds.size.width,
@@ -636,8 +629,7 @@ proc `searchOptions=`*(
 ) =
   ## Configure future searches without interrupting the current search.
   panel.xSearchOptions = options
-  panel.expressionButton.state =
-    if options.regularExpression: nimkit.bsOn else: nimkit.bsOff
+  panel.expressionButton.state = if options.regularExpression: bsOn else: bsOff
   panel.replacementField.accessibilityLabel =
     if options.regularExpression:
       "Replace with (capture template)"
@@ -669,33 +661,33 @@ proc waitForSearch*(
 
 proc focusQuery*(panel: KosmoFileSearchPanel): bool {.discardable.} =
   ## Focus and select the find query field in its window.
-  if panel.isNil or not (panel.window() of nimkit.Window):
+  if panel.isNil or not (panel.window() of Window):
     return
-  result = nimkit.Window(panel.window()).makeFirstResponder(panel.queryField)
+  result = Window(panel.window()).makeFirstResponder(panel.queryField)
 
-proc toggleToolbarFocus*(panel: KosmoFileSearchPanel, focused: nimkit.Responder): bool =
+proc toggleToolbarFocus*(panel: KosmoFileSearchPanel, focused: Responder): bool =
   ## Toggle keyboard focus between the search results and the query controls.
   if panel.isNil:
     return false
   let owner = panel.window()
-  if not (owner of nimkit.Window):
+  if not (owner of Window):
     return false
-  let window = nimkit.Window(owner)
+  let window = Window(owner)
   for control in [
-    nimkit.Responder(panel.queryField),
-    nimkit.Responder(panel.replacementField),
-    nimkit.Responder(panel.disclosureButton),
-    nimkit.Responder(panel.expressionButton),
-    nimkit.Responder(panel.replaceButton),
-    nimkit.Responder(panel.replaceAllButton),
+    Responder(panel.queryField),
+    Responder(panel.replacementField),
+    Responder(panel.disclosureButton),
+    Responder(panel.expressionButton),
+    Responder(panel.replaceButton),
+    Responder(panel.replaceAllButton),
   ]:
     if not control.isNil and focused == control:
       return window.makeFirstResponder(panel.resultsView)
   focusQuery(panel)
 
-protocol FileSearchToolbarFocus of nimkit.ToolbarFocusProtocol:
+protocol FileSearchToolbarFocus of ToolbarFocusProtocol:
   method requestToolbarFocus(
-      panel: KosmoFileSearchPanel, focused: nimkit.Responder
+      panel: KosmoFileSearchPanel, focused: Responder
   ): Option[bool] =
     some(panel.toggleToolbarFocus(focused))
 
@@ -705,8 +697,8 @@ func replacementVisible*(panel: KosmoFileSearchPanel): bool =
 proc `replacementVisible=`*(panel: KosmoFileSearchPanel, visible: bool) =
   ## Expand or collapse replacement while preserving the search and its results.
   let owner = panel.window()
-  if not visible and owner of nimkit.Window:
-    let window = nimkit.Window(owner)
+  if not visible and owner of Window:
+    let window = Window(owner)
     if window.fieldEditorClient() == panel.replacementField or
         window.firstResponder() == panel.replaceButton or
         window.firstResponder() == panel.replaceAllButton:
@@ -740,16 +732,16 @@ proc close*(panel: KosmoFileSearchPanel) =
 
 proc newKosmoFileSearchPanel*(rootPath = ""): KosmoFileSearchPanel =
   let
-    queryField = nimkit.newTextField("")
+    queryField = newTextField("")
     resultsView = newKosmoSearchResults()
-    statusLabel = nimkit.newStatusLabel("Enter search text")
-    progressIndicator = nimkit.newProgressIndicator()
+    statusLabel = newStatusLabel("Enter search text")
+    progressIndicator = newProgressIndicator()
     cancelButton = newSearchButton("X", symbol = true)
-    searchAction = nimkit.actionSelector(SearchFieldAction)
-    cancelAction = nimkit.actionSelector(CancelSearchAction)
+    searchAction = actionSelector(SearchFieldAction)
+    cancelAction = actionSelector(CancelSearchAction)
   result = KosmoFileSearchPanel(
     queryField: queryField,
-    replacementField: nimkit.newTextField(),
+    replacementField: newTextField(),
     disclosureButton: newSearchButton("›", symbol = true),
     expressionButton: newSearchButton(".*", symbol = true),
     replaceButton: newSearchButton("Replace"),
@@ -763,12 +755,12 @@ proc newKosmoFileSearchPanel*(rootPath = ""): KosmoFileSearchPanel =
   )
   result.initViewFields()
   result.addSubview(queryField)
-  queryField.objectParseContext = nimkit.initObjectParseContext(trimsWhitespace = false)
+  queryField.objectParseContext = initObjectParseContext(trimsWhitespace = false)
   result.addSubview(result.expressionButton)
   result.addSubview(result.replacementField)
   result.replacementField.placeholder = "Replace with"
   result.replacementField.objectParseContext =
-    nimkit.initObjectParseContext(trimsWhitespace = false)
+    initObjectParseContext(trimsWhitespace = false)
   result.addSubview(result.replaceButton)
   result.addSubview(result.replaceAllButton)
   result.addSubview(result.disclosureButton)
@@ -779,22 +771,20 @@ proc newKosmoFileSearchPanel*(rootPath = ""): KosmoFileSearchPanel =
   discard result.withProtocol(KosmoFileSearchPanelLayout)
   discard result.withProtocol(FileSearchToolbarFocus)
   let panel = result.unsafeWeakRef()
-  result.expressionButton.buttonType = nimkit.btToggle
+  result.expressionButton.buttonType = btToggle
   result.expressionButton.accessibilityLabel = "Use Reni regular expressions"
   result.expressionButton.toolTip = "Use Reni expressions and replacement captures"
-  result.expressionButton.action =
-    nimkit.actionSelector(sig"kosmo.fileSearchExpressions")
-  result.expressionButton.target = nimkit.newActionTarget(
-    result.expressionButton.action
-  ) do(sender: nimkit.DynamicAgent):
+  result.expressionButton.action = actionSelector(sig"kosmo.fileSearchExpressions")
+  result.expressionButton.target = newActionTarget(result.expressionButton.action) do(
+    sender: DynamicAgent
+  ):
     if not panel.isNil:
-      panel[].regularExpression = panel[].expressionButton.state == nimkit.bsOn
+      panel[].regularExpression = panel[].expressionButton.state == bsOn
       discard panel[].focusQuery()
-  result.disclosureButton.action =
-    nimkit.actionSelector(sig"kosmo.toggleFileReplacement")
-  result.disclosureButton.target = nimkit.newActionTarget(
-    result.disclosureButton.action
-  ) do(sender: nimkit.DynamicAgent):
+  result.disclosureButton.action = actionSelector(sig"kosmo.toggleFileReplacement")
+  result.disclosureButton.target = newActionTarget(result.disclosureButton.action) do(
+    sender: DynamicAgent
+  ):
     if not panel.isNil:
       panel[].replacementVisible = not panel[].replacementVisible
       discard panel[].focusQuery()
@@ -803,37 +793,36 @@ proc newKosmoFileSearchPanel*(rootPath = ""): KosmoFileSearchPanel =
   result.replaceButton.accessibilityLabel = "Replace selected match"
   result.replaceButton.toolTip = "Replace the selected match"
   result.replaceAllButton.toolTip = "Replace all displayed matches in files"
-  result.replaceButton.action = nimkit.actionSelector(sig"kosmo.replaceFileMatch")
-  result.replaceButton.target = nimkit.newActionTarget(result.replaceButton.action) do(
-    sender: nimkit.DynamicAgent
+  result.replaceButton.action = actionSelector(sig"kosmo.replaceFileMatch")
+  result.replaceButton.target = newActionTarget(result.replaceButton.action) do(
+    sender: DynamicAgent
   ):
     if not panel.isNil:
       discard panel[].replaceMatches()
-  result.replaceAllButton.action =
-    nimkit.actionSelector(sig"kosmo.replaceAllFileMatches")
-  result.replaceAllButton.target = nimkit.newActionTarget(
-    result.replaceAllButton.action
-  ) do(sender: nimkit.DynamicAgent):
+  result.replaceAllButton.action = actionSelector(sig"kosmo.replaceAllFileMatches")
+  result.replaceAllButton.target = newActionTarget(result.replaceAllButton.action) do(
+    sender: DynamicAgent
+  ):
     if not panel.isNil:
       discard panel[].replaceMatches(all = true)
   progressIndicator.indeterminate = true
   progressIndicator.displayedWhenStopped = false
-  progressIndicator.progressIndicatorStyle = nimkit.pisSpinning
+  progressIndicator.progressIndicatorStyle = pisSpinning
   progressIndicator.accessibilityLabel = "Searching files"
   cancelButton.accessibilityLabel = "Cancel search"
   cancelButton.toolTip = "Cancel search"
   cancelButton.styleId = KosmoCancelSearchButtonStyleId
-  queryField.target = nimkit.newActionTarget(
+  queryField.target = newActionTarget(
     searchAction,
-    proc(sender: nimkit.DynamicAgent) =
+    proc(sender: DynamicAgent) =
       if not panel.isNil:
         panel[].submitFileSearch(sender)
     ,
   )
   queryField.action = searchAction
-  cancelButton.target = nimkit.newActionTarget(
+  cancelButton.target = newActionTarget(
     cancelAction,
-    proc(sender: nimkit.DynamicAgent) =
+    proc(sender: DynamicAgent) =
       if not panel.isNil:
         panel[].cancelFileSearch(sender)
     ,

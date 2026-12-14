@@ -4,15 +4,15 @@ import std/[atomics, monotimes, options, os, strutils, tables, times]
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import ../foundation/urls
-import ../nimkit as nimkit
-import ../foundation/mainthreadwork
-import ../nimkit/core/selectors as nimkitSelectors
-from ../nimkit/view/viewgeometry import setFrameFromLayout
+import merenda/nimkit/core as nimkitCore
+import
+  merenda/nimkit/
+    [accessibility, app, controls, mainthread, responder, text, view, viewgeometry]
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
 
-import ./[github, hintsmode, searchbar, viewerbuttons, viewersearch, vscodegrammars]
+import ./[github, hintsmode, viewerbuttons, viewersearch, vscodegrammars]
 
 export github
 
@@ -28,24 +28,24 @@ type
 
   GitHubWorker = ref object of AgentActor
 
-  GitHubLinkDelegate = ref object of nimkit.DynamicAgent
+  GitHubLinkDelegate = ref object of DynamicAgent
     panel: WeakRef[KosmoGitHubPanel]
 
   GitHubLinkHandler* = proc(link: string): bool {.closure.}
 
   GitHubDiffHandler* = proc(rootPath: string, item: GitHubItem): bool {.closure.}
 
-  GitHubKeyEquivalentHandler* = proc(event: nimkit.KeyEvent): bool {.closure.}
+  GitHubKeyEquivalentHandler* = proc(event: KeyEvent): bool {.closure.}
 
-  KosmoGitHubPanel* = ref object of nimkit.View
-    markdownView*: nimkit.MarkdownView
-    refreshButton*: nimkit.Button
-    kindButton*: nimkit.PopupMenuButton
-    stateButton*: nimkit.PopupMenuButton
-    autoRefreshSwitch*: nimkit.SwitchButton
-    autoRefreshLabel: nimkit.Label
-    mergeStatusLabel: nimkit.Label
-    mergeButtons: Table[int, array[GitHubMergeMethod, nimkit.Button]]
+  KosmoGitHubPanel* = ref object of View
+    markdownView*: MarkdownView
+    refreshButton*: Button
+    kindButton*: PopupMenuButton
+    stateButton*: PopupMenuButton
+    autoRefreshSwitch*: SwitchButton
+    autoRefreshLabel: Label
+    mergeStatusLabel: Label
+    mergeButtons: Table[int, array[GitHubMergeMethod, Button]]
     snapshot*: GitHubSnapshot
     search: KosmoViewerSearch
     pool: SigilThreadPoolPtr
@@ -69,7 +69,7 @@ type
     keyEquivalentHandler: GitHubKeyEquivalentHandler
     linkHandler: GitHubLinkHandler
     diffHandler: GitHubDiffHandler
-    pendingSearchRange: Option[nimkit.TextRange]
+    pendingSearchRange: Option[TextRange]
 
 proc refresh*(panel: KosmoGitHubPanel)
 proc selectFilter*(
@@ -403,7 +403,7 @@ proc waitForGitHub*(panel: KosmoGitHubPanel, timeoutMilliseconds = 60_000): bool
       return true
     sleep(1)
 
-func gitHubReaderStyle*(style: nimkit.MarkdownStyle): nimkit.MarkdownStyle =
+func gitHubReaderStyle*(style: MarkdownStyle): MarkdownStyle =
   ## A compact heading scale relative to body text. Item titles (H3) read as
   ## list rows, and demoted description headings (H4-H6) stay near body size.
   const scale = [1.5'f32, 1.25'f32, 1.15'f32, 1.08'f32, 1.0'f32, 0.93'f32]
@@ -411,7 +411,7 @@ func gitHubReaderStyle*(style: nimkit.MarkdownStyle): nimkit.MarkdownStyle =
   for index, factor in scale:
     result.headingFontSizes[index] = style.bodyFontSize * factor
 
-proc `markdownStyle=`*(panel: KosmoGitHubPanel, style: nimkit.MarkdownStyle) =
+proc `markdownStyle=`*(panel: KosmoGitHubPanel, style: MarkdownStyle) =
   panel.markdownView.markdownStyle = style.gitHubReaderStyle()
 
 proc `keyEquivalentHandler=`*(
@@ -422,33 +422,33 @@ proc `keyEquivalentHandler=`*(
 proc showSearch*(panel: KosmoGitHubPanel): bool {.discardable.} =
   panel.search.showSearch()
 
-proc toggleToolbarFocus*(panel: KosmoGitHubPanel, focused: nimkit.Responder): bool =
+proc toggleToolbarFocus*(panel: KosmoGitHubPanel, focused: Responder): bool =
   ## Toggle keyboard focus between the GitHub content and the panel toolbar.
   ## The toolbar target is the first visible, enabled control.
   if panel.isNil or panel.markdownView.isNil:
     return false
   let owner = panel.window()
-  if not (owner of nimkit.Window):
+  if not (owner of Window):
     return false
-  let window = nimkit.Window(owner)
+  let window = Window(owner)
   for control in [
-    nimkit.Control(panel.refreshButton), panel.kindButton, panel.stateButton,
+    Control(panel.refreshButton), panel.kindButton, panel.stateButton,
     panel.autoRefreshSwitch,
   ]:
     if not control.isNil and not control.hidden():
-      if focused == nimkit.Responder(control):
+      if focused == Responder(control):
         return window.makeFirstResponder(panel.markdownView.textView())
       if control.enabled:
         return window.makeFirstResponder(control)
   false
 
-protocol GitHubToolbarFocus of nimkit.ToolbarFocusProtocol:
+protocol GitHubToolbarFocus of ToolbarFocusProtocol:
   method requestToolbarFocus(
-      panel: KosmoGitHubPanel, focused: nimkit.Responder
+      panel: KosmoGitHubPanel, focused: Responder
   ): Option[bool] =
     some(panel.toggleToolbarFocus(focused))
 
-proc searchField*(panel: KosmoGitHubPanel): nimkit.TextField =
+proc searchField*(panel: KosmoGitHubPanel): TextField =
   panel.search.bar.queryField()
 
 proc searchMatchCount*(panel: KosmoGitHubPanel): int =
@@ -473,13 +473,13 @@ proc confirmMerge(
 ) =
   let selected = panel.mergeItem(number)
   let owner = panel.window()
-  if selected.isNone or not (owner of nimkit.Window):
+  if selected.isNone or not (owner of Window):
     return
-  let parent = nimkit.Window(owner)
+  let parent = Window(owner)
   let responder = parent.nextResponder()
-  if not (responder of nimkit.Application):
+  if not (responder of Application):
     return
-  let app = nimkit.Application(responder)
+  let app = Application(responder)
   if app.windowBlockedByModal(parent):
     return
   let
@@ -491,16 +491,16 @@ proc confirmMerge(
         " into " & item.baseBranch
       else:
         ""
-    alert = nimkit.newAlert(
+    alert = newAlert(
       title & "?",
       "Merge #" & $item.number & " " & item.title & destination & "?\n" & item.url,
-      style = nimkit.asWarning,
+      style = asWarning,
       buttons = ["Cancel", title],
     )
     weakPanel = panel.unsafeWeakRef()
     mergeResponse = alert.buttonResponse(1)
   alert.window.setInheritedAppearance(parent.effectiveAppearance())
-  var session: nimkit.ModalSession
+  var session: ModalSession
   alert.prepareForModal(
     proc(response: int) =
       app.endModalSession(session)
@@ -512,19 +512,19 @@ proc confirmMerge(
 
 proc newMergeButton(
     panel: KosmoGitHubPanel, number: int, mergeMethod: GitHubMergeMethod
-): nimkit.Button =
-  result = nimkit.newButton(mergeMethod.mergeTitle())
+): Button =
+  result = newButton(mergeMethod.mergeTitle())
   result.accessibilityIdentifier = "kosmo.github.merge." & $number & "." & $mergeMethod
   result.enabled = not panel.loading and not panel.merging
   let
-    action = nimkit.actionSelector("kosmo.mergeGitHubPullRequest")
+    action = actionSelector("kosmo.mergeGitHubPullRequest")
     weakPanel = panel.unsafeWeakRef()
   result.action = action
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
+  result.target = newActionTarget(action) do(sender: DynamicAgent):
     if not weakPanel.isNil:
       weakPanel[].confirmMerge(number, mergeMethod)
 
-proc layoutMergeButtons(panel: KosmoGitHubPanel, snapshot: nimkit.TextLayoutSnapshot) =
+proc layoutMergeButtons(panel: KosmoGitHubPanel, snapshot: TextLayoutSnapshot) =
   if not panel.repositoryBacked:
     return
   let textView = panel.markdownView.textView()
@@ -553,7 +553,7 @@ proc layoutMergeButtons(panel: KosmoGitHubPanel, snapshot: nimkit.TextLayoutSnap
             fragment = snapshot.lineFragments[line]
             x = fragment.usedRect.minX
             gap = 6.0'f32
-          var buttons: array[GitHubMergeMethod, nimkit.Button]
+          var buttons: array[GitHubMergeMethod, Button]
           if number in previous:
             buttons = previous[number]
             previous.del(number)
@@ -573,9 +573,7 @@ proc layoutMergeButtons(panel: KosmoGitHubPanel, snapshot: nimkit.TextLayoutSnap
           var nextX = x
           for mergeMethod, button in buttons:
             let width = widths[mergeMethod] * scale
-            button.setFrameFromLayout(
-              nimkit.rect(nextX, fragment.usedRect.minY, width, 24)
-            )
+            button.setFrameFromLayout(rect(nextX, fragment.usedRect.minY, width, 24))
             nextX += width + gap
           panel.mergeButtons[number] = buttons
           anchors.del(link)
@@ -583,12 +581,9 @@ proc layoutMergeButtons(panel: KosmoGitHubPanel, snapshot: nimkit.TextLayoutSnap
     for button in buttons:
       button.removeFromSuperview()
 
-protocol GitHubLinks of nimkit.TextViewDelegateProtocol:
+protocol GitHubLinks of TextViewDelegateProtocol:
   method tvClickedLink(
-      delegate: GitHubLinkDelegate,
-      textView: nimkit.TextView,
-      link: string,
-      range: nimkit.TextRange,
+      delegate: GitHubLinkDelegate, textView: TextView, link: string, range: TextRange
   ): bool =
     if not delegate.panel.isNil:
       let panel = delegate.panel[]
@@ -609,7 +604,7 @@ proc parsingFinished(panel: KosmoGitHubPanel, workerThreadId: int) {.slot.} =
     panel.search.refreshSearch()
 
 proc searchLayoutFinished(
-    panel: KosmoGitHubPanel, snapshot: nimkit.TextLayoutSnapshot
+    panel: KosmoGitHubPanel, snapshot: TextLayoutSnapshot
 ) {.slot.} =
   if panel.closed:
     return
@@ -620,9 +615,9 @@ proc searchLayoutFinished(
       panel.markdownView.textView(), panel.markdownView.scrollView(), range
     ):
       panel.markdownView.selectMarkdownRange(range)
-      panel.pendingSearchRange = none(nimkit.TextRange)
+      panel.pendingSearchRange = none(TextRange)
 
-protocol GitHubLayout of nimkit.ViewLayoutProtocol:
+protocol GitHubLayout of ViewLayoutProtocol:
   method layoutSubviews(panel: KosmoGitHubPanel) =
     let
       bounds = panel.bounds()
@@ -638,27 +633,23 @@ protocol GitHubLayout of nimkit.ViewLayoutProtocol:
       refreshX = bounds.size.width - inset - refreshWidth
       switchX = refreshX - gap - switchWidth * scale
       labelX = switchX - labelGap - labelWidth * scale
-    panel.refreshButton.setFrameFromLayout(nimkit.rect(refreshX, 8, refreshWidth, 28))
-    panel.kindButton.setFrameFromLayout(nimkit.rect(inset, 8, 180 * scale, 28))
+    panel.refreshButton.setFrameFromLayout(rect(refreshX, 8, refreshWidth, 28))
+    panel.kindButton.setFrameFromLayout(rect(inset, 8, 180 * scale, 28))
     panel.stateButton.setFrameFromLayout(
-      nimkit.rect(inset + 180 * scale + gap, 8, 140 * scale, 28)
+      rect(inset + 180 * scale + gap, 8, 140 * scale, 28)
     )
-    panel.autoRefreshLabel.setFrameFromLayout(
-      nimkit.rect(labelX, 8, labelWidth * scale, 28)
-    )
+    panel.autoRefreshLabel.setFrameFromLayout(rect(labelX, 8, labelWidth * scale, 28))
     panel.autoRefreshSwitch.setFrameFromLayout(
-      nimkit.rect(switchX, 8, switchWidth * scale, 28)
+      rect(switchX, 8, switchWidth * scale, 28)
     )
     var contentTop = 44.0'f32
     if not panel.mergeStatusLabel.hidden():
       panel.mergeStatusLabel.setFrameFromLayout(
-        nimkit.rect(inset, contentTop, availableWidth, 24)
+        rect(inset, contentTop, availableWidth, 24)
       )
       contentTop += 24
     panel.markdownView.setFrameFromLayout(
-      nimkit.rect(
-        0, contentTop, bounds.size.width, max(bounds.size.height - contentTop, 0)
-      )
+      rect(0, contentTop, bounds.size.width, max(bounds.size.height - contentTop, 0))
     )
 
 proc newGitHubFilterItem(
@@ -666,12 +657,12 @@ proc newGitHubFilterItem(
     title: string,
     kinds: set[GitHubItemKind] = {},
     state = ghsOpen,
-): nimkit.MenuItem =
+): MenuItem =
   # A separate call owns each captured selection; loop closures share locals.
-  let action = nimkit.actionSelector(sig"kosmo.selectGitHubFilter")
-  result = nimkit.newMenuItem(title, action)
+  let action = actionSelector(sig"kosmo.selectGitHubFilter")
+  result = newMenuItem(title, action)
   result.validates = false
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
+  result.target = newActionTarget(action) do(sender: DynamicAgent):
     if not panel.isNil:
       if kinds == {}:
         panel[].selectFilter(state, panel[].kinds)
@@ -682,7 +673,7 @@ protocol GitHubReaderPresentation of KosmoReaderPresentationProtocol:
   method readerThemeTarget(panel: KosmoGitHubPanel): Option[KosmoThemeTarget] =
     some(KosmoThemeTarget.GitHub)
 
-  method applyReaderStyle(panel: KosmoGitHubPanel, style: nimkit.MarkdownStyle) =
+  method applyReaderStyle(panel: KosmoGitHubPanel, style: MarkdownStyle) =
     panel.markdownStyle = style
 
 proc githubHintWorkingDirectory(panel: KosmoGitHubPanel): string =
@@ -718,29 +709,28 @@ protocol GitHubSearchHost of TextSearchHostProtocol:
       panel.markdownView.textView(), panel.markdownView.scrollView(), match.range
     ):
       panel.markdownView.selectMarkdownRange(match.range)
-      panel.pendingSearchRange = none(nimkit.TextRange)
+      panel.pendingSearchRange = none(TextRange)
 
   method clearTextSearchMatch(panel: KosmoGitHubPanel) =
-    panel.pendingSearchRange = none(nimkit.TextRange)
-    panel.markdownView.selectMarkdownRange(nimkit.initTextRange(0, 0))
+    panel.pendingSearchRange = none(TextRange)
+    panel.markdownView.selectMarkdownRange(initTextRange(0, 0))
 
 proc newKosmoGitHubPanel(
     snapshot: GitHubSnapshot,
     executable: string,
     repositoryBacked: bool,
-    markdownStyle: nimkit.MarkdownStyle,
+    markdownStyle: MarkdownStyle,
     refreshIntervalMilliseconds: Positive,
 ): KosmoGitHubPanel =
   startLocalThreadDefault()
   result = KosmoGitHubPanel(
-    markdownView: nimkit.newMarkdownView(),
+    markdownView: newMarkdownView(),
     refreshButton: newViewerRefreshButton("Refresh GitHub"),
-    kindButton:
-      nimkit.newPopupMenuButton("Issues & PRs", nimkit.newMenu("GitHub Items")),
-    stateButton: nimkit.newPopupMenuButton("Open", nimkit.newMenu("GitHub State")),
-    autoRefreshLabel: nimkit.newLabel("Auto-refresh"),
-    autoRefreshSwitch: nimkit.newSwitchButton(),
-    mergeStatusLabel: nimkit.newLabel(),
+    kindButton: newPopupMenuButton("Issues & PRs", newMenu("GitHub Items")),
+    stateButton: newPopupMenuButton("Open", newMenu("GitHub State")),
+    autoRefreshLabel: newLabel("Auto-refresh"),
+    autoRefreshSwitch: newSwitchButton(),
+    mergeStatusLabel: newLabel(),
     rootPath: snapshot.rootPath,
     executable: executable,
     state: snapshot.state,
@@ -765,7 +755,7 @@ proc newKosmoGitHubPanel(
   result.mergeStatusLabel.accessibilityIdentifier = "kosmo.github.mergeStatus"
   result.setMergeStatus("")
   for view in [
-    nimkit.View(result.refreshButton), result.kindButton, result.stateButton,
+    View(result.refreshButton), result.kindButton, result.stateButton,
     result.autoRefreshLabel, result.autoRefreshSwitch, result.mergeStatusLabel,
     result.markdownView,
   ]:
@@ -784,17 +774,13 @@ proc newKosmoGitHubPanel(
   discard linkDelegate.withProtocol(GitHubLinks)
   result.markdownView.textView().delegate = linkDelegate
   result.search = newKosmoViewerSearch(result, "GitHub")
-  result.markdownView.connect(nimkit.markdownDidFinishParsing, result, parsingFinished)
-  result.markdownView.connect(
-    nimkit.markdownHeadingDidToggle, result, githubHeadingToggled
-  )
+  result.markdownView.connect(markdownDidFinishParsing, result, parsingFinished)
+  result.markdownView.connect(markdownHeadingDidToggle, result, githubHeadingToggled)
   result.markdownView.textView().layoutManager().connect(
-    nimkit.layoutDidComplete, result, searchLayoutFinished
+    layoutDidComplete, result, searchLayoutFinished
   )
-  let keyHandler: nimkit.DynamicMethod = proc(
-      self: nimkit.DynamicAgent, invocation: var nimkit.Invocation
-  ) =
-    let event = invocation.argsAs(nimkit.KeyEvent)
+  let keyHandler: DynamicMethod = proc(self: DynamicAgent, invocation: var Invocation) =
+    let event = invocation.argsAs(KeyEvent)
     if not weakPanel.isNil and not weakPanel[].closed:
       if weakPanel[].search.handleSearchKey(event):
         invocation.setResult(true)
@@ -805,21 +791,18 @@ proc newKosmoGitHubPanel(
         invocation.setResult(
           weakPanel[].markdownView.handleMarkdownNavigationKey(event)
         )
-  discard result.markdownView.replaceMethod(
-    nimkitSelectors.performKeyEquivalent(), keyHandler
-  )
-  discard result.replaceMethod(nimkitSelectors.performKeyEquivalent(), keyHandler)
-  let refreshAction = nimkit.actionSelector(sig"kosmo.refreshGitHub")
+  discard
+    result.markdownView.replaceMethod(nimkitCore.performKeyEquivalent(), keyHandler)
+  discard result.replaceMethod(nimkitCore.performKeyEquivalent(), keyHandler)
+  let refreshAction = actionSelector(sig"kosmo.refreshGitHub")
   result.refreshButton.action = refreshAction
-  result.refreshButton.target = nimkit.newActionTarget(refreshAction) do(
-    sender: nimkit.DynamicAgent
-  ):
+  result.refreshButton.target = newActionTarget(refreshAction) do(sender: DynamicAgent):
     if not weakPanel.isNil:
       weakPanel[].refresh()
-  let autoRefreshAction = nimkit.actionSelector(sig"kosmo.toggleGitHubAutoRefresh")
+  let autoRefreshAction = actionSelector(sig"kosmo.toggleGitHubAutoRefresh")
   result.autoRefreshSwitch.action = autoRefreshAction
-  result.autoRefreshSwitch.target = nimkit.newActionTarget(autoRefreshAction) do(
-    sender: nimkit.DynamicAgent
+  result.autoRefreshSwitch.target = newActionTarget(autoRefreshAction) do(
+    sender: DynamicAgent
   ):
     if not weakPanel.isNil:
       if weakPanel[].autoRefreshSwitch.on:
@@ -863,7 +846,7 @@ proc newKosmoGitHubPanel(
 
 proc newKosmoGitHubPanel*(
     rootPath: string,
-    markdownStyle = nimkit.initMarkdownStyle(),
+    markdownStyle = initMarkdownStyle(),
     executable = "gh",
     refreshIntervalMilliseconds: Positive = GitHubDefaultRefreshIntervalMilliseconds,
 ): KosmoGitHubPanel =
@@ -877,7 +860,7 @@ proc newKosmoGitHubPanel*(
   )
 
 proc newKosmoGitHubPanel*(
-    snapshot: GitHubSnapshot, markdownStyle = nimkit.initMarkdownStyle()
+    snapshot: GitHubSnapshot, markdownStyle = initMarkdownStyle()
 ): KosmoGitHubPanel =
   ## Construct an offline GitHub document from a snapshot.
   newKosmoGitHubPanel(

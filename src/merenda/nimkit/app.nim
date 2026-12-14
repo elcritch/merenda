@@ -2,6 +2,8 @@
 
 when defined(merendaNimkitDynlib):
   include merenda_nimkit_app
+  import ./app/settingsidentifiers
+  export settingsidentifiers
   import sigils/reactive
   from sigils/selectors import DynamicAgent
   from sigils/threadBase import

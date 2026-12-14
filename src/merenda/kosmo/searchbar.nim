@@ -1,7 +1,12 @@
 ## Kosmo aliases for NimKit's reusable search controls.
 
-import ../nimkit/controls/searchbars
-export searchbars
+import merenda/nimkit/controls
+export
+  SearchBar, SearchQueryAction, SearchAction, SearchBarWidth, SearchBarHeight,
+  SearchBarInset, newSearchBar, queryField, query, `query=`, `hasMatches=`,
+  `errorMessage=`, errorMessage, regularExpression, `regularExpression=`,
+  enableExpressions, caseSensitive, `caseSensitive=`, enableCaseSensitivity,
+  replacementVisible, `replacementVisible=`, enableReplacement, replacementField, close
 
 type
   KosmoSearchBar* = SearchBar

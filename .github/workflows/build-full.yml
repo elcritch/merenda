@@ -45,7 +45,7 @@ jobs:
         echo "$nimRoot/bin" >> "$GITHUB_PATH"
 
     - name: Install dependencies
-      run: bash .github/scripts/install-deps.sh -tu
+      run: bash .github/scripts/install-deps.sh -tu --features:kosmo
 
     - name: Build NimKit shared library
       run: nim buildDynlib
@@ -59,6 +59,12 @@ jobs:
       run: |
         atlas-run tests --nimcache:deps/.nimcache/ --backend:c --compile-only --compiler-output \
           examples/controls_showcase.nim -- -d:merenda.nimkitDynlib
+
+    - name: Build and run Kosmo against the shared library
+      run: |
+        nim c --nimcache:deps/.nimcache/ -d:merenda.nimkitDynlib \
+          --out:build/kosmo-dynlib src/merenda/kosmo/kosmo.nim
+        build/kosmo-dynlib --version
 
   tests:
     name: tests (${{ matrix.os }}, ${{ matrix.nimversion }}, ${{ matrix.display }})

@@ -5,7 +5,6 @@ import figdraw
 import sigils/threads
 
 import merenda/nimkit
-import merenda/nimkit/text/monotextviews as monoTextViews
 import merenda/kosmo/kosmo
 import fixtures/ui
 from ../nimkit/fixtures/rendergeometry import resolvedNodes

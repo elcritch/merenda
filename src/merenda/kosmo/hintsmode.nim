@@ -19,9 +19,9 @@ import std/[options, strutils, unicode]
 from sigils/hom import findFirstReply, get, isSome
 
 import ../foundation/backrefs
-import ../nimkit as nimkit except performKeyEquivalent
-from ../nimkit/core/selectors import performKeyEquivalent, interceptKeyEquivalent
-import ../nimkit/text/[searchmatching, textbytecursors]
+import merenda/nimkit/app except performKeyEquivalent
+import merenda/nimkit/[core, drawing, responder, terminal, text, themes, view]
+from merenda/nimkit/text/textbytecursors import TextByteCursor, runeIndexAtByte
 
 type
   KosmoHintKind* = enum
@@ -41,19 +41,19 @@ type
   KosmoHintText* = object ## One matched snippet of the searched text.
     text*: string
     span*: KosmoHintSpan
-    fileLocation*: Option[nimkit.TerminalFileLocation]
+    fileLocation*: Option[TerminalFileLocation]
       ## Resolved file location; present for path hints only.
 
   KosmoHint* = object ## A matched snippet with its marker label and screen position.
     text*: string
     label*: string
-    matchRect*: nimkit.Rect ## The extent of the match, in host coordinates.
-    markerRect*: nimkit.Rect ## The match's first cell, in host coordinates.
-    fileLocation*: Option[nimkit.TerminalFileLocation]
+    matchRect*: Rect ## The extent of the match, in host coordinates.
+    markerRect*: Rect ## The match's first cell, in host coordinates.
+    fileLocation*: Option[TerminalFileLocation]
 
   KosmoHintActivation* = object ## Host-supplied follow-up actions for a selected hint.
     openLink*: proc(url: string): bool {.closure.}
-    openFile*: proc(location: nimkit.TerminalFileLocation): bool {.closure.}
+    openFile*: proc(location: TerminalFileLocation): bool {.closure.}
     insertText*: proc(text: string): bool {.closure.}
 
   KosmoHintModeArgs* = object ## A hint request performed along the responder chain.
@@ -61,16 +61,16 @@ type
     action*: KosmoHintAction
     activation*: KosmoHintActivation
 
-  KosmoHintOverlay* = ref object of nimkit.View
+  KosmoHintOverlay* = ref object of View
     xHints: seq[KosmoHint]
     xTyped: string
     xDismissed: bool
     xOnActivate: proc(hint: KosmoHint) {.closure.}
-    xRestoreFirstResponder: backrefs.BackRef[nimkit.Responder]
+    xRestoreFirstResponder: backrefs.BackRef[Responder]
       ## The surface focused before the session, non-owning so a host that was
       ## itself the first responder cannot form a strong cycle with the
       ## overlay it hosts.
-    xHostBoundsSize: nimkit.Size
+    xHostBoundsSize: Size
 
 const
   KosmoHintAlphabet* = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -81,22 +81,22 @@ const
     ## Extra characters treated as word parts, like Kitty's word selection.
     ## The colon keeps URLs such as ``https://example.com`` in one word.
 
-proc hintLinkPattern(): nimkit.TextSearchPattern =
-  nimkit.initTextSearchPattern(
+proc hintLinkPattern(): TextSearchPattern =
+  initTextSearchPattern(
     r"""(?i)\b(?:https?|file|ftp|irc|gemini|gopher|news)://[^\s<>"'`\[\]{}|\\^\x00-\x1f]{3,}""",
     regularExpression = true,
     caseSensitive = false,
   )
 
-proc hintPathPattern(): nimkit.TextSearchPattern =
-  nimkit.initTextSearchPattern(
+proc hintPathPattern(): TextSearchPattern =
+  initTextSearchPattern(
     r"""[^\s]*/[^\s]+|[^\s]+\.[a-zA-Z0-9]{1,7}(?![a-zA-Z0-9.])""",
     regularExpression = true,
     caseSensitive = true,
   )
 
-proc hintHashPattern(): nimkit.TextSearchPattern =
-  nimkit.initTextSearchPattern(
+proc hintHashPattern(): TextSearchPattern =
+  initTextSearchPattern(
     r"\b[0-9a-f]{7,64}\b", regularExpression = true, caseSensitive = true
   )
 
@@ -271,7 +271,7 @@ proc kosmoHintSpans*(
     if snippet.runeLen < KosmoHintMinimumRunes:
       continue
     if kind == khkPath:
-      let location = nimkit.resolveTerminalFileLocation(snippet, workingDirectory)
+      let location = resolveTerminalFileLocation(snippet, workingDirectory)
       if location.isNone:
         continue
       result.add KosmoHintText(text: snippet, span: candidate, fileLocation: location)
@@ -305,7 +305,7 @@ proc assignKosmoHintLabels*(hints: var seq[KosmoHint]) =
     hints[hints.len - 1 - index].label = encodeHintLabel(index + skip)
 
 proc collectMonoTextHints*(
-    view: nimkit.MonoTextView,
+    view: MonoTextView,
     kind: KosmoHintKind,
     workingDirectory = "",
     firstRow = 0,
@@ -358,7 +358,7 @@ proc collectMonoTextHints*(
       if last > first:
         let endRect = view.characterRect(rowBase + baseRunes + last - 1)
         if not endRect.isEmpty:
-          matchRect = nimkit.rect(
+          matchRect = rect(
             markerRect.minX,
             markerRect.minY,
             max(endRect.maxX - markerRect.minX, markerRect.w),
@@ -374,7 +374,7 @@ proc collectMonoTextHints*(
       )
 
 proc collectTextViewHints*(
-    textView: nimkit.TextView, kind: KosmoHintKind, workingDirectory = ""
+    textView: TextView, kind: KosmoHintKind, workingDirectory = ""
 ): seq[KosmoHint] =
   ## Collect hints from a TextView's attributed text. Only matches with a
   ## laid-out position intersecting the view's visible rect are returned.
@@ -398,7 +398,7 @@ proc collectTextViewHints*(
     if markerRect.isEmpty:
       continue
     var matchRect = markerRect
-    for fragment in textView.selectionRects(nimkit.initTextRange(first, last - first)):
+    for fragment in textView.selectionRects(initTextRange(first, last - first)):
       matchRect = matchRect.union(fragment)
     if matchRect.intersection(visible).isEmpty:
       continue
@@ -416,7 +416,7 @@ proc runKosmoHintAction*(
   ## cannot run the action for this surface.
   case action
   of khaCopy:
-    discard nimkit.generalPasteboard().replaceWithPlainText(hint.text)
+    discard generalPasteboard().replaceWithPlainText(hint.text)
     true
   of khaInsert:
     not activation.insertText.isNil and activation.insertText(hint.text)
@@ -455,9 +455,7 @@ protocol KosmoHintSurfaceProtocol:
     ## Present hint markers on this surface for the request and return whether
     ## markers were presented. Only surfaces that collect hints implement it.
 
-proc performKosmoHintModeInChain*(
-    responder: nimkit.Responder, args: KosmoHintModeArgs
-): bool =
+proc performKosmoHintModeInChain*(responder: Responder, args: KosmoHintModeArgs): bool =
   ## Perform a hint request on `responder` and its responder chain. The walk
   ## ends at the first surface implementing the request — even when that
   ## surface declines by returning false, as a focused Markdown preview does
@@ -472,21 +470,21 @@ proc performKosmoHintModeInChain*(
     )
   matched.isSome and matched.get().reply
 
-proc kosmoHintInView*(hint: KosmoHint, source, host: nimkit.View): KosmoHint =
+proc kosmoHintInView*(hint: KosmoHint, source, host: View): KosmoHint =
   ## Reposition a hint collected on `source` into `host`'s coordinates, for
   ## hosts presenting hints gathered from several embedded text views.
   result = hint
   result.matchRect = source.rectToView(hint.matchRect, host)
   result.markerRect = source.rectToView(hint.markerRect, host)
 
-proc hintOverlayForView*(view: nimkit.View): KosmoHintOverlay =
+proc hintOverlayForView*(view: View): KosmoHintOverlay =
   ## Return the hint overlay currently presented on `view`.
   if not view.isNil:
     for child in view.subviews():
       if child of KosmoHintOverlay:
         return KosmoHintOverlay(child)
 
-proc kosmoHintsVisible*(view: nimkit.View): bool =
+proc kosmoHintsVisible*(view: View): bool =
   not view.hintOverlayForView().isNil
 
 proc presentedHints*(overlay: KosmoHintOverlay): seq[KosmoHint] =
@@ -504,14 +502,14 @@ proc dismissKosmoHints*(overlay: KosmoHintOverlay) =
     restore = overlay.xRestoreFirstResponder.target
     host = overlay.superview()
   if not host.isNil:
-    host.disconnect(nimkit.geometryDidChange, overlay)
-  if owner of nimkit.Window:
-    nimkit.Window(owner).disconnect(nimkit.didResignKeyWindow, overlay)
+    host.disconnect(geometryDidChange, overlay)
+  if owner of Window:
+    Window(owner).disconnect(didResignKeyWindow, overlay)
   overlay.removeFromSuperview()
-  if not restore.isNil and owner of nimkit.Window and not nimkit.Window(owner).isClosed():
-    discard nimkit.Window(owner).makeFirstResponder(restore)
+  if not restore.isNil and owner of Window and not Window(owner).isClosed():
+    discard Window(owner).makeFirstResponder(restore)
 
-proc dismissKosmoHints*(host: nimkit.View) =
+proc dismissKosmoHints*(host: View) =
   host.hintOverlayForView().dismissKosmoHints()
 
 proc hintHostGeometryDidChange(overlay: KosmoHintOverlay) {.slot.} =
@@ -528,15 +526,15 @@ func hintCandidates(overlay: KosmoHintOverlay): seq[KosmoHint] =
     if hint.label.startsWith(overlay.xTyped):
       result.add hint
 
-proc markerRectForHint(overlay: KosmoHintOverlay, index: int): nimkit.Rect =
+proc markerRectForHint(overlay: KosmoHintOverlay, index: int): Rect =
   ## The marker chip rectangle for a hint, sized to fit its label.
   let hint = overlay.xHints[index]
-  let size = nimkit.textNaturalSize(hint.label)
-  nimkit.rect(
+  let size = textNaturalSize(hint.label)
+  rect(
     hint.markerRect.minX, hint.markerRect.minY, size.width + 6.0'f32, hint.markerRect.h
   )
 
-proc hintIndexAtPoint(overlay: KosmoHintOverlay, point: nimkit.Point): int =
+proc hintIndexAtPoint(overlay: KosmoHintOverlay, point: Point): int =
   for index, hint in overlay.xHints:
     if hint.label.startsWith(overlay.xTyped) and
         overlay.markerRectForHint(index).contains(point):
@@ -548,7 +546,7 @@ proc activateHint(overlay: KosmoHintOverlay, hint: KosmoHint) =
   if not overlay.xOnActivate.isNil:
     overlay.xOnActivate(hint)
 
-func labelCharacter(event: nimkit.KeyEvent): char =
+func labelCharacter(event: KeyEvent): char =
   ## The label character a key event selects. Real backends deliver key events
   ## without text (the character follows as a separate text commit), so derive
   ## it from the key as well as the event text.
@@ -556,13 +554,13 @@ func labelCharacter(event: nimkit.KeyEvent): char =
     event.text[0].toLowerAscii()
   else:
     case event.key
-    of nimkit.keyA .. nimkit.keyZ:
-      char(ord('a') + event.key.ord - nimkit.keyA.ord)
-    of nimkit.key1 .. nimkit.key9:
-      char(ord('1') + event.key.ord - nimkit.key1.ord)
-    of nimkit.keyNumpad1 .. nimkit.keyNumpad9:
-      char(ord('1') + event.key.ord - nimkit.keyNumpad1.ord)
-    of nimkit.key0, nimkit.keyNumpad0:
+    of keyA .. keyZ:
+      char(ord('a') + event.key.ord - keyA.ord)
+    of key1 .. key9:
+      char(ord('1') + event.key.ord - key1.ord)
+    of keyNumpad1 .. keyNumpad9:
+      char(ord('1') + event.key.ord - keyNumpad1.ord)
+    of key0, keyNumpad0:
       '0'
     else:
       '\0'
@@ -592,61 +590,59 @@ proc handleLabelCharacter(overlay: KosmoHintOverlay, value: char): bool =
     overlay.needsDisplay = true
   true
 
-proc handleHintKey(overlay: KosmoHintOverlay, event: nimkit.KeyEvent): bool =
+proc handleHintKey(overlay: KosmoHintOverlay, event: KeyEvent): bool =
   ## Consume label typing; any other key ends the hint session. Modifier
   ## combinations pass through after dismissal so shortcuts keep working.
-  if event.modifiers - {nimkit.kmShift} != {}:
+  if event.modifiers - {kmShift} != {}:
     overlay.dismissKosmoHints()
     return false
   # Real backends deliver the typed character as a separate text commit after
   # the key event. Claim that commit so the restored surface does not receive
   # the character a second time after the session handled it.
   let owner = overlay.window()
-  if owner of nimkit.Window:
-    nimkit.Window(owner).suppressShortcutText()
-  if event.key == nimkit.keyEscape:
+  if owner of Window:
+    Window(owner).suppressShortcutText()
+  if event.key == keyEscape:
     overlay.dismissKosmoHints()
     return true
-  if event.key == nimkit.keyBackspace:
+  if event.key == keyBackspace:
     if overlay.xTyped.len > 0:
       overlay.xTyped.setLen(overlay.xTyped.len - 1)
       overlay.needsDisplay = true
     else:
       overlay.dismissKosmoHints()
     return true
-  if event.key == nimkit.keyEnter:
+  if event.key == keyEnter:
     let candidates = overlay.hintCandidates()
     if candidates.len == 1:
       overlay.activateHint(candidates[0])
     return true
   overlay.handleLabelCharacter(event.labelCharacter())
 
-protocol KosmoHintOverlayResponder of nimkit.ResponderProtocol:
+protocol KosmoHintOverlayResponder of ResponderProtocol:
   method focusable(overlay: KosmoHintOverlay): bool =
     true
 
-protocol KosmoHintOverlayDrawing of nimkit.ViewDrawingProtocol:
-  method draw(overlay: KosmoHintOverlay, context: nimkit.DrawContext) =
+protocol KosmoHintOverlayDrawing of ViewDrawingProtocol:
+  method draw(overlay: KosmoHintOverlay, context: DrawContext) =
     for index, hint in overlay.xHints:
       if not hint.label.startsWith(overlay.xTyped):
         continue
-      discard context.addRectangle(
-        hint.matchRect, nimkit.fill(nimkit.color(1.0, 0.78, 0.28, 0.20))
-      )
+      discard context.addRectangle(hint.matchRect, fill(color(1.0, 0.78, 0.28, 0.20)))
       let chip = overlay.markerRectForHint(index)
-      discard context.addRectangle(chip, nimkit.fill(nimkit.color(0.22, 0.72, 0.36, 1)))
+      discard context.addRectangle(chip, fill(color(0.22, 0.72, 0.36, 1)))
       context.addText(
-        nimkit.rect(chip.minX + 3.0'f32, chip.minY, chip.w - 6.0'f32, chip.h),
+        rect(chip.minX + 3.0'f32, chip.minY, chip.w - 6.0'f32, chip.h),
         hint.label,
-        nimkit.color(0.06, 0.10, 0.07, 1.0),
-        nimkit.taCenter,
+        color(0.06, 0.10, 0.07, 1.0),
+        taCenter,
       )
 
-protocol KosmoHintOverlayEvents of nimkit.ResponderEventProtocol:
-  method keyDown(overlay: KosmoHintOverlay, event: nimkit.KeyEvent): bool =
+protocol KosmoHintOverlayEvents of ResponderEventProtocol:
+  method keyDown(overlay: KosmoHintOverlay, event: KeyEvent): bool =
     overlay.handleHintKey(event)
 
-  method mouseDown(overlay: KosmoHintOverlay, event: nimkit.MouseEvent): bool =
+  method mouseDown(overlay: KosmoHintOverlay, event: MouseEvent): bool =
     let index = overlay.hintIndexAtPoint(event.location)
     if index >= 0:
       overlay.activateHint(overlay.xHints[index])
@@ -654,12 +650,12 @@ protocol KosmoHintOverlayEvents of nimkit.ResponderEventProtocol:
     overlay.dismissKosmoHints()
     false
 
-  method scrollWheel(overlay: KosmoHintOverlay, event: nimkit.ScrollEvent): bool =
+  method scrollWheel(overlay: KosmoHintOverlay, event: ScrollEvent): bool =
     ## Scrolling reflows positions; end the session and let the surface scroll.
     overlay.dismissKosmoHints()
     false
 
-protocol KosmoHintOverlayInput of nimkit.TextInputProtocol:
+protocol KosmoHintOverlayInput of TextInputProtocol:
   method insertText(overlay: KosmoHintOverlay, text: string) =
     ## Real backends deliver the character after the key event; the overlay
     ## already processed the key, so only IME-style commits feed labels.
@@ -670,19 +666,15 @@ protocol KosmoHintOverlayInput of nimkit.TextInputProtocol:
     elif text.len > 1:
       overlay.dismissKosmoHints()
 
-protocol KosmoHintOverlayCommands of nimkit.ResponderCommandDispatchProtocol:
-  method interceptKeyEquivalent(
-      overlay: KosmoHintOverlay, event: nimkit.KeyEvent
-  ): bool =
-    if event.modifiers - {nimkit.kmShift} == {}:
+protocol KosmoHintOverlayCommands of ResponderCommandDispatchProtocol:
+  method interceptKeyEquivalent(overlay: KosmoHintOverlay, event: KeyEvent): bool =
+    if event.modifiers - {kmShift} == {}:
       return overlay.handleHintKey(event)
     overlay.dismissKosmoHints()
     false
 
 proc presentKosmoHints*(
-    host: nimkit.View,
-    hints: seq[KosmoHint],
-    onActivate: proc(hint: KosmoHint) {.closure.},
+    host: View, hints: seq[KosmoHint], onActivate: proc(hint: KosmoHint) {.closure.}
 ): bool {.discardable.} =
   ## Overlay labeled markers for `hints` on `host`, give the overlay keyboard
   ## focus, and run `onActivate` for the hint selected by label typing,
@@ -691,7 +683,7 @@ proc presentKosmoHints*(
   if host.isNil or hints.len == 0:
     return false
   let owner = host.window()
-  if not (owner of nimkit.Window) or nimkit.Window(owner).isClosed():
+  if not (owner of Window) or Window(owner).isClosed():
     return false
   host.dismissKosmoHints()
   var labeled = hints
@@ -700,7 +692,7 @@ proc presentKosmoHints*(
     xHints: labeled, xOnActivate: onActivate, xHostBoundsSize: host.bounds().size
   )
   overlay.initViewFields()
-  overlay.backgroundColor = nimkit.color(0.0, 0.0, 0.0, 0.0)
+  overlay.backgroundColor = color(0.0, 0.0, 0.0, 0.0)
   overlay.frame = host.bounds()
   discard overlay.withProtocol(KosmoHintOverlayResponder)
   discard overlay.withProtocol(KosmoHintOverlayDrawing)
@@ -708,11 +700,9 @@ proc presentKosmoHints*(
   discard overlay.withProtocol(KosmoHintOverlayInput)
   discard overlay.withProtocol(KosmoHintOverlayCommands)
   host.addSubview(overlay)
-  host.connect(nimkit.geometryDidChange, overlay, hintHostGeometryDidChange)
-  nimkit.Window(owner).connect(
-    nimkit.didResignKeyWindow, overlay, hintOverlayDidResignKey
-  )
-  overlay.xRestoreFirstResponder.target = nimkit.Window(owner).firstResponder()
-  result = nimkit.Window(owner).makeFirstResponder(nimkit.Responder(overlay))
+  host.connect(geometryDidChange, overlay, hintHostGeometryDidChange)
+  Window(owner).connect(didResignKeyWindow, overlay, hintOverlayDidResignKey)
+  overlay.xRestoreFirstResponder.target = Window(owner).firstResponder()
+  result = Window(owner).makeFirstResponder(Responder(overlay))
   if not result:
     overlay.dismissKosmoHints()

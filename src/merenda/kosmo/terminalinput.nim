@@ -1,7 +1,7 @@
 ## Scoped shortcut routing for Kosmo terminal panes.
 
 import std/strutils
-import ../nimkit/core/events
+import merenda/nimkit/core
 import ./panekeys
 
 export panekeys

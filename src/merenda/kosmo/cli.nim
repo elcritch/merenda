@@ -3,7 +3,7 @@
 import std/[options, os, sequtils, sets, strutils, terminal]
 
 import ./lsptcp
-import ../nimkit/terminal/terminalfilelinks
+from merenda/nimkit/terminal import resolveTerminalFileLocation
 
 when defined(windows):
   import std/[widestrs, winlean]

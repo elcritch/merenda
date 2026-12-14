@@ -13,34 +13,28 @@ import ../responder/keybindings
 import ../text/textfields
 import ../themes
 import ../view/views
-import ./[buttons, searchbuttons]
+import ./[buttons, searchbaroptions, searchbuttons]
 
-const
-  SearchBarWidth* = 520.0'f32
-  SearchBarHeight* = 48.0'f32
-  SearchBarInset* = 16.0'f32
-  SearchControlSpacing = 6.0'f32
+export searchbaroptions
 
-type
-  SearchQueryAction* = proc(query: string) {.closure.}
-  SearchAction* = proc() {.closure.}
+const SearchControlSpacing = 6.0'f32
 
-  SearchBar* = ref object of Box
-    backwardsSearch*: bool ## Find-next follows older output; arrows remain spatial.
-    inputColumn, queryRow, replacementRow: StackView
-    xQueryField: TextField
-    xReplacementField: TextField
-    xReplacementVisible: bool
-    disclosureButton: Button
-    expressionButton, caseButton: Button
-    xRegularExpression, xCaseSensitive, xHasMatches: bool
-    errorLabel: Label
-    xErrorMessage: string
-    replaceButton, replaceAllButton: Button
-    onReplace, onReplaceAll: SearchAction
-    previousButton, nextButton, closeButton: Button
-    onQueryChanged: SearchQueryAction
-    onPrevious, onNext, onClose: SearchAction
+type SearchBar* = ref object of Box
+  backwardsSearch*: bool ## Find-next follows older output; arrows remain spatial.
+  inputColumn, queryRow, replacementRow: StackView
+  xQueryField: TextField
+  xReplacementField: TextField
+  xReplacementVisible: bool
+  disclosureButton: Button
+  expressionButton, caseButton: Button
+  xRegularExpression, xCaseSensitive, xHasMatches: bool
+  errorLabel: Label
+  xErrorMessage: string
+  replaceButton, replaceAllButton: Button
+  onReplace, onReplaceAll: SearchAction
+  previousButton, nextButton, closeButton: Button
+  onQueryChanged: SearchQueryAction
+  onPrevious, onNext, onClose: SearchAction
 
 proc searchBarAction(self: DynamicAgent, invocation: var Invocation)
 
