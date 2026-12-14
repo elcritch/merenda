@@ -2916,9 +2916,8 @@ proc renderNativeWindow*(window: Window) =
   if not window.nativeReady:
     return
 
-  let synchronousPresent = window.xHostWindow.synchronousPresent()
   if not window.xThreadHost.isNil and window.xThreadHost.renderRequested and
-      not synchronousPresent:
+      not window.xHostWindow.renderingResize():
     window.xDeferredNativeRender = true
     return
   window.xDeferredNativeRender = false
@@ -3807,7 +3806,6 @@ proc drainThreadHostEvents(window: Window): int =
     of theRendered:
       window.xThreadHost.acknowledgeRender(event.renderId)
       window.xThreadHost.renderCount = event.renderCount
-      window.xHostWindow.presentDeferred(move event.deferredPresent)
       if event.resizeCompletionExpired and not window.xThreadHost.renderRequested:
         window.requestNativeDisplayUpdate()
       when defined(merenda.devControl):

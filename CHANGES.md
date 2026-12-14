@@ -38,7 +38,11 @@
   the background from temporarily losing activation.
 - NimKit uses Siwin's frame API for threaded rendering and live resize.
   Replacing a queued frame cancels it. UIKit, OpenGL and software rendering
-  continue to draw directly on the window thread.
+  continue to draw directly on the window thread. A live-resize frame drawn
+  there also finishes through its Siwin frame, so Siwin presents it with the
+  new window size. `submitRenders` and `submitRenderScene` no longer take
+  `synchronousPresent`, and `HostWindow.synchronousPresent` is now
+  `renderingResize`.
 - On macOS, the OpenGL fallback can draw its first frame as soon as the
   window opens, even before AppKit delivers the first event.
 - The NimKit shared library exports NimKit's sun and moon icons, so Fixpoint and
