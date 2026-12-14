@@ -20,6 +20,10 @@ import ../text/texttypes
 import ../core/types as nimkitTypes
 import ../../services/assetcache
 
+when defined(ios):
+  # UIKit starts the app outside its resource bundle.
+  setFigDataDir(getAppDir() / "data")
+
 export
   figdraw.FillGradientAxis, figdraw.FillKind, figdraw.Linear2, figdraw.Linear3,
   figdraw.Fill, figdraw.ColorRGBA, figdraw.toFill, figdraw.sampleColor,
@@ -33,21 +37,27 @@ export drawlevels
 
 const
   DefaultTypefaceFallbackNames* =
-    when defined(macosx):
+    when defined(ios):
+      ["IBMPlexSans-Regular.ttf", "Arial"]
+    elif defined(macosx):
       ["SFNS.ttf", "Arial"]
     elif defined(windows):
       ["Arial", "Tahoma"]
     else:
       ["DejaVu Sans", "Liberation Sans"]
   MonospaceTypefaceFallbackNames =
-    when defined(macosx):
+    when defined(ios):
+      ["Courier New", "IBMPlexSans-Regular.ttf"]
+    elif defined(macosx):
       ["SFNSMono.ttf", "Monaco", "Courier New"]
     elif defined(windows):
       ["Cascadia Mono", "Lucida Console", "Courier New"]
     else:
       ["DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono"]
   SlantedTypefaceFallbackNames =
-    when defined(macosx):
+    when defined(ios):
+      ["SFUIItalic.ttf", "IBMPlexSans-Italic.ttf"]
+    elif defined(macosx):
       ["SFNSItalic.ttf", "Arial Italic.ttf", "Helvetica Oblique"]
     elif defined(windows):
       ["segoeuii.ttf", "ariali.ttf", "timesi.ttf"]
@@ -57,7 +67,9 @@ const
         "Ubuntu-Italic.ttf",
       ]
   SlantedMonospaceTypefaceFallbackNames =
-    when defined(macosx):
+    when defined(ios):
+      ["SFUIMonoItalic.ttf", "Courier New Italic"]
+    elif defined(macosx):
       ["SFNSMonoItalic.ttf", "Menlo Italic", "Courier New Italic.ttf"]
     elif defined(windows):
       ["consolai.ttf", "courii.ttf"]

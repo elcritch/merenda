@@ -36,6 +36,7 @@ import html_ui/html_ui_demo
 when defined(features.merenda.nifDemo):
   import nif_ui/[nif_ui_demo, nif_shorthand_demo]
 import image_resources_demo
+import ios/tally
 import layout_showcase
 import matrix_demo
 import markdown_viewer_demo

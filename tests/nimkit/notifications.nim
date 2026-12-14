@@ -7,6 +7,16 @@ import merenda/nimkit
 type NotificationSignalSpy = ref object of Agent
   notifications: seq[Notification]
 
+type SceneDelegate = ref object of Responder
+  events: seq[NotificationKind]
+
+protocol SceneDelegateProtocol of ApplicationDelegateProtocol:
+  method appWillEnterForeground(delegate: SceneDelegate, app: DynamicAgent) =
+    delegate.events.add nkApplicationWillEnterForeground
+
+  method appDidEnterBackground(delegate: SceneDelegate, app: DynamicAgent) =
+    delegate.events.add nkApplicationDidEnterBackground
+
 type TestFileDocument = ref object of Document
   reads: int
   writes: int
@@ -147,6 +157,46 @@ suite "nimkit notifications":
     check undoNameToken.unregister()
     check senderToken.unregister()
     check routeToken.unregister()
+
+  test "a temporary loss of activation is distinct from entering the background":
+    let
+      app = newApplication()
+      delegate = SceneDelegate()
+    initResponder(delegate)
+    discard delegate.withProtocol(SceneDelegateProtocol)
+    app.delegate = delegate
+    var events: seq[Notification]
+    proc record(notification: Notification) =
+      events.add notification
+
+    let token =
+      sharedNotificationCenter().addObserver(record, sender = DynamicAgent(app))
+    defer:
+      check token.unregister()
+    app.willEnterForeground()
+    app.activate()
+    app.deactivate()
+    check not app.isInBackground
+    check delegate.events == @[nkApplicationWillEnterForeground]
+    app.activate()
+    app.deactivate()
+    app.didEnterBackground()
+    check app.isInBackground
+    check not app.isHidden
+    require events.len > 0
+    require events[^1].kind == nkApplicationDidEnterBackground
+    check events[^1].payload.application.inBackground
+    check not events[^1].payload.application.active
+    app.willEnterForeground()
+    check not app.isInBackground
+    check not app.isActive
+    require events[^1].kind == nkApplicationWillEnterForeground
+    check not events[^1].payload.application.inBackground
+    check delegate.events ==
+      @[
+        nkApplicationWillEnterForeground, nkApplicationDidEnterBackground,
+        nkApplicationWillEnterForeground,
+      ]
 
   test "lifecycle defaults undo selection and model events post typed payloads":
     let center = sharedNotificationCenter()

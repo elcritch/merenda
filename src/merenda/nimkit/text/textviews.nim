@@ -3372,6 +3372,9 @@ proc installTextInputClientMethods(textView: TextView) =
   discard textView.addMethod(selectors.openLink, textViewOpenLinkCommand)
 
 protocol DefaultTextViewInput of TextInputProtocol:
+  method wantsSoftwareKeyboard(textView: TextView): bool =
+    textView.editable()
+
   method insertText(textView: TextView, text: string) =
     if text.isInsertableText():
       textView.insertTextValue(text)

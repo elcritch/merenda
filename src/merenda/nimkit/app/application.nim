@@ -4,7 +4,11 @@ import sigils/selectors
 import sigils/threadBase
 import sigils/threadDefault
 
-when defined(macosx):
+when defined(ios):
+  from figdraw import finishPendingFrames
+  from figdraw/windowing import runUIKitApp, TickEvent, UIKitSceneEvent
+  import ../core/iosfonts
+elif defined(macosx):
   import darwin/foundation/nsautoreleasepool
   import darwin/objc/runtime
 
@@ -94,6 +98,7 @@ type
     xMainMenuPresentation: MainMenuPresentation
     xRunning: bool
     xActive: bool
+    xInBackground: bool
     xHidden: bool
     xHiddenWindows: seq[Window]
     xLaunched: bool
@@ -302,7 +307,7 @@ proc newApplication*(applicationName = ""): Application =
   initResponder(result)
   result.installApplicationForwarding()
   result.installApplicationCommandMethods()
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     result.installStandardMainMenu()
 
 proc sharedApplication*(): Application =
@@ -654,7 +659,7 @@ proc mainMenu*(app: Application): Menu =
   app.xMainMenu
 
 func nativeMainMenuAvailable*(): bool =
-  when defined(macosx): true else: false
+  when defined(macosx) and not defined(ios): true else: false
 
 func mainMenuPresentation*(app: Application): MainMenuPresentation =
   app.xMainMenuPresentation
@@ -822,6 +827,10 @@ proc installStandardMainMenu*(app: Application) =
 proc isActive*(app: Application): bool =
   app.xActive
 
+proc isInBackground*(app: Application): bool =
+  ## An inactive app can still be visible during an interruption.
+  app.xInBackground
+
 proc isHidden*(app: Application): bool =
   app.xHidden
 
@@ -838,7 +847,10 @@ proc postApplicationNotification(app: Application, kind: NotificationKind) =
       kind,
       sender = DynamicAgent(app),
       payload = initApplicationNotificationPayload(
-        active = app.xActive, hidden = app.xHidden, terminating = app.xTerminating
+        active = app.xActive,
+        hidden = app.xHidden,
+        terminating = app.xTerminating,
+        inBackground = app.xInBackground,
       ),
     )
   )
@@ -866,6 +878,12 @@ proc finishLaunching*(app: Application) =
   app.sendDelegate(appDidFinishLaunching())
   app.postApplicationNotification(nkApplicationDidFinishLaunching)
 
+proc willEnterForeground*(app: Application) =
+  ## The scene is about to become visible, including on first launch.
+  app.xInBackground = false
+  app.sendDelegate(appWillEnterForeground())
+  app.postApplicationNotification(nkApplicationWillEnterForeground)
+
 proc activate*(app: Application) =
   if app.xActive:
     return
@@ -879,6 +897,14 @@ proc deactivate*(app: Application) =
   app.xActive = false
   app.sendDelegate(appDidResignActive())
   app.postApplicationNotification(nkApplicationDidResignActive)
+
+proc didEnterBackground*(app: Application) =
+  ## Save state here while the platform still allows the app to run.
+  if app.xInBackground:
+    return
+  app.xInBackground = true
+  app.sendDelegate(appDidEnterBackground())
+  app.postApplicationNotification(nkApplicationDidEnterBackground)
 
 proc hide*(app: Application) =
   if app.xHidden:
@@ -1014,8 +1040,9 @@ proc showWindow*(
   window.setContentView(contentView)
   if window.canReceiveKeyboardInput(firstResponder):
     discard window.makeFirstResponder(firstResponder)
-  if not window.canReceiveKeyboardInput(window.firstResponder()):
-    discard window.selectNextKeyView()
+  when not defined(ios):
+    if not window.canReceiveKeyboardInput(window.firstResponder()):
+      discard window.selectNextKeyView()
   app.activateWindow(window)
   window
 
@@ -1087,6 +1114,9 @@ proc addWindow*(app: Application, window: Window) =
   if window.isNil:
     return
   if window notin app.xWindows:
+    when defined(ios):
+      if app.xWindows.len > 0:
+        raise newException(ValueError, "iOS supports one application window")
     app.xWindows.add window
   app.includeOrderedWindow(window)
   window.setNextResponder(app)
@@ -1201,23 +1231,26 @@ proc beginModalSession*(
 ): ModalSession =
   if window.isNil:
     return nil
-  result = ModalSession(
-    window: window,
-    parentWindow: parentWindow,
-    previousKeyWindow: app.xKeyWindow,
-    previousMainWindow: app.xMainWindow,
-    mode: mode,
-    state: mssRunning,
-  )
-  app.xModalSessions.add result
-  if window notin app.xWindows:
-    app.addWindow(window)
-  if mode == msmWindowModal and not parentWindow.isNil:
-    parentWindow.beginSheet(window)
+  when defined(ios):
+    raise newException(ValueError, "UIKit does not support a nested modal event loop")
   else:
-    window.makeKeyAndOrderFront()
-  app.setKeyWindow(window)
-  app.setMainWindow(window)
+    result = ModalSession(
+      window: window,
+      parentWindow: parentWindow,
+      previousKeyWindow: app.xKeyWindow,
+      previousMainWindow: app.xMainWindow,
+      mode: mode,
+      state: mssRunning,
+    )
+    app.xModalSessions.add result
+    if window notin app.xWindows:
+      app.addWindow(window)
+    if mode == msmWindowModal and not parentWindow.isNil:
+      parentWindow.beginSheet(window)
+    else:
+      window.makeKeyAndOrderFront()
+    app.setKeyWindow(window)
+    app.setMainWindow(window)
 
 proc beginModalSheet*(
     app: Application, parentWindow: Window, sheet: Window
@@ -1406,7 +1439,7 @@ proc runApplicationFrame(app: Application): int =
   recordTerminalTrace("application-frame-start")
   defer:
     recordTerminalTrace("application-frame-end")
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     # Native event polling has its own pool, but queued work, animations and
     # window updates below also create autoreleased Cocoa objects.
     let pool = NSAutoreleasePool.alloc().init()
@@ -1512,22 +1545,87 @@ proc waitForApplicationEvents(app: Application) =
 proc runForFrames*(app: Application, frames: Natural): int =
   if frames == 0:
     return 0
-  app.prepareApplicationEventLoop()
-  let wasRunning = app.xRunning
-  var keepRunning = wasRunning
-  app.xRunning = true
-  withApplicationEventLoop(app):
-    while app.xRunning:
-      app.pollApplicationEvents()
-      let activeWindows = app.runApplicationFrame()
-      inc result
-      if result >= frames.int:
-        break
-      if activeWindows == 0:
-        keepRunning = false
-        break
-  if app.xRunning:
-    app.xRunning = keepRunning
+  when defined(ios):
+    raise
+      newException(ValueError, "Use Application.run on iOS. UIKit drives the frames.")
+  else:
+    app.prepareApplicationEventLoop()
+    let wasRunning = app.xRunning
+    var keepRunning = wasRunning
+    app.xRunning = true
+    withApplicationEventLoop(app):
+      while app.xRunning:
+        app.pollApplicationEvents()
+        let activeWindows = app.runApplicationFrame()
+        inc result
+        if result >= frames.int:
+          break
+        if activeWindows == 0:
+          keepRunning = false
+          break
+    if app.xRunning:
+      app.xRunning = keepRunning
+
+when defined(ios):
+  proc withBodySize(appearance: Appearance): Appearance =
+    # Recompile var(--font-size) at theme priority so explicit CSS and
+    # application font sizes retain their precedence.
+    var builder = initThemeBuilder(appearance.theme, sroTheme)
+    builder["font.size"] = bodyFontSize()
+    initAppearance(builder.finish())
+
+  proc refreshBodySize(view: View) =
+    if view.isNil:
+      return
+    if view.hasAppearance:
+      view.appearance = view.appearance.withBodySize()
+    for child in view.subviews:
+      child.refreshBodySize()
+
+  proc refreshDynamicType(app: Application, window: Window) =
+    if not refreshBodyFontSize() or fontSizeOverrideFromEnv().isSome:
+      return
+    app.xAppearance = app.effectiveAppearance().withBodySize()
+    app.propagateAppearance()
+    if window.hasAppearance:
+      window.setAppearance(window.appearance.withBodySize())
+    window.contentView.refreshBodySize()
+    app.postApplicationAppearanceNotification()
+
+  proc runUIKitScene(app: Application) =
+    let window = app.frontVisibleWindow()
+    if window.isNil:
+      raise newException(ValueError, "Show a window before starting UIKit")
+
+    # UIKit can reconnect the scene with a new view and Metal layer. The
+    # logical window and its controls live for the lifetime of the app.
+    proc connect() =
+      window.ensureNativeWindow()
+      let native = window.nativeWindowOrNil()
+      native.eventsHandler.onTick = proc(event: TickEvent) =
+        if app.xRunning:
+          app.refreshDynamicType(window)
+          discard app.runApplicationFrame()
+      app.finishLaunching()
+
+    proc sceneChanged(event: UIKitSceneEvent) =
+      case event
+      of UIKitSceneEvent.willEnterForeground:
+        app.refreshDynamicType(window)
+        app.willEnterForeground()
+      of UIKitSceneEvent.didBecomeActive:
+        app.activate()
+      of UIKitSceneEvent.willResignActive:
+        app.deactivate()
+      of UIKitSceneEvent.didEnterBackground:
+        # Siwin has paused the display link. Finish the last Metal submission
+        # before returning to UIKit, even when the window stays open.
+        let renderer = window.rendererOrNil()
+        if not renderer.isNil:
+          renderer.finishPendingFrames()
+        app.didEnterBackground()
+
+    runUIKitApp(connect, sceneChanged)
 
 proc run*(app: Application) =
   app.xApplicationThreadId = getThreadId()
@@ -1545,15 +1643,18 @@ proc run*(app: Application) =
           window.useThreadRenderer(runtime.client)
 
     app.xRunning = true
-    withApplicationEventLoop(app):
-      while app.xRunning:
-        app.pollApplicationEvents()
-        let activeWindows = app.runApplicationFrame()
-        if activeWindows == 0:
-          noVisibleWindows = true
-          app.xRunning = false
-        elif app.xRunning:
-          app.waitForApplicationEvents()
+    when defined(ios):
+      app.runUIKitScene()
+    else:
+      withApplicationEventLoop(app):
+        while app.xRunning:
+          app.pollApplicationEvents()
+          let activeWindows = app.runApplicationFrame()
+          if activeWindows == 0:
+            noVisibleWindows = true
+            app.xRunning = false
+          elif app.xRunning:
+            app.waitForApplicationEvents()
   finally:
     try:
       for window in app.xWindows:

@@ -7,9 +7,9 @@ It gives you buttons, text editors, tables, menus, and layouts for building desk
 apps, with themes you can change to suit your app. Its public module is called
 NimKit: `import merenda/nimkit`.
 
-The project is under active development, targeting macOS, Linux, FreeBSD, and
-Windows. [Kosmo](#kosmo), a code editor built with Merenda, is a way to try it
-without writing any code.
+The project is under active development, targeting macOS, Linux, FreeBSD,
+Windows, and [iOS](docs/ios.md). [Kosmo](#kosmo), a desktop code editor built
+with Merenda, is a way to try it without writing any code.
 
 ## How it looks
 
@@ -40,6 +40,9 @@ nim ic -r examples/controls_showcase.nim
 ```
 
 The showcase lets you try the controls together in one window.
+
+On a Mac with Xcode and an iOS Simulator runtime, run `tools/ios.sh` to try
+[Tally](examples/ios/tally.nim) on an iPhone or iPad.
 
 To use Merenda in your own project, add this dependency to your `.nimble` file
 and run `atlas install -tuk`:

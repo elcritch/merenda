@@ -498,10 +498,11 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: 13.0
+      MACOS_PACKAGE: ${{ github.event_name == 'pull_request' && 'kosmo-macos-amd64' || 'kosmo-macos-arm64' }}
       # Developer ID signing is temporarily opt-in while the signing path is
       # being repaired. Published releases use the ad-hoc validation path.
       NOTARIZE_MACOS: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize_macos == true }}
@@ -519,7 +520,7 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           bash .github/scripts/install-atlas.sh
-          atlas -v
+          "$HOME/.local/bin/atlas" -v
 
       - name: Install Nim
         run: atlas env "$NIM_VERSION" --binary --github-path
@@ -707,7 +708,7 @@ jobs:
             --sequesterRsrc \
             --keepParent \
             build/Kosmo.app \
-            dist/kosmo-macos-arm64.zip
+            "dist/$MACOS_PACKAGE.zip"
 
       - name: Notarize and staple Kosmo app
         if: env.NOTARIZE_MACOS == 'true'
@@ -716,7 +717,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
-          xcrun notarytool submit dist/kosmo-macos-arm64.zip \
+          xcrun notarytool submit "dist/$MACOS_PACKAGE.zip" \
             --apple-id "$APPLE_ID" \
             --team-id "$APPLE_TEAM_ID" \
             --password "$APPLE_APP_SPECIFIC_PASSWORD" \
@@ -724,20 +725,20 @@ jobs:
           xcrun stapler staple build/Kosmo.app
           xcrun stapler validate build/Kosmo.app
           spctl --assess --type execute --verbose=4 build/Kosmo.app
-          rm -f dist/kosmo-macos-arm64.zip
+          rm -f "dist/$MACOS_PACKAGE.zip"
           ditto \
             -c \
             -k \
             --sequesterRsrc \
             --keepParent \
             build/Kosmo.app \
-            dist/kosmo-macos-arm64.zip
+            "dist/$MACOS_PACKAGE.zip"
 
       - name: Upload macOS app
         uses: actions/upload-artifact@v4
         with:
-          name: kosmo-macos-arm64
-          path: dist/kosmo-macos-arm64.zip
+          name: ${{ env.MACOS_PACKAGE }}
+          path: dist/${{ env.MACOS_PACKAGE }}.zip
           if-no-files-found: error
 
       - name: Delete temporary signing keychain

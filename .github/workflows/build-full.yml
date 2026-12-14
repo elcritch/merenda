@@ -9,7 +9,8 @@ on:
 jobs:
   nimkit-dynlib:
     name: NimKit shared library (macOS, Nim 2.4.2)
-    runs-on: macos-15
+    # Leave Apple silicon capacity for the native Metal tests on PRs.
+    runs-on: &macos_build_runner ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 30
     defaults:
       run:
@@ -97,7 +98,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: deps/
-        key: ${{ runner.os }}-nim${{ matrix.nimversion }}-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-nim${{ matrix.nimversion }}-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
 
     - name: Install latest Atlas and set up Nim
       run: |
@@ -294,7 +295,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: *macos_build_runner
             nimversion: '2.2.12'
             display: none
             nimargs: ''
@@ -309,7 +310,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: deps/
-        key: ${{ runner.os }}-nim${{ matrix.nimversion }}-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-nim${{ matrix.nimversion }}-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
 
     - name: Install latest Atlas and set up Nim
       run: |
@@ -497,7 +498,7 @@ jobs:
         nimversion:
           - '2.2.12'
         os:
-          - macos-15
+          - *macos_build_runner
           - ubuntu-latest
           - windows-2022
     steps:
@@ -507,7 +508,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: deps/
-        key: ${{ runner.os }}-nim${{ matrix.nimversion }}-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-nim${{ matrix.nimversion }}-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
 
     - name: Install latest Atlas and set up Nim
       run: |

@@ -4,9 +4,10 @@ when defined(linux):
 
 when defined(posix):
   import std/posix_utils
-  import std/posix
+  when not defined(ios):
+    import std/posix
 
-when defined(macosx):
+when defined(macosx) and not defined(ios):
   type ProcTaskInfo {.
     importc: "struct proc_taskinfo", header: "<sys/proc_info.h>", bycopy
   .} = object
@@ -52,7 +53,7 @@ proc processResourceUsage*(): ProcessResourceUsage =
     childProcesses: -1,
     threads: -1,
   )
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     var info: ProcTaskInfo
     if procPidInfo(getCurrentProcessId().cint, 4, 0, addr info, sizeof(info).cint) ==
         sizeof(info).cint:
@@ -89,7 +90,7 @@ proc processResourceUsage*(): ProcessResourceUsage =
           result.childProcesses += readFile(task / "children").splitWhitespace().len
     except CatchableError:
       result.childProcesses = -1
-  when defined(macosx) or defined(linux):
+  when (defined(macosx) and not defined(ios)) or defined(linux):
     try:
       let directory = when defined(linux): "/proc/self/fd" else: "/dev/fd"
       var count = 0

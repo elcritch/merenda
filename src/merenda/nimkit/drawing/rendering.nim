@@ -73,6 +73,11 @@ proc viewBackgroundFill(view: View, appearance: Appearance, isRoot: bool): Fill 
     return themed
   themed.scaledAlpha(view.alphaValue)
 
+when defined(ios):
+  proc rootBackgroundColor*(view: View): Color =
+    ## Extend the root background behind the status bar and home indicator.
+    view.viewBackgroundFill(view.effectiveAppearance(), true).centerColor()
+
 const MaximumRootPinstripeBands = 4096
 
 proc addRootBackgroundPinstripes(

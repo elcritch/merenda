@@ -1,8 +1,5 @@
 import
-  std/[
-    atomics, deques, isolation, locks, math, options, os, osproc, strutils, tables,
-    times,
-  ]
+  std/[atomics, deques, isolation, locks, math, options, os, strutils, tables, times]
 
 import threading/smartptrs
 import sigils/rchannels
@@ -36,11 +33,18 @@ import sigils/selectors
 from sigils/threadBase import SigilThreadPtr
 import sigils/threadExtras
 
-when defined(macosx):
+when defined(ios):
+  import ./uikit
+elif defined(macosx):
   import
-    darwin/app_kit/[nscolor, nspasteboard, nsrunningapplication, nswindow, nsworkspace]
+    darwin/app_kit/[
+      nscolor, nsopengl, nsopenglview, nspasteboard, nsrunningapplication, nswindow,
+      nsworkspace,
+    ]
   import darwin/foundation/[nsarray, nsstring, nsurl]
   import darwin/objc/runtime
+elif not defined(windows):
+  import std/osproc
 
 import ../drawing/images
 import ../drawing/renderresources
@@ -53,8 +57,9 @@ import ./pasteboards
 import ./workspaces
 import ./windoweffects
 
-when defined(macosx):
+when defined(macosx) and not defined(ios):
   proc setOpaque(window: NSWindow, opaque: BOOL) {.objc: "setOpaque:".}
+  proc setView(context: NSOpenGLContext, view: NSOpenGLView) {.objc: "setView:".}
 
 var nativeEventLoopSigilThread {.threadvar.}: SigilThreadPtr
 var nativeEventLoopClientSigilThread {.threadvar.}: SigilThreadPtr
@@ -80,7 +85,7 @@ proc acknowledgeNativeEventLoopWake*() =
   ## AppKit may consume Siwin's posted event inside menu or panel tracking.
   ## Rearm before draining application work: a racing send is either consumed
   ## by that drain or posts a fresh notification for the next frame.
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     if nativeEventLoopWakerInstalled:
       siwinshim.sharedSiwinGlobals().consumeEventLoopWake()
 
@@ -169,6 +174,7 @@ type
     onResize*: proc() {.closure.}
     onMove*: proc(pos: Point) {.closure.}
     onMouseButton*: proc(event: events.MouseEvent, pressed: bool) {.closure.}
+    onMouseCancelled*: proc() {.closure.}
     onMouseMove*: proc(event: events.MouseEvent, dragging: bool) {.closure.}
     onScroll*: proc(event: events.ScrollEvent) {.closure.}
     onKey*: proc(event: HostKeyEvent) {.closure.}
@@ -207,6 +213,9 @@ type
   ThreadHostEventQueue* = object
     raw: SharedPtr[ThreadHostEventQueueObj]
 
+  PendingFrame = object
+    token: siwinshim.Frame
+
   ThreadRenderSnapshot* = object
     renders*: Renders
     logicalSize*: Size
@@ -217,7 +226,7 @@ type
     synchronousPresent*: bool
       ## Leave presentation to the window's thread, which waits for this frame
       ## while it handles a native resize.
-    resizeCompletion: siwinshim.ResizeCompletion
+    frame: PendingFrame
     usesFragments*: bool
     sceneUpdate*: RenderSceneUpdate
     when defined(merenda.devControl):
@@ -294,7 +303,7 @@ type
     xUiScaleOverride: float32
     xTransparent: bool
     xSoftwareRendering: bool
-    xSynchronousPresent: bool
+    xRenderEvent: siwinshim.RenderEvent
     xResources: RenderResourceManager
     when defined(merenda.devControl):
       captureNextFrame: uint64
@@ -312,7 +321,6 @@ type
     pixelScale: float32
     transparent: bool
     synchronousPresent: bool
-    resizeCompletion: siwinshim.ResizeCompletion
     renderCount: Natural
     lastScene: RenderScene
     lastSceneIdentity: uint64
@@ -355,6 +363,14 @@ type
 
   NativePasteboardPayload = ref object of RootObj
     items: Table[string, PasteboardItem]
+
+proc `=copy`(dest: var PendingFrame, source: PendingFrame) {.error.}
+
+proc `=destroy`(frame: PendingFrame) {.raises: [].} =
+  # The queue can replace a snapshot before the worker sees it. Cancelling a
+  # finished frame is harmless, and dropping an unfinished one releases Siwin.
+  frame.token.cancel()
+  `=destroy`(frame.token)
 
 proc `=destroy`(queue: ThreadHostEventQueueObj) {.raises: [].} =
   let queuePtr = addr(queue)
@@ -601,17 +617,18 @@ proc submitRenderScene*(
     logicalSize: Size,
     pixelScale = figUiScale(),
     synchronousPresent = false,
-    resizeCompletion: siwinshim.ResizeCompletion = default(siwinshim.ResizeCompletion),
+    frame: siwinshim.Frame = default(siwinshim.Frame),
 ): bool {.discardable.} =
   ## Submits a cumulative, independently owned fragment update. `pixelScale`
   ## defaults to the scale of the window whose geometry was synchronized last.
-  ## Pass `resizeCompletion` to synchronize a native resize through Siwin.
+  ## Pass the current Siwin frame to delay presentation until the worker replies.
   ## With `synchronousPresent` alone, the frame's `theRendered` event carries
   ## any deferred presentation for the window's thread.
   if host.isNil or scene.isNil:
+    frame.cancel()
     return false
 
-  if synchronousPresent or not resizeCompletion.isNil:
+  if synchronousPresent or frame.renderingResize:
     host.acknowledgeQueuedRenders()
 
   inc host.nextRenderId
@@ -639,7 +656,7 @@ proc submitRenderScene*(
     renderId: renderId,
     targetGeneration: host.targetGeneration,
     synchronousPresent: synchronousPresent,
-    resizeCompletion: resizeCompletion,
+    frame: PendingFrame(token: frame),
     usesFragments: true,
     sceneUpdate: ensureMove update,
   )
@@ -647,6 +664,7 @@ proc submitRenderScene*(
     # A newer resize snapshot can replace this one before it reaches the worker.
     snapshot.captureNextFrame = host.captureNextFrame
     snapshot.captureFirstRenderId = host.captureFirstRenderId
+  frame.delay()
   host.channels.renders.pushLatest(ensureMove snapshot)
   host.rendererWakeups.wakeRenderer()
   host.renderRequested = true
@@ -912,7 +930,7 @@ proc addType(types: var seq[string], kind: string) =
 
 proc hostReportedChangeCount(provider: NativePasteboardProvider): Option[int] =
   discard provider
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     let pasteboard = NSPasteboard.generalPasteboard()
     if pasteboard != nil:
       return some(pasteboard.changeCount().int)
@@ -1280,7 +1298,7 @@ protocol NativeWorkspaceProviderProtocol of WorkspaceProviderProtocol:
   method workspaceFeatures(
       provider: NativeWorkspaceProvider, workspace: Workspace
   ): WorkspaceFeatures =
-    when defined(macosx):
+    when defined(macosx) and not defined(ios):
       {
         wfOpenUrls, wfOpenFiles, wfRevealFiles, wfLaunchApplications,
         wfActivateApplications,
@@ -1291,7 +1309,7 @@ protocol NativeWorkspaceProviderProtocol of WorkspaceProviderProtocol:
   method workspacePerformOperation(
       provider: NativeWorkspaceProvider, request: WorkspaceOperationRequest
   ): WorkspaceOperationResponse =
-    when defined(macosx):
+    when defined(macosx) and not defined(ios):
       result.handled = true
       let nativeWorkspace = NSWorkspace.sharedWorkspace()
       case request.kind
@@ -1511,7 +1529,8 @@ proc isFocused*(host: HostWindow): bool =
 proc supportsPopupWindows*(host: HostWindow): bool =
   if host.isNil or not host.hostReady:
     return
-  when defined(android) or defined(emscripten) or defined(js) or defined(wasm):
+  when defined(ios) or defined(android) or defined(emscripten) or defined(js) or
+      defined(wasm):
     false
   else:
     not host.xNativeWindow.isNil and not host.xPopupWindowsUnavailable
@@ -1549,13 +1568,13 @@ proc synchronousPresent*(host: HostWindow): bool =
   ## True while the host renders for a native resize. That frame must be
   ## presented before the resize handler returns, so it appears together with
   ## the new window size instead of exposing stale or blank edges.
-  not host.isNil and host.xSynchronousPresent
+  not host.isNil and not host.xRenderEvent.window.isNil and
+    host.xRenderEvent.window.renderingResize
 
-proc deferResizeCompletion*(host: HostWindow): siwinshim.ResizeCompletion =
-  ## Coordinates a threaded frame during the host's synchronized render callback.
-  if host.synchronousPresent():
-    result =
-      siwinshim.deferResizeCompletion(siwinshim.RenderEvent(window: host.xNativeWindow))
+proc currentRenderFrame*(host: HostWindow): siwinshim.Frame =
+  ## Only the threaded path requests a token, while the real render event is valid.
+  if not host.isNil:
+    result = host.xRenderEvent.frame
 
 proc presentDeferred*(host: HostWindow, present: sink siwinshim.SiwinDeferredPresent) =
   ## Presents a frame the renderer deferred, within the window thread's
@@ -1595,6 +1614,8 @@ func sizeTitle(size: IVec2): string =
 proc windowSystemName(window: SiwinWindow): string =
   when defined(linux) or defined(bsd):
     window.siwinDisplayServerName()
+  elif defined(ios):
+    "uikit"
   elif defined(macosx):
     "cocoa"
   elif defined(windows):
@@ -1851,7 +1872,7 @@ proc render*(host: HostWindow, renders: var Renders, logicalSize: Size) =
       size = host.softwareFrameSize()
   if size.x <= 0 or size.y <= 0:
     return
-  let deferPresent = host.xSynchronousPresent and not host.xSoftwareRendering
+  let deferPresent = host.synchronousPresent() and not host.xSoftwareRendering
   if not host.xSoftwareRendering:
     host.xRenderer.beginFrame()
   if deferPresent:
@@ -1888,7 +1909,12 @@ proc render*(host: HostWindow, renders: var Renders, logicalSize: Size) =
     host.presentDeferred(host.xRenderer.takeDeferredPresent())
   inc host.xRenderCount
 
-proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
+proc render*(
+    host: HostWindow,
+    scene: RenderScene,
+    logicalSize: Size,
+    clearFrameColor = color(1.0, 1.0, 1.0, 1.0),
+) =
   if not host.isReady or host.xRenderer.isNil or not host.xNativeWindow.opened():
     return
   recordTerminalTrace("render-start", cast[uint64](host), host.xRenderCount.uint64 + 1)
@@ -1905,7 +1931,7 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
   recordTerminalTrace(
     "render-prepared", cast[uint64](host), host.xRenderCount.uint64 + 1
   )
-  let deferPresent = host.xSynchronousPresent and not host.xSoftwareRendering
+  let deferPresent = host.synchronousPresent() and not host.xSoftwareRendering
   if not host.xSoftwareRendering:
     host.xRenderer.beginFrame()
   if deferPresent:
@@ -1914,7 +1940,7 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
   if host.xTransparent:
     scene.renderFrame(host.xRenderer, size, clearFrameColor = clearColor)
   else:
-    scene.renderFrame(host.xRenderer, size)
+    scene.renderFrame(host.xRenderer, size, clearFrameColor = clearFrameColor)
   recordTerminalTrace("render-drawn", cast[uint64](host), host.xRenderCount.uint64 + 1)
   when defined(merenda.devControl):
     if host.captureNextFrame != 0:
@@ -1931,7 +1957,7 @@ proc render*(host: HostWindow, scene: RenderScene, logicalSize: Size) =
 
 proc dedicatedRendererSupported*(): bool =
   # Renderer commands retire source-thread ORC registrations before transfer.
-  when not defined(merenda.softwareRenderer):
+  when not defined(ios) and not defined(merenda.softwareRenderer):
     not figrender.runtimeForceOpenGlRequested() and
       siwinshim.backendSupportsDedicatedRenderThread(figrender.PreferredBackendKind)
 
@@ -1996,12 +2022,13 @@ proc configureTransparentPresentation(host: HostWindow) =
   if not host.xTransparent or host.xRenderer.isNil:
     return
   when defined(macosx):
-    if host.xNativeWindow of siwinshim.WindowCocoa:
-      let nativeWindow =
-        cast[NSWindow](siwinshim.WindowCocoa(host.xNativeWindow).nativeWindowHandle())
-      if not nativeWindow.isNil:
-        nativeWindow.setOpaque(false)
-        nativeWindow.setBackgroundColor(NSColor.clearColor())
+    when not defined(ios):
+      if host.xNativeWindow of siwinshim.WindowCocoa:
+        let nativeWindow =
+          cast[NSWindow](siwinshim.WindowCocoa(host.xNativeWindow).nativeWindowHandle())
+        if not nativeWindow.isNil:
+          nativeWindow.setOpaque(false)
+          nativeWindow.setBackgroundColor(NSColor.clearColor())
     when compiles(host.xRenderer.backendState.metalLayer.layer):
       if not host.xRenderer.backendState.metalLayer.layer.isNil:
         host.xRenderer.backendState.metalLayer.setOpaque(false)
@@ -2023,6 +2050,13 @@ proc dispatchMouseButton(host: HostWindow, event: siwinshim.MouseButtonEvent) =
   let nativeWindow = if event.window.isNil: host.xNativeWindow else: event.window
   if nativeWindow.isNil or host.xCallbacks.onMouseButton.isNil:
     return
+  when defined(ios):
+    # Siwin marks a cancelled primary touch as a generated release. Delivering
+    # mouseUp here could submit a button while the app is being suspended.
+    if event.generated and not event.pressed:
+      if not host.xCallbacks.onMouseCancelled.isNil:
+        host.xCallbacks.onMouseCancelled()
+      return
   host.xCallbacks.onMouseButton(
     events.MouseEvent(
       location: host.nativeMousePoint(nativeWindow),
@@ -2041,6 +2075,10 @@ proc dispatchMouseMove(host: HostWindow, event: siwinshim.MouseMoveEvent) =
   let dragging =
     event.kind == siwinshim.MouseMoveKind.moveWhileDragging or
     nativeWindow.mouse.pressed != {}
+  when defined(ios):
+    if not dragging:
+      # Touch input has no hover phase.
+      return
   host.xCallbacks.onMouseMove(
     events.MouseEvent(
       location: host.nativeMousePoint(nativeWindow, event.pos),
@@ -2187,13 +2225,11 @@ proc installEventHandlers(host: HostWindow) =
       let host = hostForNativeWindow(event.window, ownerKey)
       if host.isNil or host.xCallbacks.onRender.isNil:
         return
-      # A native resize's frame must reach the screen with the new window size,
-      # so the window never shows that size around a stale frame.
-      host.xSynchronousPresent = not event.window.isNil and event.window.renderingResize
+      host.xRenderEvent = event
       try:
         host.xCallbacks.onRender()
       finally:
-        host.xSynchronousPresent = false,
+        host.xRenderEvent = default(siwinshim.RenderEvent),
     onKey: proc(event: SiwinKeyEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
       if not host.isNil:
@@ -2275,6 +2311,19 @@ when defined(windows) and figrender.UseVulkanBackend:
       warn "Graphics presentation failed; using software rendering", reason = error.msg
       host.initSoftwareRenderer()
 
+when defined(macosx) and not defined(ios):
+  proc showCocoaWindow(host: HostWindow) =
+    # Siwin's visible first step raises every window in creation order.
+    # Show only this window to preserve the stacking order of the others.
+    host.xNativeWindow.firstStep(makeVisible = false)
+    host.xNativeWindow.visible = true
+    if host.xNativeWindow of siwinshim.WindowCocoaOpengl and
+        host.xRenderer.backendKind() == rbOpenGL:
+      # The first draw can precede AppKit's event that attaches the GL surface.
+      let view =
+        cast[NSOpenGLView](siwinshim.WindowCocoa(host.xNativeWindow).nativeViewHandle())
+      view.openGLContext.setView(view)
+
 proc createHostWindow*(
     frame: Rect,
     title: string,
@@ -2314,33 +2363,39 @@ proc createHostWindow*(
       resizable = true,
       transparent = transparent,
     )
+    when defined(ios):
+      # The view already has its final scale when UIKit connects the scene.
+      result.configureHostUiScale(scaleOverride)
     result.xRenderer = figrender.newFigRenderer(
       atlasSize = 1024, backendState = siwinshim.SiwinRenderBackend()
     )
     result.xRenderer.setupBackend(result.xNativeWindow)
     result.xPresentationTarget = result.xRenderer.presentationTarget()
-  result.xNativeWindow.pos = ivec2(frame.origin.x.int32, frame.origin.y.int32)
-  result.configureHostUiScale(scaleOverride)
-  if scaleOverride.isNone and result.usesScaledBackingSize(result.xNativeWindow):
-    result.xNativeWindow.size = nativeWindowSize(frame.size, result.configuredUiScale())
+  when not defined(ios):
+    result.xNativeWindow.pos = ivec2(frame.origin.x.int32, frame.origin.y.int32)
+    result.configureHostUiScale(scaleOverride)
+    if scaleOverride.isNone and result.usesScaledBackingSize(result.xNativeWindow):
+      result.xNativeWindow.size =
+        nativeWindowSize(frame.size, result.configuredUiScale())
   result.configureTransparentPresentation()
   result.registerHost()
-  result.installNativeClipboardBridge()
+  when defined(ios):
+    installUIKitPasteboard()
+  else:
+    result.installNativeClipboardBridge()
   result.installEventHandlers()
   result.xNativeWindow.rendersResizeSynchronously = true
 
-  when defined(macosx):
-    # Cocoa's visible first step raises existing windows in creation order.
-    # Realize only this window, just as we do for context-menu popups.
-    result.xNativeWindow.firstStep(makeVisible = false)
-    result.xNativeWindow.visible = true
-  else:
-    result.xNativeWindow.firstStep()
-  # Re-assert the requested frame origin after mapping: the window manager
-  # applies its own placement when a window is mapped and ignores the position
-  # an app set before the window became visible.
-  result.xNativeWindow.pos = ivec2(frame.origin.x.int32, frame.origin.y.int32)
-  result.xNativeWindow.refreshUiScale(result.xAutoScale)
+  when not defined(ios):
+    when defined(macosx):
+      result.showCocoaWindow()
+    else:
+      result.xNativeWindow.firstStep()
+    # Re-assert the requested frame origin after mapping: the window manager
+    # applies its own placement when a window is mapped and ignores the position
+    # an app set before the window became visible.
+    result.xNativeWindow.pos = ivec2(frame.origin.x.int32, frame.origin.y.int32)
+    result.xNativeWindow.refreshUiScale(result.xAutoScale)
   result.xReady = true
   when defined(linux) or defined(bsd):
     if scaleOverride.isSome and
@@ -2500,11 +2555,8 @@ proc createPopupHostWindow*(
   result.configureTransparentPresentation()
   result.registerHost()
   result.installEventHandlers()
-  when defined(macosx):
-    # Cocoa's visible first step raises every existing window in creation order.
-    # Show only the popup so its owner's document stacking order is preserved.
-    result.xNativeWindow.firstStep(makeVisible = false)
-    result.xNativeWindow.visible = true
+  when defined(macosx) and not defined(ios):
+    result.showCocoaWindow()
   else:
     result.xNativeWindow.firstStep(makeVisible = true)
   if result.xNativeWindow.closed():
@@ -2529,7 +2581,9 @@ proc pump*(host: HostWindow) =
     host.xRenderer.processImageMessages()
   if host.xRenderRequested:
     nativeWindow.redraw()
-  nativeWindow.serviceWindow()
+  when not defined(ios):
+    # UIKit is already servicing this window from its display link.
+    nativeWindow.serviceWindow()
   if host.isReady and nativeWindow.closed():
     host.markClosed(notify = true)
 
@@ -2537,15 +2591,13 @@ proc postEvent(state: ThreadRendererHost, event: sink ThreadHostEvent) =
   if not state.isNil:
     state.channels.events.post(ensureMove event)
 
-proc acceptPendingRender(state: ThreadRendererHost): bool =
+proc acceptPendingRender(
+    state: ThreadRendererHost, snapshot: var ThreadRenderSnapshot
+): bool =
   if state.isNil:
     return
-  var snapshot: ThreadRenderSnapshot
   if not state.channels.pollLatestRender(snapshot):
     return
-  defer:
-    # A rejected snapshot has no frame to present. Release any waiting resize.
-    discard snapshot.resizeCompletion.complete()
   let snapshotStatus = snapshot.status(
     state.targetGeneration, state.lastRenderId, state.lastSceneIdentity,
     state.lastSceneGeneration,
@@ -2595,10 +2647,9 @@ proc acceptPendingRender(state: ThreadRendererHost): bool =
   state.logicalSize = snapshot.logicalSize
   state.pixelScale = snapshot.pixelScale
   state.synchronousPresent = snapshot.synchronousPresent
-  state.resizeCompletion = move snapshot.resizeCompletion
   true
 
-proc renderLatest(state: ThreadRendererHost) =
+proc renderLatest(state: ThreadRendererHost, frame: siwinshim.Frame) =
   if state.isNil or state.renderer.isNil:
     return
   if state.lastScene.isNil and state.lastRenders.isNil:
@@ -2615,8 +2666,7 @@ proc renderLatest(state: ThreadRendererHost) =
   recordTerminalTrace("render-prepared", state.id, state.lastRenderId)
   state.renderer.beginFrame()
   recordTerminalTrace("render-begun", state.id, state.lastRenderId)
-  let resizeCompletion = move state.resizeCompletion
-  if state.synchronousPresent or not resizeCompletion.isNil:
+  if state.synchronousPresent or frame.renderingResize:
     state.renderer.synchronizeNextPresent()
   if not state.lastScene.isNil:
     if state.transparent:
@@ -2635,24 +2685,25 @@ proc renderLatest(state: ThreadRendererHost) =
         state.renderer, state.captureNextFrame, state.lastRenderId, state.logicalSize
       )
       state.captureNextFrame = 0
-  let resizeCompleted = state.renderer.endFrame(resizeCompletion)
+  let accepted = state.renderer.endFrame(frame)
   recordTerminalTrace("present", state.id, state.lastRenderId)
   inc state.renderCount
   var event = ThreadHostEvent(
     kind: theRendered,
     renderCount: state.renderCount,
     renderId: state.lastRenderId,
-    resizeCompletionExpired: not resizeCompleted,
+    resizeCompletionExpired: frame.renderingResize and not accepted,
   )
-  if state.synchronousPresent and resizeCompletion.isNil:
+  if state.synchronousPresent and not frame.renderingResize:
     event.deferredPresent = state.renderer.takeDeferredPresent()
   when defined(merenda.devControl):
     event.capture = move capture
   state.postEvent(ensureMove event)
 
 proc drainHostChannels(state: ThreadRendererHost) =
-  if state.acceptPendingRender():
-    state.renderLatest()
+  var snapshot: ThreadRenderSnapshot
+  if state.acceptPendingRender(snapshot):
+    state.renderLatest(snapshot.frame.token)
 
 proc releaseRenderHost(state: ThreadRendererHost) =
   if state.isNil:

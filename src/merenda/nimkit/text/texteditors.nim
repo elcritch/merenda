@@ -438,6 +438,9 @@ proc installTextEditorInputClientMethods(editor: TextEditor) =
   )
 
 protocol DefaultTextEditorInput of TextInputProtocol:
+  method wantsSoftwareKeyboard(editor: TextEditor): bool =
+    editor.editable()
+
   method insertText(editor: TextEditor, text: string) =
     if not editor.xTextView.isNil:
       editor.xTextView.insertTextValue(text)

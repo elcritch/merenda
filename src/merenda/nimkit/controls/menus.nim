@@ -20,7 +20,7 @@ import ../core/selectors as nimkitSelectors
 import ../themes
 import ../core/types
 import ../app/windows
-when defined(macosx):
+when defined(macosx) and not defined(ios):
   import ./nativemenus as nativeMenus
 
 type
@@ -1018,7 +1018,7 @@ proc performKeyEquivalentImpl(menu: Menu, event: KeyEvent, start: Responder): bo
   if result:
     menu.notifyMenuItemDidActivate(item, DynamicAgent(item))
 
-when defined(macosx):
+when defined(macosx) and not defined(ios):
   var
     nativeMainMenu: Menu
     nativeWindowsMenu: Menu

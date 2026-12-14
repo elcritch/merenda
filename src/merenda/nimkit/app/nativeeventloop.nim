@@ -6,7 +6,7 @@ import std/times
 type NativeEventPump* = proc(): Duration {.closure.}
   ## Drain one application frame and return its next wait, or Duration.high.
 
-when defined(macosx):
+when defined(macosx) and not defined(ios):
   import darwin/foundation/[nsautoreleasepool, nsstring]
   import darwin/objc/runtime
 
