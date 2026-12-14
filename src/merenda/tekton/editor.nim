@@ -2157,7 +2157,10 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
     addResourceButton = newButton("Add")
     paletteScroll = newScrollView(documentView = result.xPaletteView)
     themePicker = newComboBox(
-      ["Aqua", "Dark BSD", "macOS", "macOS Dark", "Nebula", "Peachy", "Synthwave83"]
+      [
+        "Aqua", "Dark BSD", "macOS", "macOS Dark", "Peachy", "Seafoam", "Seafoam Dark",
+        "Synthwave83",
+      ]
     )
 
   let editor = result
@@ -2168,8 +2171,10 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
   themePicker.target = newActionTarget(
     themeAction,
     proc(sender: DynamicAgent) =
-      let names =
-        ["aqua", "darkbsd", "macos", "macos-dark", "nebula", "peachy", "synthwave83"]
+      let names = [
+        "aqua", "darkbsd", "macos", "macos-dark", "peachy", "seafoam", "seafoam-dark",
+        "synthwave83",
+      ]
       let index = themePicker.indexOfSelectedItem()
       if index in 0 ..< names.len:
         editor.xPreviewSurface.appearance =

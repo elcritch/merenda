@@ -714,20 +714,38 @@ proc `textColor=`*(textView: TextView, color: Color) =
     defaultTextAttributes(style.color, style.fontSize, style.fontName, style.language)
   textView.needsDisplay = true
 
+func contentSelectionColor*(themeColor, background: Color): Color =
+  ## Keep the theme's selection hue, with a lightness and opacity that leave
+  ## text readable on a background chosen by a content theme. Theme selection
+  ## colors are tuned for the theme's own fields, and some are nearly opaque.
+  let
+    darkBackground =
+      0.2126'f32 * background.r + 0.7152'f32 * background.g + 0.0722'f32 * background.b <
+      0.5'f32
+    hue = themeColor.hsl()
+  result = hsl(hue.h, hue.s, 55.0'f32).color()
+  result.a = (if darkBackground: 0.42'f32 else: 0.32'f32)
+
 proc selectionColor*(textView: TextView): Color =
+  ## The override, or the theme's text selection color. A text view that
+  ## paints its own background, as content-themed readers do, gets that color
+  ## adapted to its background.
   if textView.xHasSelectionColorOverride:
     return textView.xSelectionColor
   let role = if textView.isFieldEditor: srTextField else: srTextView
-  textView.effectiveAppearance().resolveColor(
-    controlStyle(
-      role,
-      textView.widgetStateSet(),
-      id = textView.styleId,
-      classes = textView.styleClasses,
-    ),
-    StyleSelectionColor,
-    textView.xSelectionColor,
-  )
+  result = textView.effectiveAppearance().resolveColor(
+      controlStyle(
+        role,
+        textView.widgetStateSet(),
+        id = textView.styleId,
+        classes = textView.styleClasses,
+      ),
+      StyleSelectionColor,
+      textView.xSelectionColor,
+    )
+  let background = textView.backgroundColor
+  if background.a >= 0.5'f32:
+    result = result.contentSelectionColor(background)
 
 proc `selectionColor=`*(textView: TextView, color: Color) =
   if textView.xHasSelectionColorOverride and textView.xSelectionColor == color:

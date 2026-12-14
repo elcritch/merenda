@@ -640,8 +640,8 @@ suite "NimKit GUI markup resources":
         loadCssTheme(path.changeFileExt("css"), initThemeByName("macos-dark"))
       context = controlStyle(srButton, id = "preview", classes = @["primary"])
       themeNames = [
-        "custom", "aqua", "banner", "darkbsd", "macos", "macos-dark", "nebula",
-        "peachy", "synthwave83", "punch",
+        "custom", "aqua", "banner", "darkbsd", "macos", "macos-dark", "peachy",
+        "synthwave83", "punch",
       ]
     defer:
       window.close()

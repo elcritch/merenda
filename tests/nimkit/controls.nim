@@ -259,8 +259,8 @@ suite "nimkit controls":
   test "checkbox focus rings surround the indicator in every theme":
     let checkbox = newCheckBox("Enabled", frame = rect(0, 0, 140, 24))
     for themeName in [
-      "aqua", "banner", "macos", "macos-dark", "darkbsd", "nebula", "peachy",
-      "synthwave83",
+      "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "seafoam",
+      "seafoam-dark", "synthwave83",
     ]:
       let appearance = initAppearance(initThemeByName(themeName))
       checkbox.appearance = appearance

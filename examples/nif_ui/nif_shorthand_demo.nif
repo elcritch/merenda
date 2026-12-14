@@ -75,7 +75,6 @@
           (option "darkbsd" "Dark BSD")
           (option "macos" "macOS")
           (option "macos-dark" "macOS Dark")
-          (option "nebula" "Nebula")
           (option "peachy" "Peachy")
           (option "synthwave83" "Synthwave83")
           (option "punch" "Punch")))

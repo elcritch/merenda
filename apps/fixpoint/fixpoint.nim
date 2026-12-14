@@ -52,11 +52,15 @@ const
   WindowMargin = 12.0'f32 ## Space between the window's edges and its content.
   FocusRingRoom = 4.0'f32 ## Room in the list's pane for the focus ring around it.
   ToolbarVerticalInset = 10.0'f32
-  SelectedCardColor = color(0.80, 0.52, 0.16, 0.42)
-  CardColor = color(0.55, 0.55, 0.50, 0.12)
+  StoryCardClass = "story-card"
   ReadTitleClass = "read"
-  ReadTitleCss = "text-field.label.read { color: rgba(58%, 58%, 56%, 1); }"
-    ## Dims the titles of stories already read.
+  FixpointCss = """
+    view.story-card { background: rgba(var(--compact-button-tint-rgb), 0.12); }
+    view.story-card:selected { background: var(--text-field-selection-color); }
+    text-field.label.read { color: rgba(58%, 58%, 56%, 1); }
+  """
+    ## Cards and their selection take the theme's colors, and the titles of
+    ## stories already read are dimmed.
   ReaderBackground = ContentThemeColor(red: 30, green: 30, blue: 33)
   LightReaderPalette = staticRead("../../data/contentthemes/gitHub-light.toml")
   FigureSpace = "\xE2\x80\x87" ## A space as wide as a digit.
@@ -953,7 +957,8 @@ proc storyCard(row: DirectView, browser: FixpointApp, id: string) =
     read = id in browser.read
     links = browser.votes.getOrDefault(id)
     voteDirection = (if links.unvote.len > 0: vdUnvote else: vdUp)
-  row.backgroundColor = (if selected: SelectedCardColor else: CardColor)
+  row.addStyleClass(StoryCardClass)
+  row.setWidgetState(ssSelected, selected)
   row.cornerRadius = 6
   row.viewBody:
     HStack:
@@ -1282,6 +1287,15 @@ proc newFixpointApp(
   )
   result.collection.connect(collectionItemWasActivated, result, storyWasActivated)
 
+proc applyFixpointStyles(window: Window, appearance: Appearance) =
+  ## Layer Fixpoint's styles over the application's theme, again whenever
+  ## Merenda Settings changes it.
+  let styled = parseCssTheme(FixpointCss, appearance.theme)
+  if styled.diagnostics.len == 0:
+    var themed = appearance
+    themed.theme = styled.theme
+    window.setAppearance(themed)
+
 proc browserContent(browser: FixpointApp): StackView =
   let
     split = newSplitView(laHorizontal)
@@ -1337,15 +1351,19 @@ when not defined(merendaTests):
   ]:
     browser.handleColumnKeys(view, window)
 
-  var appearance = app.effectiveAppearance()
-  let readTitles = parseCssTheme(ReadTitleCss, appearance.theme)
-  if readTitles.diagnostics.len == 0:
-    appearance.theme = readTitles.theme
-    app.setAppearance(appearance)
+  window.applyFixpointStyles(app.effectiveAppearance())
+  let appearanceObserver = sharedNotificationCenter().observe(
+      nkApplicationAppearanceDidChange,
+      proc(notification: Notification) =
+        discard notification
+        window.applyFixpointStyles(app.effectiveAppearance()),
+      sender = DynamicAgent(app),
+    )
 
   window.minSize = initSize(760.0, 480.0)
   browser.reload()
   app.runWindow(window, root, browser.collection)
+  sharedNotificationCenter().removeObserver(appearanceObserver)
   rows.close()
   browser.stopArticleLoading()
   browser.account.close()
