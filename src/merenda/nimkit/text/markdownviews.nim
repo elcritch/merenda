@@ -2000,6 +2000,11 @@ proc renderCodeBlock(
   var renderedCode = builder.childBuilder()
   var codeAttributes = renderedCode.style.codeAttributes(attributes)
   codeAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
+  # Indent the code by the panel's padding, so the panel's edge, not the code
+  # inside it, lines up with the surrounding text.
+  let inset = max(renderedCode.style.codeBlockStyle.padding.left, 0.0'f32)
+  codeAttributes.paragraphStyle.firstLineHeadIndent += inset
+  codeAttributes.paragraphStyle.headIndent += inset
   codeAttributes.paragraphStyle.lineBreakMode =
     (if wraps: tlbmCharWrapping else: tlbmClipping)
   let codeStart = renderedCode.runeLength
@@ -2815,10 +2820,20 @@ proc resolveMarkdownRangeLayout(
     return
 
   presentation = MarkdownRangeLayout(layoutHash: layoutHash, resolved: true)
+  # A blank line has no used width and starts at the margin rather than at
+  # the paragraph's indent, so it only extends the rect vertically.
+  var
+    lines, blanks: Rect
+    firstLine = true
   for fragment in snapshot.lineFragments:
     if fragment.textRange.textRangesIntersect(range):
-      var fragmentRect =
-        if fragment.usedRect.isEmpty: fragment.fragmentRect else: fragment.usedRect
+      if fragment.usedRect.isEmpty:
+        blanks = (
+          if blanks.isEmpty: fragment.fragmentRect
+          else: blanks.union(fragment.fragmentRect)
+        )
+        continue
+      var fragmentRect = fragment.usedRect
       if fillsLine:
         fragmentRect = rect(
           fragmentRect.origin,
@@ -2827,11 +2842,22 @@ proc resolveMarkdownRangeLayout(
             fragmentRect.size.height,
           ),
         )
-      if presentation.rect.isEmpty:
-        presentation.rect = fragmentRect
+      if firstLine:
+        firstLine = false
+        lines = fragmentRect
         presentation.firstLineRect = fragmentRect
       else:
-        presentation.rect = presentation.rect.union(fragmentRect)
+        lines = lines.union(fragmentRect)
+  if lines.isEmpty:
+    presentation.rect = blanks
+    presentation.firstLineRect = blanks
+  elif blanks.isEmpty:
+    presentation.rect = lines
+  else:
+    let
+      top = min(lines.minY, blanks.minY)
+      bottom = max(lines.maxY, blanks.maxY)
+    presentation.rect = rect(lines.minX, top, lines.size.width, bottom - top)
 
 proc quoteBarRect(
     presentation: var MarkdownQuotePresentation, snapshot: TextLayoutSnapshot
@@ -3008,7 +3034,12 @@ proc layoutMarkdownCodeBlock(
     return
   textView.ensureMarkdownCodeBlockView(presentation)
   let
-    codeOrigin = codeRect.origin
+    # The embedded copy indents its code like the parent, so its viewport
+    # starts at the panel's edge rather than at the code.
+    codeOrigin = initPoint(
+      codeRect.origin.x - max(textView.codeBlockStyle.padding.left, 0.0'f32),
+      codeRect.origin.y,
+    )
     scrollView = presentation.scrollView
     codeTextView = presentation.textView
     parentCodeHeight = max(codeRect.maxY - codeOrigin.y, codeRect.size.height)
@@ -3298,6 +3329,17 @@ when defined(merendaTests):
       if not item.languageLabel.isNil:
         let label = item.languageLabel
         result.add (label.language, label.frame(), label.textStyle.color, View(label))
+
+  proc markdownCodePanelsForTest*(view: MarkdownView): seq[Rect] =
+    ## The shaded panels of the code blocks, resolved as drawing resolves them.
+    let
+      textView = MarkdownTextView(view.textView())
+      snapshot = textView.layoutManager().layoutSnapshot()
+    for item in textView.markdownCodeBlocks.mitems:
+      item.rangeLayout.resolveMarkdownRangeLayout(
+        item.range, snapshot, fillsLine = item.wraps
+      )
+      result.add textView.codeBlockRect(item, textView.codeBlockStyle)
 
   proc markdownQuoteBarsForTest*(
       view: MarkdownView

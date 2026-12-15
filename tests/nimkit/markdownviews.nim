@@ -1387,6 +1387,30 @@ echo "fenced"
     check two.minY - padding.top - (one.maxY + padding.bottom) >= 12
     check one.minY - padding.top - intro.maxY >= 12
 
+  test "code block panels line up with the surrounding text":
+    # The panel's edge, not the code inside it, sits on the text column, in
+    # both a fenced block and a wrapping HTML pre block with a blank line.
+    for (source, config) in [
+      ("Intro text\n\n```nim\nlet one = 1\n```\n", initMarkdownParserConfig()),
+      (
+        "<p>Intro text</p><pre>let one = 1\n\nlet two = 2</pre>",
+        initMarkdownParserConfig(syntax = dsHtml),
+      ),
+    ]:
+      let view = newMarkdownView(source, frame = rect(0, 0, 480, 320), config = config)
+      require view.waitForMarkdownParsing()
+      require view.waitForMarkdownLayout()
+      view.layoutSubtreeIfNeeded()
+      let
+        padding = view.markdownStyle.codeBlockStyle.padding
+        fragments = view.textView().layoutManager().lineFragments()
+        panels = view.markdownCodePanelsForTest()
+      require fragments.len > 2
+      require panels.len == 1
+      let intro = fragments[0].usedRect
+      check abs(panels[0].minX - intro.minX) <= 0.5
+      check abs(fragments[^1].usedRect.minX - (intro.minX + padding.left)) <= 0.5
+
   test "syntax highlighters receive only language-tagged fenced code":
     var
       calls = 0
