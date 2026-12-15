@@ -17,16 +17,16 @@
 ## Build, Test, and Development
 - Install deps (atlas workspace): `atlas install -tuk` (ensure `atlas` is installed and configured for your environment). *Never* use Nimble - it's horrible. *Always* use Atlas and it's `deps/` folder and `nim.cfg` file to see paths. Don't use atlas lock files.
 - Ask the user before modifying dependency source code to fix an issue, including when the dependency is maintained in a fork.
-- Prefer `nim ic` for local development builds and testing to reuse incremental compilation results. Use `-r` to run the compiled program, and use `--backend:ic` with `atlas-run build` or `atlas-run tests --nimcache:deps/.nimcache/`. Leave CI's compiler backend unchanged.
-- Prefer `nim test` for the non-integration suites and `nim integration` for the full suite, including integration tests. Both tasks use `nim ic -r`.
-- For focused test selections, use `atlas-run tests --nimcache:deps/.nimcache/ --backend:ic [test-selections]`. Selectors match as `foo` -> `tests/tfoo*.nim`, `foo.nim` -> `tests/tfoo.nim`, and `examples/foo*.nim` -> `examples/foo*.nim`. Use `--nimcache:deps/.nimcache/` by default. Do not adjust the `--jobs` count.
-- Compile the example bundle with `atlas-run tests --nimcache:deps/.nimcache/ --backend:ic --compile-only examples/all_compile.nim`; do not run `examples/all_compile.nim` as a test.
+- Use `nim c` for local development builds and testing by default. Use `-r` to run the compiled program, and run `atlas-run build` or `atlas-run tests --nimcache:deps/.nimcache/` with their default backend. Use `nim ic` or `--backend:ic` only when asked for incremental compilation. Leave CI's compiler backend unchanged.
+- `nim test` runs the non-integration suites and `nim integration` the full suite, including integration tests. Both tasks currently build with `nim ic -r`; for a default `nim c` run, use `atlas-run tests` as below.
+- For focused test selections, use `atlas-run tests --nimcache:deps/.nimcache/ [test-selections]`. Selectors match as `foo` -> `tests/tfoo*.nim`, `foo.nim` -> `tests/tfoo.nim`, and `examples/foo*.nim` -> `examples/foo*.nim`. Use `--nimcache:deps/.nimcache/` by default. Do not adjust the `--jobs` count.
+- Compile the example bundle with `atlas-run tests --nimcache:deps/.nimcache/ --compile-only examples/all_compile.nim`; do not run `examples/all_compile.nim` as a test.
 - Use the [Merenda dev-control MCP server](docs/dev-control.md#mcp-server) for native app inspection, renderer screenshots, input automation, and CSS reloads. Read [docs/dev-control.md](docs/dev-control.md) before capturing live screenshots.
   - Build the app with `-d:merenda.devControl` and launch it with `MERENDA_DEV_CONTROL=1`.
   - Use `merenda_apps` to find the running app, then `merenda_windows` with its PID to identify the target window.
-- Execute a single test locally using `nim ic`:
-  - `nim ic -r tests/ttransfer.nim`
-  - `nim ic -r -d:debug tests/ttransfer.nim`
+- Execute a single test locally using `nim c`:
+  - `nim c -r tests/ttransfer.nim`
+  - `nim c -r -d:debug tests/ttransfer.nim`
 
 ## Coding Style & Naming
 - Indentation: 2 spaces; no tabs.
