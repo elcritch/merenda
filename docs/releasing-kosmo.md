@@ -6,9 +6,20 @@ The `release-kosmo` GitHub Actions workflow builds these artifacts:
 - `kosmo-linux-amd64-musl.tar.gz`
 - `kosmo-linux-arm64.tar.gz`
 - `kosmo-freebsd-amd64.tar.gz`
-- `kosmo-macos-amd64.zip` and `kosmo-macos-arm64.zip`, each containing `Kosmo.app`
+- `kosmo-macos-amd64.zip` and `kosmo-macos-arm64.zip`
 - `kosmo-windows-amd64.zip`
+- `kosmo-windows-amd64-software.zip`
 - `SHA256SUMS.txt`
+
+Each platform archive contains Kosmo, Fixpoint, Yoggy and a matching
+`libmerenda_nimkit` shared library, except for the static Linux musl archive,
+which contains only Kosmo and its notices. Kosmo runs independently.
+Extract the archive to use Fixpoint and Yoggy. On Linux and FreeBSD, keep
+`libmerenda_nimkit.so` beside both executables. On Windows, keep
+`libmerenda_nimkit.dll` beside both executables. On macOS, each of
+`Fixpoint.app` and `Yoggy.app` embeds the dylib in `Contents/Frameworks`,
+so you can move each app independently. The zip also contains a standalone
+`libmerenda_nimkit.dylib`. The Kosmo installer installs Kosmo only.
 
 Each executable archive includes the notices for HarfNim and Kosmo's bundled
 IBM Plex Sans and JetBrains Mono Nerd Font Mono fonts. On macOS the notices
@@ -37,7 +48,7 @@ Kosmo's platform asset cache for Moe's file-based theme loader. Release archives
 do not need a separate `data/contentthemes` directory, and theme discovery does not
 depend on the working directory used to launch Kosmo.
 
-Release executables retain native debug information and link the `libbacktrace`
+Kosmo release executables retain native debug information and link the `libbacktrace`
 stack-trace override. Windows CI and releases use MinGW-w64 GCC from MSYS2's
 UCRT64 environment. The executable retains DWARF symbols and links its MinGW
 GCC, C++ and threading runtimes statically. Release CI inspects the debug
@@ -55,7 +66,15 @@ first attempt. Rerunning the job uses `macos-15-intel`. Manual runs follow
 the same policy unless you select a specific runner in `macos_runner`.
 Clang cross-compiles the other architecture. Both builds check the executable
 architecture, debug symbols and signature. The native build also runs startup
-checks before and after signing.
+checks before and after signing. The release script builds NimKit, Fixpoint
+and Yoggy together with Nim 2.4.2. When cross-compiling, Binny reads layout
+information from a native build of NimKit and generates the bindings from
+the target build's compiler metadata.
+
+The regular macOS test suites also start on Apple silicon for pull requests
+and pushes to `main`. Reruns and manual test runs use Intel. A failed or
+queued job does not switch runners automatically. Use **Re-run failed jobs**
+after a failure to retry on Intel.
 
 Linux keeps the debug information in the executable. The macOS app
 bundles its matching symbols at

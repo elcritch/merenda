@@ -34,10 +34,13 @@ on:
     paths:
       - .github/actions/setup-mingw/**
       - .github/workflows/release-kosmo.yml
+      - .github/scripts/build-release-apps.sh
+      - apps/**
       - atlas.lock
       - config.nims
       - data/**
       - merenda.nimble
+      - packaging/install_local.nim
       - packaging/macos/debug.entitlements
       - packaging/macos/Info.plist
       - packaging/windows/**
@@ -60,7 +63,7 @@ jobs:
   build-linux:
     name: build-linux (${{ matrix.release_arch }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +100,9 @@ jobs:
             "libegl1-mesa-dev:$APT_ARCH" \
             "libgl1-mesa-dev:$APT_ARCH" \
             "libgles2-mesa-dev:$APT_ARCH" \
+            pkg-config \
+            "libwayland-dev:$APT_ARCH" \
+            "libwayland-egl-backend-dev:$APT_ARCH" \
             "libvulkan-dev:$APT_ARCH" \
             "libx11-xcb-dev:$APT_ARCH" \
             "libxcb1-dev:$APT_ARCH" \
@@ -124,7 +130,7 @@ jobs:
         run: nim -v
 
       - name: Install dependencies
-        run: atlas install -tuk --features:kosmo,chronos
+        run: atlas install -tuk --features:kosmo,chronos,yoggy
 
       - name: Build Kosmo
         run: |
@@ -167,8 +173,14 @@ jobs:
             exit 1
           fi
 
-      - name: Package Kosmo
-        run: tar -czf "dist/kosmo-linux-$RELEASE_ARCH.tar.gz" -C build kosmo FONT-LICENSES.md font-licenses text-library-licenses
+      - name: Build NimKit, Fixpoint and Yoggy
+        run: bash .github/scripts/build-release-apps.sh
+
+      - name: Package apps
+        run: >-
+          tar -czf "dist/kosmo-linux-$RELEASE_ARCH.tar.gz"
+          -C build kosmo FONT-LICENSES.md font-licenses text-library-licenses
+          -C release fixpoint yoggy libmerenda_nimkit.so fixpoint-icon.png yoggy-icon.png
 
       - name: Upload Linux binary
         uses: actions/upload-artifact@v4
@@ -180,7 +192,7 @@ jobs:
   build-linux-arm64:
     name: build-linux (arm64)
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       PKG_CONFIG_LIBDIR: /usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
     steps:
@@ -194,6 +206,9 @@ jobs:
             libegl1-mesa-dev \
             libgl1-mesa-dev \
             libgles2-mesa-dev \
+            pkg-config \
+            libwayland-dev \
+            libwayland-egl-backend-dev \
             libvulkan-dev \
             libx11-xcb-dev \
             libxcb1-dev \
@@ -223,7 +238,7 @@ jobs:
           nim -v
 
       - name: Install dependencies
-        run: atlas install -tuk --features:kosmo,chronos
+        run: atlas install -tuk --features:kosmo,chronos,yoggy
 
       - name: Build Kosmo
         run: |
@@ -259,8 +274,14 @@ jobs:
             exit 1
           fi
 
-      - name: Package Kosmo
-        run: tar -czf dist/kosmo-linux-arm64.tar.gz -C build kosmo FONT-LICENSES.md font-licenses text-library-licenses
+      - name: Build NimKit, Fixpoint and Yoggy
+        run: bash .github/scripts/build-release-apps.sh
+
+      - name: Package apps
+        run: >-
+          tar -czf dist/kosmo-linux-arm64.tar.gz
+          -C build kosmo FONT-LICENSES.md font-licenses text-library-licenses
+          -C release fixpoint yoggy libmerenda_nimkit.so fixpoint-icon.png yoggy-icon.png
 
       - name: Upload Linux arm64 binary
         uses: actions/upload-artifact@v4
@@ -420,7 +441,7 @@ jobs:
   build-freebsd:
     name: build-freebsd (amd64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
 
@@ -466,7 +487,7 @@ jobs:
             export PKG_CONFIG_PATH="/usr/local/libdata/pkgconfig:/usr/local/share/pkgconfig:${PKG_CONFIG_PATH:-}"
             atlas -v
             nim -v
-            atlas install -tuk --features:kosmo,chronos
+            atlas install -tuk --features:kosmo,chronos,yoggy
             version="${KOSMO_RELEASE_VERSION#v}"
             revision="$(printf '%s' "$GITHUB_SHA" | cut -c1-12)"
             mkdir -p build dist
@@ -501,8 +522,10 @@ jobs:
               ldd build/kosmo
               exit 1
             fi
+            bash .github/scripts/build-release-apps.sh
             tar -czf dist/kosmo-freebsd-amd64.tar.gz \
-              -C build kosmo FONT-LICENSES.md font-licenses text-library-licenses
+              -C build kosmo FONT-LICENSES.md font-licenses text-library-licenses \
+              -C release fixpoint yoggy libmerenda_nimkit.so fixpoint-icon.png yoggy-icon.png
 
       - name: Upload FreeBSD binary
         uses: actions/upload-artifact@v4
@@ -517,7 +540,7 @@ jobs:
     runs-on: >-
       ${{ (inputs.macos_runner != 'auto' && inputs.macos_runner) ||
           (github.run_attempt > 1 && 'macos-15-intel') || 'macos-15' }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -559,7 +582,7 @@ jobs:
         run: nim -v
 
       - name: Install dependencies
-        run: atlas install -tuk --features:kosmo,chronos
+        run: atlas install -tuk --features:kosmo,chronos,yoggy
 
       - name: Validate signing credentials
         if: env.NOTARIZE_MACOS == 'true'
@@ -696,25 +719,26 @@ jobs:
           xcrun lipo "$app_path/Contents/MacOS/kosmo" -verify_arch "$MACOS_ARCH"
           plutil -lint "$app_path/Contents/Info.plist"
 
-      # Check both bundles, then run the native executable on this host.
+      - name: Build NimKit, Fixpoint and Yoggy
+        run: bash .github/scripts/build-release-apps.sh
+
       - name: Verify Kosmo startup before signing
         if: runner.arch == matrix.native_runner
         run: build/Kosmo.app/Contents/MacOS/kosmo --help
 
-      - name: Sign Kosmo with Developer ID
+      - name: Sign apps and libraries with Developer ID
         if: env.NOTARIZE_MACOS == 'true'
         run: |
-          codesign \
-            --force \
-            --options runtime \
-            --timestamp \
-            --sign "$KOSMO_SIGNING_IDENTITY" \
-            build/Kosmo.app
-          codesign --verify --deep --strict --verbose=2 build/Kosmo.app
+          for item in build/release/*.dylib build/release/*.app/Contents/Frameworks/*.dylib \
+                      build/release/*.app build/Kosmo.app; do
+            codesign --force --options runtime --timestamp --sign "$KOSMO_SIGNING_IDENTITY" "$item"
+            codesign --verify --deep --strict --verbose=2 "$item"
+          done
 
       - name: Ad-hoc sign debuggable build
         if: env.NOTARIZE_MACOS != 'true'
         run: |
+          codesign --force --sign - build/release/libmerenda_nimkit.dylib
           codesign \
             --force \
             --options runtime \
@@ -736,21 +760,18 @@ jobs:
             exit 1
           fi
 
-      - name: Verify signed Kosmo startup
+      - name: Verify signed apps on native architecture
         if: runner.arch == matrix.native_runner
-        run: build/Kosmo.app/Contents/MacOS/kosmo --help
-
-      - name: Package Kosmo app
         run: |
-          ditto \
-            -c \
-            -k \
-            --sequesterRsrc \
-            --keepParent \
-            build/Kosmo.app \
-            "dist/$MACOS_PACKAGE.zip"
+          build/Kosmo.app/Contents/MacOS/kosmo --help
+          build/release/Yoggy.app/Contents/MacOS/yoggy --version
 
-      - name: Notarize and staple Kosmo app
+      - name: Package macOS apps
+        run: |
+          mv build/Kosmo.app build/release/
+          ditto -c -k --sequesterRsrc build/release "dist/$MACOS_PACKAGE.zip"
+
+      - name: Notarize and staple macOS apps
         if: env.NOTARIZE_MACOS == 'true'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -762,17 +783,13 @@ jobs:
             --team-id "$APPLE_TEAM_ID" \
             --password "$APPLE_APP_SPECIFIC_PASSWORD" \
             --wait
-          xcrun stapler staple build/Kosmo.app
-          xcrun stapler validate build/Kosmo.app
-          spctl --assess --type execute --verbose=4 build/Kosmo.app
+          for app in build/release/*.app; do
+            xcrun stapler staple "$app"
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=4 "$app"
+          done
           rm -f "dist/$MACOS_PACKAGE.zip"
-          ditto \
-            -c \
-            -k \
-            --sequesterRsrc \
-            --keepParent \
-            build/Kosmo.app \
-            "dist/$MACOS_PACKAGE.zip"
+          ditto -c -k --sequesterRsrc build/release "dist/$MACOS_PACKAGE.zip"
 
       - name: Upload macOS app
         uses: actions/upload-artifact@v4
@@ -789,7 +806,7 @@ jobs:
     name: build-windows (${{ matrix.renderer }})
     runs-on: windows-2022
     # Optimizing Kosmo's large C translation units can exceed 45 minutes.
-    timeout-minutes: 75
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -816,7 +833,7 @@ jobs:
 
       - name: Install dependencies
         shell: bash
-        run: atlas install -tuk --features:kosmo,chronos
+        run: atlas install -tuk --features:kosmo,chronos,yoggy
 
       - name: Set up MinGW
         uses: ./.github/actions/setup-mingw
@@ -916,7 +933,11 @@ jobs:
             tests/integrations/fixtures/windowsatomics.nim
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Package Kosmo
+      - name: Build NimKit, Fixpoint and Yoggy
+        shell: bash
+        run: bash .github/scripts/build-release-apps.sh
+
+      - name: Package apps
         shell: pwsh
         run: |
           Copy-Item data/FONT-LICENSES.md dist/FONT-LICENSES.md
@@ -929,7 +950,8 @@ jobs:
             'dist/kosmo-windows-amd64.zip'
           }
           Compress-Archive `
-            -Path dist/kosmo.exe, dist/FONT-LICENSES.md, dist/font-licenses, dist/text-library-licenses `
+            -Path dist/kosmo.exe, build/release/fixpoint.exe, build/release/yoggy.exe, `
+                  build/release/libmerenda_nimkit.dll, dist/FONT-LICENSES.md, dist/font-licenses, dist/text-library-licenses `
             -DestinationPath $archive `
             -Force
 

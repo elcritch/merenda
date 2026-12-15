@@ -4,6 +4,8 @@
 
 - Kosmo releases now include native Mac apps for both Intel and Apple silicon.
   The installer selects the matching archive automatically.
+- Release archives now include Fixpoint, Yoggy and the matching NimKit shared
+  library. The static Linux musl archive remains Kosmo-only.
 
 ## 0.37.0
 

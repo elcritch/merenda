@@ -25,6 +25,8 @@ proc buildNimkitDynlib*() =
     args.add "--path:" & path
   when defined(merenda.devControl):
     args.add "-d:merenda.devControl"
+  when defined(merenda.softwareRenderer):
+    args.add "-d:merenda.softwareRenderer"
   when defined(merenda.bindingsOnly):
     args.add "-d:merenda.bindingsOnly"
   args.addDownloadFlags()
@@ -65,6 +67,8 @@ when isMainModule:
     config.nimArgs.add "--path:" & path
   when defined(merenda.devControl):
     config.nimArgs.add "-d:merenda.devControl"
+  when defined(merenda.softwareRenderer):
+    config.nimArgs.add "-d:merenda.softwareRenderer"
   config.nimArgs.addDownloadFlags()
   when terminalEnabled:
     config.nimArgs.add "-d:features.merenda.terminal"
@@ -85,6 +89,11 @@ when isMainModule:
       "-framework", "Metal", "-framework", "OpenGL", "-framework", "QuartzCore",
       "-framework", "Security", "-lobjc", "-lc++",
     ]
+    let arch = getEnv("MERENDA_MACOS_ARCH")
+    if arch.len > 0:
+      let cpu = (if arch == "x86_64": "amd64" else: arch)
+      config.nimArgs.add ["--cpu:" & cpu, "--passC:-arch " & arch]
+      config.linkerArgs.add ["-arch", arch]
   elif defined(linux):
     config.linkerArgs =
       pkgConfigFlags(
@@ -94,11 +103,14 @@ when isMainModule:
       )
       .splitWhitespace() & @["-lutil", "-lstdc++", "-pthread"]
   elif defined(freebsd):
-    config.linkerArgs = @["-lutil", "-lbacktrace", "-lc++", "-pthread"]
+    config.linkerArgs = @[
+      "-L/usr/local/lib", "-Wl,-rpath,/usr/local/lib", "-lutil", "-lbacktrace", "-lc++",
+      "-pthread",
+    ]
   elif defined(windows):
     config.linkerArgs = @[
-      "-lstdc++", "-lpsapi", "-lws2_32", "-luser32", "-lgdi32", "-lshell32", "-lole32",
-      "-limm32",
+      "-static-libgcc", "-Wl,-Bstatic", "-lstdc++", "-lwinpthread", "-Wl,-Bdynamic",
+      "-lpsapi", "-lws2_32", "-luser32", "-lgdi32", "-lshell32", "-lole32", "-limm32",
     ]
   config.libraryNameStrdefine = true
   # -d:merenda.bindingsOnly regenerates bindings for an existing library.
@@ -113,4 +125,5 @@ when isMainModule:
   mkDir(nimkitDynlibDir)
   mkDir(nimkitBindingsDir)
   cpFile(config.nativeLibraryPath, stagedLibrary)
-  config.generateNativeDynlibBindings(libraryPath = stagedLibrary)
+  let layoutLibrary = getEnv("MERENDA_LAYOUT_LIBRARY", stagedLibrary)
+  config.generateNativeDynlibBindings(libraryPath = layoutLibrary)

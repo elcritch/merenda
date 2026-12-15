@@ -260,7 +260,7 @@ Write-Output ('Installed ' + $link)
       ],
     )
 
-proc build(app: InstallApp, buildDir: string) =
+proc build(app: InstallApp, buildDir: string, forRelease = false) =
   echo "Building ", app.name
   when defined(macosx):
     if app.command == "kosmo":
@@ -273,6 +273,17 @@ proc build(app: InstallApp, buildDir: string) =
     binary = cacheDir / addFileExt(app.command, ExeExt)
   createDir(cacheDir)
   var flags = @["c", "--hints:off", "--nimcache:" & cacheDir, "--out:" & binary]
+  if forRelease:
+    flags.add ["--opt:size", "--debugger:off"]
+    when defined(macosx):
+      let arch = getEnv("MERENDA_MACOS_ARCH")
+      if arch.len > 0:
+        let cpu = (if arch == "x86_64": "amd64" else: arch)
+        flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
+    when defined(windows):
+      flags.add ["--passL:-static-libgcc", "--passL:-static-libstdc++"]
+      if getEnv("KOSMO_WINDOWS_RENDERER") == "software":
+        flags.add "-d:merenda.softwareRenderer"
   var library: string
   if app.sharedNimkit:
     let builtLibrary = buildDir.parentDir / nimkitLibraryName
@@ -281,10 +292,14 @@ proc build(app: InstallApp, buildDir: string) =
       flags.add "-d:nativeLibrary=@executable_path/../Frameworks/" &
         library.extractFilename
     elif defined(linux) or defined(bsd) or defined(windows):
-      # Keep each executable paired with the library it was built against.
-      let fingerprint = $secureHashFile(builtLibrary)
-      library =
-        buildDir / (app.command & "-nimkit-" & fingerprint & builtLibrary.splitFile.ext)
+      # Release apps ship together. Independent local installs need distinct names.
+      if forRelease:
+        library = buildDir / nimkitLibraryName
+      else:
+        let fingerprint = $secureHashFile(builtLibrary)
+        library =
+          buildDir /
+          (app.command & "-nimkit-" & fingerprint & builtLibrary.splitFile.ext)
       flags.add "-d:nativeLibrary=" & library.extractFilename
       when defined(linux) or defined(bsd):
         flags.add "--passL:" & quoteShell("-Wl,-rpath,$ORIGIN")
@@ -312,7 +327,7 @@ proc build(app: InstallApp, buildDir: string) =
       copyFile("deps/harfnim/LICENSE", docs / "text-library-licenses" / "harfnim.txt")
     let builtBinary = buildDir / binary.extractFilename
     moveFile(binary, builtBinary)
-    if library.len > 0:
+    if library.len > 0 and not forRelease:
       writeFile(buildDir / "nimkit-library.txt", library.extractFilename & "\n")
     echo "Built ", builtBinary
   else:
@@ -453,6 +468,11 @@ proc runApps(
       install(app, buildRoot / app.command)
 
 when isMainModule:
+  if paramCount() == 1 and paramStr(1) == "release":
+    for app in apps:
+      if app.sharedNimkit:
+        build(app, absolutePath("build/release"), forRelease = true)
+    quit(QuitSuccess)
   const usage =
     "Usage: install_local build|install fixpoint|yoggy|kosmo [...] [--skip-atlas]"
   if paramCount() < 2 or paramStr(1) notin ["build", "install"]:
