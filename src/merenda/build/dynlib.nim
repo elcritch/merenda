@@ -21,6 +21,10 @@ proc addDownloadFlags(args: var seq[string]) =
 proc buildNimkitDynlib*() =
   ## Run Binny with the compiler and package paths of the calling project.
   var args = @[getCurrentCompilerExe(), "e"]
+  when defined(windows):
+    # Binny scans objdump output that includes both DLL exports and unwind data.
+    # The full NimKit DLL exceeds NimScript's default iteration budget.
+    args.add "--maxLoopIterationsVM:100000000"
   for path in querySettingSeq(MultipleValueSetting.searchPaths):
     args.add "--path:" & path
   when defined(merenda.devControl):
