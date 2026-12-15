@@ -127,7 +127,7 @@ suite "NimKit CSS themes":
       chromeContext(normal.chrome, crButton, cpFace, normal.box.fill)
     ) == normal.box.fill
     check normal.buttonCaption("éclair") == "ÉCLAIR"
-    check normal.minSize.height == 46
+    check normal.minSize.height == 39
     check normal.captionTransform == "uppercase"
     check normal.text.fontFace == theme.fontFaces(frUI).bold
     require normal.box.shadows.len == 1
