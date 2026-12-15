@@ -1,5 +1,13 @@
 # Changes
 
+## 0.37.2
+
+- NimKit compiles faster by keeping Pixie's paint converter and KiwiBerry's
+  numeric converters out of unrelated modules. If your code relied on these
+  implicit conversions through NimKit, import `pixie` or `kiwiberry` directly.
+- FreeBSD can build and load the NimKit shared library with terminal support
+  enabled, including when building Kosmo.
+
 ## 0.37.1
 
 - `nim install_apps` now builds the selected apps before installing them.
