@@ -22,20 +22,10 @@ import ../text/textfields
 import ../themes
 import ../view/views
 import ./windows
+import ./settingsidentifiers
+export settingsidentifiers
 
 type
-  SettingsTheme = enum
-    stDarkBSD
-    stAqua
-    stMacOS
-    stMacOSDark
-    stMacOSAdaptive
-    stPeachy
-    stSynthwave83
-    stPunch
-    stSeafoam
-    stSeafoamDark
-
   AppearanceHandler* = proc(appearance: Appearance) {.closure.}
   InvertScrollingHandler* = proc(inverted: bool) {.closure.}
   UiScaleHandler* = proc(scale: float32) {.closure.}
@@ -150,9 +140,6 @@ type
     ## Merenda's standalone settings panel around the shared settings pages.
     xWindow: Panel
     xContentView: View
-
-import ./settingsidentifiers
-export settingsidentifiers
 
 const
   FontCatalogBatchSize = 1
@@ -586,55 +573,6 @@ const TextStyleRoles = [
   srCascadingRowItem,
 ]
 
-func title(theme: SettingsTheme): string =
-  case theme
-  of stDarkBSD: "DarkBSD"
-  of stAqua: "Aqua"
-  of stMacOS: "macOS"
-  of stMacOSDark: "macOS Dark"
-  of stMacOSAdaptive: "macOS Adaptive"
-  of stPeachy: "Peachy"
-  of stSynthwave83: "Synthwave '83"
-  of stPunch: "Punch"
-  of stSeafoam: "Seafoam"
-  of stSeafoamDark: "Seafoam Dark"
-
-func themeIdentifier(theme: SettingsTheme): string =
-  case theme
-  of stDarkBSD: "darkbsd"
-  of stAqua: "aqua"
-  of stMacOS: "macos"
-  of stMacOSDark: "macos-dark"
-  of stMacOSAdaptive: "macos-adaptive"
-  of stPeachy: "peachy"
-  of stSynthwave83: "synthwave83"
-  of stPunch: "punch"
-  of stSeafoam: "seafoam"
-  of stSeafoamDark: "seafoam-dark"
-
-func settingsTheme(identifier: string): SettingsTheme =
-  case identifier.strip().toLowerAscii()
-  of "aqua":
-    stAqua
-  of "macos", "mac-os", "mac":
-    stMacOS
-  of "macos-dark", "macosdark", "mac-os-dark", "dark-macos":
-    stMacOSDark
-  of "macos-adaptive", "macosadaptive", "mac-os-adaptive", "adaptive", "adaptive-macos":
-    stMacOSAdaptive
-  of "peachy":
-    stPeachy
-  of "punch":
-    stPunch
-  of "seafoam", "seafoam-light":
-    stSeafoam
-  of "seafoam-dark", "dark-seafoam":
-    stSeafoamDark
-  of "synthwave83", "synthwave-83", "synthwave":
-    stSynthwave83
-  else:
-    stDarkBSD
-
 func hasSettingsBaseline(settings: MerendaSettings): bool =
   settings.theme.len > 0 or settings.appearance.theme.isInitialized
 
@@ -973,9 +911,10 @@ proc themeDidChange(settings: MerendaSettingsController, sender: DynamicAgent) =
         else:
           SettingsTheme(index).themeIdentifier()
       )
-      settings.applyAppearance()
       if not settings.themeHandler.isNil:
         settings.themeHandler(settings.committedThemeIdentifier())
+      # Appearance observers need the newly selected identifier.
+      settings.applyAppearance()
       settings.noteSessionChange()
 
 proc fontSizeDidChange(settings: MerendaSettingsController, sender: DynamicAgent) =
@@ -1115,9 +1054,10 @@ proc resetToDefaults*(settings: MerendaSettingsController) =
   settings.fontPickerController.selectFont(
     settings.previewFonts[settings.activeFontRole]
   )
-  settings.applyAppearance()
   if not settings.themeHandler.isNil:
     settings.themeHandler(settings.committedThemeIdentifier())
+  # Appearance observers need the newly selected identifier.
+  settings.applyAppearance()
   if not settings.invertScrollingHandler.isNil:
     settings.invertScrollingHandler(settings.invertScrolling)
   if not settings.uiScaleHandler.isNil:
