@@ -1,4 +1,5 @@
 on:
+  workflow_dispatch:
   push:
     branches:
     - "main"
@@ -83,7 +84,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: >-
+              ${{ (github.event_name == 'workflow_dispatch' || github.run_attempt > 1)
+                  && 'macos-15-intel' || 'macos-15' }}
             nimversion: '2.2.12'
             display: none
             nimargs: ''
@@ -297,8 +300,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Leave Apple silicon capacity for the native Metal tests on PRs.
-          - os: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+          - os: >-
+              ${{ (github.event_name == 'workflow_dispatch' || github.run_attempt > 1)
+                  && 'macos-15-intel' || 'macos-15' }}
             nimversion: '2.2.12'
             display: none
             nimargs: ''
