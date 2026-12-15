@@ -5,6 +5,9 @@
 - NimKit compiles faster by keeping Pixie's paint converter and KiwiBerry's
   numeric converters out of unrelated modules. If your code relied on these
   implicit conversions through NimKit, import `pixie` or `kiwiberry` directly.
+- Compiling Kosmo against the NimKit shared library skips FigDraw's OpenGL
+  and Vulkan renderers. Rebuild the library and bindings with `nim buildDynlib`
+  to pick up the narrower imports in the generated bindings.
 - FreeBSD can build and load the NimKit shared library with terminal support
   enabled, including when building Kosmo.
 

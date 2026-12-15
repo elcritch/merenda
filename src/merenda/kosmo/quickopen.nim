@@ -3,7 +3,7 @@
 import std/[algorithm, math, monotimes, os, strutils, tables, times]
 
 import sigils/[core, threads]
-from figdraw import ZLevel
+from figdraw/figbasics import ZLevel
 
 import ../foundation/backrefs
 import merenda/nimkit
