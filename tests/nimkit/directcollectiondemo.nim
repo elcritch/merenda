@@ -232,7 +232,7 @@ suite "editable virtual collection demo":
       let field = TextField(stack.arrangedSubviews[1])
       check field{vpCacheIntrinsicSize} == cache
       require window.makeFirstResponder(field)
-      let editor = TextView(field.currentEditor)
+      let editor = field.currentEditor
       editor.selectedRange = initTextRange(1, 2)
       check window.dispatchTextComposition(
         HostTextComposition(text: "かな", selectedStart: 1, replacementStart: -1)

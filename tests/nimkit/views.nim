@@ -6,6 +6,7 @@ import merenda/foundation/backrefs
 import merenda/nimkit
 import merenda/nimkit/responder/responders as nimkitResponders
 import merenda/nimkit/view/viewgeometry
+import ./fixtures/vieworder
 
 type
   MouseSpyView = ref object of View
@@ -579,20 +580,20 @@ suite "nimkit views":
     parent.insertSubview(second, 0)
     parent.addSubview(third, positioned = svpBelow, relativeTo = first)
 
-    check parent.subviews == @[View(second), View(third), View(first)]
+    check sameViews(parent.subviews, second, third, first)
     check third.superview == parent
-    check parent.addedSubviews == @[View(first), View(second), View(third)]
+    check sameViews(parent.addedSubviews, first, second, third)
 
     check parent.replaceSubview(third, replacement)
     check third.superview.isNil
     check replacement.superview == parent
-    check parent.subviews == @[View(second), View(replacement), View(first)]
+    check sameViews(parent.subviews, second, replacement, first)
 
     parent.sortSubviews(
       proc(a, b: View): int =
         cmp(a.tag, b.tag)
     )
-    check parent.subviews == @[View(second), View(replacement), View(first)]
+    check sameViews(parent.subviews, second, replacement, first)
 
   test "layout lifecycle runs selector hooks before display cleanup":
     let
@@ -1337,8 +1338,8 @@ suite "nimkit views":
 
     check child.superview == parent
     check nimkitResponders.nextResponder(Responder(child)) == Responder(parent)
-    check parent.addedSubviews == @[View(child)]
-    check child.superviews == @[View(parent)]
+    check sameViews(parent.addedSubviews, child)
+    check sameViews(child.superviews, parent)
     check child.events == @["willSuperview", "didSuperview"]
     check parent.events == @["didAddSubview"]
 
@@ -1346,7 +1347,7 @@ suite "nimkit views":
 
     check child.superview.isNil
     check nimkitResponders.nextResponder(Responder(child)).isNil
-    check parent.removedSubviews == @[View(child)]
+    check sameViews(parent.removedSubviews, child)
     check child.superviews.len == 2
     check child.superviews[1].isNil
     check child.events ==

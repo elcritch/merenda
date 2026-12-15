@@ -44,7 +44,9 @@ proc newTodoRow(controller: TodoTableController, title: string): TableRowValue =
   tableRow(
     identifier,
     objectValue = toObj(title),
-    cells = [tableCell(TodoDoneColumn, false), tableCell(TodoTitleColumn, title)],
+    cells = [
+      tableCell(TodoDoneColumn, toObj(false)), tableCell(TodoTitleColumn, toObj(title))
+    ],
   )
 
 proc focusInput(controller: TodoTableController) =

@@ -104,21 +104,16 @@ suite "nimkit object values":
     expect ObjectValueError:
       discard text.requireInt()
 
-  test "object value converters coerce native values":
-    let
-      text: ObjectValue = "abc"
-      number: ObjectValue = 42
-      ratio: ObjectValue = 2.5
-      enabled: ObjectValue = true
-      cell = tableCell("score", 31)
-      parsed = initObjectParseResult(7)
+  test "native values require explicit conversion to ObjectValue":
+    static:
+      doAssert not compiles(tableCell("score", 31))
+      doAssert not compiles(initObjectParseResult("abc"))
 
-    check text.requireString() == "abc"
-    check number.requireInt() == 42
-    check ratio.requireFloat() == 2.5
-    check enabled.requireBool()
-    check cell.value.requireInt() == 31
-    check parsed.value.requireInt() == 7
+    check toObj(42).requireInt() == 42
+    check toObj(2.5).requireFloat() == 2.5
+    check toObj(true).requireBool()
+    check tableCell("score", toObj(31)).value.requireInt() == 31
+    check initObjectParseResult(toObj(7)).value.requireInt() == 7
 
   test "default parser returns typed values and structured errors":
     let parsedInt = parseObjectValue("42", initObjectParseContext(expectedKind = ovInt))

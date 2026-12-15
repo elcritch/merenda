@@ -3,6 +3,7 @@ import std/unittest
 import sigils/core
 
 import merenda/nimkit
+import ./fixtures/vieworder
 
 type AccessibilitySpy = ref object of Agent
   notifications: seq[AccessibilityNotification]
@@ -110,11 +111,11 @@ suite "nimkit accessibility":
     group.addSubview(button)
     root.addSubview(group)
 
-    check root.accessibilityChildren() == @[View(button)]
+    check sameViews(root.accessibilityChildren(), button)
 
     group.accessibilityLabel = "Group"
-    check root.accessibilityChildren() == @[group]
-    check group.accessibilityChildren() == @[View(button)]
+    check sameViews(root.accessibilityChildren(), group)
+    check sameViews(group.accessibilityChildren(), button)
 
   test "accessibility traversal orders descendants and hit-tests semantic elements":
     let
@@ -127,16 +128,15 @@ suite "nimkit accessibility":
     root.addSubview(group)
     root.addSubview(checkbox)
 
-    check root.orderedAccessibilityDescendants() == @[View(button), View(checkbox)]
+    check sameViews(root.orderedAccessibilityDescendants(), button, checkbox)
 
     group.accessibilityLabel = "Group"
-    check root.orderedAccessibilityDescendants() ==
-      @[group, View(button), View(checkbox)]
+    check sameViews(root.orderedAccessibilityDescendants(), group, button, checkbox)
 
     var iterated: seq[View]
     for element in root.accessibilityDescendants():
       iterated.add element
-    check iterated == @[group, View(button), View(checkbox)]
+    check sameViews(iterated, group, button, checkbox)
 
     check root.accessibilityElementAtPoint(initPoint(16, 16)) == View(button)
     check root.accessibilityElementAtPoint(initPoint(112, 72)) == group

@@ -292,67 +292,67 @@ func emptyObjectValue*(): ObjectValue =
 func validationFailureValue*(error: ObjectValidationError): ObjectValue =
   ObjectValue(kind: ovValidationFailure, validationError: error)
 
-converter toObj*(value: string): ObjectValue =
+proc toObj*(value: string): ObjectValue =
   ObjectValue(kind: ovString, text: value)
 
-converter toObj*(value: int): ObjectValue =
+proc toObj*(value: int): ObjectValue =
   ObjectValue(kind: ovInt, intValue: value)
 
-converter toObj*(value: float): ObjectValue =
+proc toObj*(value: float): ObjectValue =
   ObjectValue(kind: ovFloat, floatValue: value)
 
-converter toObj*(value: float32): ObjectValue =
+proc toObj*(value: float32): ObjectValue =
   ObjectValue(kind: ovFloat, floatValue: value.float)
 
-converter toObj*(value: bool): ObjectValue =
+proc toObj*(value: bool): ObjectValue =
   ObjectValue(kind: ovBool, boolValue: value)
 
-converter toObj*(value: ObjectTemporalValue): ObjectValue =
+proc toObj*(value: ObjectTemporalValue): ObjectValue =
   ObjectValue(kind: ovTemporal, temporalValue: value)
 
-converter toObj*(value: ObjectDateValue): ObjectValue =
+proc toObj*(value: ObjectDateValue): ObjectValue =
   toObj(initObjectTemporalValue(value))
 
-converter toObj*(value: ObjectTimeValue): ObjectValue =
+proc toObj*(value: ObjectTimeValue): ObjectValue =
   toObj(initObjectTemporalValue(value))
 
-converter toObj*(value: DateTime): ObjectValue =
+proc toObj*(value: DateTime): ObjectValue =
   toObj(initObjectTemporalValue(value))
 
-converter toObj*(value: Time): ObjectValue =
+proc toObj*(value: Time): ObjectValue =
   toObj(initObjectTemporalValue(value))
 
-converter toObj*(value: Color): ObjectValue =
+proc toObj*(value: Color): ObjectValue =
   ObjectValue(kind: ovColor, colorValue: value)
 
-converter toObj*(value: ImageResource): ObjectValue =
+proc toObj*(value: ImageResource): ObjectValue =
   if value.isNil:
     return nilObjectValue()
   ObjectValue(kind: ovImage, imageValue: initObjectImageValue(value))
 
-converter toObj*(value: ObjectImageValue): ObjectValue =
+proc toObj*(value: ObjectImageValue): ObjectValue =
   ObjectValue(kind: ovImage, imageValue: value)
 
-converter toObj*(value: ObjectAttributedTextValue): ObjectValue =
+proc toObj*(value: ObjectAttributedTextValue): ObjectValue =
   ObjectValue(kind: ovAttributedText, attributedTextValue: value)
 
-converter toObj*(value: TextStorage): ObjectValue =
+proc toObj*(value: TextStorage): ObjectValue =
   if value.isNil:
     return nilObjectValue()
   ObjectValue(
     kind: ovAttributedText, attributedTextValue: initObjectAttributedTextValue(value)
   )
 
-converter toObj*(value: ObjectLinkValue): ObjectValue =
+proc toObj*(value: ObjectLinkValue): ObjectValue =
   ObjectValue(kind: ovLink, linkValue: value)
 
-converter toObj*(value: DynamicAgent): ObjectValue =
+proc toObj*(value: DynamicAgent): ObjectValue =
   if value.isNil:
     nilObjectValue()
   else:
     ObjectValue(kind: ovAgent, agentValue: value)
 
-converter toObj*(error: ObjectValidationError): ObjectValue =
+proc toObj*(error: ObjectValidationError): ObjectValue =
   validationFailureValue(error)
 
 func `==`*(a, b: ObjectDateValue): bool =

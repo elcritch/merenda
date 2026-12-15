@@ -8,6 +8,7 @@ import sigils/selectors
 import merenda/nimkit
 import merenda/nimkit/core/types as nimkitTypes
 import ./fixtures/rendergeometry
+import ./fixtures/vieworder
 
 type FixedIntrinsicView = ref object of View
   naturalSize: Size
@@ -387,7 +388,7 @@ suite "nimkit boxes":
     check box.isAccessibilityElement()
     check box.accessibilityRole() == arGroup
     check box.accessibilityLabel() == "Security"
-    check box.accessibilityChildren() == @[View(button)]
+    check sameViews(box.accessibilityChildren(), button)
 
     check separator.isAccessibilityElement()
     check separator.accessibilityRole() == arSeparator

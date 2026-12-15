@@ -15,6 +15,7 @@ import sigils/selectors
 
 import merenda/foundation/backrefs
 import merenda/nimkit
+import ./fixtures/vieworder
 
 when defined(macosx):
   proc submenu(item: NSMenuItem): NSMenu {.objc: "submenu".}
@@ -917,13 +918,13 @@ suite "nimkit menus":
     check root.mainMenu() == menu
     check root.menuBar().menu() == menu
     check root.contentView() == content
-    check root.arrangedSubviews() == @[View(root.menuBar()), content]
+    check sameViews(root.arrangedSubviews(), root.menuBar(), content)
 
     let replacement = newView()
     root.contentView = replacement
     check content.superview().isNil
     check root.contentView() == replacement
-    check root.arrangedSubviews() == @[View(root.menuBar()), replacement]
+    check sameViews(root.arrangedSubviews(), root.menuBar(), replacement)
 
     let replacementMenu = newMenu("Replacement")
     root.mainMenu = replacementMenu

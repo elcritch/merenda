@@ -6,6 +6,7 @@ import sigils/core
 import sigils/selectors
 
 import merenda/nimkit
+import ./fixtures/vieworder
 
 type FixedIntrinsicView = ref object of View
   naturalSize: Size
@@ -85,8 +86,8 @@ suite "nimkit split views":
     splitView.insertPane(third, 1)
     splitView.layoutSubtreeIfNeeded()
 
-    check splitView.panes() == @[View(first), View(third), View(second)]
-    check splitView.subviews() == @[View(first), View(third), View(second)]
+    check sameViews(splitView.panes(), first, third, second)
+    check sameViews(splitView.subviews(), first, third, second)
     check first.frame() == rect(0.0, 0.0, 98.0, 120.0)
     check third.frame() == rect(104.0, 0.0, 98.0, 120.0)
     check second.frame() == rect(208.0, 0.0, 98.0, 120.0)
@@ -324,7 +325,7 @@ suite "nimkit split views":
     check splitView.isPaneCollapsed(0)
     check left.frame().size.width == 0.0
     check right.frame() == rect(0.0, 0.0, 306.0, 100.0)
-    check splitView.accessibilityChildren() == @[View(right)]
+    check sameViews(splitView.accessibilityChildren(), right)
 
   test "split view state captures fractions and collapsed panes":
     let

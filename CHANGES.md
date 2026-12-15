@@ -1,7 +1,11 @@
 # Changes
 
-## Unreleased
+## 0.37.0
 
+- **Breaking change** — NimKit now requires explicit conversion to `ObjectValue`.
+  Use `let value = toObj(42)` and `tableCell("score", toObj(31))`. Existing
+  `toObj` calls work as before. This keeps 18 implicit conversions out of
+  overload resolution when compiling code that imports NimKit.
 - Yoggy installs Nim's tutorials and tools guide from nim-lang.org with the
   DevDocs set and lists them under Tutorials, so the overview's tutorial links
   open in Yoggy. A set installed earlier downloads them the first time one of

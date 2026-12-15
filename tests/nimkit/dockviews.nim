@@ -1,6 +1,7 @@
 import std/unittest
 
 import merenda/nimkit
+import ./fixtures/vieworder
 import ./fixtures/widgetflows
 
 suite "nimkit dock views":
@@ -59,18 +60,18 @@ suite "nimkit dock views":
     check dockView.len == 2
     check dockView.rootView() of SplitView
     check SplitView(dockView.rootView()).splitAxis == laHorizontal
-    check SplitView(dockView.rootView()).panes() == @[View(first), View(second)]
+    check sameViews(SplitView(dockView.rootView()).panes(), first, second)
 
     check dockView.splitPanel(first, third, dpBottom)
     check dockView.len == 3
     check first.superview() of SplitView
     check SplitView(first.superview()).splitAxis == laVertical
-    check SplitView(first.superview()).panes() == @[View(first), View(third)]
+    check sameViews(SplitView(first.superview()).panes(), first, third)
 
     check dockView.removePanel(third)
     check dockView.len == 2
     check first.superview() == dockView.rootView()
-    check SplitView(dockView.rootView()).panes() == @[View(first), View(second)]
+    check sameViews(SplitView(dockView.rootView()).panes(), first, second)
 
   test "drop targets follow center and nearest edge zones":
     let
