@@ -711,6 +711,10 @@ combo-box:disabled {
   color: var(--disabled-text-color);
 }
 
+combo-box-item:disabled {
+  color: var(--row-item-text-color-disabled);
+}
+
 combo-box-item:hover {
   border-color: rgba(0, 0, 0, 0);
   background: var(--combo-box-item-fill-highlighted);
