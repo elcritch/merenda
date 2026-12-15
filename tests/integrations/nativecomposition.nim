@@ -61,7 +61,7 @@ when defined(macosx):
         require not row.isNil
         let field = TextField(StackView(row.arrangedSubviews[0]).arrangedSubviews[1])
         require window.makeFirstResponder(field)
-        let editor = TextView(field.currentEditor)
+        let editor = field.currentEditor
         editor.selectAllText()
         let native =
           cast[NSWindow](WindowCocoa(window.nativeWindowOrNil()).nativeWindowHandle())
@@ -108,7 +108,7 @@ when defined(macosx):
         require not row.isNil
         let field = TextField(StackView(row.arrangedSubviews[0]).arrangedSubviews[1])
         require window.makeFirstResponder(field)
-        let editor = TextView(field.currentEditor)
+        let editor = field.currentEditor
         editor.selectAllText()
         let native =
           cast[NSWindow](WindowCocoa(window.nativeWindowOrNil()).nativeWindowHandle())

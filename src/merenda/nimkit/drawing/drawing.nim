@@ -1,4 +1,4 @@
-import std/[hashes, options, os, strutils, tables, unicode]
+import std/[algorithm, hashes, options, os, strutils, tables, unicode]
 
 import figdraw
 
@@ -581,6 +581,23 @@ proc coversSource(runs: openArray[StyledTextRun], byteLength, runeLength: int): 
     nextRune = int(run.runeEnd)
   nextByte == byteLength and nextRune == runeLength
 
+func layoutTabStops(stops: openArray[TextTabStop]): seq[TabStop] =
+  ## Stops in increasing location, as text layout expects them.
+  for stop in stops:
+    result.add TabStop(
+      location: max(stop.location, 0.0'f32),
+      align:
+        case stop.alignment
+        of taCenter: tsaCenter
+        of taRight: tsaRight
+        else: tsaLeft
+      ,
+    )
+  result.sort(
+    proc(left, right: TabStop): int =
+      cmp(left.location, right.location)
+  )
+
 proc fontStyleForAttributes(attributes: TextAttributes, style: TextStyle): FontStyle =
   let
     fontName = if attributes.fontName.len > 0: attributes.fontName else: style.fontName
@@ -617,6 +634,8 @@ proc fontStyleForAttributes(attributes: TextAttributes, style: TextStyle): FontS
   var paragraph = ParagraphStyle(
     firstLineIndent: attributes.paragraphStyle.firstLineHeadIndent,
     headIndent: attributes.paragraphStyle.headIndent,
+    tabStops: attributes.paragraphStyle.tabStops.layoutTabStops(),
+    tabInterval: max(attributes.paragraphStyle.defaultTabInterval, 0.0'f32),
     overflowWrap:
       if attributes.paragraphStyle.lineBreakMode == tlbmCharWrapping:
         owAnywhere
@@ -800,6 +819,18 @@ proc textLayoutForMeasurement*(
     alignment,
     wrap,
   )
+
+proc naturalTextWidth*(storage: TextStorage, style: TextStyle): float32 =
+  ## The unwrapped width of attributed text, as text layout places it.
+  if storage.isNil or storage.len == 0:
+    return
+  let layout = textLayoutForMeasurement(
+    bumpy.rect(0.0, 0.0, 100_000.0, max(style.fontSize * 4, 100.0'f32)),
+    storage,
+    style,
+    wrap = false,
+  )
+  max(layout.bounding.w, layout.maxSize.x)
 
 proc textLayout*(
     rect: nimkitTypes.Rect, storage: TextStorage, alignment = taLeft, wrap = false

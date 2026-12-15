@@ -77,6 +77,8 @@ const
   MarkdownTablePreferredCellWidth = 12
   MarkdownTableSeparatorWidth = 3
   MarkdownTableFontScale = 0.9'f32
+  MarkdownTableColumnGapScale = 1.6'f32
+    ## Space between tab-stop columns, in table font sizes; a rule sits in it.
   MarkdownTableViewportFraction = 0.9'f32
   MarkdownTableStripeAlpha = 0.20'f32
     ## Opacity of the rule color shading every other table body row.
@@ -313,6 +315,7 @@ type
     highlightsCode: bool ## Whether code blocks use the tree's highlight indexes.
     cachedCodeSpans: proc(index: int): seq[SyntaxTokenSpan] {.closure.}
     tableColumnLimit: int
+    tableCharacterWidth: float32 ## Cached width of a table grid character.
     definitionDepth: int ## Definitions the builder's text is nested in.
     tables: seq[MarkdownTablePresentation]
     headings: seq[MarkdownHeadingPresentation]
@@ -1186,6 +1189,7 @@ func childBuilder(builder: MarkdownBuilder): MarkdownBuilder =
     highlightsCode: builder.highlightsCode,
     cachedCodeSpans: builder.cachedCodeSpans,
     tableColumnLimit: builder.tableColumnLimit,
+    tableCharacterWidth: builder.tableCharacterWidth,
     definitionDepth: builder.definitionDepth,
   )
 
@@ -1731,6 +1735,42 @@ proc addTableCellLine(
   if rightPadding > 0:
     builder.add(" ".repeat(rightPadding), paddingAttributes)
 
+proc markdownTableCharacterWidth(style: MarkdownStyle): float32 =
+  ## The width of one character of the table grid's monospaced font.
+  let codeStyle = TextStyle(
+    color: style.textColor,
+    fontName: style.codeFontName,
+    fontFace: style.codeFontFace,
+    fontSize: max(style.bodyFontSize * MarkdownTableFontScale, 1.0'f32),
+  )
+  # Natural sizes include fixed overhead beyond the glyph advances, so measure
+  # the per-character step between two runs instead of a single character.
+  let
+    short = textNaturalSize("M".repeat(10), codeStyle).width
+    long = textNaturalSize("M".repeat(20), codeStyle).width
+  max((long - short) / 10.0'f32, 1.0'f32)
+
+proc tableWidthLimit(builder: var MarkdownBuilder): float32 =
+  ## The widest a table may be, in points: the grid's column limit.
+  if builder.tableCharacterWidth <= 0.0'f32:
+    builder.tableCharacterWidth = builder.style.markdownTableCharacterWidth()
+  let columns =
+    if builder.tableColumnLimit > 0:
+      builder.tableColumnLimit
+    else:
+      MarkdownTableDefaultColumnLimit
+  float32(columns) * builder.tableCharacterWidth
+
+func tabbedTableAttributes(
+    builder: MarkdownBuilder, attributes: TextAttributes
+): TextAttributes =
+  ## Table text in the proportional body font, one unwrapped line per row.
+  result = attributes
+  result.fontName = builder.style.bodyFontName
+  result.fontFace = builder.style.bodyFontFace
+  result.fontSize = max(builder.style.bodyFontSize * MarkdownTableFontScale, 1.0'f32)
+  result.paragraphStyle.lineBreakMode = tlbmClipping
+
 func tableTextAttributes(
     builder: MarkdownBuilder, attributes: TextAttributes
 ): TextAttributes =
@@ -1746,8 +1786,12 @@ func tableRowAttributes(
   result = tableAttributes
   if header:
     result.foregroundColor = builder.style.headingColor
-    result.fontName = builder.style.strongCodeFontName
-    result.fontFace = builder.style.strongCodeFontFace
+    if tableAttributes.fontName == builder.style.codeFontName:
+      result.fontName = builder.style.strongCodeFontName
+      result.fontFace = builder.style.strongCodeFontFace
+    else:
+      result.fontName = builder.style.strongFontName
+      result.fontFace = builder.style.strongFontFace
 
 proc addTableCell(
     builder: var MarkdownBuilder,
@@ -1770,6 +1814,137 @@ proc layoutTable(
   rows: seq[MarkdownTableRow],
   tableAttributes: TextAttributes,
 )
+
+func measurementStyle(attributes: TextAttributes): TextStyle =
+  TextStyle(
+    color: attributes.foregroundColor,
+    fontName: attributes.fontName,
+    fontFace: attributes.fontFace,
+    fontSize: max(attributes.fontSize, 1.0'f32),
+    language: attributes.language,
+  )
+
+func text(cell: MarkdownTableCell, range: Slice[int]): string =
+  for index in range:
+    result.add $cell.content[index]
+
+proc naturalWidth(cell: MarkdownTableCell, style: TextStyle): float32 =
+  if cell.content.len == 0:
+    return
+  newTextStorage(cell.text(0 ..< cell.content.len), cell.runs).naturalTextWidth(style)
+
+func fitsOneLine(cell: MarkdownTableCell): bool =
+  ## Whether the cell is plain text on one line, which tab stops can place.
+  if cell.images.len > 0:
+    return false
+  for value in cell.content:
+    if value == Rune('\n'):
+      return false
+  true
+
+proc layoutTabbedTable(
+    builder: var MarkdownBuilder,
+    rows: seq[MarkdownTableRow],
+    tableAttributes: TextAttributes,
+): bool =
+  ## Lay out each row as one line in the body font, placing columns with tab
+  ## stops at measured positions. Returns false, adding nothing, when a cell
+  ## needs more than one line or the table is wider than the width limit;
+  ## the monospaced grid wraps and scrolls those.
+  ##
+  ## TODO: A full table layout, with a view laying out each cell in its own
+  ## rect, would also wrap cells, show images in them and draw real borders.
+  var columnCount = 0
+  for row in rows:
+    columnCount = max(columnCount, row.cells.len)
+    for cell in row.cells:
+      if not cell.fitsOneLine():
+        return false
+  if columnCount == 0:
+    return false
+  let
+    style = tableAttributes.measurementStyle()
+    gap = max(tableAttributes.fontSize, 1.0'f32) * MarkdownTableColumnGapScale
+  var widths = newSeq[float32](columnCount)
+  for row in rows:
+    for index, cell in row.cells:
+      widths[index] = max(widths[index], cell.naturalWidth(style))
+  var tableWidth = gap * float32(columnCount - 1)
+  for width in widths:
+    tableWidth += width
+  if tableWidth > builder.tableWidthLimit():
+    return false
+
+  # Stops are measured from the paragraph's edge, before its indent.
+  let indent = tableAttributes.paragraphStyle.headIndent
+  var starts = newSeq[float32](columnCount)
+  var position = indent
+  for index, width in widths:
+    starts[index] = position
+    position += width + gap
+  let tableEnd = indent + tableWidth
+  var
+    separatorAttributes = tableAttributes
+    stripeColor = builder.style.ruleColor
+    bodyRowIndex = 0
+  separatorAttributes.foregroundColor = builder.style.ruleColor
+  stripeColor.a = MarkdownTableStripeAlpha
+  let tableStart = builder.runeLength
+
+  for rowIndex, row in rows:
+    if rowIndex > 0:
+      builder.add("\n", tableAttributes)
+    let rowBackground =
+      if not row.header and bodyRowIndex mod 2 == 1:
+        stripeColor
+      else:
+        Color()
+    if not row.header:
+      inc bodyRowIndex
+    var stops: seq[TextTabStop]
+    for index, cell in row.cells:
+      if index > 0:
+        stops.add initTextTabStop(starts[index] - gap / 2, taCenter)
+      case cell.alignment
+      of mtaLeft:
+        if index > 0:
+          stops.add initTextTabStop(starts[index])
+      of mtaCenter:
+        stops.add initTextTabStop(starts[index] + widths[index] / 2, taCenter)
+      of mtaRight:
+        stops.add initTextTabStop(starts[index] + widths[index], taRight)
+    # A last stop past the table's end carries the row's shading to its edge.
+    stops.add initTextTabStop(tableEnd + 1)
+    var rowAttributes = tableAttributes.withRowBackground(rowBackground)
+    rowAttributes.paragraphStyle.tabStops = stops
+    let rowSeparatorAttributes = block:
+      var attributes = separatorAttributes.withRowBackground(rowBackground)
+      attributes.paragraphStyle.tabStops = stops
+      attributes
+    for index, cell in row.cells:
+      if index > 0:
+        builder.add("\t", rowAttributes)
+        builder.add("│", rowSeparatorAttributes)
+      if index > 0 or cell.alignment != mtaLeft:
+        builder.add("\t", rowAttributes)
+      for runIndex in 0 ..< cell.runs.len:
+        let range = cell.runs.rangeAt(runIndex)
+        var attributes = cell.runs[runIndex].attributes.withRowBackground(rowBackground)
+        attributes.paragraphStyle.tabStops = stops
+        builder.add(cell.text(int(range.location) ..< range.maxIndex), attributes)
+    builder.add("\t", rowAttributes)
+    if row.header:
+      builder.add("\n", tableAttributes)
+      let ruleWidth = max(textNaturalSize("─".repeat(10), style).width / 10, 1.0'f32)
+      builder.add(
+        "─".repeat(max(int(round((tableEnd - indent) / ruleWidth)), 1)),
+        separatorAttributes,
+      )
+  builder.tables.add MarkdownTablePresentation(
+    range: initTextRange(tableStart, builder.runeLength - tableStart)
+  )
+  builder.hasTables = true
+  true
 
 proc layoutTable(
     builder: var MarkdownBuilder,
@@ -2446,21 +2621,31 @@ proc renderTable(
     table: int,
     attributes: TextAttributes,
 ) =
+  proc tableRows(
+      builder: var MarkdownBuilder, tableAttributes: TextAttributes
+  ): seq[MarkdownTableRow] =
+    for section in chunk.children(table):
+      case chunk[section].kind
+      of dkTableHead, dkTableBody:
+        for row in chunk.children(section):
+          if chunk[row].kind == dkRow:
+            builder.addTableRow(
+              result, chunk, row, chunk[section].kind == dkTableHead, tableAttributes
+            )
+      of dkRow:
+        builder.addTableRow(result, chunk, section, false, tableAttributes)
+      else:
+        discard
+
+  let
+    imageUrlCount = builder.imageUrls.len
+    tabbedAttributes = builder.tabbedTableAttributes(attributes)
+  if builder.layoutTabbedTable(builder.tableRows(tabbedAttributes), tabbedAttributes):
+    return
+  # Render the cells again in the grid's monospaced font.
+  builder.imageUrls.setLen(imageUrlCount)
   let tableAttributes = builder.tableTextAttributes(attributes)
-  var rows: seq[MarkdownTableRow]
-  for section in chunk.children(table):
-    case chunk[section].kind
-    of dkTableHead, dkTableBody:
-      for row in chunk.children(section):
-        if chunk[row].kind == dkRow:
-          builder.addTableRow(
-            rows, chunk, row, chunk[section].kind == dkTableHead, tableAttributes
-          )
-    of dkRow:
-      builder.addTableRow(rows, chunk, section, false, tableAttributes)
-    else:
-      discard
-  builder.layoutTable(rows, tableAttributes)
+  builder.layoutTable(builder.tableRows(tableAttributes), tableAttributes)
 
 proc appendArticleBlocks(tree: DocTree, item: DocBlock, blocks: var seq[DocBlock]) =
   ## Division elements have no paint or paragraph style of their own.
@@ -3716,18 +3901,7 @@ proc resolvedDefaultMarkdownUrlAssetLoader(): UrlAssetLoader =
   defaultMarkdownUrlAssetLoader
 
 proc markdownTableCharacterWidth(view: MarkdownView): float32 =
-  let codeStyle = TextStyle(
-    color: view.xMarkdownStyle.textColor,
-    fontName: view.xMarkdownStyle.codeFontName,
-    fontFace: view.xMarkdownStyle.codeFontFace,
-    fontSize: max(view.xMarkdownStyle.bodyFontSize * MarkdownTableFontScale, 1.0'f32),
-  )
-  # Natural sizes include fixed overhead beyond the glyph advances, so measure
-  # the per-character step between two runs instead of a single character.
-  let
-    short = textNaturalSize("M".repeat(10), codeStyle).width
-    long = textNaturalSize("M".repeat(20), codeStyle).width
-  max((long - short) / 10.0'f32, 1.0'f32)
+  view.xMarkdownStyle.markdownTableCharacterWidth()
 
 proc markdownTableColumnLimit(view: MarkdownView): int =
   if view.isNil:
