@@ -196,8 +196,8 @@ button {
   -nimkit-font-face: var(--font-ui-face-bold);
   font-size: 15px;
   -nimkit-caption-transform: uppercase;
-  -nimkit-minimum-size: 0px 46px;
-  -nimkit-text-insets: 10px 22px;
+  -nimkit-minimum-size: 0px 39px;
+  -nimkit-text-insets: 7px 22px;
   box-shadow: var(--punch-shadow);
 }
 

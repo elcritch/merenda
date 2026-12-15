@@ -1,5 +1,23 @@
-import std/[os, tempfiles, unittest]
+import std/[math, os, tempfiles, unittest]
 import merenda/nimkit
+
+proc luminance(value: Color): float32 =
+  proc linear(channel: float32): float32 =
+    (
+      if channel <= 0.04045'f32:
+        channel / 12.92'f32
+      else:
+        pow((channel + 0.055'f32) / 1.055'f32, 2.4'f32)
+    )
+
+  0.2126'f32 * linear(value.r) + 0.7152'f32 * linear(value.g) +
+    0.0722'f32 * linear(value.b)
+
+proc contrast(first, second: Color): float32 =
+  let
+    a = first.luminance()
+    b = second.luminance()
+  (max(a, b) + 0.05'f32) / (min(a, b) + 0.05'f32)
 
 suite "NimKit content themes":
   test "one palette applies to views without engine types":
@@ -63,3 +81,27 @@ suite "NimKit content themes":
     for theme in themes:
       check theme.validContentTheme()
     check fileExists(directory / "licenses" / "catppuccin.txt")
+
+  test "every reader palette shades code blocks evenly without a border":
+    let root = createTempDir("nimkit-code-shading-", "")
+    defer:
+      removeDir(root)
+    var themes = discoverContentThemes(installBundledContentThemes(root))
+    themes.add initContentTheme()
+    for theme in themes:
+      checkpoint(theme.name)
+      var style = initMarkdownStyle()
+      style.applyContentTheme(theme)
+      let
+        paper = style.backgroundColor
+        fill = style.codeBlockStyle.backgroundColor
+      check style.codeBlockStyle.outlineWidth == 0
+      check abs(contrast(paper, fill) - 1.09'f32) < 0.005'f32
+      # The shade moves toward the text: lighter on dark paper, darker on light.
+      check (fill.luminance() > paper.luminance()) ==
+        (style.textColor.luminance() > paper.luminance())
+    let light = initMarkdownStyle()
+    check light.codeBlockStyle.outlineWidth == 0
+    check abs(
+      contrast(light.backgroundColor, light.codeBlockStyle.backgroundColor) - 1.09'f32
+    ) < 0.005'f32

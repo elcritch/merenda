@@ -8,19 +8,25 @@ import merenda/nimkit/core as nimkitCore
 import
   merenda/nimkit/
     [accessibility, app, controls, mainthread, responder, text, view, viewgeometry]
+import ./dialogs
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
 
-import ./[github, hintsmode, viewerbuttons, viewersearch, vscodegrammars]
+import ./[github, hintsmode, projecttabs, viewerbuttons, viewersearch, vscodegrammars]
 
 export github
 
 const
   KosmoGitHubTabIdentifier* = "kosmo.github"
+    ## Namespace for project-specific identifiers returned by `gitHubTabIdentifier`.
   GitHubDefaultRefreshIntervalMilliseconds* = 180_000
   GitHubRefreshDebounceInterval = initDuration(milliseconds = 300)
   GitHubWorkspaceRefreshCooldown = initDuration(seconds = 30)
+
+proc gitHubTabIdentifier*(rootPath: string): string =
+  ## Return the stable document identifier for a project's GitHub viewer.
+  projectTabIdentifier(KosmoGitHubTabIdentifier, rootPath)
 
 type
   GitHubRequestControl = object
@@ -499,7 +505,7 @@ proc confirmMerge(
     )
     weakPanel = panel.unsafeWeakRef()
     mergeResponse = alert.buttonResponse(1)
-  alert.window.setInheritedAppearance(parent.effectiveAppearance())
+  alert.window.followDialogOwner(parent)
   var session: ModalSession
   alert.prepareForModal(
     proc(response: int) =

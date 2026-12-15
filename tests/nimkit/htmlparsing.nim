@@ -65,6 +65,27 @@ suite "HTML documents":
     check tree[0][2].alignment == daCenter
     check dfHeaderCell in tree[0][2].flags
 
+  test "table cells keep button text and read as one line without decoration":
+    # Shaped like a pricing table: a sortable header and a provider name in
+    # buttons, an icon beside the name, a tag in its own block, invisible
+    # digits that align prices, and an old price struck through by a class.
+    check outline(
+      "<table><tr><th><button>Provider<svg></svg></button>" &
+        "<tr><td><button><img alt=Favicon src=f.png> <span>Crusoe</span></button>" &
+        "<img alt=\"\" src=flag.svg><div>27% off</div>" &
+        "<td><span class=line-through>$0.29</span>" &
+        "<span>$0.21<span aria-hidden=true>00</span></span></table>"
+    ) ==
+      "(table (row (cell \"Provider\")) (row (cell (span \"Crusoe\") " &
+      "(division \" 27% off\")) (cell (strike class=\"line-through\" \"$0.29\") " &
+      "\" \" (span \"$0.21\"))))"
+    # Outside tables, buttons are still controls, decorative images still
+    # show, and a hidden block keeps its content.
+    check outline(
+      "<p>a<button>b</button> c<img alt=\"\" src=i></p>" &
+        "<div aria-hidden=true><p>kept</p></div>"
+    ) == """(paragraph "a c" (image src="i" alt="")) (division (paragraph "kept"))"""
+
   test "definition terms and descriptions close each other":
     check outline("<dl><dt>term<dd>desc<dt>next</dl>") ==
       """(definitionlist (term "term") (definition "desc") (term "next"))"""

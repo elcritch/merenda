@@ -633,7 +633,8 @@ sibling body
         renders = buildRenders(view)
       check rendered.startsWith("Before\n")
       check rendered.endsWith("After")
-      check rendered.contains("[mermaid]\nunsupportedDiagram")
+      check rendered.contains("unsupportedDiagram")
+      check not rendered.contains("[mermaid]")
       check not rendered.contains("A[Build & test]")
       check not rendered.contains("Alice->>Bob")
 
@@ -1327,7 +1328,8 @@ echo "fenced"
       rendered = storage.stringValue()
 
     check rendered.contains("Use inline() here.")
-    check rendered.contains("[nim]\necho \"fenced\"")
+    check rendered.contains("echo \"fenced\"")
+    check "[nim]" notin rendered
     check rendered.contains("echo \"indented\"")
     check storage.attributesFor("inline()").fontName == style.codeFontName
     check storage.attributesFor("echo \"fenced\"").fontName == style.codeFontName
@@ -1336,7 +1338,78 @@ echo "fenced"
     check storage.attributesFor("\"fenced\"").foregroundColor ==
       style.syntaxTokenColors[stcString]
     check storage.attributesFor("echo \"indented\"").foregroundColor == style.codeColor
-    check storage.attributesFor("[nim]").foregroundColor == style.mutedColor
+
+  test "code block languages show as faint click-through tags at the top right":
+    let view =
+      newMarkdownView("```nim\nlet value = 1\n```\n", frame = rect(0, 0, 480, 320))
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    discard view.buildRenders()
+    let source = view.textStorage().stringValue()
+    check "[nim]" notin source
+    let labels = view.markdownCodeLanguageLabelsForTest()
+    require labels.len == 1
+    let
+      tag = labels[0]
+      codeRect = view.textView().textRangeRect(
+          initTextRange(source.runeIndexOf("let value"), "let value = 1".runeLen)
+        )
+      center = initPoint(tag.frame.maxX - 4, tag.frame.minY + tag.frame.size.height / 2)
+    check tag.language == "nim"
+    check tag.frame.minX <= codeRect.minX
+    # The fitted block grows so the tag sits beside its code, not over it.
+    check tag.frame.maxX >= codeRect.maxX + 12
+    check abs(tag.frame.minY - codeRect.minY) <= 2
+    check tag.color.a < view.markdownStyle.mutedColor.a
+    check view.textView().hitTest(center) != tag.label
+
+  test "code blocks keep a clear gap from neighboring code blocks and text":
+    let view = newMarkdownView(
+      "Intro text\n\n```nim\nlet one = 1\n```\n\n```nim\nlet two = 2\n```\n",
+      frame = rect(0, 0, 480, 320),
+    )
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    let
+      source = view.textStorage().stringValue()
+      padding = view.markdownStyle.codeBlockStyle.padding
+      textView = view.textView()
+      intro = textView.textRangeRect(
+        initTextRange(source.runeIndexOf("Intro"), "Intro text".runeLen)
+      )
+      one = textView.textRangeRect(
+        initTextRange(source.runeIndexOf("let one"), "let one = 1".runeLen)
+      )
+      two = textView.textRangeRect(
+        initTextRange(source.runeIndexOf("let two"), "let two = 2".runeLen)
+      )
+    # Panels extend by their padding, so measure the gap between panels.
+    check two.minY - padding.top - (one.maxY + padding.bottom) >= 12
+    check one.minY - padding.top - intro.maxY >= 12
+
+  test "code block panels line up with the surrounding text":
+    # The panel's edge, not the code inside it, sits on the text column, in
+    # both a fenced block and a wrapping HTML pre block with a blank line.
+    for (source, config) in [
+      ("Intro text\n\n```nim\nlet one = 1\n```\n", initMarkdownParserConfig()),
+      (
+        "<p>Intro text</p><pre>let one = 1\n\nlet two = 2</pre>",
+        initMarkdownParserConfig(syntax = dsHtml),
+      ),
+    ]:
+      let view = newMarkdownView(source, frame = rect(0, 0, 480, 320), config = config)
+      require view.waitForMarkdownParsing()
+      require view.waitForMarkdownLayout()
+      view.layoutSubtreeIfNeeded()
+      let
+        padding = view.markdownStyle.codeBlockStyle.padding
+        fragments = view.textView().layoutManager().lineFragments()
+        panels = view.markdownCodePanelsForTest()
+      require fragments.len > 2
+      require panels.len == 1
+      let intro = fragments[0].usedRect
+      check abs(panels[0].minX - intro.minX) <= 0.5
+      check abs(fragments[^1].usedRect.minX - (intro.minX + padding.left)) <= 0.5
 
   test "syntax highlighters receive only language-tagged fenced code":
     var
@@ -1599,7 +1672,7 @@ fencedToken value
     view.markdown = "# Replacement\n\n```nim\nlet fresh = 2\n```"
     view.syntaxHighlighter = nil
     require view.waitForMarkdownParsing(60_000)
-    check view.textStorage().stringValue() == "Replacement\n\n[nim]\nlet fresh = 2"
+    check view.textStorage().stringValue() == "Replacement\n\nlet fresh = 2"
     check view.textStorage().attributesFor("let fresh").foregroundColor ==
       view.markdownStyle.codeColor
 
@@ -2997,7 +3070,7 @@ Press <kbd>Enter</kbd>.
       require children.code.len == 3
       for child in children.code:
         check child.textRangeStorageStateForTest(parent).sharesSource
-        check child.stringValue().startsWith("[nim]\nlet value")
+        check child.stringValue().startsWith("let value")
         check child.stringValue().contains(code)
         check child.attributesFor("let value").foregroundColor ==
           view.markdownStyle.syntaxTokenColors[stcKeyword]

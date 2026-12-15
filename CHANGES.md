@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+- Yoggy installs Nim's tutorials and tools guide from nim-lang.org with the
+  DevDocs set and lists them under Tutorials, so the overview's tutorial links
+  open in Yoggy. A set installed earlier downloads them the first time one of
+  those links is followed. Each API entry ends with an Online link to the same
+  entry on nim-lang.org.
+- Yoggy shows DevDocs pages as native HTML instead of converting them to
+  Markdown, so each entry's description sits indented under its signature, as
+  on nim-lang.org.
+- Markdown and HTML documents leave more room above and below code blocks.
+- Code block panels line up with the text around them, with the code
+  indented inside the panel, instead of starting left of the text.
+- HTML tables read more like the page: text in buttons, such as sortable
+  headers and row names, is kept; icons, decorative images and content hidden
+  from screen readers are dropped; blocks in a cell are separated by a space;
+  and text with a `line-through` class is struck through.
+- Markdown and HTML code blocks, including Kosmo's Git diffs, now use a subtly
+  shaded background instead of a border. Every reader theme, light or dark,
+  gets a shade with the same small contrast against its paper. Set
+  `codeBlockStyle.outlineWidth` to draw a border again.
+- A fenced code block's language now appears as a small, faint tag in the
+  block's top-right corner instead of a `[language]` line above the code, so
+  copying the block no longer includes it.
+- Kosmo's Git diff shows each file as one shaded card that holds its name row
+  and its diff. Added and removed line tints run to the card's edges, and a
+  collapsed file is a single shaded row.
+- Kosmo's Git and file confirmations, sheets, and other dialogs now follow
+  the theme and fonts of the window that opened them, including overrides
+  set in Kosmo Settings.
+- In Kosmo Settings → Appearance, turn on “Switch text themes with appearance”
+  to apply matching colors to the editor, terminal, Markdown, Git diffs and
+  GitHub. Choose Customize to save or restore defaults for each appearance.
+- Kosmo's GitHub view opens a separate tab for each project root. Showing
+  GitHub for another root no longer replaces the open project's issues and
+  PRs, and showing a root again selects its existing tab.
 - NimKit adds the Seafoam and Seafoam Dark themes: cool slate surfaces, rounded
   fields and glossy buttons, with a mint accent for default buttons, checkboxes
   and selection. Choose them in Merenda Settings, set `NIMKIT_THEME=seafoam` or

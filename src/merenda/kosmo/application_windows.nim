@@ -421,6 +421,14 @@ proc interfaceStyle*(frontend: KosmoApplication): KosmoInterfaceStyle =
   if not frontend.isNil and not frontend.xWindowManager.isNil:
     result = frontend.xWindowManager{}.interfaceStyle
 
+proc effectiveTheme(manager: KosmoWindowManager): nimkit.SettingsTheme =
+  if manager.interfaceStyle.theme.len > 0:
+    nimkit.settingsTheme(manager.interfaceStyle.theme)
+  else:
+    nimkit.settingsTheme(manager.application.merendaSettingsThemeIdentifier())
+
+proc syncTextThemeAppearance(manager: KosmoWindowManager)
+
 proc storeInterfaceStyle(frontend: KosmoApplication, style: KosmoInterfaceStyle): bool =
   ## Apply a Kosmo-only style and report whether it was persisted.
   if frontend.isNil or frontend.xWindowManager.isNil:
@@ -428,6 +436,7 @@ proc storeInterfaceStyle(frontend: KosmoApplication, style: KosmoInterfaceStyle)
   let manager = frontend.xWindowManager{}
   manager.interfaceStyle = style
   manager.config.storeKosmoInterfaceStyle(style)
+  manager.syncTextThemeAppearance()
   manager.refreshInterfaceAppearance()
   manager.configPath.len == 0 or manager.config.saveKosmoConfig(manager.configPath)
 
@@ -465,33 +474,13 @@ proc supplementalFonts(app: nimkit.Application): seq[nimkit.FontCatalogEntry] =
     except CatchableError:
       discard
 
-proc setMoeTheme*(frontend: KosmoApplication, identifier: string): bool =
-  ## Apply an available Moe theme and repaint every editor pane.
-  if frontend.isNil or frontend.dockController.isNil:
-    return
-  for theme in frontend.dockController.editor.availableMoeThemes():
-    if theme.identifier != identifier:
-      continue
-    let outcome = frontend.dockController.editor.applyMoeTheme(theme)
-    for group in frontend.dockController.groups:
-      group.editorView.refresh()
-    if not outcome.applied and not frontend.statusLabel.isNil:
-      frontend.statusLabel.text = outcome.message
-    if outcome.applied and not frontend.xWindowManager.isNil:
-      let manager = frontend.xWindowManager{}
-      let previousMoeTheme = manager.config.moeTheme
-      manager.config.moeTheme = identifier
-      for target in manager.frontends:
-        if target != frontend and not target.xClosed:
-          discard target.dockController.editor.applyMoeTheme(theme)
-          for group in target.dockController.groups:
-            group.editorView.refresh()
-      discard manager.config.saveKosmoConfig(manager.configPath)
-      if previousMoeTheme != identifier:
-        manager.refreshAdaptiveChrome()
-        if manager.interfaceStyle.theme.isAdaptiveMerendaTheme():
-          manager.refreshInterfaceAppearance()
-    return outcome.applied
+proc applyEditorTheme(frontend: KosmoApplication, theme: ContentTheme): bool =
+  let outcome = frontend.dockController.editor.applyMoeTheme(theme)
+  for group in frontend.dockController.groups:
+    group.editorView.refresh()
+  if not outcome.applied and not frontend.statusLabel.isNil:
+    frontend.statusLabel.text = outcome.message
+  outcome.applied
 
 proc applyTerminalTheme(frontend: KosmoApplication, theme: ContentTheme) =
   frontend.xTerminalTheme = theme.identifier
@@ -505,22 +494,6 @@ proc applyTerminalTheme(frontend: KosmoApplication, theme: ContentTheme) =
       if document.contentView of nimkit.TerminalView:
         nimkit.TerminalView(document.contentView).palette = frontend.xTerminalPalette
 
-proc setTerminalTheme*(frontend: KosmoApplication, identifier: string): bool =
-  ## Apply a theme to current and future terminal views.
-  if frontend.isNil or frontend.dockController.isNil:
-    return
-  for theme in frontend.dockController.editor.availableMoeThemes():
-    if theme.identifier == identifier and theme.validContentTheme():
-      frontend.applyTerminalTheme(theme)
-      if not frontend.xWindowManager.isNil:
-        let manager = frontend.xWindowManager{}
-        manager.config.terminalTheme = identifier
-        for target in manager.frontends:
-          if target != frontend and not target.xClosed:
-            target.applyTerminalTheme(theme)
-        discard manager.config.saveKosmoConfig(manager.configPath)
-      return true
-
 proc applyRichTextTheme(
     frontend: KosmoApplication, theme: ContentTheme, target: KosmoThemeTarget
 ) =
@@ -533,51 +506,135 @@ proc applyRichTextTheme(
         group.pane.markdownControls.xColorPreferences[item] = krcFollowTheme
     group.editorView.refresh()
 
-proc setRichTextTheme(
-    frontend: KosmoApplication, identifier: string, target: KosmoThemeTarget
+proc currentTextThemes(frontend: KosmoApplication): KosmoTextThemes =
+  result[KosmoThemeTarget.Moe] =
+    frontend.dockController.editor.activeMoeThemeIdentifier()
+  result[KosmoThemeTarget.Terminal] = frontend.xTerminalTheme
+  for item in KosmoRichTextTargets:
+    result[item] = frontend.xRichTextThemes[item].identifier
+
+proc syncThemePanels(manager: KosmoWindowManager) =
+  for frontend in manager.frontends:
+    if not frontend.xClosed and not frontend.xSettingsWindow.isNil and
+        not frontend.xSettingsWindow.window.isClosed():
+      frontend.xSettingsWindow.updateTextThemeSettings(
+        manager.textThemeAppearance,
+        manager.config.textThemes,
+        frontend.currentTextThemes(),
+      )
+
+proc applyTextTheme(
+    frontend: KosmoApplication, theme: ContentTheme, target: KosmoThemeTarget
 ): bool =
-  if frontend.isNil or frontend.dockController.isNil:
+  ## Apply one validated palette to all windows sharing this configuration.
+  let manager = frontend.xWindowManager{}
+  if target.themeTargetIncludes(KosmoThemeTarget.Moe) and
+      not frontend.applyEditorTheme(theme):
     return
-  var selectedTheme: ContentTheme
-  if identifier.len > 0:
-    var found = false
-    for theme in frontend.dockController.editor.availableMoeThemes():
-      if theme.identifier == identifier and theme.validContentTheme():
-        selectedTheme = theme
-        found = true
-        break
-    if not found:
-      return
-  frontend.applyRichTextTheme(selectedTheme, target)
-  if not frontend.xWindowManager.isNil:
-    let manager = frontend.xWindowManager{}
-    if target.themeTargetIncludes(KosmoThemeTarget.Markdown):
-      manager.config.markdownTheme = identifier
-    if target.themeTargetIncludes(KosmoThemeTarget.GitDiff):
-      manager.config.gitDiffTheme = identifier
-    if target.themeTargetIncludes(KosmoThemeTarget.GitHub):
-      manager.config.gitHubTheme = identifier
+  proc applyTo(window: KosmoApplication) =
+    if window != frontend and target.themeTargetIncludes(KosmoThemeTarget.Moe):
+      discard window.applyEditorTheme(theme)
+    if target.themeTargetIncludes(KosmoThemeTarget.Terminal):
+      window.applyTerminalTheme(theme)
+    if target in {
+      KosmoThemeTarget.RichText, KosmoThemeTarget.All, KosmoThemeTarget.Markdown,
+      KosmoThemeTarget.GitDiff, KosmoThemeTarget.GitHub,
+    }:
+      window.applyRichTextTheme(theme, target)
+
+  applyTo(frontend)
+  if not manager.isNil:
     for other in manager.frontends:
       if other != frontend and not other.xClosed:
-        other.applyRichTextTheme(selectedTheme, target)
-    discard manager.config.saveKosmoConfig(manager.configPath)
+        applyTo(other)
+    if target.themeTargetIncludes(KosmoThemeTarget.Terminal):
+      manager.config.terminalTheme = theme.identifier
+    if target.themeTargetIncludes(KosmoThemeTarget.Markdown):
+      manager.config.markdownTheme = theme.identifier
+    if target.themeTargetIncludes(KosmoThemeTarget.GitDiff):
+      manager.config.gitDiffTheme = theme.identifier
+    if target.themeTargetIncludes(KosmoThemeTarget.GitHub):
+      manager.config.gitHubTheme = theme.identifier
+    if target.themeTargetIncludes(KosmoThemeTarget.Moe) and
+        manager.config.moeTheme != theme.identifier:
+      manager.config.moeTheme = theme.identifier
+      manager.refreshAdaptiveChrome()
+      if manager.interfaceStyle.theme.isAdaptiveMerendaTheme():
+        manager.refreshInterfaceAppearance()
   true
 
 proc setTheme(
     frontend: KosmoApplication, identifier: string, target: KosmoThemeTarget
 ): bool =
-  if target in {KosmoThemeTarget.All, KosmoThemeTarget.Moe}:
-    if not frontend.setMoeTheme(identifier):
-      return
-  if target in {KosmoThemeTarget.All, KosmoThemeTarget.Terminal}:
-    if not frontend.setTerminalTheme(identifier):
-      return
-  if target in {
-    KosmoThemeTarget.All, KosmoThemeTarget.RichText, KosmoThemeTarget.Markdown,
-    KosmoThemeTarget.GitDiff, KosmoThemeTarget.GitHub,
-  }:
-    if not frontend.setRichTextTheme(identifier, target):
-      return
+  if frontend.isNil or frontend.dockController.isNil:
+    return
+  if identifier.len == 0 and target in KosmoRichTextTargets:
+    result = frontend.applyTextTheme(ContentTheme(), target)
+  else:
+    for theme in frontend.dockController.editor.availableMoeThemes():
+      if theme.identifier == identifier and theme.validContentTheme():
+        result = frontend.applyTextTheme(theme, target)
+        break
+  if result and not frontend.xWindowManager.isNil:
+    let manager = frontend.xWindowManager{}
+    discard manager.config.saveKosmoConfig(manager.configPath)
+    manager.syncThemePanels()
+
+proc setMoeTheme*(frontend: KosmoApplication, identifier: string): bool =
+  ## Apply an available Moe theme and repaint every editor pane.
+  frontend.setTheme(identifier, KosmoThemeTarget.Moe)
+
+proc setTerminalTheme*(frontend: KosmoApplication, identifier: string): bool =
+  ## Apply a theme to current and future terminal views.
+  frontend.setTheme(identifier, KosmoThemeTarget.Terminal)
+
+proc applyTextThemeDefaults(
+    manager: KosmoWindowManager, previous = KosmoTextThemePreferences()
+) =
+  ## Discover palettes once for the entire appearance change.
+  for frontend in manager.frontends:
+    if frontend.xClosed:
+      continue
+    let
+      themes = frontend.dockController.editor.availableMoeThemes()
+      catalog = themes.moeThemeSettings()
+      appearance = manager.textThemeAppearance
+      defaults = manager.config.textThemes.textThemeDefaults(appearance, catalog)
+    var oldDefaults: KosmoTextThemes
+    if previous.followAppearance:
+      oldDefaults = previous.textThemeDefaults(appearance, catalog)
+    for item in KosmoThemeItems:
+      # Editing a default leaves unrelated manual choices in place.
+      if oldDefaults[item] != defaults[item]:
+        for theme in themes:
+          if theme.identifier == defaults[item]:
+            discard frontend.applyTextTheme(theme, item)
+            break
+    break
+
+proc syncTextThemeAppearance(manager: KosmoWindowManager) =
+  let appearance = manager.effectiveTheme()
+  if manager.textThemeAppearance == appearance:
+    return
+  # Adaptive chrome can post another appearance notification during application.
+  manager.textThemeAppearance = appearance
+  if manager.config.textThemes.followAppearance:
+    manager.applyTextThemeDefaults()
+  manager.syncThemePanels()
+
+proc storeTextThemePreferences(
+    frontend: KosmoApplication, prefs: KosmoTextThemePreferences
+): bool =
+  if frontend.isNil or frontend.xWindowManager.isNil:
+    return
+  let manager = frontend.xWindowManager{}
+  let previous = manager.config.textThemes
+  manager.config.textThemes = prefs
+  if prefs.followAppearance:
+    manager.applyTextThemeDefaults(previous)
+  manager.syncThemePanels()
+  if manager.configPath.len > 0:
+    return manager.config.saveKosmoConfig(manager.configPath)
   result = true
 
 proc findNestedMenuItem(menu: nimkit.Menu, identifier: string): nimkit.MenuItem =
@@ -857,6 +914,16 @@ proc showSettings*(frontend: KosmoApplication): bool {.discardable.} =
           previousInterfaceSettings = settings
       ,
       supplementalFonts = frontend.application.supplementalFonts(),
+      inheritedTheme = frontend.application.merendaSettingsThemeIdentifier(),
+      textThemePreferences =
+        if frontend.xWindowManager.isNil:
+          KosmoTextThemePreferences()
+        else:
+          frontend.xWindowManager{}.config.textThemes,
+      textThemeHandler = proc(prefs: KosmoTextThemePreferences): bool =
+        if not weakFrontend.isNil:
+          return weakFrontend[].storeTextThemePreferences(prefs)
+      ,
     )
     previousInterfaceSettings =
       frontend.xSettingsWindow.interfaceSettings().currentSettings()
@@ -1083,7 +1150,7 @@ proc showGitActionError(frontend: KosmoApplication, title, message: string) =
   let alert = nimkit.newAlert(title, message)
   defer:
     alert.window.close()
-  frontend.window.addChildWindow(alert.window)
+  frontend.window.attachDialog(alert.window)
   discard frontend.application.runModal(alert)
 
 proc confirmBranchRemoval(
@@ -1118,8 +1185,7 @@ proc confirmBranchRemoval(
   )
   defer:
     alert.window.close()
-  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
-  frontend.window.addChildWindow(alert.window)
+  frontend.window.attachDialog(alert.window)
   var choices: seq[nimkit.Button]
   if bulk:
     let rows = nimkit.newStackView(nimkit.laVertical)
@@ -1221,8 +1287,7 @@ proc confirmWorktreeRemoval(
     force = nimkit.newCheckBox("Discard uncommitted and untracked changes")
   defer:
     alert.window.close()
-  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
-  frontend.window.addChildWindow(alert.window)
+  frontend.window.attachDialog(alert.window)
   if not worktree.prunable:
     alert.window.frame = nimkit.rect(
       alert.window.frame().origin,
@@ -1255,8 +1320,7 @@ proc promptWorktreeCreation(
     openBox = nimkit.newCheckBox("Open in a new window")
   defer:
     alert.window.close()
-  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
-  frontend.window.addChildWindow(alert.window)
+  frontend.window.attachDialog(alert.window)
   rows.spacing = 4
   rows.alignment = nimkit.svaFill
   rows.setInheritedAppearance(frontend.window.effectiveAppearance())
@@ -1331,7 +1395,9 @@ proc showPullRequestDiff*(
   true
 
 proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
-  ## Show GitHub issues and PRs for a path, the focused project root, or the active repository.
+  ## Show GitHub issues and PRs for a path, the focused project root, or the
+  ## active repository. Each repository root has its own tab; showing a root
+  ## again selects and refreshes that tab.
   if frontend.isNil or frontend.dockController.isNil:
     return
   var projectPath = path
@@ -1344,9 +1410,10 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
         projectPath = selected
   let root = frontend.gitViewRoot(projectPath)
   let controller = frontend.dockController
+  let identifier = gitHubTabIdentifier(root)
   let title = "GitHub · " & root.lastPathPart()
   for group in controller.groups:
-    let document = group.documentForIdentifier(KosmoGitHubTabIdentifier)
+    let document = group.documentForIdentifier(identifier)
     if not document.isNil:
       if not group.window.isNil and not group.window.isClosed():
         frontend.gitHubPanel = KosmoGitHubPanel(document.contentView)
@@ -1372,7 +1439,7 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   let weakFrontend = frontend.unsafeWeakRef()
   let weakPanel = panel.unsafeWeakRef()
   let document = newKosmoPaneDocument(
-    KosmoGitHubTabIdentifier,
+    identifier,
     title,
     panel,
     preferredFirstResponder = panel.markdownView.textView(),
@@ -1382,13 +1449,16 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
       panel.close()
       if not weakFrontend.isNil and weakFrontend[].gitHubPanel == panel:
         weakFrontend[].gitHubPanel = nil
+        for candidate in weakFrontend[].gitHubPanels():
+          if candidate != panel:
+            weakFrontend[].gitHubPanel = candidate
       true,
   )
   panel.keyEquivalentHandler = proc(event: nimkit.KeyEvent): bool =
     if weakFrontend.isNil or weakPanel.isNil or weakFrontend[].dockController.isNil:
       return
     for candidate in weakFrontend[].dockController.groups:
-      let document = candidate.documentForIdentifier(KosmoGitHubTabIdentifier)
+      let document = candidate.documentForIdentifier(identifier)
       if not document.isNil and document.contentView == nimkit.View(weakPanel[]):
         return candidate.editorView.handlePaneKey(event)
   panel.linkHandler = proc(link: string): bool =
@@ -1397,11 +1467,10 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   panel.diffHandler = proc(rootPath: string, item: GitHubItem): bool =
     if not weakFrontend.isNil:
       return weakFrontend[].showPullRequestDiff(rootPath, item)
-  frontend.gitHubPanel = panel
   if controller.openPaneDocument(group, document):
+    frontend.gitHubPanel = panel
     return true
   panel.close()
-  frontend.gitHubPanel = nil
 
 proc claudeProjectRoot(frontend: KosmoApplication, path: string): string =
   ## Prefer a candidate folder that already has Claude Code transcripts.
@@ -1562,8 +1631,7 @@ proc performFileTreeAction(
     nameField = nimkit.newTextField(path.lastPathPart())
   defer:
     alert.window.close()
-  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
-  frontend.window.addChildWindow(alert.window)
+  frontend.window.attachDialog(alert.window)
   if renaming:
     alert.window.frame = nimkit.rect(
       alert.window.frame().origin,
@@ -1582,13 +1650,13 @@ proc performFileTreeAction(
       frontend.fileTree.deleteItem(path)
     for panel in frontend.gitDiffPanels():
       panel.scheduleRepositoryRefresh()
-    if not frontend.gitHubPanel.isNil:
-      frontend.gitHubPanel.scheduleRepositoryRefresh()
+    for panel in frontend.gitHubPanels():
+      panel.scheduleRepositoryRefresh()
   except CatchableError as error:
     let failure = nimkit.newAlert("Could not " & title.toLowerAscii(), error.msg)
     defer:
       failure.window.close()
-    frontend.window.addChildWindow(failure.window)
+    frontend.window.attachDialog(failure.window)
     discard frontend.application.runModal(failure)
 
 proc showCommandGitDiff*(
@@ -1776,7 +1844,7 @@ proc presentUnsavedChangesReview(
     style = nimkit.asWarning,
     buttons = ["Save", discardTitle, "Cancel"],
   )
-  alert.window.setInheritedAppearance(window.effectiveAppearance())
+  alert.window.followDialogOwner(window)
   discard alert.rebuildAlertView()
   alert.contentView.layoutSubtreeIfNeeded()
   var session: nimkit.ModalSession
@@ -2105,8 +2173,10 @@ proc newKosmoWindowManager*(
         proc(notification: nimkit.Notification) =
           discard notification
           let manager = managerRef{}
-          if not manager.isNil and not manager.interfaceStyle.isEmpty:
-            manager.refreshInterfaceAppearance()
+          if not manager.isNil:
+            manager.syncTextThemeAppearance()
+            if not manager.interfaceStyle.isEmpty:
+              manager.refreshInterfaceAppearance()
         ,
         sender = nimkit.DynamicAgent(app),
       )
@@ -2117,6 +2187,7 @@ proc newKosmoWindowManager*(
     nimkit.registerAdaptivePaletteProvider(currentAdaptivePalette)
     app.installKosmoSettingsSaveHandler(result)
   app.configureKosmoApplicationAssets(config, assetCacheDirectory)
+  result.textThemeAppearance = result.effectiveTheme()
 
 func hasFileBrowser*(frontend: KosmoApplication): bool =
   ## Return whether this window displays a project file browser.
@@ -2736,17 +2807,18 @@ proc newKosmoApplication*(
     statusLabel.text = keyBindingErrors.join("; ")
   result.xTerminalPalette = nimkit.initTerminalPalette()
   result.xTerminalTheme = KosmoMoeDefaultThemeIdentifier
-  if manager.config.moeTheme.len > 0:
-    discard result.setMoeTheme(manager.config.moeTheme)
-  if manager.config.terminalTheme.len > 0:
-    discard result.setTerminalTheme(manager.config.terminalTheme)
-  for (item, identifier) in [
-    (KosmoThemeTarget.Markdown, manager.config.markdownTheme),
-    (KosmoThemeTarget.GitDiff, manager.config.gitDiffTheme),
-    (KosmoThemeTarget.GitHub, manager.config.gitHubTheme),
-  ]:
-    if identifier.len > 0:
-      discard result.setRichTextTheme(identifier, item)
+  if manager.config.textThemes.followAppearance and manager.frontends.len == 1:
+    manager.applyTextThemeDefaults()
+  else:
+    for (item, identifier) in [
+      (KosmoThemeTarget.Moe, manager.config.moeTheme),
+      (KosmoThemeTarget.Terminal, manager.config.terminalTheme),
+      (KosmoThemeTarget.Markdown, manager.config.markdownTheme),
+      (KosmoThemeTarget.GitDiff, manager.config.gitDiffTheme),
+      (KosmoThemeTarget.GitHub, manager.config.gitHubTheme),
+    ]:
+      if identifier.len > 0:
+        discard result.setTheme(identifier, item)
   when not defined(merendaTests):
     if editorView.editor.recoveryEntries().len > 0:
       discard editorView.openRecoveryDocument()
@@ -2838,7 +2910,7 @@ proc chooseFile(frontend: KosmoApplication) =
   panel.canChooseDirectories = true
   panel.directoryUrl = frontend.fileTree.rootPath
   centerWindowOnWindow(panel.window, frontend.window)
-  frontend.window.addChildWindow(panel.window)
+  frontend.window.attachDialog(panel.window)
   if frontend.application.runModal(panel) == nimkit.PanelResponseOk:
     discard frontend.openPath(nimkit.filePathFromUrl(panel.selectedUrl()))
 
@@ -2855,7 +2927,7 @@ proc chooseFile(manager: KosmoWindowManager) =
   panel.message = "Open a file or folder in Kosmo."
   panel.canChooseDirectories = true
   panel.directoryUrl = getCurrentDir()
-  manager.application.mainWindow().addChildWindow(panel.window)
+  manager.application.mainWindow().attachDialog(panel.window)
   if manager.application.runModal(panel) != nimkit.PanelResponseOk:
     return
   discard manager.openPath(nimkit.filePathFromUrl(panel.selectedUrl()))
@@ -2879,9 +2951,9 @@ proc chooseProject(manager: KosmoWindowManager) =
     else:
       frontend.fileTree.rootPath
   if not frontend.isNil:
-    frontend.window.addChildWindow(panel.window)
+    frontend.window.attachDialog(panel.window)
   else:
-    manager.application.mainWindow().addChildWindow(panel.window)
+    manager.application.mainWindow().attachDialog(panel.window)
   if manager.application.runModal(panel) == nimkit.PanelResponseOk:
     discard manager.openProject(nimkit.filePathFromUrl(panel.selectedUrl()))
 
@@ -3248,7 +3320,7 @@ proc runKosmoRequest*(initialRequest: Option[KosmoCliOpenRequest]) =
             alert.window.close()
           let updateFrontend = manager.activeFrontend()
           if not updateFrontend.isNil:
-            updateFrontend.window.addChildWindow(alert.window)
+            updateFrontend.window.attachDialog(alert.window)
           discard app.runModal(alert)
           false
       )
@@ -3271,8 +3343,7 @@ proc runKosmoRequest*(initialRequest: Option[KosmoCliOpenRequest]) =
           else:
             target.activeFrontend()
         if not frontend.isNil:
-          alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
-          frontend.window.addChildWindow(alert.window)
+          frontend.window.attachDialog(alert.window)
         if app.runModal(alert) == nimkit.PanelResponseOk:
           approvedUpdate = version
       ,
