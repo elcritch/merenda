@@ -271,7 +271,7 @@ suite "Tekton identity-preserving resource previews":
       require update.applied
       check not update.diagnostics.hasErrors
       let picker = ComboBox(preview.view(resourceId("picker")))
-      check picker != oldPicker
+      check View(picker) != oldPicker
       check preview.view(resourceId("root")) == root
       check picker.superview == root
       check oldPicker.superview.isNil
@@ -299,7 +299,7 @@ suite "Tekton identity-preserving resource previews":
     require update.applied
     check not update.diagnostics.hasErrors
     let picker = ComboBox(preview.view(resourceId("picker")))
-    check picker != original
+    check View(picker) != original
     check picker.numberOfItems == 3
     check picker.itemObjectValueAtIndex(2) == toObj("other")
     check picker.selectedIndex == 2
@@ -319,7 +319,7 @@ suite "Tekton identity-preserving resource previews":
     require changed.loaded
     require preview.update(changed.bundle, 1).applied
     let heading = Label(preview.view(resourceId("heading")))
-    check heading != original
+    check View(heading) != original
     check heading.labelStyle == lsHeading
     check heading.alignment == taRight
     check LabelHeadingStyleClass in heading.styleClasses
@@ -359,7 +359,7 @@ suite "Tekton identity-preserving resource previews":
       ).applied
       require preview.update(document.bundle, document.revision).applied
       let heading = Label(preview.view(id))
-      check heading != original
+      check View(heading) != original
       check heading.labelStyle == lsTitle
       check heading.alignment == taRight
       check heading.styleClasses == @["accent"]
@@ -406,7 +406,7 @@ suite "Tekton identity-preserving resource previews":
     ).applied
     require preview.update(document.bundle, document.revision).applied
     let picker = ComboBox(preview.view(id))
-    check picker != original
+    check View(picker) != original
     check picker.itemAtIndex(1) == "C language"
     check picker.itemObjectValueAtIndex(0) == toObj("nim")
     check picker.itemObjectValueAtIndex(1) == toObj("c")
