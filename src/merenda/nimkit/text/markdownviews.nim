@@ -658,12 +658,63 @@ proc newMarkdownHeadingDisclosureButton(
       invocation.setResult(false)
   discard result.replaceMethod(selectors.performKeyEquivalent(), keyEquivalentMethod)
 
+const
+  MarkdownPaperColor = color(0.965, 0.97, 0.98, 1.0)
+  MarkdownTextColor = color(0.12, 0.14, 0.18, 1.0)
+  CodeBlockShadeContrast = 1.09'f32
+    ## Contrast between paper and a code block's fill: noticeable, but quieter
+    ## than the text around it on light and dark papers alike.
+
+func relativeLuminance(value: Color): float32 =
+  func linear(channel: float32): float32 =
+    (
+      if channel <= 0.04045'f32:
+        channel / 12.92'f32
+      else:
+        pow((channel + 0.055'f32) / 1.055'f32, 2.4'f32)
+    )
+
+  0.2126'f32 * linear(value.r) + 0.7152'f32 * linear(value.g) +
+    0.0722'f32 * linear(value.b)
+
+func contrastRatio(first, second: Color): float32 =
+  let
+    a = first.relativeLuminance()
+    b = second.relativeLuminance()
+  (max(a, b) + 0.05'f32) / (min(a, b) + 0.05'f32)
+
+func blended(paper, text: Color, amount: float32): Color =
+  color(
+    paper.r + (text.r - paper.r) * amount,
+    paper.g + (text.g - paper.g) * amount,
+    paper.b + (text.b - paper.b) * amount,
+    paper.a,
+  )
+
+func codeBlockShade*(paper, text: Color): Color =
+  ## Returns a code-block fill that shades `paper` slightly toward `text`.
+  ## The shade has the same small contrast against any paper, so code blocks
+  ## stand out evenly in light and dark themes without a border.
+  const MaximumBlend = 0.25'f32
+  var low = 0.0'f32
+  var high = MaximumBlend
+  if contrastRatio(paper, paper.blended(text, high)) <= CodeBlockShadeContrast:
+    return paper.blended(text, high)
+  for _ in 0 ..< 16:
+    let middle = (low + high) / 2.0'f32
+    if contrastRatio(paper, paper.blended(text, middle)) < CodeBlockShadeContrast:
+      low = middle
+    else:
+      high = middle
+  paper.blended(text, high)
+
 func initMarkdownBlockStyle*(): MarkdownBlockStyle =
-  ## Returns the default light code-block panel presentation.
+  ## Returns the default light code-block panel: a subtly shaded fill with no
+  ## border. Set `outlineWidth` to draw an `outlineColor` border.
   MarkdownBlockStyle(
-    backgroundColor: color(0.90, 0.92, 0.95, 1.0),
+    backgroundColor: codeBlockShade(MarkdownPaperColor, MarkdownTextColor),
     outlineColor: color(0.68, 0.72, 0.79, 1.0),
-    outlineWidth: 1.0'f32,
+    outlineWidth: 0.0'f32,
     cornerRadius: 6.0'f32,
     padding: insets(6.0'f32, 8.0'f32),
   )
@@ -741,8 +792,8 @@ proc initMarkdownStyle*(): MarkdownStyle =
     bodyFontName = defaultFontName(frUI)
     codeFontName = defaultFontName(frMonospace)
   result = MarkdownStyle(
-    backgroundColor: color(0.965, 0.97, 0.98, 1.0),
-    textColor: color(0.12, 0.14, 0.18, 1.0),
+    backgroundColor: MarkdownPaperColor,
+    textColor: MarkdownTextColor,
     headingColor: color(0.06, 0.09, 0.15, 1.0),
     strongColor: color(0.04, 0.07, 0.13, 1.0),
     emphasisColor: color(0.42, 0.22, 0.58, 1.0),
@@ -5094,7 +5145,8 @@ proc applyContentTheme*(style: var MarkdownStyle, theme: ContentTheme) =
   style.quoteColor = p.comment.toColor()
   style.mutedColor = p.comment.toColor()
   style.ruleColor = p.comment.toColor()
-  style.codeBlockStyle.backgroundColor = p.background.toColor()
+  style.codeBlockStyle.backgroundColor =
+    codeBlockShade(style.backgroundColor, style.textColor)
   style.codeBlockStyle.outlineColor = p.comment.toColor()
   for token in SyntaxTokenClass:
     style.syntaxTokenColors[token] = style.textColor

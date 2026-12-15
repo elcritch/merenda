@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Markdown and HTML code blocks, including Kosmo's Git diffs, now use a subtly
+  shaded background instead of a border. Every reader theme, light or dark,
+  gets a shade with the same small contrast against its paper. Set
+  `codeBlockStyle.outlineWidth` to draw a border again.
 - Kosmo's Git and file confirmations, sheets, and other dialogs now follow
   the theme and fonts of the window that opened them, including overrides
   set in Kosmo Settings.

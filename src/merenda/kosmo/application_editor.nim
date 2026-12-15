@@ -280,7 +280,8 @@ proc markdownPresentationStyle*(
     result.quoteColor = nimkit.color(0.67, 0.72, 0.82, 1.0)
     result.mutedColor = nimkit.color(0.56, 0.61, 0.70, 1.0)
     result.ruleColor = nimkit.color(0.35, 0.40, 0.49, 1.0)
-    result.codeBlockStyle.backgroundColor = nimkit.color(0.08, 0.10, 0.14, 1.0)
+    result.codeBlockStyle.backgroundColor =
+      nimkit.codeBlockShade(result.backgroundColor, result.textColor)
     result.codeBlockStyle.outlineColor = nimkit.color(0.28, 0.33, 0.42, 1.0)
     result.applyDarkMarkdownSyntaxColors()
 
