@@ -12,7 +12,7 @@ requires "parsetoml >= 0.7.2"
 requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
-requires "gh:elcritch/figdraw#32533d2011ff8775f54ebe4201e9df0c935c13e1 [siwin]"
+requires "gh:elcritch/figdraw >= 0.54.0 [siwin]"
 # Release HarfNim's hinting caches when a background layout finishes.
 requires "gh:nimbase/harfnim >= 0.3.6"
 requires "gh:elcritch/harfbuzzy >= 0.8.3 [runtime]"
