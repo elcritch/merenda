@@ -2225,24 +2225,15 @@ Press <kbd>Enter</kbd>.
     check foundContinuation
 
   test "GFM table wrapping preserves short phrases and whole words":
+    # Force the wrapping grid even when the body font has narrow glyphs.
     let
-      source =
-        "| A | B | C | D | E | F | G | H | I | J | K | L |\n" &
-        "| - | - | - | - | - | - | - | - | - | - | - | - |\n" &
-        "| CPU p95 | CPU p95 | CPU p95 | CPU p95 | CPU p95 | CPU p95 | " &
-        "CPU p95 | CPU p95 | CPU p95 | CPU p95 | CPU p95 | CPU p95 |"
+      longWord = "uninterrupted_identifier_".repeat(8)
+      source = "| Metric | Value |\n| - | - |\n| CPU p95 | " & longWord & " |"
       lines = markdownTextStorage(source).stringValue().splitLines()
 
-    check lines[0].runeLen > 100
-    check lines[^1].count("CPU p95") == 12
-
-    let longWord = "uninterrupted_identifier_that_must_remain_whole"
-    let wordLines = markdownTextStorage(
-        "| Name | Value |\n| - | - |\n| key | " & longWord & " |"
-      )
-      .stringValue()
-      .splitLines()
-    check wordLines[^1].contains(longWord)
+    require lines.len == 3
+    check lines[0].runeLen == lines[2].runeLen
+    check lines[2] == "CPU p95 │ " & longWord
 
   test "GFM tables use a smaller font than Markdown body text":
     let
