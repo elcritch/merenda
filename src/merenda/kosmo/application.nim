@@ -23,7 +23,7 @@ import ../services/filesystem/[filesearch, listings, workspacefiles]
 import ../services/git/status as gitstatus
 import
   ./[
-    about, applicationassets, claudeviewer, cliopen, config, contextpanel,
+    about, applicationassets, claudeviewer, cliopen, config, contextpanel, dialogs,
     filesearchpanel, filetree, gitdiff, githubviewer, hintsmode, inputtranslation,
     matterworkers, moe, moehighlighting, panedocuments, panekeys, quickopen, recovery,
     scrolling, searchbar, settings, shortcutpresentation, shortcuts, stickies,

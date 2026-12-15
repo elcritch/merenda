@@ -1083,7 +1083,7 @@ proc showGitActionError(frontend: KosmoApplication, title, message: string) =
   let alert = nimkit.newAlert(title, message)
   defer:
     alert.window.close()
-  frontend.window.addChildWindow(alert.window)
+  frontend.window.attachDialog(alert.window)
   discard frontend.application.runModal(alert)
 
 proc confirmBranchRemoval(
@@ -1118,8 +1118,7 @@ proc confirmBranchRemoval(
   )
   defer:
     alert.window.close()
-  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
-  frontend.window.addChildWindow(alert.window)
+  frontend.window.attachDialog(alert.window)
   var choices: seq[nimkit.Button]
   if bulk:
     let rows = nimkit.newStackView(nimkit.laVertical)
@@ -1221,8 +1220,7 @@ proc confirmWorktreeRemoval(
     force = nimkit.newCheckBox("Discard uncommitted and untracked changes")
   defer:
     alert.window.close()
-  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
-  frontend.window.addChildWindow(alert.window)
+  frontend.window.attachDialog(alert.window)
   if not worktree.prunable:
     alert.window.frame = nimkit.rect(
       alert.window.frame().origin,
@@ -1255,8 +1253,7 @@ proc promptWorktreeCreation(
     openBox = nimkit.newCheckBox("Open in a new window")
   defer:
     alert.window.close()
-  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
-  frontend.window.addChildWindow(alert.window)
+  frontend.window.attachDialog(alert.window)
   rows.spacing = 4
   rows.alignment = nimkit.svaFill
   rows.setInheritedAppearance(frontend.window.effectiveAppearance())
@@ -1562,8 +1559,7 @@ proc performFileTreeAction(
     nameField = nimkit.newTextField(path.lastPathPart())
   defer:
     alert.window.close()
-  alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
-  frontend.window.addChildWindow(alert.window)
+  frontend.window.attachDialog(alert.window)
   if renaming:
     alert.window.frame = nimkit.rect(
       alert.window.frame().origin,
@@ -1588,7 +1584,7 @@ proc performFileTreeAction(
     let failure = nimkit.newAlert("Could not " & title.toLowerAscii(), error.msg)
     defer:
       failure.window.close()
-    frontend.window.addChildWindow(failure.window)
+    frontend.window.attachDialog(failure.window)
     discard frontend.application.runModal(failure)
 
 proc showCommandGitDiff*(
@@ -1776,7 +1772,7 @@ proc presentUnsavedChangesReview(
     style = nimkit.asWarning,
     buttons = ["Save", discardTitle, "Cancel"],
   )
-  alert.window.setInheritedAppearance(window.effectiveAppearance())
+  alert.window.followDialogOwner(window)
   discard alert.rebuildAlertView()
   alert.contentView.layoutSubtreeIfNeeded()
   var session: nimkit.ModalSession
@@ -2838,7 +2834,7 @@ proc chooseFile(frontend: KosmoApplication) =
   panel.canChooseDirectories = true
   panel.directoryUrl = frontend.fileTree.rootPath
   centerWindowOnWindow(panel.window, frontend.window)
-  frontend.window.addChildWindow(panel.window)
+  frontend.window.attachDialog(panel.window)
   if frontend.application.runModal(panel) == nimkit.PanelResponseOk:
     discard frontend.openPath(nimkit.filePathFromUrl(panel.selectedUrl()))
 
@@ -2855,7 +2851,7 @@ proc chooseFile(manager: KosmoWindowManager) =
   panel.message = "Open a file or folder in Kosmo."
   panel.canChooseDirectories = true
   panel.directoryUrl = getCurrentDir()
-  manager.application.mainWindow().addChildWindow(panel.window)
+  manager.application.mainWindow().attachDialog(panel.window)
   if manager.application.runModal(panel) != nimkit.PanelResponseOk:
     return
   discard manager.openPath(nimkit.filePathFromUrl(panel.selectedUrl()))
@@ -2879,9 +2875,9 @@ proc chooseProject(manager: KosmoWindowManager) =
     else:
       frontend.fileTree.rootPath
   if not frontend.isNil:
-    frontend.window.addChildWindow(panel.window)
+    frontend.window.attachDialog(panel.window)
   else:
-    manager.application.mainWindow().addChildWindow(panel.window)
+    manager.application.mainWindow().attachDialog(panel.window)
   if manager.application.runModal(panel) == nimkit.PanelResponseOk:
     discard manager.openProject(nimkit.filePathFromUrl(panel.selectedUrl()))
 
@@ -3248,7 +3244,7 @@ proc runKosmoRequest*(initialRequest: Option[KosmoCliOpenRequest]) =
             alert.window.close()
           let updateFrontend = manager.activeFrontend()
           if not updateFrontend.isNil:
-            updateFrontend.window.addChildWindow(alert.window)
+            updateFrontend.window.attachDialog(alert.window)
           discard app.runModal(alert)
           false
       )
@@ -3271,8 +3267,7 @@ proc runKosmoRequest*(initialRequest: Option[KosmoCliOpenRequest]) =
           else:
             target.activeFrontend()
         if not frontend.isNil:
-          alert.window.setInheritedAppearance(frontend.window.effectiveAppearance())
-          frontend.window.addChildWindow(alert.window)
+          frontend.window.attachDialog(alert.window)
         if app.runModal(alert) == nimkit.PanelResponseOk:
           approvedUpdate = version
       ,

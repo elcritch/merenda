@@ -8,6 +8,7 @@ import merenda/nimkit/core as nimkitCore
 import
   merenda/nimkit/
     [accessibility, app, controls, mainthread, responder, text, view, viewgeometry]
+import ./dialogs
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
@@ -499,7 +500,7 @@ proc confirmMerge(
     )
     weakPanel = panel.unsafeWeakRef()
     mergeResponse = alert.buttonResponse(1)
-  alert.window.setInheritedAppearance(parent.effectiveAppearance())
+  alert.window.followDialogOwner(parent)
   var session: ModalSession
   alert.prepareForModal(
     proc(response: int) =

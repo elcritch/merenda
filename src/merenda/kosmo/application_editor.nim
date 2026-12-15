@@ -1991,7 +1991,7 @@ proc presentUnsavedChangesConfirmation(
     style = nimkit.asWarning,
     buttons = ["Discard", "Cancel"],
   )
-  alert.window.setInheritedAppearance(window.effectiveAppearance())
+  alert.window.followDialogOwner(window)
   discard alert.rebuildAlertView()
   alert.contentView.layoutSubtreeIfNeeded()
   let app = frontend.application

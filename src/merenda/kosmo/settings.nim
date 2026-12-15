@@ -4,6 +4,7 @@ import std/[algorithm, os, strutils]
 
 import ../foundation/backrefs
 import merenda/nimkit
+import ./dialogs
 import ./themetargets
 export themetargets
 
@@ -1505,6 +1506,7 @@ proc newKosmoSettingsWindow*(
   )
   grammarInstallerPage.stack.fillAvailableSpace(vscodeGrammarSearchTable)
   grammarInstallerPage.stack.addArrangedSubview(grammarInstallerButtons)
+  settings.xGrammarInstaller.followDialogOwner(settings.xWindow)
   settings.xGrammarInstaller.setContentView(grammarInstallerPage.view)
   settings.xGrammarInstaller.styleMask =
     settings.xGrammarInstaller.styleMask + {nimkit.wsmResizable}

@@ -90,6 +90,9 @@ suite "Kosmo unsaved editor reviews":
     check session.window.title == "Unsaved Changes"
     check session.parentWindow == frontend.window
     check session.mode == msmWindowModal
+    frontend.window.setAppearance(initAppearance(initSeafoamDarkTheme()))
+    check session.window.contentView().effectiveAppearance().theme.generation ==
+      frontend.window.effectiveAppearance().theme.generation
     check session.window.clickModalButton("Cancel")
     check app.modalSession().isNil
     check not app.isTerminating()

@@ -431,12 +431,13 @@ proc saveUntitledTab(
   if panel.nameFieldStringValue.len == 0:
     panel.nameFieldStringValue = "No Name"
   if not group.isNil and not group.window.isNil:
-    panel.window.setInheritedAppearance(group.window.effectiveAppearance())
+    if ownsPanel:
+      group.window.attachDialog(panel.window)
+    else:
+      panel.window.setInheritedAppearance(group.window.effectiveAppearance())
   discard panel.rebuildSavePanelView()
 
   if ownsPanel:
-    if not group.isNil and not group.window.isNil:
-      group.window.addChildWindow(panel.window)
     discard panel.window.makeFirstResponder(panel.nameField)
     if frontend.application.runModal(panel) != nimkit.PanelResponseOk:
       return
@@ -1582,9 +1583,8 @@ proc presentTerminalError(
       style = nimkit.asWarning,
       buttons = ["OK"],
     )
-  alert.window.setInheritedAppearance(group.window.effectiveAppearance())
+  group.window.attachDialog(alert.window)
   discard alert.contentView()
-  group.window.addChildWindow(alert.window)
   discard app.beginModalSession(alert.window)
   var weakWindow: backrefs.BackRef[nimkit.Window]
   weakWindow.target = alert.window
