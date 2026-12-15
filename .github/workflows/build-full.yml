@@ -80,7 +80,7 @@ jobs:
       run:
         shell: bash
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           # Regular macOS tests are temporarily disabled on both architectures.
@@ -290,7 +290,7 @@ jobs:
       run:
         shell: bash
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           # macOS Kosmo tests are temporarily disabled on both architectures.
@@ -488,7 +488,7 @@ jobs:
       run:
         shell: bash
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         nimversion:
           - '2.2.12'
