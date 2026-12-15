@@ -1395,6 +1395,14 @@ iterator gitDiffPanels(frontend: KosmoApplication): KosmoGitDiffPanel =
           if document.contentView of KosmoGitDiffPanel:
             yield KosmoGitDiffPanel(document.contentView)
 
+iterator gitHubPanels(frontend: KosmoApplication): KosmoGitHubPanel =
+  if not frontend.isNil and not frontend.xClosed and not frontend.dockController.isNil:
+    for group in frontend.dockController.groups:
+      if not group.window.isNil and not group.window.isClosed():
+        for document in group.documents:
+          if document.contentView of KosmoGitHubPanel:
+            yield KosmoGitHubPanel(document.contentView)
+
 iterator claudeDocuments(
     frontend: KosmoApplication
 ): (KosmoEditorGroup, KosmoPaneDocument, KosmoClaudePanel) =
@@ -1420,8 +1428,8 @@ proc workspaceGitChanged(lifecycle: KosmoWindowLifecycle) {.slot.} =
     frontend.dockController.editor.notifyGitRepositoryChanged()
     for panel in frontend.gitDiffPanels():
       panel.scheduleRepositoryRefresh()
-    if not frontend.gitHubPanel.isNil:
-      frontend.gitHubPanel.scheduleRepositoryRefresh()
+    for panel in frontend.gitHubPanels():
+      panel.scheduleRepositoryRefresh()
 
 proc pollWorkspaceGit(lifecycle: KosmoWindowLifecycle) {.slot.} =
   if not lifecycle.frontend.isNil and not lifecycle.frontend{}.xClosed:
@@ -1429,8 +1437,8 @@ proc pollWorkspaceGit(lifecycle: KosmoWindowLifecycle) {.slot.} =
     let controller = frontend.dockController
     for panel in frontend.gitDiffPanels():
       discard panel.pollRepositoryRefresh()
-    if not frontend.gitHubPanel.isNil:
-      discard frontend.gitHubPanel.pollRepositoryRefresh()
+    for panel in frontend.gitHubPanels():
+      discard panel.pollRepositoryRefresh()
     for (group, document, panel) in frontend.claudeDocuments():
       panel.pollTranscripts()
       group.syncClaudeTitle(document, panel)

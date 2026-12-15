@@ -1328,7 +1328,9 @@ proc showPullRequestDiff*(
   true
 
 proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
-  ## Show GitHub issues and PRs for a path, the focused project root, or the active repository.
+  ## Show GitHub issues and PRs for a path, the focused project root, or the
+  ## active repository. Each repository root has its own tab; showing a root
+  ## again selects and refreshes that tab.
   if frontend.isNil or frontend.dockController.isNil:
     return
   var projectPath = path
@@ -1341,9 +1343,10 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
         projectPath = selected
   let root = frontend.gitViewRoot(projectPath)
   let controller = frontend.dockController
+  let identifier = gitHubTabIdentifier(root)
   let title = "GitHub · " & root.lastPathPart()
   for group in controller.groups:
-    let document = group.documentForIdentifier(KosmoGitHubTabIdentifier)
+    let document = group.documentForIdentifier(identifier)
     if not document.isNil:
       if not group.window.isNil and not group.window.isClosed():
         frontend.gitHubPanel = KosmoGitHubPanel(document.contentView)
@@ -1369,7 +1372,7 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   let weakFrontend = frontend.unsafeWeakRef()
   let weakPanel = panel.unsafeWeakRef()
   let document = newKosmoPaneDocument(
-    KosmoGitHubTabIdentifier,
+    identifier,
     title,
     panel,
     preferredFirstResponder = panel.markdownView.textView(),
@@ -1379,13 +1382,16 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
       panel.close()
       if not weakFrontend.isNil and weakFrontend[].gitHubPanel == panel:
         weakFrontend[].gitHubPanel = nil
+        for candidate in weakFrontend[].gitHubPanels():
+          if candidate != panel:
+            weakFrontend[].gitHubPanel = candidate
       true,
   )
   panel.keyEquivalentHandler = proc(event: nimkit.KeyEvent): bool =
     if weakFrontend.isNil or weakPanel.isNil or weakFrontend[].dockController.isNil:
       return
     for candidate in weakFrontend[].dockController.groups:
-      let document = candidate.documentForIdentifier(KosmoGitHubTabIdentifier)
+      let document = candidate.documentForIdentifier(identifier)
       if not document.isNil and document.contentView == nimkit.View(weakPanel[]):
         return candidate.editorView.handlePaneKey(event)
   panel.linkHandler = proc(link: string): bool =
@@ -1394,11 +1400,10 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   panel.diffHandler = proc(rootPath: string, item: GitHubItem): bool =
     if not weakFrontend.isNil:
       return weakFrontend[].showPullRequestDiff(rootPath, item)
-  frontend.gitHubPanel = panel
   if controller.openPaneDocument(group, document):
+    frontend.gitHubPanel = panel
     return true
   panel.close()
-  frontend.gitHubPanel = nil
 
 proc claudeProjectRoot(frontend: KosmoApplication, path: string): string =
   ## Prefer a candidate folder that already has Claude Code transcripts.
@@ -1578,8 +1583,8 @@ proc performFileTreeAction(
       frontend.fileTree.deleteItem(path)
     for panel in frontend.gitDiffPanels():
       panel.scheduleRepositoryRefresh()
-    if not frontend.gitHubPanel.isNil:
-      frontend.gitHubPanel.scheduleRepositoryRefresh()
+    for panel in frontend.gitHubPanels():
+      panel.scheduleRepositoryRefresh()
   except CatchableError as error:
     let failure = nimkit.newAlert("Could not " & title.toLowerAscii(), error.msg)
     defer:

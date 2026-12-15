@@ -283,6 +283,7 @@ type
     fileBrowserPanel*: FileBrowserPanel
     gitDiffPanel*: KosmoGitDiffPanel
     gitHubPanel*: KosmoGitHubPanel
+      ## The most recently shown of the window's per-project GitHub tabs.
     sidebarPane*: KosmoSidebarPane
     sidebarTabs*: nimkit.CompactTabView
     searchPanel*: KosmoFileSearchPanel

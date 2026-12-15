@@ -5,6 +5,9 @@
 - Kosmo's Git and file confirmations, sheets, and other dialogs now follow
   the theme and fonts of the window that opened them, including overrides
   set in Kosmo Settings.
+- Kosmo's GitHub view opens a separate tab for each project root. Showing
+  GitHub for another root no longer replaces the open project's issues and
+  PRs, and showing a root again selects its existing tab.
 - NimKit adds the Seafoam and Seafoam Dark themes: cool slate surfaces, rounded
   fields and glossy buttons, with a mint accent for default buttons, checkboxes
   and selection. Choose them in Merenda Settings, set `NIMKIT_THEME=seafoam` or

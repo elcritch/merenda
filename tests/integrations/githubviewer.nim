@@ -629,7 +629,7 @@ suite "GitHub CLI document integration":
     check parseInt(readFile(root / "pr-request-count")) == reads + 1
 
   when defined(posix):
-    test "menu and shortcut open the requested project in one reusable tab":
+    test "menu and shortcut open each project root in its own reusable tab":
       let root = createTempDir("kosmo-github-menu-", "")
       let project = root / "workspace"
       let otherRoot = root / "second-project"
@@ -673,7 +673,7 @@ suite "GitHub CLI document integration":
       require panel.waitForGitHub()
       check panel.snapshot.rootPath == root
       check panel.snapshot.items.len == 2
-      check frontend.documentTabs.selectedIdentifier == KosmoGitHubTabIdentifier
+      check frontend.documentTabs.selectedIdentifier == gitHubTabIdentifier(root)
       require frontend.showGitHub(root)
       check frontend.gitHubPanel == panel
       require panel.waitForGitHub()
@@ -685,19 +685,28 @@ suite "GitHub CLI document integration":
       require frontend.fileTree.selectItemWithIdentifier(otherRoot)
       require frontend.window.makeFirstResponder(frontend.fileTree)
       require frontend.window.dispatchKeyDown(shortcut)
-      check frontend.gitHubPanel == panel
-      require panel.waitForGitHub()
-      check panel.snapshot.rootPath == otherRoot
-      check panel.snapshot.items.len == 2
+      # Another root opens beside the first project's tab instead of replacing it.
+      let otherPanel = frontend.gitHubPanel
+      require not otherPanel.isNil
+      check otherPanel != panel
+      require otherPanel.waitForGitHub()
+      check otherPanel.snapshot.rootPath == otherRoot
+      check otherPanel.snapshot.items.len == 2
+      check frontend.documentTabs.selectedIdentifier == gitHubTabIdentifier(otherRoot)
+      check not panel.closed
+      check panel.snapshot.rootPath == root
       require app.performMenuKeyEquivalent(shortcut)
-      require panel.waitForGitHub()
-      check panel.snapshot.rootPath == otherRoot
+      check frontend.gitHubPanel == otherPanel
+      require otherPanel.waitForGitHub()
+      check otherPanel.snapshot.rootPath == otherRoot
       require frontend.openPath(sourcePath)
       require frontend.window.makeFirstResponder(frontend.editorView)
       require frontend.window.dispatchKeyDown(shortcut)
       check frontend.gitHubPanel == panel
+      check frontend.documentTabs.selectedIdentifier == gitHubTabIdentifier(root)
       require panel.waitForGitHub()
       check panel.snapshot.rootPath == root
+      check otherPanel.snapshot.rootPath == otherRoot
       let pr = panel.headingDisclosure("#9 pr open")
       require not pr.isNil
       require pr.accessibilityPerformAction(AccessibilityActionExpand)
@@ -726,4 +735,7 @@ suite "GitHub CLI document integration":
       let closeItem = app.mainMenu()[1].submenu()[KosmoCloseTabAction]
       require closeItem.perform(frontend.window)
       check panel.closed
+      check frontend.gitHubPanel == otherPanel
+      require frontend.documentTabs.closeTab(gitHubTabIdentifier(otherRoot))
+      check otherPanel.closed
       check frontend.gitHubPanel.isNil

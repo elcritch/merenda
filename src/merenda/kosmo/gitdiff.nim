@@ -9,7 +9,7 @@ import merenda/nimkit/[core as nimkitSelectors, mainthread, viewgeometry]
 import ../foundation/backgroundworkers
 import ../services/git/processes
 import ../services/backgroundprocesses
-import ./readerpresentation
+import ./[projecttabs, readerpresentation]
 import ./themetargets
 import ./scrolling
 
@@ -52,14 +52,7 @@ const
 
 proc gitDiffTabIdentifier*(rootPath: string): string =
   ## Return the stable document identifier for a project's Git diff viewer.
-  var root = normalizedPath(absolutePath(rootPath))
-  try:
-    root = normalizedPath(expandFilename(root))
-  except OSError:
-    discard
-  when defined(windows):
-    root = root.toLowerAscii()
-  KosmoGitDiffTabIdentifier & ":" & root
+  projectTabIdentifier(KosmoGitDiffTabIdentifier, rootPath)
 
 type
   GitDiffHighlightKey = tuple[source, language: string]
