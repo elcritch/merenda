@@ -117,7 +117,11 @@ install_command() {
   mv -f "$KOSMO_STAGED_PATH" "$installed_bin"
   KOSMO_STAGED_PATH=""
 
-  echo "install.sh: installed Kosmo to $installed_bin" >&2
+  echo "install.sh: installed $installed_bin" >&2
+  case "$target_name" in
+    kosmo | kosmo.exe) ;;
+    *) return ;;
+  esac
   case ":$PATH:" in
     *":$KOSMO_INSTALL_DIR:"*) ;;
     *) echo "install.sh: add $KOSMO_INSTALL_DIR to PATH to run kosmo directly" >&2 ;;
