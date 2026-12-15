@@ -49,9 +49,6 @@ elif [[ ${KOSMO_WINDOWS_RENDERER:-} == software ]]; then
 else
   nim buildDynlib
 fi
-if [[ $platform == Darwin ]] && ! command -v magick && ! python3 -c 'import PIL'; then
-  brew install imagemagick
-fi
 nim c -r --skipParentCfg --hints:off --nimcache:deps/.nimcache/release-apps \
   --out:build/install_local packaging/install_local.nim release
 

@@ -23,7 +23,7 @@ require_commands() {
 }
 
 build_bundle() (
-  require_commands nim git awk sips iconutil xcrun nm plutil codesign
+  require_commands nim git awk xcrun nm plutil codesign
   version="$(awk -F '"' '/^version[[:space:]]*=/ { print $2; exit }' merenda.nimble)"
   if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
     echo "install-local.sh: invalid macOS bundle version: $version" >&2
@@ -34,12 +34,12 @@ build_bundle() (
 
   staged_build="$build_root/.bundle"
   app_path="$staged_build/Kosmo.app"
-  iconset_path="$staged_build/Kosmo.iconset"
   rm -rf "$staged_build"
   trap 'rm -rf "$staged_build"' EXIT
 
-  mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources/text-library-licenses" "$iconset_path"
+  mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources/text-library-licenses"
   cp packaging/macos/Info.plist "$app_path/Contents/Info.plist"
+  cp packaging/macos/Kosmo.icns "$app_path/Contents/Resources/"
   cp data/FONT-LICENSES.md "$app_path/Contents/Resources/FONT-LICENSES.md"
   cp -R data/font-licenses "$app_path/Contents/Resources/font-licenses"
   cp deps/harfnim/LICENSE "$app_path/Contents/Resources/text-library-licenses/harfnim.txt"
@@ -47,15 +47,6 @@ build_bundle() (
     "$app_path/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" \
     "$app_path/Contents/Info.plist"
-
-  for size in 16 32 128 256 512; do
-    retina_size=$((size * 2))
-    sips -z "$size" "$size" data/kosmo-icon.png \
-      --out "$iconset_path/icon_${size}x${size}.png" >/dev/null
-    sips -z "$retina_size" "$retina_size" data/kosmo-icon.png \
-      --out "$iconset_path/icon_${size}x${size}@2x.png" >/dev/null
-  done
-  iconutil -c icns "$iconset_path" -o "$app_path/Contents/Resources/Kosmo.icns"
 
   echo "install-local.sh: building Kosmo.app $version ($revision)"
   # Keep C objects for this deployment target separate from general builds.

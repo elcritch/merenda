@@ -12,14 +12,13 @@ esac
 version="${KOSMO_RELEASE_VERSION#v}"
 revision="${GITHUB_SHA:0:12}"
 template="$RUNNER_TEMP/Kosmo.app"
-iconset_path="$RUNNER_TEMP/Kosmo.iconset"
 
 mkdir -p \
   "$template/Contents/MacOS" \
   "$template/Contents/Resources/text-library-licenses" \
-  "$iconset_path" \
   dist
 cp packaging/macos/Info.plist "$template/Contents/Info.plist"
+cp packaging/macos/Kosmo.icns "$template/Contents/Resources/"
 cp data/FONT-LICENSES.md \
   "$template/Contents/Resources/FONT-LICENSES.md"
 cp -R data/font-licenses "$template/Contents/Resources/font-licenses"
@@ -30,16 +29,6 @@ cp deps/harfnim/LICENSE "$template/Contents/Resources/text-library-licenses/harf
 /usr/libexec/PlistBuddy \
   -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" \
   "$template/Contents/Info.plist"
-
-for size in 16 32 128 256 512; do
-  retina_size=$((size * 2))
-  sips -z "$size" "$size" data/kosmo-icon.png \
-    --out "$iconset_path/icon_${size}x${size}.png" >/dev/null
-  sips -z "$retina_size" "$retina_size" data/kosmo-icon.png \
-    --out "$iconset_path/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$iconset_path" \
-  -o "$template/Contents/Resources/Kosmo.icns"
 
 for arch in "$native_arch" "$other_arch"; do
   cpu=$arch

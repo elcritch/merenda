@@ -102,42 +102,27 @@ proc replaceFile(source, target: string) =
   moveFile(stagedFile, target)
 
 when defined(macosx):
+  const desktopAppPlist = staticRead("macos/desktop-app.plist")
+
   proc buildMacBundle(app: InstallApp, binary, buildDir, library: string) =
     let
       bundleName = app.name & ".app"
       stagingDir = buildDir / ".bundle"
       bundle = stagingDir / bundleName
-      iconbundler = binary.parentDir / "iconbundler"
-      icon = binary.parentDir / app.icon.extractFilename
+      contents = bundle / "Contents"
+      binaries = contents / "MacOS"
+      resources = contents / "Resources"
 
     removeDir(stagingDir)
     defer:
       removeDir(stagingDir)
-    run(
-      "nim",
-      [
-        "c",
-        "--skipParentCfg",
-        "--hints:off",
-        "--out:" & iconbundler,
-        "deps/iconbundler/src/iconbundler.nim",
-      ],
-    )
-    copyFile(app.icon, icon)
-    createDir(bundle)
-    run(
-      iconbundler,
-      [
-        app.command,
-        binary,
-        icon,
-        "--name",
-        app.name,
-        "--bundle-id",
-        "io.github.elcritch." & app.command,
-        "--out",
-        bundle,
-      ],
+    createDir(binaries)
+    createDir(resources)
+    copyFileWithPermissions(binary, binaries / app.command)
+    copyFile("packaging/macos" / (app.name & ".icns"), resources / "AppIcon.icns")
+    writeFile(
+      contents / "Info.plist",
+      desktopAppPlist.multiReplace(("$NAME", app.name), ("$COMMAND", app.command)),
     )
     if library.len > 0:
       let frameworks = bundle / "Contents" / "Frameworks"

@@ -42,8 +42,7 @@ on:
       - data/**
       - merenda.nimble
       - packaging/install_local.nim
-      - packaging/macos/debug.entitlements
-      - packaging/macos/Info.plist
+      - packaging/macos/**
       - packaging/windows/**
       - src/**
 

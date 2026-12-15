@@ -58,8 +58,9 @@ nim c -d:merenda.nimkitDynlib --out:build/kosmo-dynlib src/merenda/kosmo/kosmo.n
 build/kosmo-dynlib --version
 ```
 
-On macOS, the tasks use the Xcode command line tools. Fixpoint and Yoggy also
-use either ImageMagick or Python 3 with Pillow to build the Finder icon.
+On macOS, the tasks use the Xcode command line tools and copy the Finder icons
+from `packaging/macos/`. After changing a source PNG, regenerate the Mac icons
+with `bash packaging/macos/regenerate-icons.sh`.
 On Linux and FreeBSD, install the system libraries used by your X11 or Wayland
 desktop and graphics driver. FreeBSD builds also use the system
 `libbacktrace` package. On Windows, run from a shell with MinGW-w64 GCC and
