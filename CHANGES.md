@@ -1,5 +1,10 @@
 # Changes
 
+## 0.37.1
+
+- Kosmo releases now include native Mac apps for both Intel and Apple silicon.
+  The installer selects the matching archive automatically.
+
 ## 0.37.0
 
 - **Breaking change** — NimKit now requires explicit conversion to `ObjectValue`.

@@ -100,8 +100,7 @@ exec sleep 30
         sleep(1)
       check kill(child, 0) != 0
 
-    when (defined(macosx) and defined(arm64)) or
-        (defined(linux) and (defined(amd64) or defined(arm64))) or
+    when ((defined(macosx) or defined(linux)) and (defined(amd64) or defined(arm64))) or
         (defined(freebsd) and defined(amd64)):
       test "approved update waits for its parent and installs verified files":
         startLocalThreadDefault()
@@ -133,7 +132,7 @@ exec sleep 30
         createDir(binaryDirectory)
         when defined(macosx):
           let
-            archiveName = "kosmo-macos-arm64.zip"
+            archiveName = "kosmo-macos-" & hostCPU & ".zip"
             relativeBinary = "Kosmo.app/Contents/MacOS/kosmo"
           createDir(payload / "Kosmo.app" / "Contents" / "MacOS")
         elif defined(linux):

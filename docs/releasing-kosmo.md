@@ -6,7 +6,7 @@ The `release-kosmo` GitHub Actions workflow builds these artifacts:
 - `kosmo-linux-amd64-musl.tar.gz`
 - `kosmo-linux-arm64.tar.gz`
 - `kosmo-freebsd-amd64.tar.gz`
-- `kosmo-macos-arm64.zip`, containing `Kosmo.app`
+- `kosmo-macos-amd64.zip` and `kosmo-macos-arm64.zip`, each containing `Kosmo.app`
 - `kosmo-windows-amd64.zip`
 - `SHA256SUMS.txt`
 
@@ -49,6 +49,13 @@ Nim's instrumented stack tracing remains disabled for these builds because
 `libbacktrace` uses the compiler's native debug information without its runtime
 overhead. `libbacktrace` is an unconditional package dependency. The project
 configuration imports it except for manually selected Windows/MSVC builds.
+
+The `build-macos` job uses `macos-15` (Apple silicon) for both targets on the
+first attempt. Rerunning the job uses `macos-15-intel`. Manual runs follow
+the same policy unless you select a specific runner in `macos_runner`.
+Clang cross-compiles the other architecture. Both builds check the executable
+architecture, debug symbols and signature. The native build also runs startup
+checks before and after signing.
 
 Linux keeps the debug information in the executable. The macOS app
 bundles its matching symbols at

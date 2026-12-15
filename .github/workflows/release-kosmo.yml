@@ -15,6 +15,14 @@ on:
         required: false
         default: 0.0.0
         type: string
+      macos_runner:
+        description: macOS runner for both Mac archives
+        type: choice
+        default: auto
+        options:
+          - auto
+          - macos-15
+          - macos-15-intel
       notarize_macos:
         description: Sign and notarize the manual macOS build
         required: false
@@ -504,11 +512,27 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+    name: build-macos (${{ matrix.cpu }})
+    # Prefer Apple silicon, then use Intel when the job is rerun.
+    runs-on: >-
+      ${{ (inputs.macos_runner != 'auto' && inputs.macos_runner) ||
+          (github.run_attempt > 1 && 'macos-15-intel') || 'macos-15' }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: amd64
+            arch: x86_64
+            native_runner: X64
+          - cpu: arm64
+            arch: arm64
+            native_runner: ARM64
     env:
       MACOSX_DEPLOYMENT_TARGET: 13.0
-      MACOS_PACKAGE: ${{ github.event_name == 'pull_request' && 'kosmo-macos-amd64' || 'kosmo-macos-arm64' }}
+      MACOS_PACKAGE: kosmo-macos-${{ matrix.cpu }}
+      NIM_CPU: ${{ matrix.cpu }}
+      MACOS_ARCH: ${{ matrix.arch }}
       # Developer ID signing is temporarily opt-in while the signing path is
       # being repaired. Published releases use the ad-hoc validation path.
       NOTARIZE_MACOS: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize_macos == true }}
@@ -519,7 +543,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: deps/
-          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
+          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cpu }}-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
 
       - name: Install latest Atlas
         run: |
@@ -638,6 +662,10 @@ jobs:
             -o "$app_path/Contents/Resources/Kosmo.icns"
 
           nim c \
+            --cpu:"$NIM_CPU" \
+            --passC:"-arch $MACOS_ARCH" \
+            --passL:"-arch $MACOS_ARCH" \
+            --nimcache:"deps/.nimcache/kosmo-$NIM_CPU" \
             --opt:size \
             --debugger:native \
             --lineTrace:off \
@@ -665,8 +693,13 @@ jobs:
           fi
           nm "$app_path/Contents/MacOS/kosmo" |
             awk '$NF == "_backtrace_create_state" { found = 1 } END { exit !found }'
-          "$app_path/Contents/MacOS/kosmo" --help
+          xcrun lipo "$app_path/Contents/MacOS/kosmo" -verify_arch "$MACOS_ARCH"
           plutil -lint "$app_path/Contents/Info.plist"
+
+      # Check both bundles, then run the native executable on this host.
+      - name: Verify Kosmo startup before signing
+        if: runner.arch == matrix.native_runner
+        run: build/Kosmo.app/Contents/MacOS/kosmo --help
 
       - name: Sign Kosmo with Developer ID
         if: env.NOTARIZE_MACOS == 'true'
@@ -704,6 +737,7 @@ jobs:
           fi
 
       - name: Verify signed Kosmo startup
+        if: runner.arch == matrix.native_runner
         run: build/Kosmo.app/Contents/MacOS/kosmo --help
 
       - name: Package Kosmo app
@@ -938,6 +972,7 @@ jobs:
             kosmo-linux-amd64-musl.tar.gz \
             kosmo-linux-arm64.tar.gz \
             kosmo-freebsd-amd64.tar.gz \
+            kosmo-macos-amd64.zip \
             kosmo-macos-arm64.zip \
             > SHA256SUMS.txt
 
@@ -952,6 +987,7 @@ jobs:
             dist/kosmo-linux-amd64-musl.tar.gz \
             dist/kosmo-linux-arm64.tar.gz \
             dist/kosmo-freebsd-amd64.tar.gz \
+            dist/kosmo-macos-amd64.zip \
             dist/kosmo-macos-arm64.zip \
             dist/SHA256SUMS.txt \
             --clobber
