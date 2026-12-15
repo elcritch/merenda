@@ -593,7 +593,7 @@ func title(role: FontRole): string =
   of frUI: "Interface"
   of frMonospace: "Monospace"
 
-func selectedFont(appearance: Appearance, role: FontRole): SelectedFont =
+proc selectedFont(appearance: Appearance, role: FontRole): SelectedFont =
   result.faces = appearance.fontFaces(role)
   let name = appearance.fontName(role)
   if result.faces.regular.file.path.len > 0 or name != platformDefaultFontName(role):

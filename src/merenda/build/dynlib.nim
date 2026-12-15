@@ -103,9 +103,11 @@ when isMainModule:
       )
       .splitWhitespace() & @["-lutil", "-lstdc++", "-pthread"]
   elif defined(freebsd):
+    # FreeBSD's executable supplies environ from crt1. Override Binny's -z defs
+    # and resolve all imports when the library loads, including in the CI smoke test.
     config.linkerArgs = @[
       "-L/usr/local/lib", "-Wl,-rpath,/usr/local/lib", "-lutil", "-lbacktrace", "-lc++",
-      "-pthread",
+      "-pthread", "-Wl,-z,undefs,-z,now",
     ]
   elif defined(windows):
     config.linkerArgs = @[
