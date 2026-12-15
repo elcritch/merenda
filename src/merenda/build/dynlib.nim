@@ -117,9 +117,11 @@ when isMainModule:
       "-pthread", "-Wl,-z,undefs,-z,now",
     ]
   elif defined(windows):
+    # MinGW's POSIX libgcc can add pthread references after our explicit
+    # libraries. Keep the runtime static through the end of the DLL link.
     config.linkerArgs = @[
-      "-static-libgcc", "-Wl,-Bstatic", "-lstdc++", "-lwinpthread", "-Wl,-Bdynamic",
-      "-lpsapi", "-lws2_32", "-luser32", "-lgdi32", "-lshell32", "-lole32", "-limm32",
+      "-static", "-lstdc++", "-lwinpthread", "-lpsapi", "-lws2_32", "-luser32",
+      "-lgdi32", "-lshell32", "-lole32", "-limm32",
     ]
   config.libraryNameStrdefine = true
   # -d:merenda.bindingsOnly regenerates bindings for an existing library.

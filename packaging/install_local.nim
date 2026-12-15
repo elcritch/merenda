@@ -291,7 +291,10 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
         let cpu = (if arch == "x86_64": "amd64" else: arch)
         flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
     when defined(windows):
-      flags.add ["--passL:-static-libgcc", "--passL:-static-libstdc++"]
+      # MinGW's trailing runtime libraries can introduce more pthread imports.
+      flags.add [
+        "--passL:-static-libgcc", "--passL:-static-libstdc++", "--passL:-Wl,-Bstatic"
+      ]
       if getEnv("KOSMO_WINDOWS_RENDERER") == "software":
         flags.add "-d:merenda.softwareRenderer"
   var library: string

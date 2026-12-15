@@ -521,7 +521,7 @@ func initKosmoKeyBindings*(): KeyBindingTable =
   ## Return Kosmo's platform-specific shortcut defaults.
   initKosmoKeyBindings(defaultKosmoShortcutProfile())
 
-func defaultKosmoKeyBindingsPath*(): string =
+proc defaultKosmoKeyBindingsPath*(): string =
   ## Return the standalone editor's user key bindings file path.
   getConfigDir() / "kosmo" / "keybindings.json"
 

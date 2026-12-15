@@ -69,7 +69,7 @@ type
     paths: HashSet[string]
     extensionFolders*: seq[string]
 
-func defaultKosmoVscodeGrammarDirectory*(): string =
+proc defaultKosmoVscodeGrammarDirectory*(): string =
   ## Return Kosmo's user configuration folder for installed grammars.
   getConfigDir() / "kosmo" / KosmoVscodeGrammarDirectoryName
 
