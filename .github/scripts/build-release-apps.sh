@@ -12,6 +12,9 @@ if [[ $platform == FreeBSD ]]; then
     tar -xf nim-2.4.2.tar.xz
     cd nim-2.4.2
     sh build.sh
+    # The bootstrap compiler accepts --genBif but omits the metadata Binny reads.
+    mv bin/nim bin/nim-bootstrap
+    bin/nim-bootstrap c --skipParentCfg -d:release --out:bin/nim compiler/nim.nim
     for tool in nifler nifmake; do
       bin/nim c --skipParentCfg -d:release --out:"bin/$tool" "dist/nimony/src/$tool/$tool.nim"
     done
