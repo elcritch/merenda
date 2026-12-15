@@ -52,7 +52,8 @@ fi
 if [[ $platform == Darwin ]] && ! command -v magick && ! python3 -c 'import PIL'; then
   brew install imagemagick
 fi
-nim r --skipParentCfg --hints:off --nimcache:deps/.nimcache/release-apps packaging/install_local.nim release
+nim c -r --skipParentCfg --hints:off --nimcache:deps/.nimcache/release-apps \
+  --out:build/install_local packaging/install_local.nim release
 
 case $platform in
   Darwin)
