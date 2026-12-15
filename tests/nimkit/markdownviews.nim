@@ -1363,6 +1363,30 @@ echo "fenced"
     check tag.color.a < view.markdownStyle.mutedColor.a
     check view.textView().hitTest(center) != tag.label
 
+  test "code blocks keep a clear gap from neighboring code blocks and text":
+    let view = newMarkdownView(
+      "Intro text\n\n```nim\nlet one = 1\n```\n\n```nim\nlet two = 2\n```\n",
+      frame = rect(0, 0, 480, 320),
+    )
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    let
+      source = view.textStorage().stringValue()
+      padding = view.markdownStyle.codeBlockStyle.padding
+      textView = view.textView()
+      intro = textView.textRangeRect(
+        initTextRange(source.runeIndexOf("Intro"), "Intro text".runeLen)
+      )
+      one = textView.textRangeRect(
+        initTextRange(source.runeIndexOf("let one"), "let one = 1".runeLen)
+      )
+      two = textView.textRangeRect(
+        initTextRange(source.runeIndexOf("let two"), "let two = 2".runeLen)
+      )
+    # Panels extend by their padding, so measure the gap between panels.
+    check two.minY - padding.top - (one.maxY + padding.bottom) >= 12
+    check one.minY - padding.top - intro.maxY >= 12
+
   test "syntax highlighters receive only language-tagged fenced code":
     var
       calls = 0

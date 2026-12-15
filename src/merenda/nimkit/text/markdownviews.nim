@@ -89,6 +89,9 @@ const
   MarkdownQuoteBarWidth = 3.0'f32
   MarkdownCodeLanguageGap = 12.0'f32
     ## Space between a fitted code block's longest line and its language tag.
+  MarkdownCodeBlockSpacing = 10.0'f32
+    ## Points added to the blank line's font size beside a code block, so its
+    ## panel does not crowd the text or panel next to it.
 
 type
   MarkdownImageLoader* = proc(url: string): ImageResource {.closure.}
@@ -1206,9 +1209,17 @@ proc add(builder: var MarkdownBuilder, value: string, attributes: TextAttributes
   else:
     builder.runs.add(range, attributes)
 
-proc addBlockBreak(builder: var MarkdownBuilder, attributes: TextAttributes) =
+func endsWithCodeBlock(builder: MarkdownBuilder): bool
+
+proc addBlockBreak(
+    builder: var MarkdownBuilder, attributes: TextAttributes, beforeCode = false
+) =
+  ## Separate two blocks with a blank line, taller beside a code block.
   if builder.text.len == 0:
     return
+  var blankLine = attributes
+  if beforeCode or builder.endsWithCodeBlock():
+    blankLine.fontSize = max(attributes.fontSize, 1.0'f32) + MarkdownCodeBlockSpacing
   if builder.text.endsWith("\n"):
     # Trailing source newlines are inside a wrapped preformatted panel.
     # Leave a layout line outside it before drawing the next block.
@@ -1216,9 +1227,12 @@ proc addBlockBreak(builder: var MarkdownBuilder, attributes: TextAttributes) =
       builder.codeBlocks.len > 0 and builder.codeBlocks[^1].wraps and
       builder.codeBlocks[^1].range.maxIndex == builder.runeLength
     if afterPreformatted or not builder.text.endsWith("\n\n"):
-      builder.add("\n", attributes)
+      builder.add("\n", blankLine)
   else:
-    builder.add("\n\n", attributes)
+    # An empty line takes its height from the newline before it, so both
+    # newlines grow. The line the first one ends keeps its own height.
+    builder.add("\n", blankLine)
+    builder.add("\n", blankLine)
 
 proc add(builder: var MarkdownBuilder, rendered: sink MarkdownBuilder) =
   let offset = builder.runeLength
@@ -1457,6 +1471,9 @@ proc addParagraphNavigation(builder: var MarkdownBuilder, start: int) =
 func endsWithCodeBlock(builder: MarkdownBuilder): bool =
   builder.codeBlocks.len > 0 and
     builder.codeBlocks[^1].range.maxIndex == builder.runeLength
+
+func startsWithCodeBlock(builder: MarkdownBuilder): bool =
+  builder.codeBlocks.len > 0 and builder.codeBlocks[0].range.location == 0
 
 var listPrefixWidths {.threadvar.}: Table[Hash, float32]
 
@@ -1889,7 +1906,7 @@ proc addContainerBlock(
       builder.images.len > 0 and builder.text.endsWith("\n") and
       builder.images[^1].range.maxIndex == builder.runeLength - 1
     if wroteBlock and not previousBlockEndsWithImage:
-      builder.addBlockBreak(attributes)
+      builder.addBlockBreak(attributes, beforeCode = rendered.startsWithCodeBlock())
     builder.add(rendered)
     wroteBlock = true
 
@@ -2348,7 +2365,7 @@ proc renderListItem(
       builder.renderList(tree, child, depth + 1, attributes)
     else:
       if kind == dkCodeBlock or builder.endsWithCodeBlock():
-        builder.addBlockBreak(attributes)
+        builder.addBlockBreak(attributes, beforeCode = kind == dkCodeBlock)
         builder.add(continuation, itemAttributes)
       elif not first:
         builder.add("\n", attributes)
