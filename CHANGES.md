@@ -13,6 +13,10 @@
 - Markdown and HTML documents leave more room above and below code blocks.
 - Code block panels line up with the text around them, with the code
   indented inside the panel, instead of starting left of the text.
+- Markdown and HTML tables whose cells fit on one line render in the body
+  font, with columns placed by tab stops at measured positions. Other tables
+  keep the monospaced grid, which wraps cells and scrolls wide tables.
+- Text layout honors paragraph tab stops and default tab intervals.
 - HTML tables read more like the page: text in buttons, such as sortable
   headers and row names, is kept; icons, decorative images and content hidden
   from screen readers are dropped; blocks in a cell are separated by a space;
