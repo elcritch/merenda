@@ -4,6 +4,7 @@ import sigils/core
 
 import merenda/foundation/backrefs
 import merenda/nimkit
+import ./fixtures/vieworder
 
 type
   TagRecorder = ref object of Agent
@@ -385,7 +386,7 @@ suite "tag picker views":
       [tagItem("nature"), tagItem("night"), tagItem("nim"), tagItem("sunset")]
     )
     let picker = newTagPicker(tags, tlpBelow)
-    check picker.arrangedSubviews == @[View(picker.input), View(picker.tagList)]
+    check sameViews(picker.arrangedSubviews, picker.input, picker.tagList)
     check picker.input.tagList.isNil
     check picker.input.field.bezeled
     let list = picker.tagList
@@ -398,7 +399,7 @@ suite "tag picker views":
     check list.chips.len == 3
 
     let above = newTagPicker(tags, tlpAbove)
-    check above.arrangedSubviews == @[View(above.tagList), View(above.input)]
+    check sameViews(above.arrangedSubviews, above.tagList, above.input)
 
   test "an open dropdown in a filling stack settles and matches the input":
     let picker = newTagPicker(newTags(), tlpInline)

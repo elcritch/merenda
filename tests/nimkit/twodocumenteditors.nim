@@ -66,7 +66,7 @@ template editorChecks(name: string, factory: untyped) =
         Label(left.viewWithIdentifier("accepted-1")).stringValue == "Accepted: First"
       )
       require window.makeFirstResponder(field)
-      let editor = TextView(field.currentEditor)
+      let editor = field.currentEditor
       editor.selectedRange = initTextRange(1, 2)
       editor.setMarkedTextValue("xy", initTextRange(1, 0), initTextRange(-1, 0))
       require editor.hasMarkedText

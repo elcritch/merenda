@@ -657,7 +657,7 @@ suite "direct view composition":
     let stack = StackView(host.arrangedSubviews[0])
     let field = TextField(stack.arrangedSubviews[0])
     require window.makeFirstResponder(field)
-    let editor = TextView(field.currentEditor)
+    let editor = field.currentEditor
     editor.selectedRange = initTextRange(1, 2)
     editor.setMarkedTextValue("xy", initTextRange(1, 0), initTextRange(-1, 0))
     require editor.hasMarkedText
@@ -1132,7 +1132,7 @@ suite "direct collection rows":
     require not row.isNil
     let field = TextField(row.arrangedSubviews[0])
     require window.makeFirstResponder(field)
-    let editor = TextView(field.currentEditor)
+    let editor = field.currentEditor
     editor.selectedRange = initTextRange(1, 2)
     editor.setMarkedTextValue("xy", initTextRange(1, 0), initTextRange(-1, 0))
     let selection = editor.selectedRange
@@ -1289,7 +1289,7 @@ suite "direct collection rows":
     require not row.isNil
     let field = TextField(row.arrangedSubviews[0])
     require window.makeFirstResponder(field)
-    let editor = TextView(field.currentEditor)
+    let editor = field.currentEditor
     editor.selectedRange = initTextRange(1, 2)
     editor.setMarkedTextValue("xy", initTextRange(1, 0), initTextRange(-1, 0))
     require editor.hasMarkedText

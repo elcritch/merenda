@@ -6,6 +6,7 @@ when defined(merendaPersistentLayout):
   from pkg/kiwiberry import sameVariable
 
 import merenda/nimkit
+import ./fixtures/vieworder
 
 type
   FixedIntrinsicView = ref object of View
@@ -126,14 +127,14 @@ suite "nimkit stack views":
     stack.addSubview(decoration)
     stack.addArrangedSubview(last)
     stack.insertArrangedSubview(middle, 1)
-    check stack.subviews() == @[View(first), decoration, View(middle), View(last)]
+    check sameViews(stack.subviews(), first, decoration, middle, last)
     window.setContentView(stack)
     require window.makeFirstResponder(first)
     require window.dispatchKeyDown(tab)
     check window.fieldEditorClient() == middle
     let editor = window.firstResponder()
     stack.insertArrangedSubview(last, 0)
-    check stack.subviews() == @[View(last), decoration, View(first), View(middle)]
+    check sameViews(stack.subviews(), last, decoration, first, middle)
     check window.firstResponder() == editor
     check window.fieldEditorClient() == middle
     require window.dispatchKeyDown(tab)
@@ -190,7 +191,7 @@ suite "nimkit stack views":
     stack.edgeInsets = insets(2.0, 3.0, 4.0, 5.0)
     stack.addArrangedSubview(first, second, third)
 
-    check stack.arrangedSubviews == @[View(first), View(second), View(third)]
+    check sameViews(stack.arrangedSubviews, first, second, third)
     check stack.intrinsicContentSize() == initIntrinsicSize(100.0, 38.0)
 
     stack.sizeToFit()
@@ -328,7 +329,7 @@ suite "nimkit stack views":
     stack.fillAvailableWidth(child)
     stack.layoutSubtreeIfNeeded()
 
-    check stack.arrangedSubviews == @[View(child)]
+    check sameViews(stack.arrangedSubviews, child)
     check stack.arrangedSubviewSizingPolicy(child) == svspFillAvailableWidth
     check child.frame() == rect(0.0, 0.0, 120.0, 20.0)
 
@@ -365,7 +366,7 @@ suite "nimkit stack views":
     stack.addArrangedSubview(title, (content, svspFillAvailableSpace), footer)
     stack.layoutSubtreeIfNeeded()
 
-    check stack.arrangedSubviews == @[View(title), View(content), View(footer)]
+    check sameViews(stack.arrangedSubviews, title, content, footer)
     check stack.arrangedSubviewSizingPolicy(title) == svspAutomatic
     check stack.arrangedSubviewSizingPolicy(content) == svspFillAvailableSpace
     check stack.arrangedSubviewSizingPolicy(footer) == svspAutomatic
@@ -428,8 +429,8 @@ suite "nimkit stack views":
       ]
     )
 
-    check stack.arrangedSubviews == @[c, a, b]
-    check stack.subviews() == @[c, decoration, a, b]
+    check sameViews(stack.arrangedSubviews, c, a, b)
+    check sameViews(stack.subviews(), c, decoration, a, b)
     check stack.arrangedSubviewSizingPolicy(c) == svspFillAvailableWidth
     check stack.arrangedSubviewSizingPolicy(a) == svspAutomatic
     check stack.arrangedSubviewSizingPolicy(b) == svspFillAvailableSpace
@@ -454,12 +455,12 @@ suite "nimkit stack views":
 
     expect ValueError:
       stack.arrangeSubviewPrefix([ArrangedSubview(view: a), ArrangedSubview(view: a)])
-    check stack.arrangedSubviews == @[c, a, b]
+    check sameViews(stack.arrangedSubviews, c, a, b)
     let newcomer = newView()
     stack.arrangeSubviewPrefix([ArrangedSubview(view: newcomer)])
-    check stack.arrangedSubviews == @[newcomer, c, a, b]
+    check sameViews(stack.arrangedSubviews, newcomer, c, a, b)
     check newcomer.superview == stack
-    check stack.subviews() == @[newcomer, decoration, c, a, b]
+    check sameViews(stack.subviews(), newcomer, decoration, c, a, b)
 
   test "equal spacing distribution keeps natural sizes and expands gaps":
     let
@@ -535,7 +536,7 @@ suite "nimkit stack views":
     stack.addArrangedSubview(first, spacer, second)
     stack.layoutSubtreeIfNeeded()
 
-    check stack.arrangedSubviews == @[View(first), spacer, View(second)]
+    check sameViews(stack.arrangedSubviews, first, spacer, second)
     check first.frame() == rect(0.0, 0.0, 80.0, 20.0)
     check spacer.frame() == rect(0.0, 28.0, 80.0, 54.0)
     check second.frame() == rect(0.0, 90.0, 80.0, 10.0)
@@ -671,7 +672,7 @@ suite "nimkit stack views":
     stack.addArrangedSubview(second)
     first.removeFromSuperview()
 
-    check stack.arrangedSubviews == @[View(second)]
+    check sameViews(stack.arrangedSubviews, second)
 
     stack.layoutSubtreeIfNeeded()
     check second.frame() == rect(0.0, 0.0, 100.0, 20.0)
