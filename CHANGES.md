@@ -2,6 +2,8 @@
 
 ## 0.37.2
 
+- `nim install_apps` now builds the selected apps before installing them.
+  Use `--skip-build` to install an existing build.
 - Git branch menus and other popup lists use the active theme for disabled
   actions, separators and scrollbars.
 - Local Kosmo builds reuse the NimKit shared library and bindings on Nim

@@ -448,7 +448,10 @@ proc buildApps(selected: openArray[InstallApp], buildRoot: string, skipAtlas: bo
     build(app, buildRoot / app.command)
 
 proc runApps(
-    action: string, selected: openArray[InstallApp], buildRoot: string, skipAtlas: bool
+    action: string,
+    selected: openArray[InstallApp],
+    buildRoot: string,
+    skipAtlas, skipBuild: bool,
 ) =
   # Hold the workspace lock while publishing or reading app artifacts.
   createDir(buildRoot)
@@ -481,9 +484,10 @@ proc runApps(
     if lockFile(lock.getFileHandle(), lockExclusive) != 0:
       raiseOSError(osLastError(), lockPath)
 
-  if action == "build":
+  # Finish every selected build before replacing any installed app.
+  if not skipBuild:
     buildApps(selected, buildRoot, skipAtlas)
-  else:
+  if action == "install":
     for app in selected:
       install(app, buildRoot / app.command)
 
@@ -495,17 +499,24 @@ when isMainModule:
         build(app, absolutePath("build/release"), forRelease = true)
     quit(QuitSuccess)
   const usage =
-    "Usage: install_local build|install fixpoint|yoggy|kosmo [...] [--skip-atlas]"
+    "Usage: install_local build|install fixpoint|yoggy|kosmo [...] [--skip-atlas]" &
+    " [--skip-build (install only)]"
   if paramCount() < 2 or paramStr(1) notin ["build", "install"]:
     quit(usage, QuitFailure)
   let action = paramStr(1)
   var skipAtlas = false
+  var skipBuild = false
   var selected: seq[InstallApp]
   var names: seq[string]
   for index in 2 .. paramCount():
     let name = paramStr(index)
     if name in ["--skip-atlas", "-d:skipAtlas"]:
       skipAtlas = true
+      continue
+    if name in ["--skip-build", "-d:skipBuild"]:
+      if action != "install":
+        quit("--skip-build is only valid for install_apps", QuitFailure)
+      skipBuild = true
       continue
     if name notin names:
       for app in apps:
@@ -520,6 +531,6 @@ when isMainModule:
   if selected.len == 0:
     quit(usage, QuitFailure)
   try:
-    runApps(action, selected, absolutePath("build"), skipAtlas)
+    runApps(action, selected, absolutePath("build"), skipAtlas, skipBuild)
   except CatchableError as error:
     quit(action & "_apps: " & error.msg, QuitFailure)

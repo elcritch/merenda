@@ -1,21 +1,24 @@
 # Install desktop apps from source
 
-Run the build and install tasks for the app you want from the repository root.
-The build tasks run `atlas install -tk` with the selected apps' features.
-If that fails, they retry once with `-tuk` to fetch dependency updates.
-The install tasks copy the existing build for the current user.
+Run `nim install_apps` with one or more app names from the repository root.
+It builds all selected apps before installing any of them for the current user.
 
 ```sh
-nim build_apps fixpoint yoggy kosmo
 nim install_apps fixpoint yoggy kosmo
 ```
 
-To reuse the dependencies and feature settings already in `deps/` and
-`nim.cfg`, append `--skip-atlas` after the app names, as in
-`nim build_apps fixpoint yoggy --skip-atlas`. This skips all Atlas calls,
-including the version check. Install tasks accept the same flag and always
-work without Atlas. You can also use `-d:skipAtlas` before any app task,
-including single-app shortcuts such as `nim -d:skipAtlas build_kosmo`.
+Builds run `atlas install -tk` with the selected apps' features. If that fails,
+they retry once with `-tuk` to fetch dependency updates.
+
+- Use `nim install_apps kosmo --skip-atlas` to build and install with the
+  dependencies and feature settings already in `deps/` and `nim.cfg`.
+- Use `nim install_apps kosmo --skip-build` to install an existing build
+  without running Atlas or recompiling the app.
+- Use `nim build_apps kosmo` to build without installing.
+
+Single-app shortcuts also build before installing. To reuse dependencies,
+run `nim -d:skipAtlas install_kosmo`. To reuse the app, run
+`nim -d:skipBuild install_kosmo`.
 
 Pass any subset of the app names to either task. Artifacts stay in
 `build/fixpoint/`, `build/yoggy/`, and `build/kosmo/`. On
