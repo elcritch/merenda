@@ -16,7 +16,6 @@ type
   KosmoUpdateInstall* = object
     directory*: string
     binaryDirectory*: string
-    staticLinux*: bool
 
   UpdateControl = object
     cancelled: Atomic[bool]
@@ -102,9 +101,9 @@ proc installedKosmo*(executable: string): KosmoUpdateInstall =
       if lines[0] != "windows":
         return
     elif defined(linux):
+      # Older static installs now follow the regular Linux release.
       if lines[0] notin ["linux", "linux-static"]:
         return
-      result.staticLinux = lines[0] == "linux-static"
     elif defined(freebsd):
       if lines[0] != "freebsd":
         return
@@ -263,15 +262,12 @@ proc startKosmoUpdate*(
     else:
       let command =
         "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; " &
-        "\"$2\" \"$3\" $4 > \"$5\" 2>&1; result=$?; " &
-        "printf '%s\\n' \"$result\" > \"$6\"; rm -f \"$3\"; exit $result"
-      let staticFlag = if install.staticLinux: "--static" else: ""
+        "\"$2\" \"$3\" > \"$4\" 2>&1; result=$?; " &
+        "printf '%s\\n' \"$result\" > \"$5\"; rm -f \"$3\"; exit $result"
       process = startProcess(
         bash,
-        args = [
-          "-c", command, "kosmo-update", pid, bash, scriptPath, staticFlag, logPath,
-          statusPath,
-        ],
+        args =
+          ["-c", command, "kosmo-update", pid, bash, scriptPath, logPath, statusPath],
         env = environment,
         options = {poUsePath, poDaemon, poParentStreams},
       )

@@ -3,7 +3,6 @@
 The `release-kosmo` GitHub Actions workflow builds these artifacts:
 
 - `kosmo-linux-amd64.tar.gz`
-- `kosmo-linux-amd64-musl.tar.gz`
 - `kosmo-linux-arm64.tar.gz`
 - `kosmo-freebsd-amd64.tar.gz`
 - `kosmo-macos-amd64.zip` and `kosmo-macos-arm64.zip`
@@ -11,23 +10,22 @@ The `release-kosmo` GitHub Actions workflow builds these artifacts:
 - `kosmo-windows-amd64-software.zip`
 - `SHA256SUMS.txt`
 
-Each platform archive contains Kosmo, Fixpoint, Yoggy and a matching
-`libmerenda_nimkit` shared library, except for the static Linux musl archive,
-which contains only Kosmo and its notices. Kosmo runs independently.
-Extract the archive to use Fixpoint and Yoggy. On Linux and FreeBSD, keep
-`libmerenda_nimkit.so` beside both executables. On Windows, keep
-`libmerenda_nimkit.dll` beside both executables. On macOS, each of
-`Fixpoint.app` and `Yoggy.app` embeds the dylib in `Contents/Frameworks`,
-so you can move each app independently. The zip also contains a standalone
-`libmerenda_nimkit.dylib`. The Kosmo installer installs Kosmo only.
+Each archive contains Kosmo, Fixpoint, Yoggy and their matching NimKit shared
+library. Keep `libmerenda_nimkit.so` beside all three executables on Linux and
+FreeBSD, or `libmerenda_nimkit.dll` beside them on Windows. The installer copies
+Kosmo and its library. Extract the archive to use Fixpoint and Yoggy.
+
+On macOS, `Kosmo.app`, `Fixpoint.app` and `Yoggy.app` each embed a signed
+copy of `libmerenda_nimkit.dylib` in `Contents/Frameworks`. You can move each
+app independently. The ZIP also contains a standalone copy of the library.
 
 Each executable archive includes the notices for HarfNim and Kosmo's bundled
 IBM Plex Sans and JetBrains Mono Nerd Font Mono fonts. On macOS the notices
 live in the app's `Contents/Resources` directory.
 
 HarfNim is the default for shaping, bidirectional text, and automatic font
-fallback in Kosmo. It is compiled into every release, including the Linux amd64
-musl build. Source builds can select another backend with a Nim compiler flag.
+fallback in Kosmo. It is compiled into every release. Source builds can
+select another backend with a Nim compiler flag.
 
 - `-d:figdrawTextBackend=runtime` uses HarfBuzz 7 or newer and FriBidi when
   available, with Pixie as a fallback.
@@ -49,12 +47,16 @@ do not need a separate `data/contentthemes` directory, and theme discovery does 
 depend on the working directory used to launch Kosmo.
 
 Kosmo release executables retain native debug information and link the `libbacktrace`
-stack-trace override. Windows CI and releases use MinGW-w64 GCC from MSYS2's
-UCRT64 environment. The executable retains DWARF symbols and links its MinGW
-GCC, C++ and threading runtimes statically. Release CI inspects the debug
-information, `libbacktrace` symbols, and runtime imports, and tests stack traces
-and concurrent ownership. It verifies HarfNim shaping and starts Kosmo with
-only Windows system directories on `PATH`.
+stack-trace override. All release jobs use Nim 2.4.4. Each job builds NimKit
+first, then compiles Kosmo, Fixpoint and Yoggy in separate steps using the
+bindings generated from that library.
+
+The Windows builds run Windows Nim and [WinLibs MinGW-w64 GCC](https://github.com/brechtsanders/winlibs_mingw/releases/tag/15.2.0posix-14.0.0-ucrt-r7)
+under Wine on Ubuntu. Binny loads the resulting DLL to read the Windows type
+layouts. CI verifies the executable's DWARF data and `libbacktrace` symbols
+and checks all four binaries for static MinGW runtime linkage. A Windows
+runner tests HarfNim shaping, stack traces and worker shutdown, then starts
+Kosmo and Yoggy from each extracted ZIP with only system directories on `PATH`.
 
 Nim's instrumented stack tracing remains disabled for these builds because
 `libbacktrace` uses the compiler's native debug information without its runtime
@@ -67,8 +69,7 @@ reruns. Manual runs follow the same policy unless you select a specific
 runner in `macos_runner`. The job builds the native archive first, then
 cross-compiles the other architecture. Both builds check the executable
 architecture, debug symbols and signature. The native build also runs startup
-checks before and after signing. The release script builds NimKit, Fixpoint
-and Yoggy together with Nim 2.4.2. When cross-compiling, Binny reads layout
+checks after signing. When cross-compiling, Binny reads layout
 information from a native build of NimKit and generates the bindings from
 the target build's compiler metadata.
 
@@ -92,32 +93,31 @@ from an installer-managed release. When an update is available, it asks whether
 to install it after Kosmo exits. The update uses the installer embedded in the
 running release, downloads the chosen release archive and checksums, and verifies
 the SHA-256 checksum before installation. It preserves the installer-selected
-location and the Linux static-build choice. Source builds are not updated.
+location. Source builds are not updated.
 The installer records ownership in a `.kosmo-update` marker beside the installed
 binary (or beside `Kosmo.app` on macOS); older installations acquire the marker
 when installed with the current installer. Bash and curl must be available.
 
 The root `install.sh` downloads the archive for the current operating system and
 architecture, verifies it against `SHA256SUMS.txt`, and installs it without root
-access. Its defaults are `~/.local/bin` on Linux and Windows, and
+access. Its defaults are `~/.local/bin` on Linux, FreeBSD and Windows, and
 `~/Applications/Kosmo.app` plus a `~/.local/bin/kosmo` command link on macOS.
 `KOSMO_INSTALL_DIR`, `KOSMO_BIN_DIR` (macOS), and `KOSMO_DOC_DIR` (Linux, FreeBSD,
 and Windows) override those destinations. `KOSMO_VERSION` selects a release tag;
 when unset, the installer downloads the latest release.
-On Linux amd64, pass `--static` to install `kosmo-linux-amd64-musl.tar.gz`, the
-statically linked musl variant.
+When upgrading an older standalone Linux or FreeBSD release, run the current
+installer once to install the matching shared library. Older releases embed
+an installer that copies only the executable.
 
 Run `nim install_apps kosmo` from a checkout. See the [source
 install guide](install-apps.md) for supported desktops and toolchains.
 
 Publishing a GitHub release runs all platform builds and uploads the resulting archives
 to that release. Linux, FreeBSD, and macOS publish as soon as those builds finish,
-without waiting for Windows. A separate job adds the Windows archive when it is
-ready and updates the shared `SHA256SUMS.txt` while preserving the other checksums.
-The Linux amd64 musl build is statically linked for the C runtime; the
-other Linux and FreeBSD builds use their platform's shared system libraries. The
-release tag should use the `vX.Y.Z` form; the version without the `v` is embedded in the
-executable and the macOS bundle.
+without waiting for Windows. A separate job adds both Windows archives after
+the native checks pass and updates `SHA256SUMS.txt` while preserving the other
+checksums. Use a `vX.Y.Z` release tag. The executable and macOS bundle embed
+the version without the `v` prefix.
 
 The workflow can also be run manually. Manual runs upload Actions artifacts without
 modifying a GitHub release. As a temporary release-repair exception, every push to

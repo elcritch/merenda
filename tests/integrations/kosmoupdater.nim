@@ -155,8 +155,10 @@ exec sleep 30
             "cd " & quoteShell(payload) & " && zip -qr " & quoteShell(archive) &
             " Kosmo.app"
         else:
+          writeFile(payload / "libmerenda_nimkit.so", "matching NimKit library\n")
           let packageCommand =
-            "tar -czf " & quoteShell(archive) & " -C " & quoteShell(payload) & " kosmo"
+            "tar -czf " & quoteShell(archive) & " -C " & quoteShell(payload) &
+            " kosmo libmerenda_nimkit.so"
         let packed = execCmdEx(packageCommand)
         require packed.exitCode == 0
         let hashCommand =
@@ -214,6 +216,9 @@ exec sleep 30
         let installedBinary = installation / relativeBinary
         require fileExists(installedBinary)
         check readFile(installedBinary) == "new Kosmo executable\n"
+        when not defined(macosx):
+          check readFile(installation / "libmerenda_nimkit.so") ==
+            "matching NimKit library\n"
         check fileExists(installation / ".kosmo-update")
 
         # A corrupt download must leave the currently installed executable intact.
