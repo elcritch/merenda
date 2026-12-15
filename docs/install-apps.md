@@ -1,21 +1,24 @@
 # Install desktop apps from source
 
-Run the build and install tasks for the app you want from the repository root.
-The build tasks run `atlas install -tk` with the selected apps' features.
-If that fails, they retry once with `-tuk` to fetch dependency updates.
-The install tasks copy the existing build for the current user.
+Run `nim install_apps` with one or more app names from the repository root.
+It builds all selected apps before installing any of them for the current user.
 
 ```sh
-nim build_apps fixpoint yoggy kosmo
 nim install_apps fixpoint yoggy kosmo
 ```
 
-To reuse the dependencies and feature settings already in `deps/` and
-`nim.cfg`, append `--skip-atlas` after the app names, as in
-`nim build_apps fixpoint yoggy --skip-atlas`. This skips all Atlas calls,
-including the version check. Install tasks accept the same flag and always
-work without Atlas. You can also use `-d:skipAtlas` before any app task,
-including single-app shortcuts such as `nim -d:skipAtlas build_kosmo`.
+Builds run `atlas install -tk` with the selected apps' features. If that fails,
+they retry once with `-tuk` to fetch dependency updates.
+
+- Use `nim install_apps kosmo --skip-atlas` to build and install with the
+  dependencies and feature settings already in `deps/` and `nim.cfg`.
+- Use `nim install_apps kosmo --skip-build` to install an existing build
+  without running Atlas or recompiling the app.
+- Use `nim build_apps kosmo` to build without installing.
+
+Single-app shortcuts also build before installing. To reuse dependencies,
+run `nim -d:skipAtlas install_kosmo`. To reuse the app, run
+`nim -d:skipBuild install_kosmo`.
 
 Pass any subset of the app names to either task. Artifacts stay in
 `build/fixpoint/`, `build/yoggy/`, and `build/kosmo/`. On
@@ -33,19 +36,20 @@ app in a different directory. On macOS, the corresponding `*_BIN_DIR` variable
 controls where the command symlink goes. On Linux, FreeBSD, and Windows,
 `KOSMO_DOC_DIR` changes the location of Kosmo's font and text library notices.
 
-Builds require your platform's native build tools.
-Fixpoint and Yoggy use one NimKit shared library and one generated Nim bindings
-directory at `build/libmerenda_nimkit_bindings/`. The build task creates these
-artifacts if they are missing and reuses them on later builds. Run
-`nim buildDynlib` directly to rebuild the library and bindings. Each app
-installs a copy of the library, inside the app bundle on macOS and next to the
-executable on Linux, FreeBSD, and Windows. Building either app requires
-Nim newer than 2.4.2 with `nifler`, `nifmake`, and the compiler sources.
-When using Atlas for either app, use a version newer than 0.16.0.
-Kosmo requires Nim 2.2.12 or newer.
-For a local Kosmo build using the shared library, install Atlas dependencies
-with `atlas install -tuk --features:kosmo` and use the same toolchain as Fixpoint
-and Yoggy. Build the library and bindings before compiling the executable.
+Builds require your platform's native build tools. With Nim newer than 2.4.2,
+Kosmo, Fixpoint and Yoggy share one NimKit build and the generated bindings in
+`build/libmerenda_nimkit_bindings/`. You need `nifler`, `nifmake`, the compiler
+sources and, when installing dependencies, Atlas newer than 0.16.0. Kosmo also
+supports standalone builds with Nim 2.2.12 through 2.4.2.
+
+`nim build_apps kosmo --skip-atlas` reuses the library and bindings. It builds
+them if they are missing, NimKit sources changed, or Kosmo needs terminal
+bindings missing from a previous build. Run `nim buildDynlib` to refresh them
+after changing dependencies or compiler flags. Each app installs a copy of
+the library inside its macOS bundle or beside its executable on other platforms.
+
+To compile a shared-library Kosmo executable directly, install dependencies
+with `atlas install -tuk --features:kosmo`, then build the library and app.
 The generated bindings require `nim c` for subclasses of shared NimKit views.
 
 ```sh

@@ -58,13 +58,22 @@ build_bundle() (
   iconutil -c icns "$iconset_path" -o "$app_path/Contents/Resources/Kosmo.icns"
 
   echo "install-local.sh: building Kosmo.app $version ($revision)"
-  export MACOSX_DEPLOYMENT_TARGET=13.0
-  export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-  export CC="$(xcrun --find clang)"
-  export CXX="$(xcrun --find clang++)"
   # Keep C objects for this deployment target separate from general builds.
-  nim c \
-    --nimcache:"deps/.nimcache/kosmo-local/" \
+  local flags=(--nimcache:deps/.nimcache/kosmo-local/)
+  if [[ "$nimkit_dynlib" == 1 ]]; then
+    local frameworks="$app_path/Contents/Frameworks"
+    mkdir -p "$frameworks"
+    cp build/libmerenda_nimkit.dylib "$frameworks/"
+    codesign --force --sign - "$frameworks/libmerenda_nimkit.dylib"
+    flags+=(-d:merenda.nimkitDynlib
+            -d:nativeLibrary=@executable_path/../Frameworks/libmerenda_nimkit.dylib)
+  fi
+  export MACOSX_DEPLOYMENT_TARGET=13.0
+  SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+  CC="$(xcrun --find clang)"
+  CXX="$(xcrun --find clang++)"
+  export SDKROOT CC CXX
+  nim c "${flags[@]}" \
     --passC:-mmacosx-version-min=13.0 \
     --passL:-mmacosx-version-min=13.0 \
     --opt:size \
@@ -101,9 +110,11 @@ build_bundle() (
 
 action=""
 skip_atlas=0
+nimkit_dynlib=0
 for arg in "$@"; do
   case "$arg" in
     --skip-atlas) skip_atlas=1 ;;
+    --nimkit-dynlib) nimkit_dynlib=1 ;;
     build|install)
       if [[ -n "$action" ]]; then
         echo 'install-local.sh: choose only one action' >&2

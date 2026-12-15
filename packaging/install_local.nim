@@ -40,6 +40,8 @@ const apps = [
     icon: "data/kosmo-icon.png",
     features: "kosmo,chronos",
     categories: "Development;TextEditor;",
+    # Keep standalone Kosmo builds available on older Nim toolchains.
+    sharedNimkit: (NimMajor, NimMinor, NimPatch) > (2, 4, 2),
   ),
 ]
 
@@ -264,7 +266,10 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
   echo "Building ", app.name
   when defined(macosx):
     if app.command == "kosmo":
-      run("bash", ["packaging/macos/install-local.sh", "build"])
+      var args = @["packaging/macos/install-local.sh", "build"]
+      if app.sharedNimkit:
+        args.add "--nimkit-dynlib"
+      run("bash", args)
       return
 
   createDir(buildDir)
@@ -407,6 +412,28 @@ proc installDependencies(selected: openArray[InstallApp], sharedNimkit: bool) =
     stderr.writeLine "Atlas install failed, retrying with dependency updates"
     run("atlas", ["install", "-tuk", featureArg])
 
+proc needsNimkitBuild*(buildRoot: string, needsTerminal: bool): bool =
+  let
+    library = buildRoot / nimkitLibraryName
+    bindings = buildRoot / "libmerenda_nimkit_bindings"
+  if not fileExists(library) or not fileExists(bindings / "merenda_nimkit_abi.nim"):
+    return true
+  if needsTerminal:
+    # Builds without the terminal feature still export file link helpers.
+    let terminal = bindings / "merenda_nimkit_terminal.nim"
+    if not fileExists(terminal) or "TerminalView" notin readFile(terminal):
+      return true
+
+  # A checkout can change the exported API without removing the old bindings.
+  # Only changes to the producer should invalidate an otherwise usable library.
+  let src = buildRoot.parentDir / "src" / "merenda"
+  for path in [src / "nimkit.nim", src / "build" / "dynlib.nim"]:
+    if fileNewer(path, library):
+      return true
+  for path in walkDirRec(src / "nimkit"):
+    if path.splitFile.ext in [".nim", ".css", ".json"] and fileNewer(path, library):
+      return true
+
 proc buildApps(selected: openArray[InstallApp], buildRoot: string, skipAtlas: bool) =
   let sharedNimkit = selected.anyIt(it.sharedNimkit)
   if sharedNimkit:
@@ -414,21 +441,17 @@ proc buildApps(selected: openArray[InstallApp], buildRoot: string, skipAtlas: bo
   if not skipAtlas:
     installDependencies(selected, sharedNimkit)
 
-  let buildSharedNimkit =
-    sharedNimkit and (
-      not fileExists(buildRoot / nimkitLibraryName) or
-      not fileExists(
-        buildRoot / "libmerenda_nimkit_bindings" / "merenda_nimkit_abi.nim"
-      )
-    )
-  if buildSharedNimkit:
+  if sharedNimkit and buildRoot.needsNimkitBuild(selected.anyIt(it.command == "kosmo")):
     echo "Building the NimKit shared library"
     run("nim", ["buildDynlib"])
   for app in selected:
     build(app, buildRoot / app.command)
 
 proc runApps(
-    action: string, selected: openArray[InstallApp], buildRoot: string, skipAtlas: bool
+    action: string,
+    selected: openArray[InstallApp],
+    buildRoot: string,
+    skipAtlas, skipBuild: bool,
 ) =
   # Hold the workspace lock while publishing or reading app artifacts.
   createDir(buildRoot)
@@ -461,30 +484,39 @@ proc runApps(
     if lockFile(lock.getFileHandle(), lockExclusive) != 0:
       raiseOSError(osLastError(), lockPath)
 
-  if action == "build":
+  # Finish every selected build before replacing any installed app.
+  if not skipBuild:
     buildApps(selected, buildRoot, skipAtlas)
-  else:
+  if action == "install":
     for app in selected:
       install(app, buildRoot / app.command)
 
 when isMainModule:
   if paramCount() == 1 and paramStr(1) == "release":
     for app in apps:
-      if app.sharedNimkit:
+      # The release workflow builds Kosmo separately with its own compiler.
+      if app.command != "kosmo":
         build(app, absolutePath("build/release"), forRelease = true)
     quit(QuitSuccess)
   const usage =
-    "Usage: install_local build|install fixpoint|yoggy|kosmo [...] [--skip-atlas]"
+    "Usage: install_local build|install fixpoint|yoggy|kosmo [...] [--skip-atlas]" &
+    " [--skip-build (install only)]"
   if paramCount() < 2 or paramStr(1) notin ["build", "install"]:
     quit(usage, QuitFailure)
   let action = paramStr(1)
   var skipAtlas = false
+  var skipBuild = false
   var selected: seq[InstallApp]
   var names: seq[string]
   for index in 2 .. paramCount():
     let name = paramStr(index)
     if name in ["--skip-atlas", "-d:skipAtlas"]:
       skipAtlas = true
+      continue
+    if name in ["--skip-build", "-d:skipBuild"]:
+      if action != "install":
+        quit("--skip-build is only valid for install_apps", QuitFailure)
+      skipBuild = true
       continue
     if name notin names:
       for app in apps:
@@ -499,6 +531,6 @@ when isMainModule:
   if selected.len == 0:
     quit(usage, QuitFailure)
   try:
-    runApps(action, selected, absolutePath("build"), skipAtlas)
+    runApps(action, selected, absolutePath("build"), skipAtlas, skipBuild)
   except CatchableError as error:
     quit(action & "_apps: " & error.msg, QuitFailure)

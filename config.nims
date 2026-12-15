@@ -169,7 +169,9 @@ task download_references, "download local study copies of reference docs":
   echo "OpenStep UI guidelines remain link-only; their notice restricts copying."
 
 proc localAppTask(action, apps: string) =
-  let flags = (when defined(skipAtlas): " --skip-atlas" else: "")
+  var flags = (when defined(skipAtlas): " --skip-atlas" else: "")
+  when defined(skipBuild):
+    flags.add " --skip-build"
   exec(
     quoteShell(getCurrentCompilerExe()) &
       " r --skipParentCfg --hints:off --nimcache:deps/.nimcache/local-apps" &
@@ -188,7 +190,7 @@ proc localAppArgs(taskName: string): string =
 task build_apps, "build apps in build/<app> [--skip-atlas]":
   localAppTask("build", localAppArgs("build_apps"))
 
-task install_apps, "install one or more built apps for the current user":
+task install_apps, "build and install apps for the current user [--skip-atlas] [--skip-build]":
   localAppTask("install", localAppArgs("install_apps"))
 
 task build_fixpoint, "build Fixpoint in build/fixpoint":
@@ -200,13 +202,13 @@ task build_yoggy, "build Yoggy in build/yoggy":
 task build_kosmo, "build Kosmo in build/kosmo":
   localAppTask("build", " kosmo")
 
-task install_fixpoint, "install the built Fixpoint app for the current user":
+task install_fixpoint, "build and install Fixpoint for the current user":
   localAppTask("install", " fixpoint")
 
-task install_yoggy, "install the built Yoggy app for the current user":
+task install_yoggy, "build and install Yoggy for the current user":
   localAppTask("install", " yoggy")
 
-task install_kosmo, "install the built Kosmo app for the current user":
+task install_kosmo, "build and install Kosmo for the current user":
   localAppTask("install", " kosmo")
 
 when defined(nimkitTerminalTrace):
