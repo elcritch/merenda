@@ -11,6 +11,12 @@
   Markdown, so each entry's description sits indented under its signature, as
   on nim-lang.org.
 - Markdown and HTML documents leave more room above and below code blocks.
+- Code block panels line up with the text around them, with the code
+  indented inside the panel, instead of starting left of the text.
+- HTML tables read more like the page: text in buttons, such as sortable
+  headers and row names, is kept; icons, decorative images and content hidden
+  from screen readers are dropped; blocks in a cell are separated by a space;
+  and text with a `line-through` class is struck through.
 - Markdown and HTML code blocks, including Kosmo's Git diffs, now use a subtly
   shaded background instead of a border. Every reader theme, light or dark,
   gets a shade with the same small contrast against its paper. Set

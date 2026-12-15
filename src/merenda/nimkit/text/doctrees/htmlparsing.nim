@@ -137,6 +137,7 @@ type
     tag: HtmlTag
     name: string ## The tag name of an unknown element.
     hasNode: bool ## Whether the element added a builder node.
+    spaceAfter: bool ## Separate the element from text that follows it.
 
   HtmlTreeState* = object
     ## Tree-building state, kept between calls to `addHtml` so that HTML split
@@ -145,6 +146,7 @@ type
     openCounts: array[HtmlTag, int32] ## How many of each tag are open.
     dropTag: HtmlTag
     dropDepth: int
+    cellButtons: int ## Open buttons inside a table cell, kept for their text.
     rawTag: string ## The element whose raw text a fragment ended inside.
     preformatted: int
     lineStart: bool ## No visible content since the last block boundary.
@@ -173,6 +175,7 @@ const
   Headings = {htH1 .. htH6}
   Lists = {htUl, htOl, htMenu, htDir}
   TableScope = {htTable, htTd, htTh, htCaption}
+  TableTags = {htTable, htThead, htTbody, htTfoot, htTr, htTd, htTh, htCaption}
   PreformattedTags = {htPre, htListing, htXmp}
 
 func htmlTag(name: string): HtmlTag =
@@ -309,6 +312,26 @@ proc pushOpen(state: var HtmlTreeState, open: sink HtmlOpen) =
   inc state.openCounts[open.tag]
   state.open.add open
 
+func inTableCell(state: HtmlTreeState): bool =
+  ## Whether the innermost open table element is a cell.
+  for index in countdown(state.open.high, 0):
+    case state.open[index].tag
+    of htTd, htTh:
+      return true
+    of htTable, htTr:
+      return false
+    else:
+      discard
+
+proc elementBoundary(state: var HtmlTreeState) =
+  ## Start or end a block element. A table cell's blocks share one line of
+  ## text, so there the boundary separates their text with a space.
+  let separate = not state.lineStart and state.inTableCell()
+  state.blockBoundary()
+  if separate:
+    state.lineStart = false
+    state.pendingSpace = true
+
 proc closeTop(state: var HtmlTreeState, builder: var DocBuilder) =
   let open = state.open.pop()
   dec state.openCounts[open.tag]
@@ -316,7 +339,9 @@ proc closeTop(state: var HtmlTreeState, builder: var DocBuilder) =
     let kind = builder.topKind()
     builder.close()
     if kind in BlockKinds:
-      state.blockBoundary()
+      state.elementBoundary()
+    elif open.spaceAfter:
+      state.pendingSpace = true
   if open.tag in PreformattedTags:
     dec state.preformatted
 
@@ -403,10 +428,27 @@ proc startTag(
     if tag == state.dropTag and not closesItself:
       inc state.dropDepth
     return
-  if tag in DroppedTags:
+  let inCell = state.inTableCell()
+  # A button in a table cell is usually a sortable header or a row's name,
+  # so keep its text; elsewhere buttons are controls and are dropped.
+  if tag == htButton and inCell:
+    inc state.cellButtons
+    return
+  # Inline content hidden from screen readers is decoration or layout
+  # padding, such as icons and invisible digits that align numbers.
+  let hidden =
+    tag notin ClosesParagraph + TableTags and tokenizer.attr("aria-hidden") == "true"
+  if tag in DroppedTags or hidden:
     if not closesItself:
       state.dropTag = tag
       state.dropDepth = 1
+    return
+  # Images in a table cell's button are its icons; images with empty `alt`
+  # text are decoration. Neither fits in a row of text.
+  if tag == htImg and inCell and (
+    state.cellButtons > 0 or
+    (tokenizer.hasAttr("alt") and tokenizer.attr("alt").strip().len == 0)
+  ):
     return
   if tag in TransparentTags or tag == htWbr:
     return
@@ -442,7 +484,14 @@ proc startTag(
       builder.addAttr(builder.topNode, dakLanguage, language)
     state.pushOpen HtmlOpen(tag: tag)
     return
-  let kind = elementKind(tag)
+  var kind = elementKind(tag)
+  # Utility CSS strikes text through with a class instead of `<s>`, as for
+  # an old price shown beside a new one.
+  let struck =
+    kind in {dkSpan, dkUnknown} and
+    "line-through" in tokenizer.attr("class").splitWhitespace()
+  if struck:
+    kind = dkStrike
   var
     flags: set[DocFlag]
     extra = 0'u16
@@ -473,7 +522,7 @@ proc startTag(
   else:
     discard
   if kind in BlockKinds:
-    state.blockBoundary()
+    state.elementBoundary()
   else:
     state.flushSpace(builder)
   let node = builder.open(kind, flags, extra)
@@ -491,7 +540,10 @@ proc startTag(
       state.trailingSpace = false
     return
   state.pushOpen HtmlOpen(
-    tag: tag, name: (if tag == htUnknown: tokenizer.name else: ""), hasNode: true
+    tag: tag,
+    name: (if tag == htUnknown: tokenizer.name else: ""),
+    hasNode: true,
+    spaceAfter: struck,
   )
   if tag in PreformattedTags:
     inc state.preformatted
@@ -507,6 +559,9 @@ proc endTag(state: var HtmlTreeState, builder: var DocBuilder, name: string) =
     state.flushSpace(builder)
     builder.leaf(dkHardBreak)
     state.blockBoundary()
+    return
+  if tag == htButton and state.cellButtons > 0:
+    dec state.cellButtons
     return
   if tag in TransparentTags + VoidTags + DroppedTags:
     return
