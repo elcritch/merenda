@@ -38,7 +38,10 @@ proc buildNimkitDynlib*() =
 # Nim runs config tasks while it is still loading compiler settings. Start Binny
 # in a fresh NimScript VM so both compiler passes see the complete configuration.
 when isMainModule:
-  import binny/native_dynlib/build
+  when defined(windows):
+    import ./windowsdynlib
+  else:
+    import binny/native_dynlib/build
   when terminalEnabled:
     import std/json
 
