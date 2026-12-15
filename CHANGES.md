@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Yoggy installs Nim's tutorials and tools guide from nim-lang.org with the
+  DevDocs set and lists them under Tutorials, so the overview's tutorial links
+  open in Yoggy. A set installed earlier downloads them the first time one of
+  those links is followed. Each API entry ends with an Online link to the same
+  entry on nim-lang.org.
+- Yoggy shows DevDocs pages as native HTML instead of converting them to
+  Markdown, so each entry's description sits indented under its signature, as
+  on nim-lang.org.
+- Markdown and HTML documents leave more room above and below code blocks.
 - Markdown and HTML code blocks, including Kosmo's Git diffs, now use a subtly
   shaded background instead of a border. Every reader theme, light or dark,
   gets a shade with the same small contrast against its paper. Set

@@ -62,6 +62,20 @@ proc writeFixtureDocuments*(directory: string, slug = "nim") =
     directory / "docs.json", $(%*[{"slug": slug, "name": "Nim", "release": "2.4.2"}])
   )
 
+proc writeFixtureWebsite*(directory: string) =
+  ## Write a website page shaped like nim-lang.org's `tut1.html`: navigation
+  ## and a footer around the article, with headings that link to themselves.
+  createDir(directory)
+  writeFile(
+    directory / "tut1.html",
+    """<html><body><div class="container"><h1 class="title">Nim Tutorial (Part I)</h1>
+<div class="row"><div class="three columns"><ul><li>Sidebar link</li></ul></div>
+<div class="nine columns" id="content">
+<h1><a class="toc-backref" id="the-var-statement" href="#the-var-statement">The var statement</a></h1>
+<p>Declare with <tt>var</tt>. See <a href="system.html#len,TOpenArray">len</a>.</p>
+</div></div><div class="twelve-columns footer">Made with Nim.</div></div></body></html>""",
+  )
+
 proc fileUrl*(path: string): string =
   "file://" & path.replace('\\', '/')
 

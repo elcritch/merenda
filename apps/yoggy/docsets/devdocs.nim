@@ -28,6 +28,11 @@ type
     dfHtml ## DevDocs' cleaned HTML.
     dfMarkdown ## Markdown guides.
 
+  DocOnlinePage* = object
+    ## A page DevDocs leaves out, downloaded from the set's website instead.
+    page*: string ## Page name, and the website's `<page>.html`.
+    title*: string ## Index entry title.
+
   DocSource* = object
     ## Where a documentation set comes from: DevDocs when `repository` is empty,
     ## otherwise the Markdown guides in `directory` of a GitHub repository.
@@ -36,6 +41,9 @@ type
     repository*: string
     branch*: string
     directory*: string
+    onlineUrl*: string
+      ## The set's website, ending in `/`. Its pages are `<onlineUrl><page>.html`.
+    onlinePages*: seq[DocOnlinePage] ## Website pages installed beside DevDocs'.
 
   DocEntry* = object ## One searchable symbol or section in a documentation set.
     name*: string
@@ -71,16 +79,28 @@ type
     docSet*: DocSet
     error*: string
 
-const YoggyDocSources* = [
-  DocSource(slug: "nim", name: "Nim"),
-  DocSource(
-    slug: "nimony",
-    name: "Nimony",
-    repository: "nim-lang/nimony",
-    branch: "master",
-    directory: "doc",
-  ),
-] ## The languages Yoggy offers before anything is installed.
+const
+  DocOnlinePagesType* = "Tutorials" ## Index type of a set's website pages.
+  YoggyDocSources* = [
+    DocSource(
+      slug: "nim",
+      name: "Nim",
+      onlineUrl: "https://nim-lang.org/docs/",
+      onlinePages: @[
+        DocOnlinePage(page: "tut1", title: "Tutorial (part I)"),
+        DocOnlinePage(page: "tut2", title: "Tutorial (part II)"),
+        DocOnlinePage(page: "tut3", title: "Tutorial (part III)"),
+        DocOnlinePage(page: "tools", title: "Tools documentation"),
+      ],
+    ),
+    DocSource(
+      slug: "nimony",
+      name: "Nimony",
+      repository: "nim-lang/nimony",
+      branch: "master",
+      directory: "doc",
+    ),
+  ] ## The languages Yoggy offers before anything is installed.
 
 func docSource*(slug: string): DocSource =
   ## Return the known source for `slug`, or a DevDocs source named by its slug.
@@ -209,13 +229,33 @@ proc hasPage*(docSet: DocSet, page: string): bool =
     docSet.loadPages()
     result = page in docSet.pages
 
+func isOnlinePage*(source: DocSource, page: string): bool
+func webUrl*(source: DocSource, location: DocLocation): string
+func withOnlineLinks*(html, pageUrl: string): string
+
+proc pageDocument*(docSet: DocSet, page: string): string =
+  ## Return an HTML set's page as the viewer shows it: each API entry links to
+  ## the website, and unlabeled code listings, such as those in Nim's
+  ## tutorials, are code in the set's language.
+  if docSet.isNil or docSet.format != dfHtml:
+    return
+  result = docSet.pageHtml(page)
+  let source = docSource(docSet.slug)
+  if source.onlineUrl.len > 0 and not source.isOnlinePage(page):
+    result = result.withOnlineLinks(source.webUrl(DocLocation(page: page)))
+  result = result.replace(
+    "<pre class=\"listing\">",
+    "<pre class=\"listing\" data-language=\"" & docSet.slug & "\">",
+  )
+
 proc pageMarkdown*(docSet: DocSet, page: string): MarkdownPage =
-  ## Return a page as Markdown for the viewer, with its anchors.
+  ## Return a page as Markdown, with its anchors. HTML sets convert their
+  ## `pageDocument`, which keeps the anchors and headings the viewer shows.
   if docSet.isNil:
     return
   case docSet.format
   of dfHtml:
-    htmlToMarkdown(docSet.pageHtml(page), codeLanguage = docSet.slug)
+    htmlToMarkdown(docSet.pageDocument(page), codeLanguage = docSet.slug)
   of dfMarkdown:
     markdownDocPage(docSet.pageHtml(page))
 
@@ -238,14 +278,135 @@ func resolveDocLink*(current: DocLocation, href: string): DocLocation =
     result.page = current.page
     result.fragment = decodeUrl(href[1 .. ^1], decodePlus = false)
     return
-  var path = href
+  var path = href.strip()
   while path.startsWith("./") or path.startsWith("../"):
     path = path[path.find('/') + 1 .. ^1]
   result = splitDocPath(path)
   result.page = decodeUrl(result.page, decodePlus = false)
-  # Markdown guides link to each other by file name, as in `language.md#types`.
-  if result.page.endsWith(".md"):
-    result.page.setLen(result.page.len - ".md".len)
+  # Markdown guides link to each other by file name, as in `language.md#types`,
+  # and website pages as `tut1.html#procedures`.
+  for suffix in [".md", ".html"]:
+    if result.page.endsWith(suffix):
+      result.page.setLen(result.page.len - suffix.len)
+
+func isOnlinePage*(source: DocSource, page: string): bool =
+  ## Return whether `page` is one of the website pages installed with `source`.
+  for item in source.onlinePages:
+    if item.page == page:
+      return true
+
+func onlineLocation*(source: DocSource, href: string): DocLocation =
+  ## Return the page and anchor a link to `source`'s website names, or an empty
+  ## location when `href` points elsewhere.
+  if source.onlineUrl.len > 0 and href.startsWith(source.onlineUrl):
+    result = DocLocation().resolveDocLink(href[source.onlineUrl.len .. ^1])
+
+func webUrl*(source: DocSource, location: DocLocation): string =
+  ## Return the address of `location` on `source`'s website, or an empty string
+  ## when the set has no website.
+  if source.onlineUrl.len == 0 or location.page.len == 0:
+    return
+  result = source.onlineUrl & location.page & ".html"
+  if location.fragment.len > 0:
+    result.add '#' & encodeUrl(location.fragment, usePlus = false)
+
+func onlineDocContent*(html: string): string =
+  ## Keep a website page's title and article, without its navigation and footer.
+  ## Heading self-links become plain text that keeps their anchors.
+  let titleStart = html.find("<h1 class=\"title\"")
+  if titleStart >= 0:
+    let titleEnd = html.find("</h1>", titleStart)
+    if titleEnd >= 0:
+      result.add html[titleStart ..< titleEnd + "</h1>".len]
+  var article = html
+  let content = html.find("id=\"content\"")
+  if content >= 0:
+    let start = html.find('>', content) + 1
+    var finish = html.find("<div class=\"twelve-columns footer\">", start)
+    if finish < 0:
+      finish = html.len
+    article = html[start ..< finish]
+  result.add article.multiReplace(
+    ("<a class=\"toc-backref\"", "<span class=\"toc-backref\""),
+    ("</a></h", "</span></h"),
+  )
+
+func decodedAttribute(value: string): string =
+  value.multiReplace(
+    ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")
+  )
+
+func entryId(html: string, term: int): string =
+  ## Return the id of the `div` that directly wraps the `dt` at `term`.
+  const opening = "<div id=\""
+  let start = html.rfind(opening, last = term)
+  if start < 0:
+    return
+  let
+    idStart = start + opening.len
+    idEnd = html.find('"', idStart)
+  if idEnd < 0 or idEnd > term:
+    return
+  let tagEnd = html.find('>', idEnd)
+  if tagEnd < 0 or tagEnd > term or html[tagEnd + 1 ..< term].strip().len > 0:
+    return
+  html[idStart ..< idEnd].decodedAttribute()
+
+func matchingDefinitionEnd(html: string, start: int): int =
+  ## Return where the `dd` opened at `start` closes, counting nested ones.
+  var
+    depth = 0
+    cursor = start
+  while true:
+    let
+      opening = html.find("<dd", cursor)
+      closing = html.find("</dd>", cursor)
+    if closing < 0:
+      return -1
+    if opening >= 0 and opening < closing and opening + 3 < html.len and
+        html[opening + 3] in {'>', ' '}:
+      inc depth
+      cursor = opening + 3
+    else:
+      dec depth
+      if depth == 0:
+        return closing
+      cursor = closing + "</dd>".len
+
+func withOnlineLinks*(html, pageUrl: string): string =
+  ## Add an `Online` link after each API entry's description, to the same
+  ## entry on the website page at `pageUrl`.
+  var position = 0
+  while position < html.len:
+    let term = html.find("<dt>", position)
+    if term < 0:
+      break
+    let termEnd = html.find("</dt>", term)
+    if termEnd < 0:
+      break
+    let
+      id = html.entryId(term)
+      afterTerm = termEnd + "</dt>".len
+    result.add html[position ..< afterTerm]
+    position = afterTerm
+    if id.len == 0:
+      continue
+    let link =
+      "<p><em><a href=\"" & pageUrl & "#" & encodeUrl(id, usePlus = false) &
+      "\">Online</a></em></p>"
+    var next = afterTerm
+    while next < html.len and html[next] in Whitespace:
+      inc next
+    let definitionEnd =
+      (if html.continuesWith("<dd>", next): html.matchingDefinitionEnd(next)
+      else: -1)
+    if definitionEnd >= 0:
+      result.add html[position ..< definitionEnd] & link
+      position = definitionEnd
+    else:
+      result.add "<dd>" & link & "</dd>"
+  if position < html.len:
+    result.add html[position .. ^1]
 
 func entryScore(entry: DocEntry, query: string): int =
   let target = entry.baseName()
@@ -334,14 +495,49 @@ proc writeDocSet(
   if result.docSet.isNil:
     result.error = "installed " & slug & " but could not read its index"
 
+proc addOnlinePages(
+    index, pages: var string,
+    source: DocSource,
+    onlineUrl: string,
+    cancelled: proc(): bool {.closure, gcsafe.},
+) =
+  ## Add the website pages DevDocs leaves out, such as Nim's tutorials, and
+  ## list them under `DocOnlinePagesType`. A page that fails to download is
+  ## skipped, since the rest of the set is still useful.
+  var
+    indexRoot = parseJson(index)
+    pagesRoot = parseJson(pages)
+    added = 0
+  for item in source.onlinePages:
+    if pagesRoot.hasKey(item.page):
+      continue
+    let response = download(onlineUrl & item.page & ".html", cancelled)
+    if response.exitCode != 0 or response.output.len == 0:
+      continue
+    pagesRoot[item.page] = %onlineDocContent(response.output)
+    indexRoot["entries"].add %*{
+      "name": item.title, "path": item.page, "type": DocOnlinePagesType
+    }
+    inc added
+  if added > 0:
+    indexRoot["types"].add %*{
+      "name": DocOnlinePagesType,
+      "slug": DocOnlinePagesType.toLowerAscii(),
+      "count": added,
+    }
+    index = $indexRoot
+    pages = $pagesRoot
+
 proc installDevDocs*(
     slug: string,
     libraryDirectory = defaultYoggyLibraryDirectory(),
     documentsUrl = DevDocsDocumentsUrl,
     catalogUrl = DevDocsCatalogUrl,
+    onlineUrl = docSource(slug).onlineUrl,
     cancelled: proc(): bool {.closure, gcsafe.} = nil,
 ): DocInstallResult =
-  ## Download DevDocs set `slug` and replace any installed copy.
+  ## Download DevDocs set `slug` and replace any installed copy, adding the
+  ## website pages its source lists from `onlineUrl`.
   ## Blocks while downloading; call it from a background worker in a GUI.
   if not slug.isDocSlug():
     result.error = "invalid documentation set name: " & slug
@@ -358,6 +554,8 @@ proc installDevDocs*(
       result.error = "DevDocs returned invalid JSON for " & slug & "/" & name
       return
     files[index] = response.output
+  if onlineUrl.len > 0:
+    files[0].addOnlinePages(files[1], docSource(slug), onlineUrl, cancelled)
 
   var meta =
     %*{"slug": slug, "name": docSource(slug).name, "release": "", "source": "devdocs"}

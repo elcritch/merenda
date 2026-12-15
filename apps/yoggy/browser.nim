@@ -119,6 +119,7 @@ type
     installWorker: AgentProxy[YoggyInstallWorker]
     installControl: SharedPtr[InstallControl]
     installing: string
+    installTarget: DocLocation ## A website page to show once its set reinstalls.
 
 # Results list
 
@@ -444,7 +445,14 @@ proc showLocation*(
   if docSet != browser.currentSet or location.page != browser.current.page:
     browser.currentSet = docSet
     browser.currentPage = docSet.pageMarkdown(location.page)
-    browser.viewer.markdown = browser.currentPage.markdown
+    if docSet.format == dfHtml:
+      # Native HTML keeps entries' descriptions indented under their
+      # signatures, as the documentation's own pages show them.
+      browser.viewer.markdownConfig = nimkit.initMarkdownParserConfig(syntax = dsHtml)
+      browser.viewer.markdown = docSet.pageDocument(location.page)
+    else:
+      browser.viewer.markdownConfig = nimkit.initMarkdownParserConfig()
+      browser.viewer.markdown = browser.currentPage.markdown
     browser.viewer.scrollView().contentOffset = nimkit.initPoint(0, 0)
     browser.reloadSections()
   browser.current = location
@@ -461,6 +469,7 @@ proc showMessage(browser: YoggyBrowser, markdown: string, busy = false) =
   browser.currentPage = MarkdownPage(markdown: markdown)
   browser.pendingTarget = YoggyTarget()
   browser.readingTarget = YoggyTarget()
+  browser.viewer.markdownConfig = nimkit.initMarkdownParserConfig()
   browser.viewer.markdown = markdown
   browser.viewer.scrollView().contentOffset = nimkit.initPoint(0, 0)
   browser.reloadSections()
@@ -478,17 +487,39 @@ proc showSelectedResult(browser: YoggyBrowser) =
     let row = browser.results.rows[index]
     discard browser.showLocation(row.docSet, row.location)
 
+proc openWebLink(href: string): bool =
+  let application = nimkit.sharedApplication()
+  application.workspace().openUrl(urls.initUrl(href)).succeeded
+
+proc installDocSet*(browser: YoggyBrowser, slug: string): bool {.discardable.}
+
 proc followLink*(browser: YoggyBrowser, href: string): bool =
-  ## Open a link from the displayed page: web links in the system browser,
-  ## documentation links in this window.
-  let url = urls.initUrl(href)
-  if url.isHttpUrl():
-    let application = nimkit.sharedApplication()
-    return application.workspace().openUrl(url).succeeded
-  if browser.currentSet.isNil:
+  ## Open a link from the displayed page. Documentation links, including links
+  ## to website pages the set installs such as Nim's tutorials, open in this
+  ## window; other web links open in the system browser.
+  let docSet = browser.currentSet
+  if urls.initUrl(href).isHttpUrl():
+    if not docSet.isNil:
+      let
+        source = docSource(docSet.slug)
+        location = source.onlineLocation(href)
+      if source.isOnlinePage(location.page):
+        if docSet.hasPage(location.page):
+          return browser.showLocation(docSet, location)
+        # Sets installed before Yoggy added website pages download them again.
+        if browser.installDocSet(docSet.slug):
+          browser.installTarget = location
+          return true
+    return openWebLink(href)
+  if docSet.isNil:
     return
-  result =
-    browser.showLocation(browser.currentSet, browser.current.resolveDocLink(href))
+  let location = browser.current.resolveDocLink(href)
+  result = browser.showLocation(docSet, location)
+  if not result and href.strip().split('#')[0].endsWith(".html"):
+    # Website pages link to pages DevDocs leaves out, such as Nim's index.
+    let web = docSource(docSet.slug).webUrl(location)
+    if web.len > 0:
+      result = openWebLink(web)
 
 proc reloadResults(browser: YoggyBrowser) =
   ## List the selected language's pages, or its matches for the search text.
@@ -548,8 +579,6 @@ proc search*(browser: YoggyBrowser, query: string) =
   browser.searchField.stringValue = query
   browser.reloadResults()
   browser.showSelectedResult()
-
-proc installDocSet*(browser: YoggyBrowser, slug: string): bool {.discardable.}
 
 proc languageChoices(browser: YoggyBrowser): seq[DocSource] =
   ## Offer the known languages, then any other installed sets.
@@ -714,6 +743,8 @@ proc installRequested(
 
 proc installFinished(browser: YoggyBrowser, slug, error: string) {.slot.} =
   browser.installing = ""
+  defer:
+    browser.installTarget = DocLocation()
   let name = docSource(slug).name
   if error.len > 0:
     browser.setStatus(error)
@@ -726,6 +757,8 @@ proc installFinished(browser: YoggyBrowser, slug, error: string) {.slot.} =
     browser.reloadLibrary()
     if slug == browser.languageSlug:
       browser.selectLanguage(slug)
+      if browser.installTarget.page.len > 0:
+        discard browser.showLocation(browser.selectedSet(), browser.installTarget)
     browser.setStatus("Installed " & name & " documentation")
   # Another language may have been chosen while this one downloaded.
   if not browser.languageInstalled() and browser.languageSlug != slug:
