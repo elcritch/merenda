@@ -40,14 +40,14 @@ const
   KosmoShortcutProfileIdentifier* = "kosmo.settings.shortcuts.profile"
   KosmoEditorInputPolicyIdentifier* = "kosmo.settings.shortcuts.editorInput"
   KosmoForceInputModeIdentifier* = "kosmo.settings.shortcuts.forceInputMode"
+  KosmoFollowAppearanceIdentifier* = "kosmo.settings.themes.followAppearance"
+  KosmoCustomizeThemesIdentifier* = "kosmo.settings.themes.customize"
+  KosmoRestoreThemesIdentifier* = "kosmo.settings.themes.restore"
+  KosmoThemeScopeIdentifier* = "kosmo.settings.themes.scope"
+  KosmoThemeSummaryIdentifier* = "kosmo.settings.themes.summary"
   KosmoResetThemesIdentifier* = "kosmo.settings.themes.reset"
   KosmoSelectAllThemesIdentifier* = "kosmo.settings.themes.selectAll"
   KosmoSelectRichTextThemesIdentifier* = "kosmo.settings.themes.selectRichText"
-  KosmoThemeItems = [
-    KosmoThemeTarget.Moe, KosmoThemeTarget.Terminal, KosmoThemeTarget.Markdown,
-    KosmoThemeTarget.GitDiff, KosmoThemeTarget.GitHub,
-  ]
-  KosmoThemeItemNames = ["Editor", "Terminal", "Markdown", "Git Diff", "GitHub"]
   KosmoThemeTargetIdentifier* = "kosmo.settings.themes.target"
   KosmoMoeThemesTableIdentifier* = "kosmo.settings.moeThemes.table"
   KosmoMoeThemeSelectorIdentifier* = KosmoMoeThemesTableIdentifier
@@ -86,6 +86,8 @@ type
   KosmoOptionAsMetaHandler* = proc(enabled: bool) {.closure.}
   KosmoTerminalLinksHandler* = proc(enabled: bool) {.closure.}
   KosmoTerminalInputPolicyHandler* = proc(policy: KosmoTerminalInputPolicy) {.closure.}
+  KosmoTextThemeHandler* =
+    proc(preferences: KosmoTextThemePreferences): bool {.closure.}
   KosmoMoeThemeHandler* =
     proc(identifier: string, target: KosmoThemeTarget): bool {.closure.}
   KosmoShortcutProfileHandler* = proc(profile: KosmoShortcutProfile) {.closure.}
@@ -109,7 +111,14 @@ type
     sortColumn: string
     sortDirection: nimkit.TableSortDirection
     selectedIdentifier: string
-    identifiers, openingIdentifiers: array[KosmoThemeTarget, string]
+    identifiers, currentIdentifiers, openingIdentifiers: KosmoTextThemes
+    preferences: KosmoTextThemePreferences
+    preferencesHandler: KosmoTextThemeHandler
+    appearance: nimkit.SettingsTheme
+    scope: nimkit.ComboBox
+    followAppearance, restore: nimkit.Button
+    summary, summaryDetail, instructions: nimkit.Label
+    preview: KosmoMoeThemePreviewView
     resetButton: nimkit.Button
     targetsTable, themesTable: nimkit.TableView
     selectionStatus: nimkit.Label
@@ -279,6 +288,39 @@ func themeAppearance(theme: KosmoMoeThemeSetting): string =
   else:
     "Dark"
 
+func builtInTextTheme(appearance: nimkit.SettingsTheme): string =
+  # Match the names in the merged catalog so user-installed palettes work too.
+  case appearance
+  of stAqua, stMacOS: "GitHub Light"
+  of stDarkBSD, stMacOSDark: "GitHub Dark"
+  of stMacOSAdaptive: "Catppuccin Mocha"
+  of stPeachy: "Rose Pine"
+  of stSynthwave83: "Nightfox"
+  of stPunch: "Gruvbox Material Light"
+  of stSeafoam: "Everforest Light"
+  of stSeafoamDark: "Everforest Dark"
+
+func textThemeDefaults*(
+    preferences: KosmoTextThemePreferences,
+    appearance: nimkit.SettingsTheme,
+    themes: openArray[KosmoMoeThemeSetting],
+): KosmoTextThemes =
+  ## Resolve missing or uninstalled choices to this appearance's bundled palette.
+  let name = appearance.builtInTextTheme()
+  var fallback = KosmoMoeDefaultThemeIdentifier
+  for theme in themes:
+    if theme.name == name:
+      fallback = theme.identifier
+      break
+  for item in KosmoThemeItems:
+    result[item] = fallback
+    for choice in preferences.overrides:
+      if choice.appearance == appearance.themeIdentifier() and choice.area == $item:
+        for theme in themes:
+          if theme.identifier == choice.theme:
+            result[item] = theme.identifier
+            break
+
 proc sortThemes(source: KosmoMoeThemesTableSource) =
   if source.sortDirection == nimkit.tsdNone:
     return
@@ -399,6 +441,58 @@ func targetIdentifier(source: KosmoMoeThemesTableSource): string =
     elif result != identifier:
       return ""
 
+proc editingDefaults(source: KosmoMoeThemesTableSource): bool =
+  source.scope.selectedIndex > 0
+
+proc editedAppearance(source: KosmoMoeThemesTableSource): nimkit.SettingsTheme =
+  nimkit.SettingsTheme(source.scope.selectedIndex - 1)
+
+proc hasOverrides(
+    source: KosmoMoeThemesTableSource, appearance: nimkit.SettingsTheme
+): bool =
+  for choice in source.preferences.overrides:
+    if choice.appearance == appearance.themeIdentifier():
+      return true
+
+proc refreshSummary(source: KosmoMoeThemesTableSource) =
+  let
+    name = source.appearance.title()
+    defaults = source.preferences.textThemeDefaults(source.appearance, source.themes)
+    editor = defaults[KosmoThemeTarget.Moe]
+    custom = source.hasOverrides(source.appearance)
+  source.followAppearance.state =
+    (if source.preferences.followAppearance: bsOn else: bsOff)
+  source.restore.enabled = custom
+  source.summary.text = "Text themes for " & name
+  var editorName = "Default"
+  for theme in source.themes:
+    if theme.identifier == editor:
+      editorName = theme.name
+      source.preview.preview = theme.preview
+      source.preview.needsDisplay = true
+      break
+  var unique: seq[string]
+  for item in KosmoThemeItems:
+    if defaults[item] notin unique:
+      unique.add defaults[item]
+  if unique.len == 1:
+    source.summaryDetail.text =
+      editorName & (if custom: " · All 5 areas" else: " · Built-in for all 5 areas")
+  elif unique.len == 2:
+    var otherCount = 0
+    for item in KosmoThemeItems:
+      if defaults[item] == unique[1]:
+        inc otherCount
+    for theme in source.themes:
+      if theme.identifier == unique[1]:
+        source.summaryDetail.text =
+          editorName & " (" & $(KosmoThemeItems.len - otherCount) & ") · " & theme.name &
+          " (" & $otherCount & ")"
+        break
+  else:
+    source.summaryDetail.text =
+      editorName & " in Editor · " & $unique.len & " themes total"
+
 proc themeTargetsDidChange(
     source: KosmoMoeThemesTableSource, sender: nimkit.DynamicAgent
 ) {.slot.} =
@@ -411,11 +505,14 @@ proc themeTargetsDidChange(
   source.selectedIdentifier = source.targetIdentifier()
   source.themesTable.selectedIndex =
     source.themesTable.tableRowIndexForIdentifier(source.selectedIdentifier)
-  source.resetButton.enabled = false
-  for row in source.targetsTable.selectedIndexes:
-    let item = KosmoThemeItems[row]
-    if source.identifiers[item] != source.openingIdentifiers[item]:
-      source.resetButton.enabled = true
+  if source.editingDefaults:
+    source.resetButton.enabled = source.hasOverrides(source.editedAppearance)
+  else:
+    source.resetButton.enabled = false
+    for row in source.targetsTable.selectedIndexes:
+      let item = KosmoThemeItems[row]
+      if source.identifiers[item] != source.openingIdentifiers[item]:
+        source.resetButton.enabled = true
   let count = source.targetsTable.selectedIndexes.len
   source.selectionStatus.text =
     if count == 0:
@@ -425,7 +522,58 @@ proc themeTargetsDidChange(
     else:
       $count & " selected"
 
+proc refreshThemeScope(source: KosmoMoeThemesTableSource) =
+  if source.editingDefaults:
+    let appearance = source.editedAppearance
+    source.identifiers = source.preferences.textThemeDefaults(appearance, source.themes)
+    source.instructions.text = "Changes are saved only for " & appearance.title() & "."
+    source.targetsTable.columnWithIdentifier("theme").title = "Default theme"
+    source.resetButton.title = "Restore built-in"
+    source.resetButton.accessibilityLabel =
+      "Restore all built-in defaults for " & appearance.title()
+  else:
+    source.identifiers = source.currentIdentifiers
+    source.instructions.text =
+      "Select items on the left, then choose a theme on the right."
+    source.targetsTable.columnWithIdentifier("theme").title = "Current theme"
+    source.resetButton.title = "Reset"
+    source.resetButton.accessibilityLabel =
+      "Reset selected items to their themes when Settings opened"
+  source.synchronizing = true
+  source.targetsTable.reloadData()
+  source.synchronizing = false
+  source.themeTargetsDidChange(source.targetsTable)
+
+proc showCurrentThemes(source: KosmoMoeThemesTableSource) {.slot.} =
+  # A normal visit to Themes always edits the running session.
+  if source.editingDefaults:
+    source.scope.selectedIndex = 0
+    source.refreshThemeScope()
+
+proc storePreferences(
+    source: KosmoMoeThemesTableSource, prefs: KosmoTextThemePreferences
+) =
+  if not source.preferencesHandler.isNil and not source.preferencesHandler(prefs):
+    source.refreshSummary()
+    source.refreshThemeScope()
+    source.selectionStatus.text = "Could not save themes"
+    source.summaryDetail.text = "Could not save themes"
+    return
+  source.preferences = prefs
+  source.refreshSummary()
+  source.refreshThemeScope()
+
+proc restoreDefaults(
+    source: KosmoMoeThemesTableSource, appearance: nimkit.SettingsTheme
+) =
+  var prefs = source.preferences
+  prefs.resetDefaults(appearance.themeIdentifier())
+  source.storePreferences(prefs)
+
 proc resetSelectedThemes(source: KosmoMoeThemesTableSource) =
+  if source.editingDefaults:
+    source.restoreDefaults(source.editedAppearance)
+    return
   source.synchronizing = true
   for row in source.targetsTable.selectedIndexes:
     let item = KosmoThemeItems[row]
@@ -433,6 +581,7 @@ proc resetSelectedThemes(source: KosmoMoeThemesTableSource) =
     if source.identifiers[item] != identifier:
       if source.handler.isNil or source.handler(identifier, item):
         source.identifiers[item] = identifier
+        source.currentIdentifiers[item] = identifier
   source.targetsTable.reloadData()
   source.synchronizing = false
   source.themeTargetsDidChange(source.targetsTable)
@@ -471,12 +620,24 @@ protocol KosmoMoeThemesTableDelegate of nimkit.TableViewDelegate:
     if row notin 0 ..< source.themes.len:
       return
     let identifier = source.themes[row].identifier
+    if source.editingDefaults:
+      var prefs = source.preferences
+      let appearance = source.editedAppearance
+      let theme =
+        (if source.themes[row].name == appearance.builtInTextTheme: "" else: identifier)
+      for targetRow in source.targetsTable.selectedIndexes:
+        prefs.setDefault(
+          appearance.themeIdentifier(), KosmoThemeItems[targetRow], theme
+        )
+      source.storePreferences(prefs)
+      return
     source.synchronizing = true
     for targetRow in source.targetsTable.selectedIndexes:
       let item = KosmoThemeItems[targetRow]
       if source.identifiers[item] != identifier:
         if source.handler.isNil or source.handler(identifier, item):
           source.identifiers[item] = identifier
+          source.currentIdentifiers[item] = identifier
     source.targetsTable.reloadData()
     source.synchronizing = false
     source.themeTargetsDidChange(tableView)
@@ -927,12 +1088,28 @@ proc updateMoeThemes*(
   source.identifiers[KosmoThemeTarget.Markdown] = markdownIdentifier
   source.identifiers[KosmoThemeTarget.GitDiff] = gitDiffIdentifier
   source.identifiers[KosmoThemeTarget.GitHub] = gitHubIdentifier
+  source.currentIdentifiers = source.identifiers
   if not settings.xWindow.isVisible():
     source.openingIdentifiers = source.identifiers
   settings.xMoeThemesTable.reloadData()
-  source.targetsTable.reloadData()
   source.synchronizing = false
-  source.themeTargetsDidChange(settings.xMoeThemesTable)
+  source.refreshSummary()
+  source.refreshThemeScope()
+
+proc updateTextThemeSettings*(
+    settings: KosmoSettingsWindow,
+    appearance: nimkit.SettingsTheme,
+    preferences: KosmoTextThemePreferences,
+    current: KosmoTextThemes,
+) =
+  ## Refresh all open settings windows without changing which defaults are being edited.
+  let source = settings.xMoeThemesSource
+  source.appearance = appearance
+  source.preferences = preferences
+  source.currentIdentifiers = current
+  source.refreshSummary()
+  if not source.synchronizing:
+    source.refreshThemeScope()
 
 proc `textMateGrammars=`*(
     settings: KosmoSettingsWindow, grammars: openArray[KosmoTextMateGrammar]
@@ -943,6 +1120,89 @@ proc `textMateGrammars=`*(
     return
   settings.xTextMateGrammarsSource.grammars = @grammars
   settings.xTextMateGrammarsTable.reloadData()
+
+proc addTextThemeControls(settings: KosmoSettingsWindow, themesPage: nimkit.StackView) =
+  let
+    source = settings.xMoeThemesSource
+    scopeRow = nimkit.newStackView(nimkit.laHorizontal)
+    section = nimkit.newStackView(nimkit.laVertical)
+    summaryRow = nimkit.newStackView(nimkit.laHorizontal)
+    actions = nimkit.newStackView(nimkit.laHorizontal)
+    customize = nimkit.newButton("Customize…")
+  var scopes = @["Current text themes"]
+  for appearance in nimkit.SettingsTheme:
+    scopes.add "Defaults for " & appearance.title()
+  source.scope = nimkit.newComboBox(scopes)
+  source.scope.identifier = KosmoThemeScopeIdentifier
+  source.scope.accessibilityLabel = "Editing text themes"
+  source.scope.selectedIndex = 0
+  source.scope.action = nimkit.actionSelector(sig"kosmo.themes.scope")
+  source.scope.target = nimkit.newActionTarget(source.scope.action, source) do(
+    source: KosmoMoeThemesTableSource, sender: DynamicAgent
+  ):
+    source.refreshThemeScope()
+  source.instructions = nimkit.newLabel()
+  scopeRow.alignment = nimkit.svaCenter
+  scopeRow.spacing = 12
+  scopeRow.addArrangedSubview(nimkit.newFormLabel("Editing"))
+  scopeRow.fillAvailableWidth(source.scope)
+  themesPage.spacing = 4
+  themesPage.addArrangedSubview(
+    nimkit.newHeadingLabel("Themes"), scopeRow, source.instructions
+  )
+  themesPage.connect(nimkit.viewDidMoveToSuperview, source, showCurrentThemes)
+
+  source.followAppearance = nimkit.newCheckBox("Switch text themes with appearance")
+  source.followAppearance.identifier = KosmoFollowAppearanceIdentifier
+  source.followAppearance.action =
+    nimkit.actionSelector(sig"kosmo.themes.followAppearance")
+  source.followAppearance.target = nimkit.newActionTarget(
+    source.followAppearance.action, source
+  ) do(source: KosmoMoeThemesTableSource, sender: DynamicAgent):
+    var prefs = source.preferences
+    prefs.followAppearance = source.followAppearance.state == nimkit.bsOn
+    source.storePreferences(prefs)
+  source.summary = nimkit.newHeadingLabel()
+  source.summaryDetail = nimkit.newLabel()
+  source.summaryDetail.identifier = KosmoThemeSummaryIdentifier
+  source.preview = newKosmoMoeThemePreviewView(initContentPalette())
+  nimkit.newLayoutConstraint(source.preview, nimkit.atWidth, constant = 196).activate()
+  nimkit.newLayoutConstraint(source.preview, nimkit.atHeight, constant = 32).activate()
+  summaryRow.alignment = nimkit.svaCenter
+  summaryRow.spacing = 8
+  summaryRow.fillAvailableWidth(source.summaryDetail)
+  summaryRow.addArrangedSubview(source.preview)
+  customize.identifier = KosmoCustomizeThemesIdentifier
+  customize.action = nimkit.actionSelector(sig"kosmo.themes.customize")
+  customize.target = nimkit.newActionTarget(customize.action, settings) do(
+    settings: KosmoSettingsWindow, sender: DynamicAgent
+  ):
+    let source = settings.xMoeThemesSource
+    for item in settings.xTabs.items():
+      if item.identifier == KosmoMoeThemesSettingsTabIdentifier and
+          settings.xTabs.trySelect(item):
+        source.scope.selectedIndex = source.appearance.ord + 1
+        source.refreshThemeScope()
+        break
+  source.restore = nimkit.newButton("Restore built-in defaults")
+  source.restore.identifier = KosmoRestoreThemesIdentifier
+  source.restore.action = nimkit.actionSelector(sig"kosmo.themes.restore")
+  source.restore.target = nimkit.newActionTarget(source.restore.action, source) do(
+    source: KosmoMoeThemesTableSource, sender: DynamicAgent
+  ):
+    source.restoreDefaults(source.appearance)
+  actions.spacing = 8
+  actions.addArrangedSubview(customize, source.restore)
+  actions.addFlexibleSpacer()
+  section.alignment = nimkit.svaFill
+  section.spacing = 8
+  section.addArrangedSubview(
+    source.followAppearance, source.summary, summaryRow, actions
+  )
+  for item in settings.xInterfaceSettings.tabViewItems():
+    if item.identifier == KosmoAppearanceSettingsTabIdentifier:
+      let page = nimkit.StackView(item.view())
+      page.insertArrangedSubview(section, page.arrangedSubviews().high)
 
 proc newKosmoSettingsWindow*(
     nimdexCommand = "",
@@ -978,6 +1238,9 @@ proc newKosmoSettingsWindow*(
     inheritedAppearanceProvider: nimkit.SettingsAppearanceProvider = nil,
     interfaceStyleHandler: nimkit.SettingsSaveHandler = nil,
     supplementalFonts: openArray[nimkit.FontCatalogEntry] = [],
+    textThemePreferences = KosmoTextThemePreferences(),
+    textThemeHandler: KosmoTextThemeHandler = nil,
+    inheritedTheme = "",
 ): KosmoSettingsWindow =
   ## Create Kosmo's settings panel.
   ##
@@ -1432,6 +1695,11 @@ proc newKosmoSettingsWindow*(
   themeButtons.addArrangedSubview(
     selectAllThemes, selectRichTextThemes, resetThemes, themeSelectionStatus
   )
+  moeThemesSource.preferences = textThemePreferences
+  moeThemesSource.preferencesHandler = textThemeHandler
+  moeThemesSource.appearance =
+    nimkit.settingsTheme(if interfaceTheme.len > 0: interfaceTheme else: inheritedTheme)
+  settings.addTextThemeControls(moeThemesPage.stack)
   settings.updateMoeThemes(
     moeThemes, selectedMoeThemeIdentifier, selectedTerminalThemeIdentifier,
     selectedMarkdownThemeIdentifier, selectedGitDiffThemeIdentifier,
@@ -1442,12 +1710,7 @@ proc newKosmoSettingsWindow*(
     nimkit.tsdAscending,
   )
   themeTargets.selectedIndexes = @[0]
-  moeThemesPage.stack.spacing = 4
-  moeThemesPage.stack.addArrangedSubview(
-    nimkit.newHeadingLabel("Themes"),
-    nimkit.newLabel("Select items on the left, then choose a theme on the right."),
-    themeButtons,
-  )
+  moeThemesPage.stack.addArrangedSubview(themeButtons)
   themeLists.identifier = "kosmo.settings.themes.lists"
   themeLists.addPane(themeTargets, minSize = 200)
   themeLists.addPane(moeThemesTable, minSize = 260)

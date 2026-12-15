@@ -239,6 +239,7 @@ type
     configPath: string
     config: KosmoConfig
     interfaceStyle: KosmoInterfaceStyle
+    textThemeAppearance: nimkit.SettingsTheme
     appearanceObserver: nimkit.NotificationObserverToken
     frontends: seq[KosmoApplication]
     aboutWindow: nimkit.Window

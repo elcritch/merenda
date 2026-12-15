@@ -5,6 +5,9 @@
 - Kosmo's Git and file confirmations, sheets, and other dialogs now follow
   the theme and fonts of the window that opened them, including overrides
   set in Kosmo Settings.
+- In Kosmo Settings → Appearance, turn on “Switch text themes with appearance”
+  to apply matching colors to the editor, terminal, Markdown, Git diffs and
+  GitHub. Choose Customize to save or restore defaults for each appearance.
 - Kosmo's GitHub view opens a separate tab for each project root. Showing
   GitHub for another root no longer replaces the open project's issues and
   PRs, and showing a root again selects its existing tab.

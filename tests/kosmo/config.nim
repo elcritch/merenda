@@ -731,6 +731,147 @@ suite "Kosmo configuration":
     check app2.invertScrolling
     check app2.textRendering.hinting == TextHinting.None
 
+  test "appearance defaults are opt-in, editable per area and independent of current themes":
+    let
+      root = createTempDir("kosmo-text-defaults-", "")
+      path = root / "config.json"
+      app = newApplication("Text theme defaults")
+      manager = newKosmoWindowManager(app, configPath = path)
+      frontend = newKosmoApplication(manager, root, monitorsGitStatus = false)
+      second = newKosmoApplication(manager, root, monitorsGitStatus = false)
+    defer:
+      manager.close()
+      removeDir(root)
+    app.addWindow(frontend.window)
+    app.addWindow(second.window)
+    require frontend.showSettings()
+    let
+      panel = frontend.settingsWindow().window()
+      content = panel.contentView()
+      tabs = TabView(content.viewWithIdentifier(KosmoSettingsTabsIdentifier))
+      editor = frontend.editorView.editor
+      original = editor.activeMoeThemeIdentifier()
+    let catalog = editor.availableMoeThemes()
+    proc themeId(name: string): string =
+      for theme in catalog:
+        if theme.name == name:
+          return theme.identifier
+      raise newException(ValueError, "Missing test theme " & name)
+
+    var choicesByName: seq[KosmoMoeThemeSetting]
+    for theme in catalog:
+      choicesByName.add KosmoMoeThemeSetting(
+        identifier: theme.identifier, name: theme.name
+      )
+    for appearance in SettingsTheme:
+      let defaults =
+        KosmoTextThemePreferences().textThemeDefaults(appearance, choicesByName)
+      check defaults[KosmoThemeTarget.Moe] != KosmoMoeDefaultThemeIdentifier
+
+    let
+      rose = themeId("Rose Pine")
+      wave = themeId("Kanagawa Wave")
+      light = themeId("GitHub Light")
+      dark = themeId("One Dark")
+    require tabs.selectPage(KosmoAppearanceSettingsTabIdentifier)
+    let
+      picker = ComboBox(content.viewWithIdentifier(SettingsThemePickerIdentifier))
+      follow = Button(content.viewWithIdentifier(KosmoFollowAppearanceIdentifier))
+      customize = Button(content.viewWithIdentifier(KosmoCustomizeThemesIdentifier))
+      restore = Button(content.viewWithIdentifier(KosmoRestoreThemesIdentifier))
+    proc switchTo(appearance: SettingsTheme) =
+      picker.selectedIndex = appearance.ord + 1
+      require picker.sendAction()
+
+    content.layoutSubtreeIfNeeded()
+    for control in [follow, customize, restore]:
+      control.checkVisibleIn(content)
+    check follow.state == bsOff
+    switchTo(stPeachy)
+    check editor.activeMoeThemeIdentifier() == original
+    follow.state = bsOn
+    require follow.sendAction()
+    check editor.activeMoeThemeIdentifier() == rose
+    check not restore.enabled
+    require customize.sendAction()
+    require tabs.selectedItem().identifier == KosmoMoeThemesSettingsTabIdentifier
+    let
+      scope = ComboBox(content.viewWithIdentifier(KosmoThemeScopeIdentifier))
+      targets = TableView(content.viewWithIdentifier(KosmoThemeTargetIdentifier))
+      choices = TableView(content.viewWithIdentifier(KosmoMoeThemesTableIdentifier))
+    check scope.stringValue == "Defaults for Peachy"
+    targets.selectedIndexes = @[0]
+    choices.selectedIndex = choices.tableRowIndexForIdentifier(wave)
+    check editor.activeMoeThemeIdentifier() == wave
+    check second.editorView.editor.activeMoeThemeIdentifier() == wave
+    check loadKosmoConfig(path).terminalTheme == rose
+    scope.selectedIndex = stAqua.ord + 1
+    require scope.sendAction()
+    targets.selectedIndexes = @[1, 4]
+    choices.selectedIndex = choices.tableRowIndexForIdentifier(dark)
+    check editor.activeMoeThemeIdentifier() == wave
+    check loadKosmoConfig(path).terminalTheme == rose
+
+    require tabs.selectPage(KosmoAppearanceSettingsTabIdentifier)
+    require tabs.selectPage(KosmoMoeThemesSettingsTabIdentifier)
+    check scope.stringValue == "Current text themes"
+    targets.selectedIndexes = @[0]
+    choices.selectedIndex = choices.tableRowIndexForIdentifier(dark)
+    check editor.activeMoeThemeIdentifier() == dark
+    require tabs.selectPage(KosmoAppearanceSettingsTabIdentifier)
+    switchTo(stAqua)
+    let saved = loadKosmoConfig(path)
+    check saved.textThemes.followAppearance
+    check saved.textThemes.overrides.len == 3
+    check saved.moeTheme == light
+    check saved.terminalTheme == dark
+    check saved.gitHubTheme == dark
+    check saved.markdownTheme == light
+    check saved.gitDiffTheme == light
+    switchTo(stPeachy)
+    check editor.activeMoeThemeIdentifier() == wave
+    require restore.enabled
+    require restore.sendAction()
+    check editor.activeMoeThemeIdentifier() == rose
+    check loadKosmoConfig(path).textThemes.overrides.len == 2
+    follow.state = bsOff
+    require follow.sendAction()
+    switchTo(stAqua)
+    check editor.activeMoeThemeIdentifier() == rose
+    check not loadKosmoConfig(path).textThemes.followAppearance
+
+  test "inherited Merenda switches load defaults but font changes preserve current themes":
+    let
+      root = createTempDir("kosmo-inherit-text-", "")
+      path = root / "config.json"
+      app = newApplication("Inherited text themes")
+    var config = KosmoConfig(merendaTheme: "peachy")
+    config.textThemes.followAppearance = true
+    config.textThemes.setDefault("peachy", KosmoThemeTarget.Moe, "config:missing")
+    require config.saveKosmoConfig(path)
+    let
+      manager = newKosmoWindowManager(app, configPath = path)
+      frontend = newKosmoApplication(manager, root, monitorsGitStatus = false)
+      editor = frontend.editorView.editor
+    defer:
+      manager.close()
+      removeDir(root)
+    app.addWindow(frontend.window)
+    check editor.activeMoeThemeIdentifier().endsWith("rose-pine.toml")
+    app.showMerendaSettings()
+    let panel = app.windows[^1]
+    defer:
+      panel.close()
+    let picker =
+      ComboBox(panel.contentView().viewWithIdentifier(SettingsThemePickerIdentifier))
+    require not picker.isNil
+    picker.selectedIndex = stSeafoamDark.ord
+    require picker.sendAction()
+    check editor.activeMoeThemeIdentifier().endsWith("everforest-dark.toml")
+    require frontend.setMoeTheme(KosmoMoeDefaultThemeIdentifier)
+    frontend.interfaceStyle = KosmoInterfaceStyle(fontSize: 17)
+    check editor.activeMoeThemeIdentifier() == KosmoMoeDefaultThemeIdentifier
+
   test "Kosmo Settings themes Kosmo windows without changing Merenda's theme":
     let
       root = createTempDir("merenda-kosmo-interface-theme-", "")

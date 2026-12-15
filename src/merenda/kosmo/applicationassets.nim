@@ -321,29 +321,7 @@ proc configureKosmoApplicationAssets*(
       config.merendaTheme
     else:
       configuredThemeName()
-  let normalizedTheme =
-    case configuredTheme.strip().toLowerAscii()
-    of "aqua":
-      "aqua"
-    of "macos", "mac-os", "mac", "modern-macos":
-      "macos"
-    of "macos-dark", "macosdark", "mac-os-dark", "dark-macos", "modern-macos-dark":
-      "macos-dark"
-    of "macos-adaptive", "macosadaptive", "mac-os-adaptive", "adaptive",
-        "adaptive-macos":
-      "macos-adaptive"
-    of "punch":
-      "punch"
-    of "seafoam", "seafoam-light":
-      "seafoam"
-    of "seafoam-dark", "dark-seafoam":
-      "seafoam-dark"
-    of "peachy", "peach", "peachy83":
-      "peachy"
-    of "synthwave83", "synthwave-83", "synthwave":
-      "synthwave83"
-    else:
-      "darkbsd"
+  let normalizedTheme = settingsTheme(configuredTheme).themeIdentifier()
   app.merendaSettingsThemeIdentifier = normalizedTheme
   app.merendaSettingsDefaults = MerendaSettings(
     theme: normalizedTheme,
