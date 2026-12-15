@@ -1,6 +1,6 @@
 ## Detached layout and drawing capture for declarative drag hosts.
 import std/[sets, tables]
-import figdraw as fd
+import figdraw as fd except parseSomePaint
 import ../drawing/[drawing, rendering, renderscenes]
 import ../core/types
 import ../themes

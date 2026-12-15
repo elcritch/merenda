@@ -19,7 +19,7 @@
 
 import std/[hashes, tables]
 
-import figdraw
+import figdraw except parseSomePaint
 
 import ./renderresources
 import ../core/types

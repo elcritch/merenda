@@ -8,7 +8,8 @@ import ../responder/responders
 import ../core/selectors
 import ../debug/viewprofiling
 import ../core/types
-import ./viewconstraints
+# Only the constraint solver needs KiwiBerry's numeric conversions.
+import ./viewconstraints except toKiwiScalar
 import ../core/events
 import ../themes
 import ../drawing/renderscenes

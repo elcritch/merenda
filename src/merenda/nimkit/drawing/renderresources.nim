@@ -1,6 +1,6 @@
 import std/[hashes, sets, tables]
 
-import figdraw
+import figdraw except parseSomePaint
 import thetos/box
 import ./images
 

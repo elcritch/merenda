@@ -5,7 +5,7 @@ import std/[isolation, unicode]
 import sigils/[core, threads]
 import threading/smartptrs
 
-import figdraw
+import figdraw except parseSomePaint
 
 import ../drawing
 import ../core/types

@@ -4,7 +4,7 @@ import std/[math, strformat, strutils]
 
 import sigils/core
 
-import figdraw as fd
+import figdraw as fd except parseSomePaint
 
 import ../accessibility/accessibilityprotocols
 import ../drawing

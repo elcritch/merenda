@@ -4,9 +4,9 @@ from std/strutils import toLowerAscii
 import pkg/chronicles
 import pkg/vmath as vmath
 
-import figdraw as figrender
+import figdraw as figrender except parseSomePaint
 from figdraw import Renders, ZLevel
-import figdraw/windowing as siwinshim
+import figdraw/windowing as siwinshim except parseSomePaint
 type SiwinWindow = siwinshim.Window
 import sigils/core
 from sigils/hom import findFirst, findFirstReply, get, isSome

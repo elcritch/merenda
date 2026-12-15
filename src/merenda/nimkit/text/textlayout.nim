@@ -3,7 +3,7 @@ import std/[algorithm, hashes, isolation, options, sets, unicode]
 import sigils/[core, threads]
 import threading/smartptrs
 
-import figdraw except Hash, TextCaretPosition
+import figdraw except Hash, TextCaretPosition, parseSomePaint
 
 import ../../foundation/backrefs
 import ../drawing

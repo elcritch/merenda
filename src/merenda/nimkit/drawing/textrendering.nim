@@ -7,7 +7,7 @@
 
 import std/[atomics, os, strutils]
 
-import figdraw
+import figdraw except parseSomePaint
 
 export TextHinting
 

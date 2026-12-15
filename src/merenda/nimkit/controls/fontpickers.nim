@@ -2,8 +2,8 @@ import std/[algorithm, locks, os, strutils, tables]
 from std/unicode import runes, `$`
 
 import sigils/core
-import pixie as fontRaster
-import figdraw
+import pixie as fontRaster except parseSomePaint
+import figdraw except parseSomePaint
 
 import ./comboboxes
 import ../core/selectors
