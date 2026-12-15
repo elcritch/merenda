@@ -87,6 +87,8 @@ const
   MarkdownDefinitionGuideFade = 0.7'f32
     ## Opacity of each definition guide relative to the one it is nested in.
   MarkdownQuoteBarWidth = 3.0'f32
+  MarkdownCodeLanguageGap = 12.0'f32
+    ## Space between a fitted code block's longest line and its language tag.
 
 type
   MarkdownImageLoader* = proc(url: string): ImageResource {.closure.}
@@ -188,6 +190,7 @@ type
   MarkdownCodeBlockPresentation = object
     range: TextRange
     storage: TextStorage
+    language: string
     sourceSlices: seq[MarkdownCodeSlice]
     codeStart: int
     codeIndex: int
@@ -199,6 +202,9 @@ type
     wraps: bool
     range: TextRange
     storage: TextStorage
+    language: string
+    languageWidth: float32
+    languageLabel: MarkdownCodeLanguageLabel
     scrollView: ScrollView
     textView: TextView
     rangeLayout: MarkdownRangeLayout
@@ -248,6 +254,12 @@ type
     headingTitle: string
     disclosureFrame: Rect
 
+  MarkdownCodeLanguageLabel = ref object of View
+    ## Faint language name in a code block's top-right corner. It lets
+    ## clicks through to the code beneath it.
+    language: string
+    textStyle: TextStyle
+
   MarkdownHeadingControlPresentation = object
     heading: MarkdownHeadingPresentation
     button: MarkdownHeadingDisclosureButton
@@ -264,6 +276,7 @@ type
     markdownHeadingButtons: Table[string, MarkdownHeadingDisclosureButton]
     markdownQuotes: seq[MarkdownQuotePresentation]
     quoteBarColor: Color
+    codeLanguageStyle: TextStyle
     markdownEmbeddedViewport: Rect
     hasMarkdownEmbeddedViewport: bool
     hasDeferredMarkdownMedia: bool
@@ -576,6 +589,16 @@ protocol MarkdownHeadingDisclosureDrawing of ViewDrawingProtocol:
     )
     if button.isFocusVisible():
       context.addFocusRing(context.renderRectFor(button.bounds()), style.box)
+
+protocol MarkdownCodeLanguageLabelDrawing of ViewDrawingProtocol:
+  method draw(label: MarkdownCodeLanguageLabel, context: DrawContext) =
+    context.addText(label.bounds(), label.language, label.textStyle, taRight)
+
+protocol MarkdownCodeLanguageLabelHitTesting of ViewProtocol:
+  method pointInside(label: MarkdownCodeLanguageLabel, point: Point): bool =
+    discard label
+    discard point
+    false
 
 protocol MarkdownHeadingDisclosureAccessibility of AccessibilityProtocol:
   method accessibilityRole(button: MarkdownHeadingDisclosureButton): AccessibilityRole =
@@ -1089,6 +1112,16 @@ func codeAttributes(style: MarkdownStyle, base: TextAttributes): TextAttributes 
   result.foregroundColor = style.codeColor
   result.fontName = style.codeFontName
   result.fontFace = style.codeFontFace
+
+func codeLanguageTextStyle(style: MarkdownStyle): TextStyle =
+  ## A small, faint caption so the language reads as a hint, not as code.
+  result = TextStyle(
+    color: style.mutedColor,
+    fontName: style.codeFontName,
+    fontFace: style.codeFontFace,
+    fontSize: max(style.bodyFontSize - 3.0'f32, 8.0'f32),
+  )
+  result.color.a *= 0.55'f32
 
 func mutedCodeAttributes(style: MarkdownStyle, base: TextAttributes): TextAttributes =
   result = base
@@ -1952,17 +1985,13 @@ proc renderCodeBlock(
   codeAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
   codeAttributes.paragraphStyle.lineBreakMode =
     (if wraps: tlbmCharWrapping else: tlbmClipping)
-  if info.len > 0 and not wraps:
-    var infoAttributes = renderedCode.style.mutedCodeAttributes(attributes)
-    infoAttributes.backgroundColor = renderedCode.style.codeBlockStyle.backgroundColor
-    infoAttributes.paragraphStyle.lineBreakMode = tlbmClipping
-    renderedCode.add("[" & info & "]\n", infoAttributes)
   let codeStart = renderedCode.runeLength
   renderedCode.addHighlightedCode(source, info, codeAttributes, codeIndex)
   if renderedCode.runeLength > 0:
     var presentation = MarkdownCodeBlockPresentation(
       range: initTextRange(0, renderedCode.runeLength),
       storage: newTextStorage(renderedCode.text, renderedCode.runs),
+      language: info,
       sourceSlices: @[
         MarkdownCodeSlice(
           sourceRange: initTextRange(0, renderedCode.runeLength), documentStart: 0
@@ -2687,6 +2716,24 @@ proc codeBlockRect(
       ),
     )
 
+proc codeBlockRect(
+    textView: MarkdownTextView,
+    presentation: MarkdownCodeBlockScrollPresentation,
+    style: MarkdownBlockStyle,
+): Rect =
+  ## A block that fits its code leaves room on the right for its language tag.
+  var content = presentation.rangeLayout.rect
+  if not presentation.wraps and presentation.languageWidth > 0.0'f32 and
+      not content.isEmpty:
+    content = rect(
+      content.origin,
+      initSize(
+        content.size.width + MarkdownCodeLanguageGap + presentation.languageWidth,
+        content.size.height,
+      ),
+    )
+  textView.codeBlockRect(content, style)
+
 proc imageRect(
     textView: MarkdownTextView, presentation: MarkdownImagePresentation
 ): Rect =
@@ -2845,6 +2892,10 @@ proc ensureMarkdownCodeBlockView(
     presentation.textView.selectedRanges = presentation.savedSelection
   presentation.scrollView.setHiddenFromLayout(true)
   textView.addSubview(presentation.scrollView)
+  if not presentation.languageLabel.isNil:
+    # Subviews draw in order, so the label must follow the code view.
+    presentation.languageLabel.removeFromSuperview()
+    textView.addSubview(presentation.languageLabel)
 
 proc ensureMarkdownTableView(
     textView: MarkdownTextView, presentation: var MarkdownTableScrollPresentation
@@ -2980,6 +3031,50 @@ proc layoutMarkdownCodeBlock(
     presentation.savedSelection.setLen(0)
   scrollView.setHiddenFromLayout(not overflowing)
 
+proc layoutMarkdownCodeLanguage(
+    textView: MarkdownTextView,
+    presentation: var MarkdownCodeBlockScrollPresentation,
+    bufferedVisible: Rect,
+) =
+  if presentation.language.len == 0:
+    return
+  let
+    style = textView.codeBlockStyle
+    blockRect = textView.codeBlockRect(presentation, style)
+  if blockRect.isEmpty or blockRect.intersection(bufferedVisible).isEmpty:
+    if not presentation.languageLabel.isNil:
+      presentation.languageLabel.removeFromSuperview()
+      presentation.languageLabel = nil
+    return
+  var label = presentation.languageLabel
+  if label.isNil:
+    label = MarkdownCodeLanguageLabel(language: presentation.language)
+    label.initViewFields()
+    discard label.withProtocol(MarkdownCodeLanguageLabelDrawing)
+    discard label.withProtocol(MarkdownCodeLanguageLabelHitTesting)
+    presentation.languageLabel = label
+    textView.addSubview(label)
+  if label.textStyle != textView.codeLanguageStyle:
+    label.textStyle = textView.codeLanguageStyle
+    label.needsDisplay = true
+  let
+    lineHeight = max(
+      presentation.rangeLayout.firstLineRect.size.height,
+      label.textStyle.fontSize * 1.4'f32,
+    )
+    padding = style.padding
+  label.setFrameFromLayout(
+    rect(
+      blockRect.minX + max(padding.left, 0.0'f32),
+      blockRect.minY + max(padding.top, 0.0'f32),
+      max(
+        blockRect.size.width - max(padding.left, 0.0'f32) - max(padding.right, 0.0'f32),
+        0.0'f32,
+      ),
+      lineHeight,
+    )
+  )
+
 proc layoutMarkdownCodeBlocks(
     textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
 ) =
@@ -2997,6 +3092,11 @@ proc layoutMarkdownCodeBlocks(
         textView.layoutMarkdownCodeBlock(
           presentation, viewportRight, style.padding.right
         )
+    elif presentation.language.len > 0:
+      presentation.rangeLayout.resolveMarkdownRangeLayout(
+        presentation.range, snapshot, fillsLine = true
+      )
+    textView.layoutMarkdownCodeLanguage(presentation, bufferedVisible)
 
 proc layoutMarkdownTables(
     textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
@@ -3086,6 +3186,8 @@ proc clearMarkdownCodeBlocks(textView: MarkdownTextView) =
   for presentation in textView.markdownCodeBlocks:
     if not presentation.scrollView.isNil:
       presentation.scrollView.removeFromSuperview()
+    if not presentation.languageLabel.isNil:
+      presentation.languageLabel.removeFromSuperview()
   textView.markdownCodeBlocks.setLen(0)
 
 proc installMarkdownHeadings(
@@ -3135,7 +3237,15 @@ proc installMarkdownCodeBlocks(
   textView.clearMarkdownCodeBlocks()
   for codeBlock in codeBlocks:
     textView.markdownCodeBlocks.add MarkdownCodeBlockScrollPresentation(
-      range: codeBlock.range, storage: codeBlock.storage, wraps: codeBlock.wraps
+      range: codeBlock.range,
+      storage: codeBlock.storage,
+      wraps: codeBlock.wraps,
+      language: codeBlock.language,
+      languageWidth:
+        if codeBlock.language.len > 0:
+          codeBlock.language.wrappedTextSize(10_000, textView.codeLanguageStyle).width
+        else:
+          0.0'f32,
     )
   textView.hasMarkdownEmbeddedViewport = false
   textView.setNeedsLayout()
@@ -3162,6 +3272,15 @@ when defined(merendaTests):
     let textView = MarkdownTextView(view.textView())
     for item in textView.markdownTables:
       result.tables.add item.storage
+
+  proc markdownCodeLanguageLabelsForTest*(
+      view: MarkdownView
+  ): seq[tuple[language: string, frame: Rect, color: Color, label: View]] =
+    ## The code-block language tags currently laid out in the text view.
+    for item in MarkdownTextView(view.textView()).markdownCodeBlocks:
+      if not item.languageLabel.isNil:
+        let label = item.languageLabel
+        result.add (label.language, label.frame(), label.textStyle.color, View(label))
 
   proc markdownQuoteBarsForTest*(
       view: MarkdownView
@@ -3352,7 +3471,7 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
           presentation.rangeLayout.resolveMarkdownRangeLayout(
             presentation.range, snapshot, fillsLine = presentation.wraps
           )
-          let blockRect = textView.codeBlockRect(presentation.rangeLayout.rect, style)
+          let blockRect = textView.codeBlockRect(presentation, style)
           if not blockRect.intersection(bufferedVisible).isEmpty:
             blockRects.add blockRect
         blockRects.sort(
@@ -3476,6 +3595,7 @@ proc applyMarkdownDocument(
   textView.setNeedsLayout()
   textView.markdownQuotes = move document.quotes
   textView.quoteBarColor = view.xMarkdownStyle.ruleColor
+  textView.codeLanguageStyle = view.xMarkdownStyle.codeLanguageTextStyle()
   view.xHasMarkdownTables = document.hasTables
   view.minimumWrappedDocumentWidth = 0.0'f32
   let newDocument = view.xMarkdownCommittedGeneration != view.xMarkdownRootGeneration

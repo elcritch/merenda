@@ -6,6 +6,9 @@
   shaded background instead of a border. Every reader theme, light or dark,
   gets a shade with the same small contrast against its paper. Set
   `codeBlockStyle.outlineWidth` to draw a border again.
+- A fenced code block's language now appears as a small, faint tag in the
+  block's top-right corner instead of a `[language]` line above the code, so
+  copying the block no longer includes it.
 - Kosmo's Git diff shows each file as one shaded card that holds its name row
   and its diff. Added and removed line tints run to the card's edges, and a
   collapsed file is a single shaded row.

@@ -633,7 +633,8 @@ sibling body
         renders = buildRenders(view)
       check rendered.startsWith("Before\n")
       check rendered.endsWith("After")
-      check rendered.contains("[mermaid]\nunsupportedDiagram")
+      check rendered.contains("unsupportedDiagram")
+      check not rendered.contains("[mermaid]")
       check not rendered.contains("A[Build & test]")
       check not rendered.contains("Alice->>Bob")
 
@@ -1327,7 +1328,8 @@ echo "fenced"
       rendered = storage.stringValue()
 
     check rendered.contains("Use inline() here.")
-    check rendered.contains("[nim]\necho \"fenced\"")
+    check rendered.contains("echo \"fenced\"")
+    check "[nim]" notin rendered
     check rendered.contains("echo \"indented\"")
     check storage.attributesFor("inline()").fontName == style.codeFontName
     check storage.attributesFor("echo \"fenced\"").fontName == style.codeFontName
@@ -1336,7 +1338,30 @@ echo "fenced"
     check storage.attributesFor("\"fenced\"").foregroundColor ==
       style.syntaxTokenColors[stcString]
     check storage.attributesFor("echo \"indented\"").foregroundColor == style.codeColor
-    check storage.attributesFor("[nim]").foregroundColor == style.mutedColor
+
+  test "code block languages show as faint click-through tags at the top right":
+    let view =
+      newMarkdownView("```nim\nlet value = 1\n```\n", frame = rect(0, 0, 480, 320))
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    discard view.buildRenders()
+    let source = view.textStorage().stringValue()
+    check "[nim]" notin source
+    let labels = view.markdownCodeLanguageLabelsForTest()
+    require labels.len == 1
+    let
+      tag = labels[0]
+      codeRect = view.textView().textRangeRect(
+          initTextRange(source.runeIndexOf("let value"), "let value = 1".runeLen)
+        )
+      center = initPoint(tag.frame.maxX - 4, tag.frame.minY + tag.frame.size.height / 2)
+    check tag.language == "nim"
+    check tag.frame.minX <= codeRect.minX
+    # The fitted block grows so the tag sits beside its code, not over it.
+    check tag.frame.maxX >= codeRect.maxX + 12
+    check abs(tag.frame.minY - codeRect.minY) <= 2
+    check tag.color.a < view.markdownStyle.mutedColor.a
+    check view.textView().hitTest(center) != tag.label
 
   test "syntax highlighters receive only language-tagged fenced code":
     var
@@ -1599,7 +1624,7 @@ fencedToken value
     view.markdown = "# Replacement\n\n```nim\nlet fresh = 2\n```"
     view.syntaxHighlighter = nil
     require view.waitForMarkdownParsing(60_000)
-    check view.textStorage().stringValue() == "Replacement\n\n[nim]\nlet fresh = 2"
+    check view.textStorage().stringValue() == "Replacement\n\nlet fresh = 2"
     check view.textStorage().attributesFor("let fresh").foregroundColor ==
       view.markdownStyle.codeColor
 
@@ -2997,7 +3022,7 @@ Press <kbd>Enter</kbd>.
       require children.code.len == 3
       for child in children.code:
         check child.textRangeStorageStateForTest(parent).sharesSource
-        check child.stringValue().startsWith("[nim]\nlet value")
+        check child.stringValue().startsWith("let value")
         check child.stringValue().contains(code)
         check child.attributesFor("let value").foregroundColor ==
           view.markdownStyle.syntaxTokenColors[stcKeyword]
