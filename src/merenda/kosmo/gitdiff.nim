@@ -35,6 +35,7 @@ const
   GitDiffAutoExpandLineLimit* = 400
   GitDiffAutoExpandByteLimit* = 20 * 1024
   GitDiffDefaultFileLimit* = 10_000
+  GitDiffCardPadding = 10.0'f32 ## Inner horizontal padding of each file's shaded card.
   GitDiffMetadataOutputByteLimit = 16 * 1024 * 1024
   GitDiffDisclosureButtonPoolLimit = 128
   GitDiffFromRevisionIdentifierPrefix = "kosmo.gitDiff.from."
@@ -1782,7 +1783,7 @@ protocol GitDiffDisclosureDrawing of nimkit.ViewDrawingProtocol:
     if button.panel.isNil:
       return
     let palette = button.panel[].markdownView.markdownStyle()
-    discard context.addRenderRectangle(frame, palette.backgroundColor)
+    discard context.addRenderRectangle(frame, palette.codeBlockStyle.backgroundColor)
     let disclosure = nimkit.rect(0, (button.bounds().size.height - 16) / 2, 16, 16)
     context.drawDisclosureAffordance(disclosure, button.expanded, button.highlighted())
     let textRect = nimkit.rect(
@@ -1991,8 +1992,11 @@ proc newGitDiffTextView(panel: KosmoGitDiffPanel): GitDiffTextView =
   result.editable = false
   result.selectable = true
   result.propagatesIntrinsicContentSizeChanges = false
-  result.textContainer =
-    nimkit.initTextContainer(wraps = false, widthTracksTextView = true)
+  # The view spans its file card; the padding keeps text off the card edge
+  # while added and removed line tints still reach it.
+  result.textContainer = nimkit.initTextContainer(
+    wraps = false, widthTracksTextView = true, lineFragmentPadding = GitDiffCardPadding
+  )
   result.layoutManager().usesBackgroundLayout = true
   let weakPanel = panel.unsafeWeakRef()
   let keys: nimkit.DynamicMethod = proc(
@@ -2202,7 +2206,7 @@ proc syncDisclosureButtons(panel: KosmoGitDiffPanel) =
       headingFrame = nimkit.rect(24, y, width, 30)
       expanded = path notin panel.collapsed
       contentHeight = max(section[].contentHeight, 24.0'f32)
-      contentFrame = nimkit.rect(34, y + 38, max(width - 20, 1), contentHeight)
+      contentFrame = nimkit.rect(24, y + 38, max(width, 1), contentHeight)
     if not headingFrame.intersection(materializedRect).isEmpty:
       desiredButtons.incl path
     # Opened sections retain their text, selection, and layout until collapsed.
@@ -2239,7 +2243,9 @@ proc syncDisclosureButtons(panel: KosmoGitDiffPanel) =
     if path in desiredButtons:
       panel.ensureFileMaterialized(index, forceText = path in desiredTextViews)
     let geometry = addr panel.sectionGeometry[index]
-    geometry[].heading = nimkit.rect(24, y, width, 30)
+    geometry[].heading = nimkit.rect(
+      24 + GitDiffCardPadding, y, max(width - GitDiffCardPadding * 2, 1), 30
+    )
     geometry[].content = default(nimkit.Rect)
     panel.syncDisclosureButton(index, geometry[].heading)
     let expanded = path notin panel.collapsed
@@ -2250,7 +2256,7 @@ proc syncDisclosureButtons(panel: KosmoGitDiffPanel) =
         let manager = textView.layoutManager()
         textView.setHiddenFromLayout(false)
         if section[].ready and not section[].layoutStarted:
-          textView.setFrameFromLayout(nimkit.rect(34, y, max(width - 20, 1), 1))
+          textView.setFrameFromLayout(nimkit.rect(24, y, max(width, 1), 1))
           manager.requestBackgroundLayout(allowUncachedLayout = true)
           section[].layoutStarted = true
         let snapshot = manager.layoutSnapshot()
@@ -2263,14 +2269,14 @@ proc syncDisclosureButtons(panel: KosmoGitDiffPanel) =
           section[].contentHeight = codeHeight
         else:
           codeHeight = max(section[].contentHeight, 24.0'f32)
-        let codeWidth = max(max(width - 20, size.width), 1.0'f32)
-        textView.setFrameFromLayout(nimkit.rect(34, y, codeWidth, codeHeight))
+        let codeWidth = max(max(width, size.width + GitDiffCardPadding), 1.0'f32)
+        textView.setFrameFromLayout(nimkit.rect(24, y, codeWidth, codeHeight))
         geometry[].content = textView.frame()
-        documentWidth = max(documentWidth, codeWidth + 68)
+        documentWidth = max(documentWidth, codeWidth + 48)
         y += codeHeight + 24
       else:
         let contentHeight = max(section[].contentHeight, 24.0'f32)
-        geometry[].content = nimkit.rect(34, y, max(width - 20, 1), contentHeight)
+        geometry[].content = nimkit.rect(24, y, max(width, 1), contentHeight)
         y += contentHeight + 24
     else:
       let textView = section[].textView
@@ -2385,6 +2391,21 @@ proc diffScrollGeometryChanged(panel: KosmoGitDiffPanel) {.slot.} =
         retainedPanel.syncVisibleSections()
   )
 
+func fileCard(geometry: GitDiffSectionGeometry): nimkit.Rect =
+  ## One shaded card holds a file's heading and, when expanded, its diff.
+  let heading = geometry.heading
+  if heading.isEmpty:
+    return
+  var
+    left = heading.minX - GitDiffCardPadding
+    right = heading.maxX + GitDiffCardPadding
+    bottom = heading.maxY + 4
+  if not geometry.content.isEmpty:
+    left = min(left, geometry.content.minX)
+    right = max(right, geometry.content.maxX)
+    bottom = geometry.content.maxY + 8
+  nimkit.rect(left, heading.minY - 4, right - left, bottom - heading.minY + 4)
+
 protocol GitDiffDocumentDrawing of nimkit.ViewDrawingProtocol:
   method draw(view: GitDiffDocumentView, context: nimkit.DrawContext) =
     if view.panel.isNil:
@@ -2396,17 +2417,18 @@ protocol GitDiffDocumentDrawing of nimkit.ViewDrawingProtocol:
       panel.markdownView.markdownStyle().backgroundColor,
     )
     let style = panel.markdownView.markdownStyle().codeBlockStyle
-    for path, section in panel.sections:
-      if path notin panel.collapsed and not section.textView.isNil:
-        let frame = section.textView.frame().inset(nimkit.insets(-8.0'f32, -10.0'f32))
-        if not frame.intersection(visible).isEmpty:
-          discard context.addRenderRectangle(
-            context.renderRectFor(frame),
-            style.backgroundColor,
-            style.outlineColor,
-            style.outlineWidth,
-            style.cornerRadius,
-          )
+    for geometry in panel.sectionGeometry:
+      let card = geometry.fileCard()
+      if card.minY > visible.maxY:
+        break
+      if not card.intersection(visible).isEmpty:
+        discard context.addRenderRectangle(
+          context.renderRectFor(card),
+          style.backgroundColor,
+          style.outlineColor,
+          style.outlineWidth,
+          style.cornerRadius,
+        )
 
 proc layoutDisclosureButtons(
     panel: KosmoGitDiffPanel, snapshot: nimkit.TextLayoutSnapshot

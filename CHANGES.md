@@ -6,6 +6,9 @@
   shaded background instead of a border. Every reader theme, light or dark,
   gets a shade with the same small contrast against its paper. Set
   `codeBlockStyle.outlineWidth` to draw a border again.
+- Kosmo's Git diff shows each file as one shaded card that holds its name row
+  and its diff. Added and removed line tints run to the card's edges, and a
+  collapsed file is a single shaded row.
 - Kosmo's Git and file confirmations, sheets, and other dialogs now follow
   the theme and fonts of the window that opened them, including overrides
   set in Kosmo Settings.
