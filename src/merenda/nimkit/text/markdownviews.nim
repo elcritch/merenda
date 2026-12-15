@@ -1105,7 +1105,7 @@ proc markdownSvgResource(
 ): SvgMtsdfResource =
   newSvgMtsdfResource(data, resolveFont = style.markdownSvgFontResolver(language))
 
-func bodyAttributes(style: MarkdownStyle): TextAttributes =
+proc bodyAttributes(style: MarkdownStyle): TextAttributes =
   defaultTextAttributes(
     style.textColor,
     max(style.bodyFontSize, 1.0'f32),
