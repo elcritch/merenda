@@ -33,19 +33,20 @@ app in a different directory. On macOS, the corresponding `*_BIN_DIR` variable
 controls where the command symlink goes. On Linux, FreeBSD, and Windows,
 `KOSMO_DOC_DIR` changes the location of Kosmo's font and text library notices.
 
-Builds require your platform's native build tools.
-Fixpoint and Yoggy use one NimKit shared library and one generated Nim bindings
-directory at `build/libmerenda_nimkit_bindings/`. The build task creates these
-artifacts if they are missing and reuses them on later builds. Run
-`nim buildDynlib` directly to rebuild the library and bindings. Each app
-installs a copy of the library, inside the app bundle on macOS and next to the
-executable on Linux, FreeBSD, and Windows. Building either app requires
-Nim newer than 2.4.2 with `nifler`, `nifmake`, and the compiler sources.
-When using Atlas for either app, use a version newer than 0.16.0.
-Kosmo requires Nim 2.2.12 or newer.
-For a local Kosmo build using the shared library, install Atlas dependencies
-with `atlas install -tuk --features:kosmo` and use the same toolchain as Fixpoint
-and Yoggy. Build the library and bindings before compiling the executable.
+Builds require your platform's native build tools. With Nim newer than 2.4.2,
+Kosmo, Fixpoint and Yoggy share one NimKit build and the generated bindings in
+`build/libmerenda_nimkit_bindings/`. You need `nifler`, `nifmake`, the compiler
+sources and, when installing dependencies, Atlas newer than 0.16.0. Kosmo also
+supports standalone builds with Nim 2.2.12 through 2.4.2.
+
+`nim build_apps kosmo --skip-atlas` reuses the library and bindings. It builds
+them if they are missing, NimKit sources changed, or Kosmo needs terminal
+bindings missing from a previous build. Run `nim buildDynlib` to refresh them
+after changing dependencies or compiler flags. Each app installs a copy of
+the library inside its macOS bundle or beside its executable on other platforms.
+
+To compile a shared-library Kosmo executable directly, install dependencies
+with `atlas install -tuk --features:kosmo`, then build the library and app.
 The generated bindings require `nim c` for subclasses of shared NimKit views.
 
 ```sh

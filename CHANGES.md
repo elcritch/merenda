@@ -1,5 +1,12 @@
 # Changes
 
+## 0.37.2
+
+- Git branch menus and other popup lists use the active theme for disabled
+  actions, separators and scrollbars.
+- Local Kosmo builds reuse the NimKit shared library and bindings on Nim
+  newer than 2.4.2. The macOS app includes its own signed copy of the library.
+
 ## 0.37.1
 
 - Kosmo releases now include native Mac apps for both Intel and Apple silicon.
