@@ -72,10 +72,13 @@ and Yoggy together with Nim 2.4.2. When cross-compiling, Binny reads layout
 information from a native build of NimKit and generates the bindings from
 the target build's compiler metadata.
 
+For release builds, use **Re-run failed jobs** after a failure to retry on
+Intel. A queued job does not switch runners automatically.
+
 The regular and Kosmo test suites are temporarily disabled on macOS.
-Both still run on Linux. For release builds, use **Re-run failed jobs**
-after a failure to retry on Intel. A queued job does not switch runners
-automatically.
+Both still run on Linux in a shared matrix. If one fails, GitHub cancels
+the other if it is still queued or running. The Linux and Windows examples
+use a separate fail-fast matrix.
 
 Linux keeps the debug information in the executable. The macOS app
 bundles its matching symbols at
