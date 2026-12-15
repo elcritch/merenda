@@ -362,6 +362,33 @@ Per-chunk render caching comes later. Its key needs more than the digest:
 Cached output is chunk-local; document offsets are composed when chunks are
 assembled.
 
+### Tables
+
+Tables render in one of two ways:
+
+- **Tab stops.** When every cell fits on one line and the table fits the
+  table width limit, each row is one paragraph in the body font. Cells are
+  measured in points, and tab stops place them: left stops at a column's
+  start, centered stops at its middle, right stops at its end. A rule
+  character sits on a centered stop in each gap, and a last stop past the
+  table's edge carries a row's shading across the table. Text layout
+  (harfbuzzy) resolves the stops.
+- **Character grid.** Otherwise, the table falls back to a monospaced grid.
+  Cells are padded with spaces, cells too wide for their column wrap onto more
+  lines, and tables wider than the limit scroll sideways in an embedded view.
+
+Tab stops cannot keep a wrapped cell in its column, since a continuation line
+starts at the paragraph's indent. Cells with images or line breaks therefore
+still use the grid.
+
+A full table layout would replace both. The text would reserve a placeholder
+as tall as the table, as images do, and a table view would lay out each cell
+in its own rect: columns fitted in points, rows as tall as their tallest
+wrapped cell, images in cells, and borders and stripes drawn as rectangles.
+That costs a second layout pass, since row heights depend on the width. It
+also needs cell text kept in the parent storage, hidden under the grid, so
+selection, copy and find still see the table.
+
 ## Views
 
 - A shared base view holds today's `MarkdownView` machinery: scroll and text

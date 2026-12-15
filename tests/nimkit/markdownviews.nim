@@ -2117,20 +2117,60 @@ Press <kbd>Enter</kbd>.
       header = storage.attributesFor("Left")
       bold = storage.attributesFor("bold")
 
-    check rendered.contains("Left     │ Center │ Right")
-    check rendered.contains("bold     │  code  │  link")
-    check rendered.contains("a | pipe │ middle │  tail")
-    check rendered.contains(
-      "─────────┼────────┼──────"
-    )
-    check header.fontName == style.strongCodeFontName
+    # Cells that fit on one line are placed by tab stops in the body font.
+    check rendered.contains("Left\t│\tCenter\t│\tRight\t\n─")
+    check rendered.contains("bold\t│\tcode\t│\tlink\t")
+    check rendered.contains("a | pipe\t│\tmiddle\t│\ttail\t")
+    let stops = storage.attributesFor("tail").paragraphStyle.tabStops
+    check stops.len == 5
+    check stops[1].alignment == taCenter
+    check stops[3].alignment == taRight
+    check header.fontName == style.strongFontName
     check header.foregroundColor == style.headingColor
     check header.underlineStyle == tldsNone
-    check bold.fontName == style.strongCodeFontName
+    check bold.fontName == style.strongFontName
     check bold.foregroundColor == style.strongColor
     check storage.attributesFor("code").fontName == style.codeFontName
     check storage.attributesFor("link").link == "https://example.test"
     check storage.attributesFor("│").foregroundColor == style.ruleColor
+
+  test "GFM table columns line up at measured positions in the body font":
+    let view = newMarkdownView(
+      "| Name | Qty | Price |\n|:--|:-:|--:|\n" &
+        "| Apple | 1 | $1.50 |\n| Watermelon | 12 | $10.25 |\n| Fig | 300 | $0.10 |\n",
+      frame = rect(0, 0, 640, 320),
+    )
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    let
+      text = view.textStorage().stringValue()
+      textView = view.textView()
+    proc cell(row: int, value: string): Rect =
+      let line = text.splitLines()[row]
+      var start = 0
+      for index in 0 ..< row:
+        start += text.splitLines()[index].runeLen + 1
+      start += line[0 ..< line.find(value)].runeLen
+      textView.textRangeRect(initTextRange(start, value.runeLen))
+
+    let rows = [
+      (2, "Apple", "1", "$1.50"),
+      (3, "Watermelon", "12", "$10.25"),
+      (4, "Fig", "300", "$0.10"),
+    ]
+    let
+      first = cell(0, "Name")
+      middle = cell(0, "Qty")
+      last = cell(0, "Price")
+    for (row, name, quantity, price) in rows:
+      check abs(cell(row, name).minX - first.minX) <= 0.5
+      check abs(
+        (cell(row, quantity).minX + cell(row, quantity).maxX) -
+          (middle.minX + middle.maxX)
+      ) <= 1.0
+      check abs(cell(row, price).maxX - last.maxX) <= 0.5
+    # Columns never overlap: the widest name still ends before the next column.
+    check cell(3, "Watermelon").maxX < cell(3, "12").minX
 
   test "GFM table Unicode styling and attachments survive cell wrapping":
     let image = newImageResourceFromFile(TestImagePath)
@@ -2475,7 +2515,7 @@ Press <kbd>Enter</kbd>.
     check commonStorage.stringValue().contains("~~removed~~")
     check commonStorage.stringValue().contains("| A | B |")
     check not gfmStorage.stringValue().contains("~~removed~~")
-    check gfmStorage.stringValue().contains("A   │ B  ")
+    check gfmStorage.stringValue().contains("A\t│\tB\t")
 
   test "empty and Unicode documents produce valid native text storage":
     let
