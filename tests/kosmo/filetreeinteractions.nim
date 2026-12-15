@@ -3,6 +3,7 @@ import std/[options, os, strutils, tempfiles, times, unicode, unittest]
 import figdraw
 
 import merenda/nimkit
+import merenda/nimkit/mainthread
 import merenda/services/git/status
 import merenda/kosmo/kosmo
 import merenda/services/filesystem/workspacefiles
@@ -1402,6 +1403,41 @@ suite "Kosmo file browser item actions":
     check readFile(root / "two.txt") == "two"
     expect ValueError:
       tree.deleteItem(root)
+
+  test "branch and file deletion confirmations render with the Kosmo window theme":
+    let
+      root = createTempDir("kosmo-confirmation-theme-", "")
+      path = root / "draft.txt"
+      app = newApplication("Kosmo confirmations")
+      frontend = newKosmoApplication(app, root, monitorsGitStatus = false)
+    defer:
+      frontend.close()
+      removeDir(root)
+    writeFile(path, "draft")
+    app.addWindow(frontend.window)
+    app.setAppearance(initAppearance(initMacOSDarkTheme()))
+    frontend.interfaceStyle = KosmoInterfaceStyle(theme: "aqua")
+    require frontend.window.hasAppearance
+    let background = frontend.window.effectiveAppearance().resolveFill(
+        controlStyle(srView), fill(color(0, 0, 0, 0)), StyleBackgroundFill
+      )
+    var dialogs: seq[string]
+    proc inspectAndCancel(): bool =
+      let dialog = app.modalSession().window
+      app.stopModal(PanelResponseCancel)
+      dialogs.add dialog.title
+      check dialog.contentView().rendersFill(background)
+      # Skip native window creation at the end of this frame.
+      dialog.orderOut()
+
+    scheduleMainThreadWork(inspectAndCancel)
+    frontend.fileBrowserPanel.onRemoveBranches(
+      root, "main", @[GitBranchInfo(name: "topic")], false, false
+    )
+    scheduleMainThreadWork(inspectAndCancel)
+    frontend.fileTree.onItemAction(path, ftiaDelete)
+    check dialogs == @["Delete topic", "Delete draft.txt"]
+    check fileExists(path)
 
   test "rename alert shows its accessory and action buttons":
     let alert =

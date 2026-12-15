@@ -95,7 +95,14 @@ suite "Kosmo settings layout":
       (KosmoNimdexSettingsTabIdentifier, @["Nimdex server"]),
       (KosmoTerminalSettingsTabIdentifier, @["Terminal"]),
       (KosmoShortcutsSettingsTabIdentifier, @["Active Shortcuts"]),
-      (KosmoMoeThemesSettingsTabIdentifier, @["Themes"]),
+      (
+        KosmoAppearanceSettingsTabIdentifier,
+        @[
+          "Switch text themes with appearance", "Customize…",
+          "Restore built-in defaults",
+        ],
+      ),
+      (KosmoMoeThemesSettingsTabIdentifier, @["Themes", "Editing"]),
       (KosmoMarkdownSettingsTabIdentifier, @["Markdown", "Justify paragraphs"]),
       (
         KosmoTextMateGrammarsSettingsTabIdentifier,

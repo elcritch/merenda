@@ -44,7 +44,9 @@ suite "Yoggy browser":
       removeDir(root)
     createDir(library / "nim")
     writeFile(library / "nim" / "index.json", $fixtureIndex())
-    writeFile(library / "nim" / "db.json", $fixturePages())
+    var pages = fixturePages()
+    pages["tut1"] = %"<h1>Nim Tutorial</h1><h2 id=\"generics\">Generics</h2>"
+    writeFile(library / "nim" / "db.json", $pages)
     let
       app = sharedApplication()
       window = newWindow("Yoggy test", rect(0, 0, 900, 600))
@@ -87,6 +89,10 @@ suite "Yoggy browser":
     check "proc hash[K, V](s: Table[K, V]): Hash" in browser.currentMarkdown()
     check not browser.followLink("missing#anchor")
     check browser.currentLocation().page == "tables"
+    # Website links to pages the set installs, such as the tutorials, stay here.
+    check browser.followLink("https://nim-lang.org/docs/tut1.html#generics")
+    check browser.currentLocation() == DocLocation(page: "tut1", fragment: "generics")
+    check browser.followLink("tables#hash,Table[K,V]")
 
     # Typing in the section box narrows the page's sections; Return opens one.
     browser.search("toupper")

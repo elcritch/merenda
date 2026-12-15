@@ -431,12 +431,13 @@ proc saveUntitledTab(
   if panel.nameFieldStringValue.len == 0:
     panel.nameFieldStringValue = "No Name"
   if not group.isNil and not group.window.isNil:
-    panel.window.setInheritedAppearance(group.window.effectiveAppearance())
+    if ownsPanel:
+      group.window.attachDialog(panel.window)
+    else:
+      panel.window.setInheritedAppearance(group.window.effectiveAppearance())
   discard panel.rebuildSavePanelView()
 
   if ownsPanel:
-    if not group.isNil and not group.window.isNil:
-      group.window.addChildWindow(panel.window)
     discard panel.window.makeFirstResponder(panel.nameField)
     if frontend.application.runModal(panel) != nimkit.PanelResponseOk:
       return
@@ -1394,6 +1395,14 @@ iterator gitDiffPanels(frontend: KosmoApplication): KosmoGitDiffPanel =
           if document.contentView of KosmoGitDiffPanel:
             yield KosmoGitDiffPanel(document.contentView)
 
+iterator gitHubPanels(frontend: KosmoApplication): KosmoGitHubPanel =
+  if not frontend.isNil and not frontend.xClosed and not frontend.dockController.isNil:
+    for group in frontend.dockController.groups:
+      if not group.window.isNil and not group.window.isClosed():
+        for document in group.documents:
+          if document.contentView of KosmoGitHubPanel:
+            yield KosmoGitHubPanel(document.contentView)
+
 iterator claudeDocuments(
     frontend: KosmoApplication
 ): (KosmoEditorGroup, KosmoPaneDocument, KosmoClaudePanel) =
@@ -1419,8 +1428,8 @@ proc workspaceGitChanged(lifecycle: KosmoWindowLifecycle) {.slot.} =
     frontend.dockController.editor.notifyGitRepositoryChanged()
     for panel in frontend.gitDiffPanels():
       panel.scheduleRepositoryRefresh()
-    if not frontend.gitHubPanel.isNil:
-      frontend.gitHubPanel.scheduleRepositoryRefresh()
+    for panel in frontend.gitHubPanels():
+      panel.scheduleRepositoryRefresh()
 
 proc pollWorkspaceGit(lifecycle: KosmoWindowLifecycle) {.slot.} =
   if not lifecycle.frontend.isNil and not lifecycle.frontend{}.xClosed:
@@ -1428,8 +1437,8 @@ proc pollWorkspaceGit(lifecycle: KosmoWindowLifecycle) {.slot.} =
     let controller = frontend.dockController
     for panel in frontend.gitDiffPanels():
       discard panel.pollRepositoryRefresh()
-    if not frontend.gitHubPanel.isNil:
-      discard frontend.gitHubPanel.pollRepositoryRefresh()
+    for panel in frontend.gitHubPanels():
+      discard panel.pollRepositoryRefresh()
     for (group, document, panel) in frontend.claudeDocuments():
       panel.pollTranscripts()
       group.syncClaudeTitle(document, panel)
@@ -1582,9 +1591,8 @@ proc presentTerminalError(
       style = nimkit.asWarning,
       buttons = ["OK"],
     )
-  alert.window.setInheritedAppearance(group.window.effectiveAppearance())
+  group.window.attachDialog(alert.window)
   discard alert.contentView()
-  group.window.addChildWindow(alert.window)
   discard app.beginModalSession(alert.window)
   var weakWindow: backrefs.BackRef[nimkit.Window]
   weakWindow.target = alert.window

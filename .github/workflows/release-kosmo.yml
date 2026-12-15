@@ -42,6 +42,12 @@ env:
   NIM_VERSION: 2.2.12
   KOSMO_RELEASE_VERSION: ${{ github.event.release.tag_name || (github.event_name == 'push' && github.ref == 'refs/heads/ci/update-release-binaries' && 'v0.17.0') || inputs.version || '0.0.0' }}
 
+# A newer push to a pull request supersedes its earlier runs. Every push to
+# main, release and manual build still runs to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-linux:
     name: build-linux (${{ matrix.release_arch }})

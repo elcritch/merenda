@@ -1,4 +1,4 @@
-import std/[os, strutils, tempfiles, unittest]
+import std/[os, sequtils, strutils, tempfiles, unittest]
 
 import merenda/nimkit/text/htmlmarkdown
 import yoggy/docsets/[devdocs, markdowndocs]
@@ -13,6 +13,7 @@ suite "Yoggy DevDocs library":
     defer:
       removeDir(root)
     writeFixtureDocuments(mirror)
+    writeFixtureWebsite(mirror / "website")
 
     check installDevDocs("../escape", library).error.len > 0
     let missing = installDevDocs(
@@ -21,16 +22,43 @@ suite "Yoggy DevDocs library":
     check missing.error.len > 0
     check not dirExists(library / "python")
 
-    let installed =
-      installDevDocs("nim", library, mirror.fileUrl(), (mirror / "docs.json").fileUrl())
+    let installed = installDevDocs(
+      "nim",
+      library,
+      mirror.fileUrl(),
+      (mirror / "docs.json").fileUrl(),
+      onlineUrl = (mirror / "website").fileUrl() & "/",
+    )
     require installed.error.len == 0
     let sets = loadDocLibrary(library)
     require sets.len == 1
     let nim = sets[0]
     check (nim.slug, nim.name, nim.release) == ("nim", "Nim", "2.4.2")
-    check nim.modules.len == 2
     check nim.hasPage("tables")
     check not nim.hasPage("missing")
+
+    # The website's tutorial joins the set without its navigation; the
+    # tutorials the website lacks are skipped.
+    check nim.modules.len == 3
+    check nim.modules[^1].name == DocOnlinePagesType
+    check nim.hasPage("tut1")
+    check not nim.hasPage("tut2")
+    check searchDocs(sets, "tutorial").anyIt(it.entryOf().path == "tut1")
+    let tutorial = nim.pageMarkdown("tut1")
+    check tutorial.markdown.startsWith("# Nim Tutorial (Part I)")
+    check "Sidebar" notin tutorial.markdown
+    check "Made with Nim" notin tutorial.markdown
+    check "# The var statement\n" in tutorial.markdown
+    check MarkdownAnchor(id: "the-var-statement", text: "The var statement") in
+      tutorial.anchors
+
+    # Each API entry ends with a link to the same entry online.
+    let strutils = nim.pageMarkdown("strutils").markdown
+    check strutils.count("[Online](") == 2
+    check "*[Online](https://nim-lang.org/docs/strutils.html#toUpperAscii%2Cchar)*" in
+      strutils
+    check strutils.find("Converts a character.") < strutils.find("toUpperAscii%2Cchar)")
+    check "[Online](" notin tutorial.markdown
 
     # Exact names outrank prefix matches; `module.symbol` narrows to one module.
     var titles: seq[string]
@@ -94,3 +122,16 @@ suite "Yoggy DevDocs library":
     check current.resolveDocLink("tables#hash,Table[K,V]") ==
       DocLocation(page: "tables", fragment: "hash,Table[K,V]")
     check current.resolveDocLink("../compiler/ast") == DocLocation(page: "compiler/ast")
+    check current.resolveDocLink(" system.html#len,TOpenArray") ==
+      DocLocation(page: "system", fragment: "len,TOpenArray")
+
+  test "links to a set's website map to its installed pages and back":
+    let nim = docSource("nim")
+    check nim.onlineLocation("https://nim-lang.org/docs/tut2.html#generics") ==
+      DocLocation(page: "tut2", fragment: "generics")
+    check nim.isOnlinePage("tut2")
+    check not nim.isOnlinePage("system")
+    check nim.onlineLocation("https://example.com/docs/tut2.html").page.len == 0
+    check nim.webUrl(DocLocation(page: "system", fragment: "len,TOpenArray")) ==
+      "https://nim-lang.org/docs/system.html#len%2CTOpenArray"
+    check docSource("nimony").webUrl(DocLocation(page: "system")).len == 0
