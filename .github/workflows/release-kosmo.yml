@@ -34,6 +34,7 @@ on:
     paths:
       - .github/actions/setup-mingw/**
       - .github/workflows/release-kosmo.yml
+      - .github/scripts/build-macos.sh
       - .github/scripts/build-release-apps.sh
       - apps/**
       - atlas.lock
@@ -535,27 +536,14 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    name: build-macos (${{ matrix.cpu }})
+    name: build-macos
     # Prefer Apple silicon, then use Intel when the job is rerun.
     runs-on: >-
       ${{ (inputs.macos_runner != 'auto' && inputs.macos_runner) ||
           (github.run_attempt > 1 && 'macos-15-intel') || 'macos-15' }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - cpu: amd64
-            arch: x86_64
-            native_runner: X64
-          - cpu: arm64
-            arch: arm64
-            native_runner: ARM64
+    timeout-minutes: 150
     env:
       MACOSX_DEPLOYMENT_TARGET: 13.0
-      MACOS_PACKAGE: kosmo-macos-${{ matrix.cpu }}
-      NIM_CPU: ${{ matrix.cpu }}
-      MACOS_ARCH: ${{ matrix.arch }}
       # Developer ID signing is temporarily opt-in while the signing path is
       # being repaired. Published releases use the ad-hoc validation path.
       NOTARIZE_MACOS: ${{ github.event_name == 'workflow_dispatch' && inputs.notarize_macos == true }}
@@ -566,7 +554,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: deps/
-          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cpu }}-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
+          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
 
       - name: Install latest Atlas
         run: |
@@ -649,127 +637,8 @@ jobs:
           echo "KOSMO_SIGNING_IDENTITY=$signing_identity" >> "$GITHUB_ENV"
           echo "KOSMO_SIGNING_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
 
-      - name: Build Kosmo app
-        run: |
-          version="${KOSMO_RELEASE_VERSION#v}"
-          revision="${GITHUB_SHA:0:12}"
-          app_path="$PWD/build/Kosmo.app"
-          dsym_path="$app_path/Contents/MacOS/kosmo.dSYM"
-          iconset_path="$RUNNER_TEMP/Kosmo.iconset"
-
-          mkdir -p \
-            "$app_path/Contents/MacOS" \
-            "$app_path/Contents/Resources/text-library-licenses" \
-            "$iconset_path" \
-            dist
-          cp packaging/macos/Info.plist "$app_path/Contents/Info.plist"
-          cp data/FONT-LICENSES.md \
-            "$app_path/Contents/Resources/FONT-LICENSES.md"
-          cp -R data/font-licenses "$app_path/Contents/Resources/font-licenses"
-          cp deps/harfnim/LICENSE "$app_path/Contents/Resources/text-library-licenses/harfnim.txt"
-          /usr/libexec/PlistBuddy \
-            -c "Set :CFBundleShortVersionString $version" \
-            "$app_path/Contents/Info.plist"
-          /usr/libexec/PlistBuddy \
-            -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" \
-            "$app_path/Contents/Info.plist"
-
-          for size in 16 32 128 256 512; do
-            retina_size=$((size * 2))
-            sips -z "$size" "$size" data/kosmo-icon.png \
-              --out "$iconset_path/icon_${size}x${size}.png" >/dev/null
-            sips -z "$retina_size" "$retina_size" data/kosmo-icon.png \
-              --out "$iconset_path/icon_${size}x${size}@2x.png" >/dev/null
-          done
-          iconutil -c icns "$iconset_path" \
-            -o "$app_path/Contents/Resources/Kosmo.icns"
-
-          nim c \
-            --cpu:"$NIM_CPU" \
-            --passC:"-arch $MACOS_ARCH" \
-            --passL:"-arch $MACOS_ARCH" \
-            --nimcache:"deps/.nimcache/kosmo-$NIM_CPU" \
-            --opt:size \
-            --debugger:native \
-            --lineTrace:off \
-            --stackTrace:off \
-            -d:nimStackTraceOverride \
-            -d:moe.embedded \
-            -d:KosmoVersion="$version" \
-            -d:KosmoGitHashOverride="$revision" \
-            --out:"$app_path/Contents/MacOS/kosmo" \
-            src/merenda/kosmo/kosmo.nim
-          xcrun dsymutil \
-            "$app_path/Contents/MacOS/kosmo" \
-            -o "$dsym_path"
-          binary_uuid="$(
-            xcrun dwarfdump --uuid "$app_path/Contents/MacOS/kosmo" |
-              awk '{ print $2 }'
-          )"
-          dsym_uuid="$(
-            xcrun dwarfdump --uuid "$dsym_path" |
-              awk '{ print $2 }'
-          )"
-          if [[ -z "$binary_uuid" || "$binary_uuid" != "$dsym_uuid" ]]; then
-            echo 'Kosmo binary and bundled dSYM UUIDs do not match.' >&2
-            exit 1
-          fi
-          nm "$app_path/Contents/MacOS/kosmo" |
-            awk '$NF == "_backtrace_create_state" { found = 1 } END { exit !found }'
-          xcrun lipo "$app_path/Contents/MacOS/kosmo" -verify_arch "$MACOS_ARCH"
-          plutil -lint "$app_path/Contents/Info.plist"
-
-      - name: Build NimKit, Fixpoint and Yoggy
-        run: bash .github/scripts/build-release-apps.sh
-
-      - name: Verify Kosmo startup before signing
-        if: runner.arch == matrix.native_runner
-        run: build/Kosmo.app/Contents/MacOS/kosmo --help
-
-      - name: Sign apps and libraries with Developer ID
-        if: env.NOTARIZE_MACOS == 'true'
-        run: |
-          for item in build/release/*.dylib build/release/*.app/Contents/Frameworks/*.dylib \
-                      build/release/*.app build/Kosmo.app; do
-            codesign --force --options runtime --timestamp --sign "$KOSMO_SIGNING_IDENTITY" "$item"
-            codesign --verify --deep --strict --verbose=2 "$item"
-          done
-
-      - name: Ad-hoc sign debuggable build
-        if: env.NOTARIZE_MACOS != 'true'
-        run: |
-          codesign --force --sign - build/release/libmerenda_nimkit.dylib
-          codesign \
-            --force \
-            --options runtime \
-            --sign - \
-            --entitlements packaging/macos/debug.entitlements \
-            build/Kosmo.app
-          codesign --verify --deep --strict --verbose=2 build/Kosmo.app
-          entitlements="$(
-            codesign --display --entitlements - --xml build/Kosmo.app 2>/dev/null
-          )"
-          if [[ "$(
-            plutil \
-              -extract 'com\.apple\.security\.get-task-allow' \
-              raw \
-              -o - \
-              - <<< "$entitlements"
-          )" != true ]]; then
-            echo 'Kosmo is missing the debugger attachment entitlement.' >&2
-            exit 1
-          fi
-
-      - name: Verify signed apps on native architecture
-        if: runner.arch == matrix.native_runner
-        run: |
-          build/Kosmo.app/Contents/MacOS/kosmo --help
-          build/release/Yoggy.app/Contents/MacOS/yoggy --version
-
-      - name: Package macOS apps
-        run: |
-          mv build/Kosmo.app build/release/
-          ditto -c -k --sequesterRsrc build/release "dist/$MACOS_PACKAGE.zip"
+      - name: Build and sign native and cross-compiled macOS archives
+        run: bash .github/scripts/build-macos.sh
 
       - name: Notarize and staple macOS apps
         if: env.NOTARIZE_MACOS == 'true'
@@ -778,24 +647,33 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
-          xcrun notarytool submit "dist/$MACOS_PACKAGE.zip" \
-            --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-            --wait
-          for app in build/release/*.app; do
-            xcrun stapler staple "$app"
-            xcrun stapler validate "$app"
-            spctl --assess --type execute --verbose=4 "$app"
+          for package in kosmo-macos-arm64 kosmo-macos-amd64; do
+            xcrun notarytool submit "dist/$package.zip" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+              --wait
+            for app in "$RUNNER_TEMP/$package"/*.app; do
+              xcrun stapler staple "$app"
+              xcrun stapler validate "$app"
+              spctl --assess --type execute --verbose=4 "$app"
+            done
+            rm -f "dist/$package.zip"
+            ditto -c -k --sequesterRsrc "$RUNNER_TEMP/$package" "dist/$package.zip"
           done
-          rm -f "dist/$MACOS_PACKAGE.zip"
-          ditto -c -k --sequesterRsrc build/release "dist/$MACOS_PACKAGE.zip"
 
-      - name: Upload macOS app
+      - name: Upload macOS arm64 archive
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.MACOS_PACKAGE }}
-          path: dist/${{ env.MACOS_PACKAGE }}.zip
+          name: kosmo-macos-arm64
+          path: dist/kosmo-macos-arm64.zip
+          if-no-files-found: error
+
+      - name: Upload macOS amd64 archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: kosmo-macos-amd64
+          path: dist/kosmo-macos-amd64.zip
           if-no-files-found: error
 
       - name: Delete temporary signing keychain

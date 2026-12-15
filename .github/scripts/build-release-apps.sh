@@ -16,25 +16,17 @@ if [[ $platform == FreeBSD ]]; then
       bin/nim c --skipParentCfg -d:release --out:"bin/$tool" "dist/nimony/src/$tool/$tool.nim"
     done
   )
-else
-  atlas env 2.4.2 --binary
+elif [[ $platform != Darwin || ${MACOS_ARCH:?} == "$(uname -m)" ]]; then
+  # Use the Atlas installed by CI ahead of the older copy bundled with Nim.
+  PATH="$HOME/.local/bin:$PATH" atlas env 2.4.2 --binary
 fi
 export PATH="$PWD/deps/nim-2.4.2/bin:$PATH"
 nim --version
 
-if [[ ${KOSMO_WINDOWS_RENDERER:-} == software ]]; then
-  nim -d:merenda.softwareRenderer buildDynlib
-else
-  nim buildDynlib
-fi
-
 if [[ $platform == Darwin && ${MACOS_ARCH:?} != "$(uname -m)" ]]; then
-  # Binny loads the library to read object layouts. Use a native build for
-  # those probes while generating bindings from the target's compiler metadata.
+  # Binny reads layouts from the library staged during the native build.
+  test -s "${MERENDA_LAYOUT_LIBRARY:?}"
   export MERENDA_MACOS_ARCH="$MACOS_ARCH"
-  export MERENDA_LAYOUT_LIBRARY="$PWD/build/host/libmerenda_nimkit.dylib"
-  mkdir -p build/host
-  mv build/libmerenda_nimkit.dylib "$MERENDA_LAYOUT_LIBRARY"
 
   # Binny invokes clang directly for its runtime object, without Nim's
   # --passC flags. Only that object needs the override. Host tools stay native.
@@ -49,6 +41,10 @@ exec /usr/bin/clang "$@"
 CLANG
   chmod +x "$shim/clang"
   PATH="$shim:$PATH" nim buildDynlib
+elif [[ ${KOSMO_WINDOWS_RENDERER:-} == software ]]; then
+  nim -d:merenda.softwareRenderer buildDynlib
+else
+  nim buildDynlib
 fi
 if [[ $platform == Darwin ]] && ! command -v magick && ! python3 -c 'import PIL'; then
   brew install imagemagick

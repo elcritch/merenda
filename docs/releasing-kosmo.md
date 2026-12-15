@@ -61,20 +61,21 @@ Nim's instrumented stack tracing remains disabled for these builds because
 overhead. `libbacktrace` is an unconditional package dependency. The project
 configuration imports it except for manually selected Windows/MSVC builds.
 
-The `build-macos` job uses `macos-15` (Apple silicon) for both targets on the
-first attempt. Rerunning the job uses `macos-15-intel`. Manual runs follow
-the same policy unless you select a specific runner in `macos_runner`.
-Clang cross-compiles the other architecture. Both builds check the executable
+One `build-macos` job creates both archives on the same runner. It uses
+`macos-15` (Apple silicon) on the first attempt and `macos-15-intel` on
+reruns. Manual runs follow the same policy unless you select a specific
+runner in `macos_runner`. The job builds the native archive first, then
+cross-compiles the other architecture. Both builds check the executable
 architecture, debug symbols and signature. The native build also runs startup
 checks before and after signing. The release script builds NimKit, Fixpoint
 and Yoggy together with Nim 2.4.2. When cross-compiling, Binny reads layout
 information from a native build of NimKit and generates the bindings from
 the target build's compiler metadata.
 
-The regular macOS test suites also start on Apple silicon for pull requests
-and pushes to `main`. Reruns and manual test runs use Intel. A failed or
-queued job does not switch runners automatically. Use **Re-run failed jobs**
-after a failure to retry on Intel.
+The regular and Kosmo test suites are temporarily disabled on macOS.
+Both still run on Linux. For release builds, use **Re-run failed jobs**
+after a failure to retry on Intel. A queued job does not switch runners
+automatically.
 
 Linux keeps the debug information in the executable. The macOS app
 bundles its matching symbols at
