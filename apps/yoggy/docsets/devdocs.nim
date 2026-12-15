@@ -109,7 +109,7 @@ func docSource*(slug: string): DocSource =
       return source
   DocSource(slug: slug, name: slug)
 
-func defaultYoggyLibraryDirectory*(): string =
+proc defaultYoggyLibraryDirectory*(): string =
   ## Return where Yoggy installs documentation sets.
   getDataDir() / "yoggy" / "docsets"
 

@@ -21,10 +21,16 @@ proc addDownloadFlags(args: var seq[string]) =
 proc buildNimkitDynlib*() =
   ## Run Binny with the compiler and package paths of the calling project.
   var args = @[getCurrentCompilerExe(), "e"]
+  when defined(windows):
+    # Binny scans objdump output that includes both DLL exports and unwind data.
+    # The full NimKit DLL exceeds NimScript's default iteration budget.
+    args.add "--maxLoopIterationsVM:100000000"
   for path in querySettingSeq(MultipleValueSetting.searchPaths):
     args.add "--path:" & path
   when defined(merenda.devControl):
     args.add "-d:merenda.devControl"
+  when defined(merenda.softwareRenderer):
+    args.add "-d:merenda.softwareRenderer"
   when defined(merenda.bindingsOnly):
     args.add "-d:merenda.bindingsOnly"
   args.addDownloadFlags()
@@ -36,7 +42,10 @@ proc buildNimkitDynlib*() =
 # Nim runs config tasks while it is still loading compiler settings. Start Binny
 # in a fresh NimScript VM so both compiler passes see the complete configuration.
 when isMainModule:
-  import binny/native_dynlib/build
+  when defined(windows):
+    import ./windowsdynlib
+  else:
+    import binny/native_dynlib/build
   when terminalEnabled:
     import std/json
 
@@ -65,6 +74,8 @@ when isMainModule:
     config.nimArgs.add "--path:" & path
   when defined(merenda.devControl):
     config.nimArgs.add "-d:merenda.devControl"
+  when defined(merenda.softwareRenderer):
+    config.nimArgs.add "-d:merenda.softwareRenderer"
   config.nimArgs.addDownloadFlags()
   when terminalEnabled:
     config.nimArgs.add "-d:features.merenda.terminal"
@@ -85,6 +96,11 @@ when isMainModule:
       "-framework", "Metal", "-framework", "OpenGL", "-framework", "QuartzCore",
       "-framework", "Security", "-lobjc", "-lc++",
     ]
+    let arch = getEnv("MERENDA_MACOS_ARCH")
+    if arch.len > 0:
+      let cpu = (if arch == "x86_64": "amd64" else: arch)
+      config.nimArgs.add ["--cpu:" & cpu, "--passC:-arch " & arch]
+      config.linkerArgs.add ["-arch", arch]
   elif defined(linux):
     config.linkerArgs =
       pkgConfigFlags(
@@ -94,11 +110,16 @@ when isMainModule:
       )
       .splitWhitespace() & @["-lutil", "-lstdc++", "-pthread"]
   elif defined(freebsd):
-    config.linkerArgs = @["-lutil", "-lbacktrace", "-lc++", "-pthread"]
+    # FreeBSD's executable supplies environ from crt1. Override Binny's -z defs
+    # and resolve all imports when the library loads, including in the CI smoke test.
+    config.linkerArgs = @[
+      "-L/usr/local/lib", "-Wl,-rpath,/usr/local/lib", "-lutil", "-lbacktrace", "-lc++",
+      "-pthread", "-Wl,-z,undefs,-z,now",
+    ]
   elif defined(windows):
     config.linkerArgs = @[
-      "-lstdc++", "-lpsapi", "-lws2_32", "-luser32", "-lgdi32", "-lshell32", "-lole32",
-      "-limm32",
+      "-static-libgcc", "-Wl,-Bstatic", "-lstdc++", "-lwinpthread", "-Wl,-Bdynamic",
+      "-lpsapi", "-lws2_32", "-luser32", "-lgdi32", "-lshell32", "-lole32", "-limm32",
     ]
   config.libraryNameStrdefine = true
   # -d:merenda.bindingsOnly regenerates bindings for an existing library.
@@ -113,4 +134,5 @@ when isMainModule:
   mkDir(nimkitDynlibDir)
   mkDir(nimkitBindingsDir)
   cpFile(config.nativeLibraryPath, stagedLibrary)
-  config.generateNativeDynlibBindings(libraryPath = stagedLibrary)
+  let layoutLibrary = getEnv("MERENDA_LAYOUT_LIBRARY", stagedLibrary)
+  config.generateNativeDynlibBindings(libraryPath = layoutLibrary)

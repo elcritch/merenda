@@ -5,7 +5,20 @@ runs:
   steps:
     - uses: msys2/setup-msys2@v2
       id: msys2
+      continue-on-error: true
       with:
+        msystem: UCRT64
+        update: true
+        install: >-
+          mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-pkgconf
+    # A mirror timeout can leave the package database only partly updated.
+    - name: Retry MinGW setup in a clean directory
+      if: steps.msys2.outcome == 'failure'
+      id: retry
+      uses: msys2/setup-msys2@v2
+      with:
+        location: ${{ runner.temp }}/mingw-retry
         msystem: UCRT64
         update: true
         install: >-
@@ -14,7 +27,7 @@ runs:
     - name: Select MinGW tools for native Windows builds
       shell: pwsh
       env:
-        MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        MSYS2_LOCATION: ${{ steps.retry.outputs.msys2-location || steps.msys2.outputs.msys2-location }}
       run: |
         $prefix = Join-Path $env:MSYS2_LOCATION 'ucrt64'
         "$prefix/bin" >> $env:GITHUB_PATH

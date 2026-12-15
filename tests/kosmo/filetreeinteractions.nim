@@ -29,11 +29,11 @@ proc renderedTextStartingWith(view: View, prefix: string): string =
       if text.startsWith(prefix):
         return text
 
-proc rendersFill(view: View, fillValue: Fill): bool =
+proc rendersFill(view: View, fillValue: Fill, level = DefaultDrawLevel): bool =
   let renders = buildRenders(view)
-  if DefaultDrawLevel notin renders:
+  if level notin renders:
     return
-  for node in renders[DefaultDrawLevel].nodes:
+  for node in renders[level].nodes:
     if node.kind == nkRectangle and node.fill == fillValue:
       return true
 
@@ -99,6 +99,8 @@ suite "Kosmo file tree interactions":
     panel.frame = rect(0, 0, 240, 320)
     content.addSubview(panel)
     window.setContentView(content)
+    window.setAppearance(initAppearance(initSeafoamDarkTheme()))
+    let appearance = window.effectiveAppearance()
     check panel.branchButton.hidden
     tree.applyGitStatus(
       GitStatusSnapshot(
@@ -141,6 +143,10 @@ suite "Kosmo file tree interactions":
     panel.branchButton.openPopup()
     let branchPopup = content.popupIn()
     require not branchPopup.isNil
+    let menuStyle = appearance.resolveRowItemStyle(controlStyle(srComboBoxItem))
+    check branchPopup.rendersTextWithColor(
+      "Repository", menuStyle.text.color, PopupDrawLevel
+    )
     let updateIndex = branchPopup.choiceIndex("Repository")
     require updateIndex >= 0
     check branchPopup.itemHasSubmenu(updateIndex)
@@ -171,6 +177,13 @@ suite "Kosmo file tree interactions":
     require window.mouseMovedAt(updatePopup.pointToWindow(updateBounds.center()))
     let updateActions = updatePopup.popupIn()
     require not updateActions.isNil
+    let disabled = appearance.resolveRowItemStyle(controlStyle(srRowItem, {ssDisabled}))
+    check updateActions.rendersTextWithColor(
+      "Check Out Remote Branch", disabled.text.color, PopupDrawLevel
+    )
+    let separator =
+      appearance.resolveRowItemStyle(controlStyle(srRowItem)).box.borderColor
+    check updateActions.rendersFill(fill(separator), PopupDrawLevel)
     let pullIndex = updateActions.choiceIndex("Pull Current Branch (Fast-forward Only)")
     require pullIndex >= 0
     let pullBounds = updateActions.popupListItemRect(updateActions.bounds(), pullIndex)

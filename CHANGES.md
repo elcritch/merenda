@@ -1,5 +1,18 @@
 # Changes
 
+## 0.37.1
+
+- `nim install_apps` now builds the selected apps before installing them.
+  Use `--skip-build` to install an existing build.
+- Git branch menus and other popup lists use the active theme for disabled
+  actions, separators and scrollbars.
+- Local Kosmo builds reuse the NimKit shared library and bindings on Nim
+  newer than 2.4.2. The macOS app includes its own signed copy of the library.
+- Kosmo releases now include native Mac apps for both Intel and Apple silicon.
+  The installer selects the matching archive automatically.
+- Release archives now include Fixpoint, Yoggy and the matching NimKit shared
+  library. The static Linux musl archive remains Kosmo-only.
+
 ## 0.37.0
 
 - **Breaking change** — NimKit now requires explicit conversion to `ObjectValue`.

@@ -474,8 +474,11 @@ proc drawPopupList*(
           max(itemRect.size.width - 16.0'f32, 0.0'f32),
           1.0'f32,
         )
+        let separator = appearance.resolveColor(
+          controlStyle(srRowItem), StyleBorderColor, popupStyle.box.borderColor
+        )
         discard context.addRenderRectangle(
-          layer, popupRoot, context.renderRectFor(line), fill(color(0.68, 0.69, 0.71))
+          layer, popupRoot, context.renderRectFor(line), fill(separator)
         )
       else:
         let itemEnabled = popupList.isEnabled() and not item.disabled
@@ -501,9 +504,7 @@ proc drawPopupList*(
           )
           rowStyle = initRowStyle(
             textColor =
-              if ssDisabled in states:
-                some(color(0.48, 0.49, 0.52))
-              elif states * {ssHovered, ssSelected} == {}:
+              if states * {ssDisabled, ssHovered, ssSelected} == {}:
                 item.textColor
               else:
                 none(Color),
@@ -569,14 +570,15 @@ proc drawPopupList*(
 
   let knobRect = rowScrollerKnobRect(popupBounds, first, visible, total)
   if not knobRect.isEmpty:
+    let knob = appearance.resolveScrollViewStyle(controlStyle(srScroller)).scrollerKnob
     discard context.addRenderRectangle(
       layer,
       popupRoot,
       context.renderRectFor(knobRect),
-      fill(color(0.10, 0.18, 0.30, 0.34)),
-      color(0.0, 0.0, 0.0, 0.0),
-      0.0'f32,
-      2.0'f32,
+      knob.fill,
+      knob.borderColor,
+      knob.borderWidth,
+      min(knob.cornerRadius, knobRect.size.width / 2),
     )
 
 proc highlightItemAtPoint(popupList: PopupListView, popupBounds: Rect, point: Point) =

@@ -90,6 +90,7 @@ detect_release_archive() {
       ;;
     Darwin)
       case "$arch" in
+        x86_64 | amd64) echo "macos:kosmo-macos-amd64.zip" ;;
         arm64 | aarch64) echo "macos:kosmo-macos-arm64.zip" ;;
         *) return 1 ;;
       esac
