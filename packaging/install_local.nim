@@ -291,10 +291,9 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
         let cpu = (if arch == "x86_64": "amd64" else: arch)
         flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
     when defined(windows):
-      # MinGW's trailing runtime libraries can introduce more pthread imports.
-      flags.add [
-        "--passL:-static-libgcc", "--passL:-static-libstdc++", "--passL:-Wl,-Bstatic"
-      ]
+      # MinGW's C++ linker can switch back to a dynamic pthread runtime after
+      # -static-libstdc++. Keep all compiler runtimes static for release builds.
+      flags.add "--passL:-static"
       if getEnv("KOSMO_WINDOWS_RENDERER") == "software":
         flags.add "-d:merenda.softwareRenderer"
   var library: string
