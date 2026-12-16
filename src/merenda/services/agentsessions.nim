@@ -6,7 +6,7 @@ import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import ../foundation/backgroundworkers
 import ./agentsessions/[sessions, livechat]
-export sessions, ChatUpdate, hasChanges, applyChatUpdate
+export sessions, ChatAction, ChatUpdate, hasChanges, applyChatUpdate
 
 type
   AgentRequestControl = object
@@ -24,14 +24,12 @@ type
     generation: uint64
     programs: array[AgentProvider, string]
 
-proc driveChat(
-  worker: AgentProxy[SessionWorker], request: ChatRequest, stop: bool
-) {.signal.}
+proc driveChat(worker: AgentProxy[SessionWorker], request: ChatRequest) {.signal.}
 
 proc chatProgress*(worker: SessionWorker, update: ChatUpdate) {.signal.}
 
-proc driveChat(worker: SessionWorker, request: ChatRequest, stop: bool) {.slot.} =
-  let update = worker.turn.advance(request, stop)
+proc driveChat(worker: SessionWorker, request: ChatRequest) {.slot.} =
+  let update = worker.turn.advance(request)
   emit worker.chatProgress(update)
 
 proc readSessions(
@@ -182,10 +180,15 @@ proc sendPrompt*(
     query: SessionQuery,
     session: AgentKey,
     prompt: string,
+    action = chatStart,
+    turnId = "",
 ) =
   ## An empty session ID starts a new conversation with the selected provider.
   client.cancelReads()
   let request = ChatRequest(
+    action: action,
+    external: action != chatStart,
+    turnId: turnId,
     provider: session.provider,
     sessionId: session.id,
     prompt: prompt,
@@ -195,14 +198,11 @@ proc sendPrompt*(
       if session.provider == apClaude: query.claudeDirectory else: query.codexDirectory
     ),
   )
-  emit client.events.driveChat(request, false)
+  emit client.events.driveChat(request)
 
-proc pollChat*(client: AgentSessionClient) =
+proc pollChat*(client: AgentSessionClient, action = chatPoll, prompt = "") =
   ## Request the next bounded pass after receiving chatProgress.
-  emit client.events.driveChat(ChatRequest(), false)
-
-proc stopChat*(client: AgentSessionClient) =
-  emit client.events.driveChat(ChatRequest(), true)
+  emit client.events.driveChat(ChatRequest(action: action, prompt: prompt))
 
 proc close*(client: var AgentSessionClient) =
   if not client.isOpen():

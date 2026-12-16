@@ -499,7 +499,7 @@ suite "Agent sessions":
     check "1 running" in panel.markdownView.markdown()
     check "nim check" in panel.markdownView.markdown()
     panel.composer.stringValue = "follow up"
-    require panel.sendMessage()
+    require panel.sendMessage(queue = true)
     check not panel.sending
     let output = open(path, fmAppend)
     output.write item(

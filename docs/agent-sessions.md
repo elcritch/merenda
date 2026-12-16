@@ -15,7 +15,7 @@ filtered to Claude Code.
 - Type in the box below the conversation. Return inserts a line break.
   Click **Send** or press `⌘Return` on macOS or `Ctrl+Enter` elsewhere.
   Drafts stay with their chat while the tab is open.
-- Kosmo starts the installed [Codex CLI](https://developers.openai.com/codex/noninteractive/)
+- Kosmo starts the installed [Codex app server](https://developers.openai.com/codex/app-server/)
   or [Claude Code](https://code.claude.com/docs/en/headless) in the project
   directory. Sign in to the client first. Sending a message uses that
   client's account and permissions. The agent can run tools or edit files
@@ -30,19 +30,33 @@ filtered to Claude Code.
 - On macOS and Linux, if Codex refuses to resume a chat because another
   client owns it, Kosmo tries the shared local Codex server once. It only
   retries when the refusal happens before the thread starts.
-- **Stop** interrupts the current turn. Closing the tab also stops a running
-  turn. Changes the agent has already made remain on disk. If a turn
-  fails, the chat shows the error. If no reply or tool event arrived,
-  Kosmo restores the prompt in the composer or puts it at the front of a
-  paused queue to protect a newer draft.
+
+## While a task is running
+
+- **Steer** (⌘Return) sends the message immediately. Codex targets the active
+  turn by ID. [Claude Code streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode)
+  lets Claude read follow-ups when it reaches the next opportunity, often
+  after the current tool finishes. A message that crosses the end of a
+  reply may start the next turn.
+- **Queue** (⌘Shift+Return) holds the message in Kosmo. Queued prompts run
+  in order, one per turn, after the current task finishes. Steering leaves
+  the queue in place.
+- **Stop** remains visible while you type or edit a queued message.
+  It interrupts the task and pauses the queue. Changes the agent has
+  already made remain on disk. If the client rejects a message, Kosmo
+  restores it in the composer or puts it at the front of a paused queue
+  to protect a newer draft.
+
+Use Ctrl+Enter and Ctrl+Shift+Enter on other platforms. Return on its own
+inserts a line break.
+
+For chats started elsewhere, Kosmo can steer or stop a Codex turn when
+the shared local server owns it and Kosmo knows its turn ID. If it is
+private to another client, use that client. External Claude Code hooks
+report status only. **Queue** still works for either provider when a
+transcript or hook reports completion.
 
 ## Pending prompts
-
-While Claude Code or Codex is working, type a follow-up and click **Queue**
-or press `⌘Return` (`Ctrl+Enter` elsewhere). Kosmo sends pending prompts
-in order, one per turn, to the same conversation. You can also queue a
-follow-up when Kosmo detects activity from another client. That requires
-a transcript or hook event telling Kosmo when the external turn finishes.
 
 - Choose a prompt in **Pending** above the composer. **Edit** loads it into
   the message box and holds the queue. **Save** keeps its place in line.
@@ -114,7 +128,7 @@ formats can change. Unrecognized or incomplete records can leave gaps.
 ## Optional live status
 
 Each working chat shows a spinner beside its timestamp in the history list.
-The open chat also shows one next to **Send** or **Queue**. For Codex chats
+The open chat also shows one beside the composer actions. For Codex chats
 running in another client, Kosmo reads turn starts, completions and
 interruptions from the transcript, even when a different chat is open.
 External Claude Code chats report activity through the hooks below.

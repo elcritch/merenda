@@ -8,18 +8,9 @@ import merenda/nimkit/[app, controls, core, drawing, themes]
 import ../services/assetcache
 import ./config
 
-func nimblePackageVersion(manifest: string): string =
-  for line in manifest.splitLines():
-    let fields = line.split('=', maxsplit = 1)
-    if fields.len == 2 and fields[0].strip() == "version":
-      let value = fields[1].strip()
-      if value.len >= 2 and value[0] == '"' and value[^1] == '"':
-        return value[1 ..^ 2]
-  raise newException(ValueError, "merenda.nimble does not declare a package version")
+import ../packageversion
 
 const
-  MerendaNimbleManifest =
-    staticRead(currentSourcePath().parentDir / "../../../merenda.nimble")
   KosmoIconPng =
     staticRead(currentSourcePath().parentDir / "../../../data/kosmo-icon.png")
   KosmoInterfaceFontZip = staticRead(
@@ -34,7 +25,7 @@ const
     currentSourcePath().parentDir /
       "../../../data/JetBrainsMonoNerdFontMono-Regular.ttf.zip"
   )
-  KosmoVersion* {.strdefine.} = nimblePackageVersion(MerendaNimbleManifest)
+  KosmoVersion* {.strdefine.} = MerendaVersion
   KosmoGitHashOverride* {.strdefine.} = ""
   KosmoGitHash* =
     when KosmoGitHashOverride.len > 0:

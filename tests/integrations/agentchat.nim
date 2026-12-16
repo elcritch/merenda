@@ -6,7 +6,7 @@ import merenda/foundation/mainthreadwork
 import merenda/nimkit
 import merenda/kosmo/kosmo
 
-proc waitForReply(panel: KosmoAgentPanel): bool =
+proc waitForReply(panel: KosmoAgentPanel, text = "First paragraph"): bool =
   let deadline = getMonoTime() + initDuration(seconds = 60)
   while getMonoTime() < deadline:
     panel.pollTranscripts()
@@ -14,7 +14,7 @@ proc waitForReply(panel: KosmoAgentPanel): bool =
     discard drainMainThreadWork()
     if not panel.sending:
       return
-    if "First paragraph" in panel.markdownView.markdown():
+    if text in panel.markdownView.markdown():
       return true
     sleep(5)
 
@@ -55,7 +55,8 @@ suite "Kosmo live chat":
         check spinner.size.width > 0
         check spinner.minX > panel.newChatButton.frame().maxX
         check spinner.maxX < panel.queueButton.frame().minX
-        check panel.queueButton.frame().maxX < panel.sendButton.frame().minX
+        check panel.queueButton.frame().maxX < panel.steerButton.frame().minX
+        check panel.steerButton.frame().maxX < panel.sendButton.frame().minX
       require panel.waitForReply()
       check panel.session.id == "codex-123"
       check panel.session.prompts[^1].text == message
@@ -63,7 +64,7 @@ suite "Kosmo live chat":
       check panel.openLink(AgentCommandLinkPrefix & "0-0")
       check "Waiting for a result" in panel.markdownView.markdown()
       let request = parseFile(project / "request.json")
-      check request["args"] == %["exec", "--json", "-"]
+      check request["args"] == %["app-server"]
       check request["prompt"].getStr() == message
       check request["directory"].getStr() == project / "codex"
       writeFile(project / "agent-finish", "")
@@ -78,8 +79,7 @@ suite "Kosmo live chat":
       panel.composer.stringValue = "Follow up"
       require panel.sendMessage()
       require panel.waitForAgentSessions()
-      check parseFile(project / "request.json")["args"] ==
-        %["exec", "resume", "--json", "codex-123", "-"]
+      check parseFile(project / "request.json")["resume"].getStr() == "codex-123"
       check panel.session.prompts.len == 2
 
   test "Claude streams before exit and reconciles partial text without a duplicate":
@@ -94,8 +94,8 @@ suite "Kosmo live chat":
       check request["directory"].getStr() == project / "claude"
       check request["args"] ==
         %[
-          "-p", "--verbose", "--output-format", "stream-json",
-          "--include-partial-messages",
+          "-p", "--verbose", "--input-format", "stream-json", "--output-format",
+          "stream-json", "--include-partial-messages", "--replay-user-messages",
         ]
       writeFile(project / "agent-finish", "")
       require panel.waitForAgentSessions()
@@ -130,6 +130,74 @@ suite "Kosmo live chat":
       check "First paragraph, complete." in text
       check panel.session.prompts[^1].items.len == 2
 
+  test "Return shortcuts steer the running client or keep a separate editable queue":
+    for provider in AgentProvider:
+      withLocalClients:
+        let window = newWindow("Chat", frame = rect(0, 0, 940, 530))
+        defer:
+          window.close()
+        window.setContentView(panel)
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "steer this"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        require window.makeFirstResponder(panel.composer.textView())
+        const primary =
+          (when defined(macosx): {nimkit.kmCommand}
+          else: {nimkit.kmControl})
+        panel.composer.stringValue = "later"
+        require window.dispatchKeyDown(
+          KeyEvent(
+            key: keyEnter, keyCode: keyEnter.ord, modifiers: primary + {nimkit.kmShift}
+          )
+        )
+        check "later" in panel.pendingButton.title
+        let followUp = "change direction ✓\nsecond line"
+        panel.composer.stringValue = followUp
+        require window.dispatchKeyDown(
+          KeyEvent(key: keyEnter, keyCode: keyEnter.ord, modifiers: primary)
+        )
+        require panel.waitForReply("Adjusted")
+        check panel.session.prompts.len == 2
+        check panel.session.prompts[^1].text == followUp
+        check panel.session.prompts[^1].items[0].markdown == "Adjusted"
+        check "later" in panel.pendingButton.title
+        let control = parseFile(project / "control.json")
+        if provider == apCodex:
+          check control["method"].getStr() == "turn/steer"
+          check control["params"]["expectedTurnId"].getStr() == "begin"
+          check control["params"]["input"][0]["text"].getStr() == followUp
+          check panel.session.prompts[0].items[0].command.output == "folder"
+        else:
+          check control["message"]["content"].getStr() == followUp
+        require panel.editButton.sendAction()
+        check panel.sendButton.title == "Stop"
+        require panel.sendButton.sendAction()
+        require panel.waitForAgentSessions()
+        check panel.liveStatus == "Stopped"
+        check not panel.resumeButton.isHidden
+        if provider == apCodex:
+          let stop = parseFile(project / "interrupt.json")
+          check stop["method"].getStr() == "turn/interrupt"
+          check stop["params"]["turnId"].getStr() == "begin"
+
+  test "a refused steer preserves a newer draft and still allows Stop":
+    withLocalClients:
+      panel.startNewChat(apCodex)
+      panel.composer.stringValue = "reject steer"
+      require panel.sendMessage()
+      require panel.waitForReply()
+      panel.composer.stringValue = "follow-up"
+      require panel.steerButton.sendAction()
+      panel.composer.stringValue = "newer draft"
+      require panel.waitForReply("turn changed")
+      check panel.composer.stringValue == "newer draft"
+      check "follow-up" in panel.pendingButton.title
+      check not panel.resumeButton.isHidden
+      require panel.sendButton.sendAction()
+      require panel.waitForAgentSessions()
+      check panel.liveStatus == "Stopped"
+
   test "pending prompts wait for edits and resume the same chat in order":
     for provider in AgentProvider:
       withLocalClients:
@@ -141,9 +209,9 @@ suite "Kosmo live chat":
         require panel.queueButton.sendAction()
         require panel.waitForReply()
         panel.composer.stringValue = "remove me"
-        require panel.sendMessage()
+        require panel.sendMessage(queue = true)
         panel.composer.stringValue = "last"
-        require panel.sendMessage()
+        require panel.sendMessage(queue = true)
         require panel.pendingButton.menu()[1].perform(panel)
         require panel.removeButton.sendAction()
         require panel.pendingButton.menu()[0].perform(panel)
@@ -166,7 +234,7 @@ suite "Kosmo live chat":
         if provider == apClaude:
           check args[args.len - 1].getStr() == "claude-456"
         else:
-          check args[args.len - 2].getStr() == "codex-123"
+          check parseFile(project / "request.json")["resume"].getStr() == "codex-123"
           check panel.session.prompts[0].items[0].command.output == "folder"
 
   test "external Codex activity delays submission until that turn completes":
@@ -186,8 +254,21 @@ suite "Kosmo live chat":
       panel.refresh()
       require panel.waitForAgentSessions()
       require panel.workingIndicator.animating
+      check panel.sendButton.title == "Stop"
+      panel.composer.stringValue = "while external"
+      require panel.steerButton.sendAction()
+      require panel.waitForAgentSessions()
+      let steer = parseFile(project / "control.json")
+      check steer["method"].getStr() == "turn/steer"
+      check steer["params"]["expectedTurnId"].getStr() == "begin"
+      require panel.sendButton.sendAction()
+      require panel.waitForAgentSessions()
+      let stop = parseFile(project / "control.json")
+      check stop["method"].getStr() == "turn/interrupt"
+      check stop["params"]["turnId"].getStr() == "begin"
+      check panel.sendButton.title == "Stop"
       panel.composer.stringValue = "after external"
-      require panel.sendMessage()
+      require panel.sendMessage(queue = true)
       check not panel.sending
       check not fileExists(project / "request.json")
       writeFile(project / "agent-finish", "")
@@ -197,7 +278,7 @@ suite "Kosmo live chat":
       panel.refresh()
       require panel.waitForAgentSessions()
       let request = parseFile(project / "request.json")
-      check request["args"] == %["exec", "resume", "--json", "codex-123", "-"]
+      check request["resume"].getStr() == "codex-123"
       check request["prompt"].getStr() == "after external"
       check panel.pendingButton.isHidden
 
@@ -207,7 +288,7 @@ suite "Kosmo live chat":
       panel.composer.stringValue = "fail"
       require panel.sendMessage()
       panel.composer.stringValue = "later"
-      require panel.sendMessage()
+      require panel.sendMessage(queue = true)
       panel.composer.stringValue = "unsent"
       require panel.waitForAgentSessions()
       check panel.composer.stringValue == "unsent"
@@ -234,7 +315,7 @@ suite "Kosmo live chat":
       require panel.sendMessage()
       require panel.waitForReply()
       panel.composer.stringValue = "wait until resumed"
-      require panel.sendMessage()
+      require panel.sendMessage(queue = true)
       panel.stopChat()
       require panel.waitForAgentSessions()
       check panel.liveStatus == "Stopped"
@@ -256,12 +337,12 @@ suite "Kosmo live chat":
         panel.composer.stringValue = "initial"
         require panel.sendMessage()
         require panel.waitForAgentSessions()
+        writeFile(project / "refuse-resume", "")
         panel.composer.stringValue = "shared"
         require panel.sendButton.sendAction()
         require panel.waitForAgentSessions()
         let request = parseFile(project / "request.json")
-        check request["args"] ==
-          %["exec", "resume", "--remote", "unix://", "--json", "codex-123", "-"]
+        check request["args"] == %["app-server", "proxy"]
         check request["prompt"].getStr() == "shared"
         check panel.session.prompts.len == 2
         check panel.composer.stringValue.len == 0
@@ -270,6 +351,7 @@ suite "Kosmo live chat":
         require panel.waitForAgentSessions()
         check panel.composer.stringValue == "busy"
         check "Codex is still working" in panel.markdownView.markdown()
+        removeFile(project / "refuse-resume")
         panel.composer.stringValue = "already started"
         require panel.sendMessage()
         require panel.waitForAgentSessions()

@@ -152,16 +152,16 @@ proc codexCommand*(item: JsonNode): ChatCommand =
   let kind = item{"type"}.getStr()
   let command = item.shellCommand()
   var label = command.preview()
-  if kind in ["McpToolCall", "mcp_tool_call"]:
+  if kind in ["McpToolCall", "mcp_tool_call", "mcpToolCall"]:
     label = item{"server"}.getStr() & " / " & item{"tool"}.getStr()
   if label.len == 0:
     label = "Command"
   result = ChatCommand(
     id: item{"id"}.getStr(item{"call_id"}.getStr()),
     summary: label,
-    shell: kind notin ["McpToolCall", "mcp_tool_call"],
+    shell: kind notin ["McpToolCall", "mcp_tool_call", "mcpToolCall"],
   )
-  if kind in ["McpToolCall", "mcp_tool_call"]:
+  if kind in ["McpToolCall", "mcp_tool_call", "mcpToolCall"]:
     let args = item{"arguments"}
     if not args.isNil:
       result.input = args.pretty()
@@ -171,12 +171,13 @@ proc codexCommand*(item: JsonNode): ChatCommand =
     result.output = move output
   else:
     result.input = command
-    let aggregated = item{"aggregated_output"}.getStr()
+    let aggregated = item{"aggregated_output"}.getStr(item{"aggregatedOutput"}.getStr())
     result.output = (
       if aggregated.len > 0: aggregated
       else: item{"stdout"}.getStr() & item{"stderr"}.getStr()
     )
-  let code = item{"exit_code"}
+  let code = (if item.hasKey("exit_code"): item{"exit_code"}
+  else: item{"exitCode"})
   if kind == "exec_command_begin" or
       item{"status"}.getStr() in ["in_progress", "inProgress"]:
     result.status = "Running"

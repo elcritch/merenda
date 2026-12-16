@@ -14,6 +14,7 @@ proc parseAgentHookEvent*(content: string, provider = apClaude): AgentHookEvent 
     raise newException(ValueError, "agent hook input has no event name")
   result.provider = provider
   result.name = node{"hook_event_name"}.getStr()
+  result.turnId = node{"turn_id"}.getStr()
   result.sessionId = node{"session_id"}.getStr()
   result.transcriptPath = node{"transcript_path"}.getStr()
   result.cwd = node{"cwd"}.getStr()
@@ -31,6 +32,7 @@ func toJson*(event: AgentHookEvent): string =
     %*{
       "hook_event_name": event.name,
       "session_id": event.sessionId,
+      "turn_id": event.turnId,
       "transcript_path": event.transcriptPath,
       "cwd": event.cwd,
       "tool_name": event.toolName,
@@ -54,6 +56,8 @@ func applyHookEvent*(status: var AgentSessionStatus, event: AgentHookEvent) =
     status.transcriptPath = event.transcriptPath
   if event.cwd.len > 0:
     status.cwd = event.cwd
+  if event.turnId.len > 0 or event.name in ["UserPromptSubmit", "SessionStart"]:
+    status.turnId = event.turnId
   case event.name
   of "SessionStart":
     status.activity = caIdle

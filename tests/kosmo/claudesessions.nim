@@ -408,6 +408,10 @@ suite "Kosmo Claude sessions tab":
     window.setContentView(panel)
     check clock.animationCount() == 1
     require panel.handleHookEvent(hookEvent("PermissionRequest", "/work"))
+    check panel.sendButton.title == "Stop"
+    check not panel.sendButton.enabled
+    check "Claude" in panel.sendButton.toolTip
+    check not panel.queueButton.isHidden
     check spinner.isHidden and not spinner.animating
     check clock.animationCount() == 0
     require panel.handleHookEvent(hookEvent("PostToolUse", "/work"))

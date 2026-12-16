@@ -103,6 +103,7 @@ type
     provider*: AgentProvider
     name*: string ## `hook_event_name`, such as `PostToolUse`.
     sessionId*: string
+    turnId*: string
     transcriptPath*: string
     cwd*: string
     toolName*: string
@@ -112,6 +113,7 @@ type
 
   AgentSessionStatus* = object
     activity*: AgentActivity
+    turnId*: string
     detail*: string
     transcriptPath*: string
     cwd*: string
@@ -272,10 +274,10 @@ proc updateLiveReply*(history: var AgentHistory, offset: Natural, delta: string)
     prompt.items[^1].markdown.setLen(offset)
     prompt.items[^1].markdown.add delta
 
-proc interruptCommands*(history: var AgentHistory, stopped: bool) =
+proc interruptCommands*(history: var AgentHistory, stopped: bool, promptCount = 1) =
   ## The child exited without reporting a final result for these rows.
-  if history.len > 0:
-    history.editPrompt(history.high):
+  for i in max(0, history.len - promptCount) ..< history.len:
+    history.editPrompt(i):
       for item in prompt.items.mitems:
         if item.kind == ciCommand and item.command.status == "Running":
           item.command.status = (if stopped: "Stopped" else: "Interrupted")
