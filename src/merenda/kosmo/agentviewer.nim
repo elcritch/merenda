@@ -1270,8 +1270,9 @@ proc newKosmoAgentPanel*(
   startLocalThreadDefault()
   result = KosmoAgentPanel(
     markdownView: newMarkdownView(
+      config = initMarkdownParserConfig(inlineCodeLanguage = chatSnippetLanguage),
       imageLoader = proc(url: string): ImageResource =
-        nil
+        nil,
     ),
     composer: newTextEditor(richText = false),
     newChatButton: newPopupMenuButton("New chat", newMenu("New chat")),

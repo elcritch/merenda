@@ -118,6 +118,7 @@ type
     mddCommonMark ## CommonMark block and inline syntax.
 
   MarkdownParserConfig* = object ## How a view parses its source.
+    inlineCodeLanguage*: InlineCodeLanguage ## Optional hint for inline snippets.
     dialect*: MarkdownDialect ## The Markdown syntax, when `syntax` is Markdown.
     syntax*: DocumentSyntax ## Markdown or HTML; Markdown is the zero value.
 
@@ -875,14 +876,20 @@ proc initMarkdownStyle*(): MarkdownStyle =
   result.syntaxTokenColors[stcPreprocessor] = result.emphasisColor
 
 proc initMarkdownParserConfig*(
-    dialect = mddGitHub, syntax = dsMarkdown
+    dialect = mddGitHub,
+    syntax = dsMarkdown,
+    inlineCodeLanguage: InlineCodeLanguage = nil,
 ): MarkdownParserConfig =
   ## Creates a parser configuration for `dialect`, or for HTML when `syntax`
   ## is `dsHtml`.
-  MarkdownParserConfig(dialect: dialect, syntax: syntax)
+  MarkdownParserConfig(
+    dialect: dialect, syntax: syntax, inlineCodeLanguage: inlineCodeLanguage
+  )
 
 func options(config: MarkdownParserConfig): MarkdownOptions =
-  MarkdownOptions(gfm: config.dialect == mddGitHub)
+  MarkdownOptions(
+    gfm: config.dialect == mddGitHub, inlineCodeLanguage: config.inlineCodeLanguage
+  )
 
 proc parseDocumentTree(source: string, config: MarkdownParserConfig): DocTree =
   case config.syntax
@@ -2126,6 +2133,7 @@ proc addHighlightedCode(
     source, language: string,
     attributes: TextAttributes,
     codeIndex: int,
+    inlinePos = DocPos(),
 ) =
   if source.len == 0 or language.len == 0 or
       (builder.syntaxHighlighter.isNil and builder.cachedCodeSpans.isNil):
@@ -2135,7 +2143,10 @@ proc addHighlightedCode(
   var spans: seq[SyntaxTokenSpan]
   try:
     if not builder.cachedCodeSpans.isNil:
-      spans = builder.cachedCodeSpans(codeIndex)
+      if codeIndex >= 0:
+        spans = builder.cachedCodeSpans(codeIndex)
+      elif not builder.tree.isNil:
+        spans = builder.tree.inlineHighlights.getOrDefault(inlinePos)
     else:
       spans = builder.syntaxHighlighter(source, language)
   except CatchableError:
@@ -2440,7 +2451,19 @@ proc renderInline(
   of dkHardBreak:
     builder.add("\n", attributes)
   of dkCode, dkKeyboard:
-    builder.renderInlineChildren(chunk, index, builder.style.codeAttributes(attributes))
+    let
+      code = builder.style.codeAttributes(attributes)
+      language = chunk.inlineLanguage(index)
+    if language.len > 0:
+      builder.addHighlightedCode(
+        chunk.text(chunk[index + 1]),
+        language,
+        code,
+        -1,
+        DocPos(chunk: chunk.id, node: uint32(index)),
+      )
+    else:
+      builder.renderInlineChildren(chunk, index, code)
   of dkStrike:
     var strikeAttributes = attributes
     strikeAttributes.strikethroughStyle = tldsSingle
@@ -5624,7 +5647,9 @@ proc applyAppearanceColors*(style: var MarkdownStyle, appearance: Appearance) =
     link = appearance.colorToken("reader.link.color", accent).readableOn(blockFill)
     code = appearance.colorToken("reader.code.color", secondary).readableOn(blockFill)
     muted = paper.blended(text, 0.74'f32).readableOn(blockFill)
-  style.applyReaderColors(paper, text, link, link, link, code, muted, code)
+  style.applyReaderColors(
+    paper, text, link, link, link, code, muted, accent.readableOn(blockFill)
+  )
   style.quoteBackgroundColor = color(0, 0, 0, 0)
 
 proc `contentTheme=`*(view: MarkdownView, theme: ContentTheme) =

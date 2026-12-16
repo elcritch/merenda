@@ -4,34 +4,95 @@ import ./types
 
 const CommandPreviewBytes = 96
 
-func shellCommand(item: JsonNode): string =
+const
+  Shells = ["sh", "bash", "zsh", "dash", "ksh", "fish", "ash"]
+  ShellSpaces = {' ', '\t'}
+
+func scriptIndex(args: openArray[string]): int =
+  ## A shell's -c takes one script argument. Keep invocations that pass
+  ## positional parameters intact, and never strip e.g. python -c.
+  if args.len < 3:
+    return -1
+  let shell = ord(args[0] in ["env", "/usr/bin/env"])
+  if args[shell].lastPathPart() notin Shells:
+    return -1
+  for i in shell + 1 ..< args.high:
+    let flag = args[i]
+    if flag in ["--login", "--noprofile", "--norc"]:
+      continue
+    if flag.len < 2 or flag[0] != '-' or not flag[1 ..^ 1].allCharsInSet(
+      {'i', 'l', 'c'}
+    ):
+      return -1
+    if 'c' in flag:
+      return (if i + 1 == args.high: args.high else: -1)
+  -1
+
+func unwrapped(script: string): string =
+  ## Live clients may serialize argv as a command line. Read a complete
+  ## wrapper only, including adjacent quotes used to encode apostrophes.
+  ## No evaluation or expansion is performed.
+  result = script
+  var i = script.skipWhile(ShellSpaces)
+  let first = script.substr(i, i + script.skipUntil(Whitespace, i) - 1)
+  if first.strip(chars = {'\'', '"'}).lastPathPart() notin Shells and
+      first notin ["env", "/usr/bin/env"]:
+    return
+  var args: seq[string]
+  while i < script.len:
+    var quote: char
+    var word: string
+    while i < script.len:
+      let ch = script[i]
+      if quote == '\0' and ch in ShellSpaces:
+        break
+      if quote == '\0' and ch in {';', '&', '|', '>', '<', '\n', '\r'}:
+        return
+      if ch in {'\'', '"'} and quote == '\0':
+        quote = ch
+      elif ch == quote:
+        quote = '\0'
+      elif ch == '\\' and quote != '\'':
+        if i + 1 >= script.len:
+          return
+        if quote == '\0' or script[i + 1] in {'"', '\\', '$', '`'}:
+          inc i
+        word.add script[i]
+      else:
+        word.add ch
+      inc i
+    if quote != '\0':
+      return
+    args.add move word
+    i += script.skipWhile(ShellSpaces, i)
+  let index = args.scriptIndex()
+  if index >= 0:
+    result = args[index]
+
+func shellCommand(item: JsonNode, scriptOnly = false): string =
   let command = item{"command"}
   if command.isNil:
     return
   if command.kind == JString:
-    return command.getStr()
+    return command.getStr().unwrapped()
   if command.kind != JArray:
     return
-  if command.len == 3 and command[1].getStr() in ["-c", "-lc", "-ic", "-ilc"]:
-    return command[2].getStr()
+  var args: seq[string]
   for arg in command:
-    if result.len > 0:
-      result.add ' '
-    result.add arg.getStr()
+    args.add arg.getStr()
+  let index = args.scriptIndex()
+  if index >= 0:
+    return args[index].unwrapped()
+  if not scriptOnly:
+    return args.join(" ")
 
 func leadingDirectoryChange*(item: JsonNode): string =
   ## Read a literal leading cd from a shell invocation. Never interpret
   ## substitutions, command output, or arbitrary arguments as directories.
-  let args = item{"command"}
-  if args != nil and args.kind == JArray:
-    if args.len != 3 or args[1].getStr() notin ["-c", "-lc", "-ic", "-ilc"] or
-        args[0].getStr().lastPathPart() notin
-        ["sh", "bash", "zsh", "dash", "ksh", "fish"]:
-      return
   const
     spaces = {' ', '\t'}
     separators = {';', '&', '|', '\n', '\r'}
-  let script = item.shellCommand()
+  let script = item.shellCommand(scriptOnly = true)
   var i = script.skipWhile(spaces)
   if script.skip("cd", i) == 0 or script.skipWhile(spaces, i + 2) == 0:
     return
@@ -76,16 +137,15 @@ proc toolOutput*(node: JsonNode): string =
     discard
 
 proc claudeCommand*(id, name: string, input: JsonNode): ChatCommand =
+  let shell = name in ["Bash", "PowerShell"]
+  let command = (if shell: input.shellCommand() else: input{"command"}.getStr())
   var label = name
   for key in ["command", "file_path", "pattern", "query", "url", "description"]:
-    let value = input{key}.getStr().preview()
+    let value = (if key == "command": command else: input{key}.getStr()).preview()
     if value.len > 0:
       label = (if key == "command": value else: name & " " & value)
       break
-  result = ChatCommand(
-    id: id, summary: label, shell: name in ["Bash", "PowerShell"], status: "Running"
-  )
-  let command = input{"command"}.getStr()
+  result = ChatCommand(id: id, summary: label, shell: shell, status: "Running")
   result.input = (if command.len > 0: command else: input.pretty())
 
 proc codexCommand*(item: JsonNode): ChatCommand =

@@ -331,7 +331,7 @@ suite "Claude Code transcripts":
     writeFile(
       path,
       $userRecord("p", dir, %"Build") & "\n" &
-        $toolUse("cmd", "Bash", %*{"command": "nim c app.nim"}) & "\n" &
+        $toolUse("cmd", "Bash", %*{"command": "/bin/bash -c 'nim c app.nim'"}) & "\n" &
         $userRecord("q", dir, %"And test") & "\n" & $response & "\n",
     )
     let session = readClaudeSession(path)
@@ -344,6 +344,7 @@ suite "Claude Code transcripts":
     check command.status == "Failed"
     removeFile(path)
     check command.input == "nim c app.nim"
+    check command.summary == "nim c app.nim"
     check command.output == "build failed"
 
 suite "Kosmo Claude sessions tab":

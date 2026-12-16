@@ -59,7 +59,7 @@ suite "Kosmo live chat":
       require panel.waitForReply()
       check panel.session.id == "codex-123"
       check panel.session.prompts[^1].text == message
-      check "Running pwd" in panel.markdownView.markdown()
+      check "Running `pwd`" in panel.markdownView.markdown()
       check panel.openLink(AgentCommandLinkPrefix & "0-0")
       check "Waiting for a result" in panel.markdownView.markdown()
       let request = parseFile(project / "request.json")
@@ -119,11 +119,11 @@ suite "Kosmo live chat":
       require panel.sendMessage()
       require panel.waitForReply()
       require panel.openLink(AgentCommandLinkPrefix & "0-0")
-      check "Running pwd" in panel.markdownView.markdown()
+      check "Running `pwd`" in panel.markdownView.markdown()
       writeFile(project / "agent-finish", "")
       require panel.waitForAgentSessions()
       let text = panel.markdownView.markdown()
-      check "Ran pwd" in text
+      check "Ran `pwd`" in text
       check "folder" in text
       check "After the command" in text
       check text.count("First paragraph") == 1

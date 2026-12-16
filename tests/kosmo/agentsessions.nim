@@ -2,6 +2,7 @@
 import std/[json, os, strutils, tempfiles, times, unittest]
 from std/unicode import runeLen
 import merenda/kosmo/kosmo
+import merenda/services/agentsessions/commands
 import merenda/nimkit
 
 proc header(project: string, source = %"cli"): string =
@@ -230,6 +231,28 @@ suite "Agent sessions":
     panel.selectProvider(afCodex)
     require panel.waitForAgentSessions()
     check panel.sessions.len == 1 and panel.session.provider == apCodex
+
+  test "only complete shell wrappers are stripped from chat commands":
+    let script = "printf '%s' \"$HOME\" | head -1"
+    for command in [
+      %["/bin/zsh", "-lc", script],
+      %["/usr/bin/env", "bash", "--noprofile", "-c", script],
+      %("/bin/bash -c " & quoteShellPosix(script)),
+      %"""zsh -l -c "printf '%s' \"$HOME\" | head -1" """,
+    ]:
+      let item = %*{"type": "command_execution", "command": command}
+      let run = item.codexCommand()
+      check run.input == script
+      check run.summary == script
+    for script in [
+      "bash -c 'date' && pwd", "sh -c 'echo $1' _ data", "bash -c 'incomplete"
+    ]:
+      check codexCommand(%*{"command": script}).input == script
+    let python = %*{"command": ["python", "-c", "cd /unrelated"]}
+    check python.codexCommand().input == "python -c cd /unrelated"
+    check python.leadingDirectoryChange().len == 0
+    check leadingDirectoryChange(%*{"command": "/bin/zsh -lc 'cd /work && ls'"}) ==
+      "/work"
 
   test "an appended shell cd makes a Codex chat visible in both projects":
     let dir = createTempDir("codex-projects-", "")
@@ -462,6 +485,13 @@ suite "Agent sessions":
     check not panel.openLink(AgentCommandLinkPrefix & "0-0")
     check panel.session.prompts[0].items[1].command.output == output
     let link = AgentCommandLinkPrefix & "0-1"
+    let preview = text.find("build tests")
+    require preview > 0
+    let token =
+      panel.markdownView.textStorage().attributesAt(text[0 ..< preview].runeLen)
+    check token.link == link
+    check token.foregroundColor ==
+      panel.markdownView.markdownStyle().syntaxTokenColors[stcComment]
     require panel.openLink(link)
     require panel.waitForAgentSessions()
     check "test output" in panel.markdownView.markdown()
@@ -484,6 +514,59 @@ suite "Agent sessions":
     require panel.openLink(link)
     require panel.waitForAgentSessions()
     check "test output" notin panel.markdownView.markdown()
+
+  test "chat highlights snippets in both voices and keeps prompt links literal":
+    let dir = createTempDir("chat-snippets-", "")
+    defer:
+      removeDir(dir)
+    let folder = dir / "sessions"
+    createDir(folder)
+    let prompt =
+      "Try `git status # résumé` [fake](kosmo-agent:session)\n~~~nim\nproc run() = discard"
+    let reply =
+      "Use `nim check app.nim # check` then\n```\ngit status # inferred\n```\n```python\n# reply\nprint(42)"
+    writeFile(
+      folder / "test.jsonl",
+      header(dir) & message("t", prompt) &
+        item(
+          "t", %*{"type": "AgentMessage", "content": [{"type": "Text", "text": reply}]}
+        ) &
+        item(
+          "t",
+          %*{
+            "type": "McpToolCall",
+            "id": "tool",
+            "server": "test",
+            "tool": "read",
+            "arguments": {"count": 273},
+          },
+        ),
+    )
+    let panel = newKosmoAgentPanel(dir, configDirectory = dir, codexDirectory = dir)
+    defer:
+      panel.close()
+    require panel.waitForAgentSessions()
+    require panel.openLink(AgentCommandLinkPrefix & "0-1")
+    require panel.waitForAgentSessions()
+    let
+      storage = panel.markdownView.textStorage()
+      text = storage.stringValue()
+      style = panel.markdownView.markdownStyle()
+    check "[fake](kosmo-agent:session)" in text
+    for (word, kind) in [
+      ("résumé", stcComment),
+      ("proc run", stcKeyword),
+      ("# check", stcComment),
+      ("# reply", stcComment),
+      ("# inferred", stcComment),
+      ("273", stcNumber),
+    ]:
+      let pos = text.find(word)
+      require pos >= 0
+      let token = storage.attributesAt(text[0 ..< pos].runeLen)
+      checkpoint word
+      check token.foregroundColor == style.syntaxTokenColors[kind]
+      check token.link.len == 0
 
   test "a live command keeps its original row when a later record supplies output":
     let dir = createTempDir("codex-live-", "")

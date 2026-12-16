@@ -94,6 +94,39 @@ func fenced(text: string, language = ""): string =
 func disclosure(expanded: bool): string =
   if expanded: "  ⌄" else: "  ›"
 
+func chatSnippetLanguage*(source, link: string): string =
+  ## Command links carry actual shell input. For ordinary backticks, only
+  ## guess when the snippet has a recognizable command or code prefix.
+  if link.startsWith(AgentCommandLinkPrefix) or link.startsWith(AgentGroupLinkPrefix):
+    return "sh"
+  let s = source.strip()
+  if s.startsWith("#!/") and "sh" in s:
+    return "sh"
+  if s.startsWith("{\"") or s.startsWith("[{"):
+    return "json"
+  if s.startsWith("print(") or s.startsWith("def "):
+    return "python"
+  if s.startsWith("console.") or s.startsWith("function "):
+    return "js"
+  let space = s.find({' ', '\t'})
+  if space <= 0:
+    return
+  case s[0 ..< space]
+  of "proc", "func", "template", "iterator", "let", "var":
+    "nim"
+  of "echo", "printf", "git", "nim", "atlas", "atlas-run", "rg", "grep", "ls", "cat",
+      "cd", "pwd", "find", "curl", "bash", "sh", "zsh", "python", "python3", "npm",
+      "cargo", "make", "docker", "gh", "sudo", "export", "$":
+    "sh"
+  else:
+    ""
+
+proc commandPreview(command: ChatCommand): string =
+  if command.shell:
+    command.summary.markdownCode()
+  else:
+    command.summary.markdownText()
+
 proc groupRow(prompt: AgentPrompt, pos: ChatPosition, expanded, active: bool): string =
   var shell = true
   var running, failed: int
@@ -120,7 +153,7 @@ proc groupRow(prompt: AgentPrompt, pos: ChatPosition, expanded, active: bool): s
   if failed > 0:
     label.add " · " & $failed & " failed"
   if not expanded and (running > 0 or active):
-    label.add " · " & prompt.items[latest].command.summary.markdownText()
+    label.add " · " & prompt.items[latest].command.commandPreview()
   "[" & label & disclosure(expanded) & "](" & AgentGroupLinkPrefix & pos.commandKey() &
     ")  \n"
 
@@ -132,7 +165,7 @@ proc commandRow(command: ChatCommand, key: string, expanded: OpenCommands): stri
       "Ran "
     else:
       "Used "
-  var label = verb & command.summary.markdownText()
+  var label = verb & command.commandPreview()
   if command.status notin ["Done", "Running"]:
     label.add "  ·  " & command.status
   result =
@@ -146,6 +179,8 @@ proc commandRow(command: ChatCommand, key: string, expanded: OpenCommands): stri
       if command.shell:
         # Keep the source copyable and let Matter classify just the command.
         result.add fenced(input, "sh")
+      elif input[0] in {'{', '['}:
+        result.add fenced(input, "json")
       else:
         body = input & "\n\n"
     if command.output.len == 0:
@@ -159,27 +194,83 @@ proc commandRow(command: ChatCommand, key: string, expanded: OpenCommands): stri
         body.add "\n[Output truncated]"
     result.add fenced(body)
 
-proc assistantMarkdown(text: string): string =
-  ## Close an unfinished code fence in a live message so it cannot consume
-  ## the next command or turn.
+proc promptLine(line: string): string =
+  ## Preserve paired code spans without making prompt links or images active.
+  var start, search: int
+  while search < line.len:
+    let first = line.find('`', search)
+    if first < 0:
+      break
+    var stop = first + 1
+    while stop < line.len and line[stop] == '`':
+      inc stop
+    search = stop
+    var at = stop
+    while at < line.len:
+      let close = line.find('`', at)
+      if close < 0:
+        break
+      at = close + 1
+      while at < line.len and line[at] == '`':
+        inc at
+      if at - close == stop - first:
+        search = at
+        if chatSnippetLanguage(line[stop ..< close], "").len == 0:
+          break
+        result.add line[start ..< first].markdownText()
+        result.add line[first ..< at]
+        start = at
+        break
+  result.add line[start ..^ 1].markdownText()
+
+proc messageMarkdown(text: string, prompt = false): string =
+  ## Quote user text literally except for code. Close unfinished fences
+  ## before the next tool or turn, including while a reply is streaming.
+  let prefix = (if prompt: "> " else: "")
   var marker: char
-  var width: int
+  var width, hintAt: int
   for line in text.splitLines():
+    result.add prefix
     let s = line.strip()
-    if s.len < 3 or s[0] notin {'`', '~'}:
-      continue
-    var run = 1
-    while run < s.len and s[run] == s[0]:
-      inc run
-    if width == 0 and run >= 3:
+    var run: int
+    if s.len >= 3 and s[0] in {'`', '~'}:
+      while run < s.len and s[run] == s[0]:
+        inc run
+    if width == 0 and run >= 3 and (s[0] != '`' or s.find('`', run) < 0):
       marker = s[0]
       width = run
-    elif s[0] == marker and run >= width and run == s.len:
-      width = 0
-  result = text
+      if prompt:
+        # Keep the language tag, but don't activate diagram or image rendering.
+        let info = s[run ..^ 1].splitWhitespace()
+        result.add s[0 ..< run]
+        if info.len > 0 and
+            info[0].allCharsInSet(Letters + Digits + {'_', '-', '+', '#', '.'}) and
+            info[0].toLowerAscii() notin ["mermaid", "svg"]:
+          result.add info[0]
+      else:
+        result.add line
+      if run == s.len:
+        hintAt = result.len
+    elif width > 0:
+      if run >= width and run == s.len and s[0] == marker:
+        width = 0
+        hintAt = 0
+        result.add (if prompt: s else: line)
+      else:
+        if hintAt > 0 and s.len > 0:
+          let language = chatSnippetLanguage(s, "")
+          if language.len > 0:
+            result.insert(language, hintAt)
+          hintAt = 0
+        result.add line
+    elif prompt:
+      result.add line.promptLine() & "  "
+    else:
+      result.add line
+    result.add '\n'
   if width > 0:
-    result.add "\n" & repeat(marker, width)
-  result.add "\n\n"
+    result.add prefix & repeat(marker, width) & "\n"
+  result.add "\n"
 
 proc chatMarkdown*(
     session: AgentSession,
@@ -217,9 +308,7 @@ proc chatMarkdown*(
       if prompt.timestamp.len > 0:
         result.add "   ·   " & prompt.timestamp.displayTime().markdownText()
       result.add "  \n"
-      for line in prompt.text.splitLines():
-        result.add "> " & line.markdownText() & "  \n"
-      result.add "\n"
+      result.add messageMarkdown(prompt.text, prompt = true)
       speaking = false
       compact = false
       continue
@@ -231,7 +320,7 @@ proc chatMarkdown*(
     of ciReply:
       if compact:
         result.add "\n"
-      result.add assistantMarkdown(item.markdown)
+      result.add messageMarkdown(item.markdown)
       compact = false
     of ciCommand:
       if pos.groupSize > 0:

@@ -9,7 +9,8 @@
   lets you start or resume Claude Code and Codex chats, queue and edit
   follow-up prompts, and stop live replies. Search local history, expand
   commands as they run, and review diffs. Transcripts follow Kosmo’s interface
-  theme, prompts are highlighted, and the scrollbar keeps a fixed gutter. Add
+  theme and highlight shell commands, JSON tool arguments, and code snippets
+  in prompts and replies. The scrollbar keeps a fixed gutter. Add
   `kosmo --codex-hook` for live Codex activity. Existing Claude hooks and
   shortcut overrides continue to work.
 - Kosmo [sticky notes](docs/kosmo-workspace.md#sticky-notes) support undo,

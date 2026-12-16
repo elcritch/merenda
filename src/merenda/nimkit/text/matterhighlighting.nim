@@ -57,11 +57,12 @@ var matterGrammarCache {.threadvar.}: MatterGrammarCache
 
 proc setGrammarSources*(
     cache: var MatterGrammarCache, sources: seq[MatterGrammarSource]
-) =
-  ## Replace application grammars, invalidating compiled and missing-language entries.
+): bool {.discardable.} =
+  ## Return whether the application grammars changed.
   if cache.sources != sources:
     cache.sources = sources
     cache.grammars.clear()
+    result = true
 
 proc matterLanguageForFile*(
     sources: openArray[MatterGrammarSource], fileName: string

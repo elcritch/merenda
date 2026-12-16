@@ -71,9 +71,14 @@ a transcript or hook event telling Kosmo when the external turn finishes.
   over 200 ms. Scroll up to pause following new messages. Use **Latest**
   to return to the end. Find searches the full conversation, including
   expanded command details.
-- Select a command or tool name to see its recorded input and output.
-  Expanded shell commands use syntax highlighting. Copy the command directly
-  from its code block. The output appears separately as plain text.
+- Use backticks for inline code or a fenced block with a language such as
+  `bash`, `nim`, or `python` in a prompt. Kosmo highlights snippets in both
+  prompts and replies. A language tag takes precedence over automatic detection.
+- Shell previews show the highlighted script inside wrappers such as
+  `/bin/zsh -lc` and `/bin/bash -c`. Kosmo keeps the wrapper visible if it
+  passes extra arguments to the script. Select a command or tool row to
+  copy the script from its code block or inspect the tool’s JSON arguments.
+  Output appears separately as plain text.
   Consecutive runs of three or more appear under a summary such as
   **Ran 4 commands**. Select the summary to reveal the individual commands.
   Select an open row again to collapse it.
