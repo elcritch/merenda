@@ -260,7 +260,7 @@ proc revealAction(view: MarkdownView, link: string) =
 proc cancelArrival(panel: KosmoAgentPanel) =
   if panel.arrival.isRunning():
     panel.arrival.stop()
-    panel.markdownView.textView().setTextOpacity(panel.arrivalRange, 1)
+    panel.markdownView.textView().clearTextTint()
 
 proc followsLatest(panel: KosmoAgentPanel): bool =
   let scroll = panel.markdownView.scrollView()
@@ -284,7 +284,11 @@ proc advanceArrival(panel: KosmoAgentPanel, progress: float32) {.slot.} =
   scroll.scrollTo(initPoint(0, y))
   # The next chunk may already be parsing while this one is moving.
   panel.expectedY = scroll.contentOffset().y
-  panel.markdownView.textView().setTextOpacity(panel.arrivalRange, progress)
+  let text = panel.markdownView.textView()
+  if progress >= 1:
+    text.clearTextTint()
+  else:
+    text.setTextTint(panel.arrivalRange, color(1, 1, 1, progress))
 
 proc showLatest(panel: KosmoAgentPanel) =
   let view = panel.markdownView
@@ -296,7 +300,7 @@ proc showLatest(panel: KosmoAgentPanel) =
     panel.arrivalStart = scroll.contentOffset().y
     panel.expectedY = panel.arrivalStart
     if Window(owner).startAnimation(panel.arrival):
-      view.textView().setTextOpacity(panel.arrivalRange, 0)
+      view.textView().setTextTint(panel.arrivalRange, color(1, 1, 1, 0))
       return
   scroll.scrollTo(initPoint(0, scroll.maximumContentOffset().y))
 

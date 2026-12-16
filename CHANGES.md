@@ -11,6 +11,10 @@
   diffs. Prompts are highlighted and the scrollbar keeps a fixed gutter. Add
   `kosmo --codex-hook` for live Codex activity. Existing Claude hooks and
   shortcut overrides continue to work.
+- NimKit’s `TextView.setTextTint(range, tint)` temporarily multiplies the
+  foreground colors in one rune range without changing text storage or layout.
+  Use `color(1, 1, 1, 0.5)` to halve the opacity and `clearTextTint()` to
+  reveal the current colors, including syntax highlighting that arrived later.
 
 ## 0.37.2
 

@@ -648,12 +648,40 @@ proc fontStyleForAttributes(attributes: TextAttributes, style: TextStyle): FontS
     paragraph.lineBreaking = plbOptimal
   fs(font, fill(attributes.foregroundColor.rgba), paragraph)
 
+type TextTint* = object
+  ## A display-only RGBA multiplier. An empty rune range has no effect.
+  range*: TextRange
+  color*: nimkitTypes.Color
+
+proc glyphForeground*(
+    layout: GlyphArrangement,
+    glyphIndex: int,
+    storage: TextStorage,
+    run: var TextAttributeRun,
+    tint: TextTint,
+    sourceOffset = 0,
+): nimkitTypes.Color {.inline.} =
+  ## Resolve the same color for drawing and cache revisions. Reuse the current
+  ## attribute run across glyphs, even when the tint covers only part of it.
+  let index =
+    if not layout.isGlyphView() and layout.arrangedGlyphs.len == 0:
+      sourceOffset + glyphIndex
+    else:
+      layout.sourceRuneRange(glyphIndex).a
+  if index notin int(run.range.location) ..< run.range.maxIndex:
+    run = storage.attributeRunAt(index)
+  result = run.attributes.foregroundColor
+  if index in int(tint.range.location) ..< tint.range.maxIndex:
+    result.r *= tint.color.r
+    result.g *= tint.color.g
+    result.b *= tint.color.b
+    result.a *= tint.color.a
+
 proc applyTextColors*(
     layout: var GlyphArrangement,
     storage: TextStorage,
     sourceOffset = 0,
-    opacityRange = TextRange(),
-    opacity = 1.0'f32,
+    tint = TextTint(),
 ) =
   ## Refresh foreground fills without shaping text or copying glyph geometry.
   ## Shared layouts stay immutable: only this arrangement's span metadata changes.
@@ -670,23 +698,15 @@ proc applyTextColors*(
   for spanIndex in 0 ..< layout.spans.len:
     let span = layout.spans[spanIndex]
     for glyphIndex in span:
-      let sourceIndex =
-        if not layout.isGlyphView() and layout.arrangedGlyphs.len == 0:
-          sourceOffset + glyphIndex
-        else:
-          layout.sourceRuneRange(glyphIndex).a
-      if sourceIndex < int(run.range.location) or sourceIndex >= run.range.maxIndex:
-        run = storage.attributeRunAt(sourceIndex)
-      var tint = run.attributes.foregroundColor
-      if sourceIndex in int(opacityRange.location) ..< opacityRange.maxIndex:
-        tint.a *= opacity
-      if glyphIndex > span.a and tint == previousColor:
+      let foreground =
+        layout.glyphForeground(glyphIndex, storage, run, tint, sourceOffset)
+      if glyphIndex > span.a and foreground == previousColor:
         spans[^1].b = glyphIndex
       else:
         spans.add glyphIndex .. glyphIndex
         fonts.add layout.fonts[spanIndex]
-        colors.add fill(tint.rgba)
-      previousColor = tint
+        colors.add fill(foreground.rgba)
+      previousColor = foreground
   layout.spans = move spans
   layout.fonts = move fonts
   layout.spanColors = move colors

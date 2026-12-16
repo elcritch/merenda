@@ -2,8 +2,8 @@ import std/[hashes, math, options, strutils, unicode]
 
 from figdraw import
   GlyphArrangement, arrangedGlyphs, glyphArrangementView, len, lineGlyphRanges,
-  positions, runes, selectionRects, shareGlyphArrangement, sourceRuneRange, spans,
-  fonts, spanColors, `[]`
+  positions, runes, selectionRects, shareGlyphArrangement, spans, fonts, spanColors,
+  `[]`
 from pkg/vmath import x, y
 import threading/smartptrs
 
@@ -172,8 +172,7 @@ type
     xSelectionGranularity: TextSelectionGranularity
     xAllowsMultipleSelectedRanges: bool
     xSelectedRanges: seq[TextRange]
-    xOpacityRange: TextRange
-    xTextOpacity: float32
+    xTextTint: TextTint
     xAllowsRectangularSelection: bool
     xRectangularSelection: TextRectSelection
     xTextColor: Color
@@ -500,18 +499,23 @@ proc invalidateTextViewIntrinsicContentSize(textView: TextView) =
   if textView.xPropagatesIntrinsicContentSizeChanges:
     textView.invalidateIntrinsicContentSize()
 
-proc setTextOpacity*(textView: TextView, range: TextRange, opacity: float32) =
-  ## Temporarily dim a range of glyphs without editing storage or invalidating layout.
-  ## Setting full opacity clears the effect, as does replacing the storage.
-  textView.xOpacityRange = (if opacity >= 1: TextRange() else: range)
-  textView.xTextOpacity = clamp(opacity, 0.0'f32, 1.0'f32)
-  textView.setNeedsDisplayInRenderSlot(TextViewportRenderSlot)
+proc setTextTint*(textView: TextView, range: TextRange, tint: Color) =
+  ## Multiply the current foreground colors in one temporary rune range.
+  ## Replaces any previous tint without editing the text or its layout.
+  let next = TextTint(range: range, color: tint)
+  if textView.xTextTint != next:
+    textView.xTextTint = next
+    textView.setNeedsDisplayInRenderSlot(TextViewportRenderSlot)
+
+proc clearTextTint*(textView: TextView) =
+  ## Show the current stored colors again, including any highlighting updates.
+  textView.setTextTint(TextRange(), Color())
 
 proc `textStorage=`*(textView: TextView, storage: TextStorage) =
   let
     previousValue = textView.textViewStringValue()
     previousSelection = textView.textViewSelectedRange()
-  textView.xOpacityRange = TextRange()
+  textView.xTextTint = TextTint()
   textView.xOwnsUndoStorage = false
   textView.xTextStorage =
     if storage.isNil:
@@ -2876,7 +2880,7 @@ proc glyphLineRevision(
     layout: GlyphArrangement,
     glyphRange: Slice[int],
     storage: TextStorage,
-    textView: TextView,
+    tint: TextTint,
 ): uint64 =
   var value: Hash
   value = value !& hash(glyphRange.b - glyphRange.a + 1)
@@ -2925,28 +2929,30 @@ proc glyphLineRevision(
   if not storage.isNil:
     var run: TextAttributeRun
     for glyphIndex in glyphRange:
-      let sourceIndex = layout.sourceRuneRange(glyphIndex).a
-      if sourceIndex < int(run.range.location) or sourceIndex >= run.range.maxIndex:
-        run = storage.attributeRunAt(sourceIndex)
-      var tint = run.attributes.foregroundColor
-      if sourceIndex in
-          int(textView.xOpacityRange.location) ..< textView.xOpacityRange.maxIndex:
-        tint.a *= textView.xTextOpacity
-      value = value !& hash((tint.r, tint.g, tint.b, tint.a))
+      let fg = layout.glyphForeground(glyphIndex, storage, run, tint)
+      value = value !& hash((fg.r, fg.g, fg.b, fg.a))
   nonzeroRevision(!$value)
 
-proc glyphLineArrangement(
+proc drawGlyphLine(
+    context: DrawContext,
     owner: ConstPtr[GlyphArrangement],
-    glyphRange: Slice[int],
+    textRect: Rect,
     storage: TextStorage,
-    revision: uint64,
-    textView: TextView,
-): GlyphArrangement =
-  result = owner.glyphArrangementView(glyphRange)
-  result.applyTextColors(
-    storage, glyphRange.a, textView.xOpacityRange, textView.xTextOpacity
-  )
-  result.contentHash = cast[Hash](revision)
+    tint: TextTint,
+    lineIndex: int,
+    glyphRange: Slice[int],
+    reuseRevision = false,
+) =
+  let slot = textLineRenderSlotId(lineIndex)
+  var revision = (if reuseRevision: context.cachedRenderSlotRevision(slot)
+  else: 0'u64)
+  if revision == 0:
+    revision = owner[].glyphLineRevision(glyphRange, storage, tint)
+  if context.beginRenderSlot(slot, revision):
+    var line = owner.glyphArrangementView(glyphRange)
+    line.applyTextColors(storage, glyphRange.a, tint)
+    line.contentHash = cast[Hash](revision)
+    discard context.addText(textRect, move line)
 
 func verticallyBuffered(source: Rect, screens: float32): Rect =
   let padding = source.size.height * max(screens, 0.0'f32)
@@ -3062,14 +3068,9 @@ proc drawTextViewText*(textView: TextView, context: DrawContext) =
     discard context.beginRenderSlot(slot, 0x9e3779b97f4a7c15'u64)
   else:
     for lineIndex, glyphRange in lineRanges:
-      let
-        slot = textLineRenderSlotId(lineIndex)
-        revision = layout.glyphLineRevision(glyphRange, displayStorage, textView)
-      if context.beginRenderSlot(slot, revision):
-        discard context.addText(
-          textRect,
-          owner.glyphLineArrangement(glyphRange, displayStorage, revision, textView),
-        )
+      context.drawGlyphLine(
+        owner, textRect, displayStorage, textView.xTextTint, lineIndex, glyphRange
+      )
 
 func firstFragmentEndingAfter(
     fragments: openArray[TextLineFragment], minimumY: float32
@@ -3122,24 +3123,15 @@ proc drawTextViewTextInViewport*(
         start = fragment.glyphRange.location.toInt
         stop = min(fragment.glyphRange.maxIndex, glyphCount)
       if start < stop:
-        let
-          glyphRange = start .. stop - 1
-          slot = textLineRenderSlotId(fragment.lineIndex.toInt)
-          cachedRevision =
-            if reuseLineRevisions:
-              context.cachedRenderSlotRevision(slot)
-            else:
-              0
-          revision =
-            if cachedRevision == 0:
-              layout.glyphLineRevision(glyphRange, displayStorage, textView)
-            else:
-              cachedRevision
-        if context.beginRenderSlot(slot, revision):
-          discard context.addText(
-            textRect,
-            owner.glyphLineArrangement(glyphRange, displayStorage, revision, textView),
-          )
+        context.drawGlyphLine(
+          owner,
+          textRect,
+          displayStorage,
+          textView.xTextTint,
+          fragment.lineIndex.toInt,
+          start .. stop - 1,
+          reuseLineRevisions,
+        )
     inc index
 
 proc drawTextViewOverlay*(textView: TextView, context: DrawContext) =

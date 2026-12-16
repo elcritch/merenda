@@ -1948,32 +1948,43 @@ echo "fenced"
     scroll.contentOffset = initPoint(0, 24)
     check firstLineFill() == updatedFill
 
-  test "display opacity affects only the incoming runes and reuses layout":
+  test "a range tint preserves mixed colors and follows live highlighting without reflow":
     let view = newMarkdownView("üser reply", frame = rect(0, 0, 360, 180))
     require view.waitForMarkdownParsing()
     discard view.buildRenderScene()
     require view.waitForMarkdownLayout()
-    let text = view.textView()
-    let manager = text.layoutManager()
-    let layout = manager.glyphArrangementResource()
-    proc lineAlpha(): seq[uint8] =
+    let
+      text = view.textView()
+      storage = view.textStorage()
+      manager = text.layoutManager()
+      layout = manager.glyphArrangementResource()
+      reply = initTextRange(5, 5)
+      suffix = initTextRange(7, 3)
+    proc lineColors(): seq[ColorRGBA] =
       for node in view.buildRenders()[DefaultDrawLevel].nodes:
         if node.kind == nkText:
           for span in node.textLayout.spanColors:
-            result.add span.color.a
+            result.add span.color
           break
 
-    let original = lineAlpha()
-    require original == @[255'u8]
-    let reply = initTextRange(5, 5)
-    text.setTextOpacity(reply, 0)
-    check lineAlpha() == @[255'u8, 0]
-    text.setTextOpacity(reply, 0.5)
-    let middle = lineAlpha()
-    require middle.len == 2
-    check middle[0] == 255 and middle[1] in 127'u8 .. 128'u8
-    text.setTextOpacity(reply, 1)
-    check lineAlpha() == original
+    var attributes = storage.attributesAt(0)
+    attributes.foregroundColor = color(0.8, 0.4, 0.2, 1)
+    storage.setAttributes(initTextRange(0, 10), attributes)
+    let original = attributes.foregroundColor.rgba
+    require lineColors() == @[original]
+    text.setTextTint(reply, color(1, 1, 1, 0))
+    check lineColors() == @[original, color(0.8, 0.4, 0.2, 0).rgba]
+    text.setTextTint(reply, color(0.5, 1, 0.25, 0.5))
+    let tinted = color(0.4, 0.4, 0.05, 0.5).rgba
+    check lineColors() == @[original, tinted]
+    check storage.attributesAt(5).foregroundColor.rgba == original
+
+    # A syntax worker can supply another foreground while the fade is running.
+    attributes.foregroundColor = color(0.2, 0.6, 0.8, 0.5)
+    storage.setAttributes(suffix, attributes)
+    check lineColors() == @[original, tinted, color(0.1, 0.6, 0.2, 0.25).rgba]
+    text.clearTextTint()
+    check lineColors() == @[original, attributes.foregroundColor.rgba]
     check addr(manager.glyphArrangementResource()[]) == addr(layout[])
 
   test "fitting code blocks do not allocate embedded text views":
