@@ -1,72 +1,47 @@
 #!/usr/bin/env bash
-# Build the two shared-library clients with the same compiler as NimKit.
+# Build exactly one release component with the same compiler as its library.
 set -euo pipefail
 
-platform=$(uname -s)
-if [[ $platform == FreeBSD ]]; then
-  # The FreeBSD package used for Kosmo can lag behind the BIF tools.
-  (
-    cd deps
-    curl -fsSLO --retry 3 https://nim-lang.org/download/nim-2.4.2.tar.xz
-    sha256 -c b28bf4da1fce46dba9d16685c981b3d5e98de8db1b60d66f279b0bd2af2d8211 nim-2.4.2.tar.xz
-    tar -xf nim-2.4.2.tar.xz
-    cd nim-2.4.2
-    sh build.sh
-    # The bootstrap compiler accepts --genBif but omits the metadata Binny reads.
-    mv bin/nim bin/nim-bootstrap
-    bin/nim-bootstrap c --skipParentCfg -d:release --out:bin/nim compiler/nim.nim
-    for tool in nifler nifmake; do
-      bin/nim c --skipParentCfg -d:release --out:"bin/$tool" "dist/nimony/src/$tool/$tool.nim"
-    done
-  )
-elif [[ $platform != Darwin || ${MACOS_ARCH:?} == "$(uname -m)" ]]; then
-  # Use the Atlas installed by CI ahead of the older copy bundled with Nim.
-  PATH="$HOME/.local/bin:$PATH" atlas env 2.4.2 --binary
+compiler=(nim)
+if [[ -n ${KOSMO_WINDOWS_RENDERER:-} ]]; then
+  compiler=(/usr/lib/wine/wine64 nim.exe)
+elif [[ $(uname -s) == FreeBSD && -n ${NIM_VERSION:-} ]]; then
+  export PATH="$PWD/deps/nim-$NIM_VERSION/bin:/usr/local/bin:$PATH"
+  export PKG_CONFIG_PATH="/usr/local/libdata/pkgconfig:/usr/local/share/pkgconfig:${PKG_CONFIG_PATH:-}"
 fi
-export PATH="$PWD/deps/nim-2.4.2/bin:$PATH"
-nim --version
 
-if [[ $platform == Darwin && ${MACOS_ARCH:?} != "$(uname -m)" ]]; then
-  # Binny reads layouts from the library staged during the native build.
-  test -s "${MERENDA_LAYOUT_LIBRARY:?}"
-  export MERENDA_MACOS_ARCH="$MACOS_ARCH"
-
-  # Binny invokes clang directly for its runtime object, without Nim's
-  # --passC flags. Only that object needs the override. Host tools stay native.
-  shim=$(mktemp -d)
-  trap 'rm -rf "$shim"' EXIT
-  cat > "$shim/clang" <<'CLANG'
+case ${1:?expected nimkit, kosmo, fixpoint or yoggy} in
+  nimkit)
+    mkdir -p build/release dist
+    if [[ -n ${MERENDA_MACOS_ARCH:-} ]]; then
+      # Binny loads the native dylib to read the layouts, even on the second build.
+      test -s "${MERENDA_LAYOUT_LIBRARY:?}"
+      # Only Binny's runtime object bypasses Nim's --passC architecture flags.
+      shim=$(mktemp -d)
+      trap 'rm -rf "$shim"' EXIT
+      cat > "$shim/clang" <<'CLANG'
 #!/bin/bash
 if [[ $1 == -c && $2 == -fPIC && $3 == */runtime.c ]]; then
   exec /usr/bin/clang -arch "$MERENDA_MACOS_ARCH" "$@"
 fi
 exec /usr/bin/clang "$@"
 CLANG
-  chmod +x "$shim/clang"
-  PATH="$shim:$PATH" nim buildDynlib
-elif [[ ${KOSMO_WINDOWS_RENDERER:-} == software ]]; then
-  nim -d:merenda.softwareRenderer buildDynlib
-else
-  nim buildDynlib
-fi
-nim c -r --skipParentCfg --hints:off --nimcache:deps/.nimcache/release-apps \
-  --out:build/install_local packaging/install_local.nim release
-
-case $platform in
-  Darwin)
-    cp build/libmerenda_nimkit.dylib build/release/
-    for binary in build/release/*.app/Contents/MacOS/* build/release/*.app/Contents/Frameworks/*.dylib build/release/*.dylib; do
-      xcrun lipo "$binary" -verify_arch "$MACOS_ARCH"
-    done
+      chmod +x "$shim/clang"
+      export PATH="$shim:$PATH"
+    fi
+    if [[ ${KOSMO_WINDOWS_RENDERER:-} == software ]]; then
+      compiler+=(-d:merenda.softwareRenderer)
+    fi
+    "${compiler[@]}" buildDynlib
+    test -s build/libmerenda_nimkit_bindings/merenda_nimkit_terminal.nim
     ;;
-  MINGW*|MSYS*)
-    test -s build/release/fixpoint.exe
-    test -s build/release/libmerenda_nimkit.dll
-    build/release/yoggy.exe --version
+  kosmo|fixpoint|yoggy)
+    "${compiler[@]}" c -r --skipParentCfg --hints:off \
+      --nimcache:deps/.nimcache/release-apps --out:build/install_local \
+      packaging/install_local.nim release "$1"
     ;;
   *)
-    test -x build/release/fixpoint
-    test -s build/release/libmerenda_nimkit.so
-    build/release/yoggy --version
+    echo "Unknown release component: $1" >&2
+    exit 1
     ;;
 esac

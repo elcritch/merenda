@@ -1,6 +1,6 @@
 ## Report the text backend selected for the Kosmo process.
 import pkg/chronicles
-import figdraw
+from figdraw/common/fonttypes import runtimeTextBackends, textBackend
 
 when runtimeTextBackends:
   import harfbuzzy as hb

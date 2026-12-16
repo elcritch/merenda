@@ -1,9 +1,10 @@
 import std/[algorithm, hashes, options, os, strutils, tables, unicode]
 
-import figdraw
-
-import figdraw/figextras
-import figdraw/svgs/svg as figSvg
+# Nim forwards imported converters to callers. Exclude Pixie's generic paint
+# converter on each FigDraw import so widget overload resolution skips it.
+import figdraw except parseSomePaint
+import figdraw/figextras except parseSomePaint
+import figdraw/svgs/svg as figSvg except parseSomePaint
 from figdraw/common/typefaces import getLineHeightImpl
 import ./fontfallbacks
 

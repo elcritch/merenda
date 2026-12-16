@@ -1,6 +1,6 @@
 import std/[math, os, times, unicode]
 
-import figdraw
+import figdraw except parseSomePaint
 import sigils/core
 import uirelays as ui
 

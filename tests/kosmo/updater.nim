@@ -31,7 +31,7 @@ suite "Kosmo updater":
     elif defined(linux):
       let executable = root / "kosmo"
       let marker = root / ".kosmo-update"
-      let contents = "linux-static\n\n"
+      let contents = "linux\n\n"
     elif defined(freebsd):
       let executable = root / "kosmo"
       let marker = root / ".kosmo-update"
@@ -53,7 +53,8 @@ suite "Kosmo updater":
       when defined(macosx):
         check installation.binaryDirectory == binaryDirectory
       when defined(linux):
-        check installation.staticLinux
+        writeFile(marker, "linux-static\n\n")
+        check installedKosmo(executable).directory == expandFilename(root)
       writeFile(marker, "unsupported\n\n")
       check installedKosmo(executable).directory == ""
 

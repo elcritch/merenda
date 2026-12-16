@@ -32,10 +32,11 @@ on:
     branches:
       - main
     paths:
-      - .github/actions/setup-mingw/**
       - .github/workflows/release-kosmo.yml
-      - .github/scripts/build-macos.sh
-      - .github/scripts/build-release-apps.sh
+      - .github/scripts/**
+      - install.sh
+      - tests/integrations/fixtures/windows*.nim
+      - tests/nimkit/textbackends.nim
       - apps/**
       - atlas.lock
       - config.nims
@@ -50,7 +51,7 @@ permissions:
   contents: read
 
 env:
-  NIM_VERSION: 2.2.12
+  NIM_VERSION: 2.4.4
   KOSMO_RELEASE_VERSION: ${{ github.event.release.tag_name || (github.event_name == 'push' && github.ref == 'refs/heads/ci/update-release-binaries' && 'v0.17.0') || inputs.version || '0.0.0' }}
 
 # A newer push to a pull request supersedes its earlier runs. Every push to
@@ -61,140 +62,17 @@ concurrency:
 
 jobs:
   build-linux:
-    name: build-linux (${{ matrix.release_arch }})
-    runs-on: ubuntu-24.04
+    name: build-linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - release_arch: amd64
-            apt_arch: amd64
-            nim_cpu: amd64
-            pkg_config_libdir: /usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          # Disabled until Sigils converts Duration.inMilliseconds from int64
-          # to the native int required by asyncdispatch.addTimer on i386.
-          # - release_arch: x32
-          #   apt_arch: i386
-          #   nim_cpu: i386
-          #   pkg_config_libdir: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
-    env:
-      APT_ARCH: ${{ matrix.apt_arch }}
-      NIM_CPU: ${{ matrix.nim_cpu }}
-      PKG_CONFIG_LIBDIR: ${{ matrix.pkg_config_libdir }}
-      RELEASE_ARCH: ${{ matrix.release_arch }}
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Install Linux build libraries
-        run: |
-          compiler_packages=()
-          if [[ "$APT_ARCH" == i386 ]]; then
-            sudo dpkg --add-architecture i386
-            compiler_packages=(gcc-multilib g++-multilib)
-          fi
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            file \
-            "${compiler_packages[@]}" \
-            "libegl1-mesa-dev:$APT_ARCH" \
-            "libgl1-mesa-dev:$APT_ARCH" \
-            "libgles2-mesa-dev:$APT_ARCH" \
-            pkg-config \
-            "libwayland-dev:$APT_ARCH" \
-            "libwayland-egl-backend-dev:$APT_ARCH" \
-            "libvulkan-dev:$APT_ARCH" \
-            "libx11-xcb-dev:$APT_ARCH" \
-            "libxcb1-dev:$APT_ARCH" \
-            "libxcursor-dev:$APT_ARCH" \
-            "libxkbcommon-dev:$APT_ARCH" \
-            "libxrender-dev:$APT_ARCH"
-
-      - name: Cache packages
-        uses: actions/cache@v4
-        with:
-          path: deps/
-          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-${{ matrix.release_arch }}-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
-
-      - name: Install latest Atlas
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          bash .github/scripts/install-atlas.sh
-          atlas -v
-
-      - name: Install Nim
-        run: atlas env "$NIM_VERSION" --binary --github-path
-
-      - name: Verify Nim
-        run: nim -v
-
-      - name: Install dependencies
-        run: atlas install -tuk --features:kosmo,chronos,yoggy
-
-      - name: Build Kosmo
-        run: |
-          version="${KOSMO_RELEASE_VERSION#v}"
-          revision="${GITHUB_SHA:0:12}"
-          arch_flags=(--cpu:"$NIM_CPU")
-          if [[ "$NIM_CPU" == i386 ]]; then
-            arch_flags+=(--passC:-m32 --passL:-m32)
-          fi
-          mkdir -p build dist
-          nim c \
-            "${arch_flags[@]}" \
-            --opt:size \
-            --debugger:native \
-            --lineTrace:off \
-            --stackTrace:off \
-            -d:nimStackTraceOverride \
-            -d:moe.embedded \
-            -d:KosmoVersion="$version" \
-            -d:KosmoGitHashOverride="$revision" \
-            --out:build/kosmo \
-            src/merenda/kosmo/kosmo.nim
-          binary_description="$(file -b build/kosmo)"
-          echo "$binary_description"
-          case "$RELEASE_ARCH" in
-            amd64) grep -q 'ELF 64-bit.*x86-64' <<< "$binary_description" ;;
-            x32) grep -q 'ELF 32-bit.*Intel 80386' <<< "$binary_description" ;;
-          esac
-          readelf --sections build/kosmo |
-            awk '/\.debug_info/ { found = 1 } END { exit !found }'
-          nm build/kosmo |
-            awk '$NF == "backtrace_create_state" { found = 1 } END { exit !found }'
-          cp data/FONT-LICENSES.md build/FONT-LICENSES.md
-          cp -R data/font-licenses build/font-licenses
-          mkdir -p build/text-library-licenses
-          cp deps/harfnim/LICENSE build/text-library-licenses/harfnim.txt
-          build/kosmo --help
-          if ldd build/kosmo | grep -q 'not found'; then
-            ldd build/kosmo
-            exit 1
-          fi
-
-      - name: Build NimKit, Fixpoint and Yoggy
-        run: bash .github/scripts/build-release-apps.sh
-
-      - name: Package apps
-        run: >-
-          tar -czf "dist/kosmo-linux-$RELEASE_ARCH.tar.gz"
-          -C build kosmo FONT-LICENSES.md font-licenses text-library-licenses
-          -C release fixpoint yoggy libmerenda_nimkit.so fixpoint-icon.png yoggy-icon.png
-
-      - name: Upload Linux binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: kosmo-linux-${{ matrix.release_arch }}
-          path: dist/kosmo-linux-${{ matrix.release_arch }}.tar.gz
-          if-no-files-found: error
-
-  build-linux-arm64:
-    name: build-linux (arm64)
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
-    env:
-      PKG_CONFIG_LIBDIR: /usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
 
@@ -220,7 +98,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: deps/
-          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-linux-arm64-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
+          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-linux-${{ matrix.arch }}-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
 
       - name: Install latest Atlas
         run: |
@@ -240,202 +118,26 @@ jobs:
       - name: Install dependencies
         run: atlas install -tuk --features:kosmo,chronos,yoggy
 
-      - name: Build Kosmo
-        run: |
-          version="${KOSMO_RELEASE_VERSION#v}"
-          revision="${GITHUB_SHA:0:12}"
-          mkdir -p build dist
-          nim c \
-            --cpu:arm64 \
-            --opt:size \
-            --debugger:native \
-            --lineTrace:off \
-            --stackTrace:off \
-            -d:nimStackTraceOverride \
-            -d:moe.embedded \
-            -d:KosmoVersion="$version" \
-            -d:KosmoGitHashOverride="$revision" \
-            --out:build/kosmo \
-            src/merenda/kosmo/kosmo.nim
-          binary_description="$(file -b build/kosmo)"
-          echo "$binary_description"
-          grep -q 'ELF 64-bit.*ARM aarch64' <<< "$binary_description"
-          readelf --sections build/kosmo |
-            awk '/\.debug_info/ { found = 1 } END { exit !found }'
-          nm build/kosmo |
-            awk '$NF == "backtrace_create_state" { found = 1 } END { exit !found }'
-          cp data/FONT-LICENSES.md build/FONT-LICENSES.md
-          cp -R data/font-licenses build/font-licenses
-          mkdir -p build/text-library-licenses
-          cp deps/harfnim/LICENSE build/text-library-licenses/harfnim.txt
-          build/kosmo --help
-          if ldd build/kosmo | grep -q 'not found'; then
-            ldd build/kosmo
-            exit 1
-          fi
-
-      - name: Build NimKit, Fixpoint and Yoggy
-        run: bash .github/scripts/build-release-apps.sh
-
-      - name: Package apps
-        run: >-
-          tar -czf dist/kosmo-linux-arm64.tar.gz
-          -C build kosmo FONT-LICENSES.md font-licenses text-library-licenses
-          -C release fixpoint yoggy libmerenda_nimkit.so fixpoint-icon.png yoggy-icon.png
-
-      - name: Upload Linux arm64 binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: kosmo-linux-arm64
-          path: dist/kosmo-linux-arm64.tar.gz
-          if-no-files-found: error
-
-  build-linux-musl:
-    name: build-linux (amd64-musl)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      PKG_CONFIG_LIBDIR: /usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Install static Linux build libraries
-        run: |
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            file \
-            pkg-config \
-            libegl1-mesa-dev \
-            libgl1-mesa-dev \
-            libgles2-mesa-dev \
-            libvulkan-dev \
-            libwayland-dev \
-            libx11-xcb-dev \
-            libxcb1-dev \
-            libxcursor-dev \
-            libxkbcommon-dev \
-            libxrender-dev
-
-      - name: Cache packages
-        uses: actions/cache@v4
-        with:
-          path: deps/
-          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-linux-amd64-musl-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
-
-      - name: Install Zig musl toolchain
-        run: |
-          zigVersion=0.14.1
-          zigArchive="$RUNNER_TEMP/zig-x86_64-linux-$zigVersion.tar.xz"
-          zigDirectory="$RUNNER_TEMP/zig-x86_64-linux-$zigVersion"
-          zigVerified=false
-          # Fallback is listed at https://ziglang.org/download/community-mirrors.txt.
-          for zigBase in \
-            "https://zigmirror.com" \
-            "https://ziglang.org/download/$zigVersion" \
-            "https://pkg.hexops.org/zig"; do
-            if curl --connect-timeout 30 --max-time 900 --speed-limit 1024 --speed-time 60 -fsSL \
-                "$zigBase/zig-x86_64-linux-$zigVersion.tar.xz" -o "$zigArchive" && \
-              printf '%s  %s\n' \
-                '24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c' \
-                "$zigArchive" | sha256sum --check --status; then
-              zigVerified=true
-              break
-            fi
-            echo "::warning::Could not download a verified Zig archive from $zigBase"
-          done
-          if ! "$zigVerified"; then
-            echo "::error::Unable to download the pinned Zig toolchain"
-            exit 1
-          fi
-          tar -xJf "$zigArchive" -C "$RUNNER_TEMP"
-          zigCompiler="$RUNNER_TEMP/zigcc"
-          printf '%s\n' \
-            '#!/usr/bin/env bash' \
-            "exec \"$zigDirectory/zig\" cc -target x86_64-linux-musl \"\$@\" -lunwind" \
-            > "$zigCompiler"
-          chmod +x "$zigCompiler"
-          echo "MUSL_CC=$zigCompiler" >> "$GITHUB_ENV"
-          "$zigDirectory/zig" version
-
-      - name: Install latest Atlas
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          bash .github/scripts/install-atlas.sh
-          atlas -v
-
-      - name: Install Nim
-        run: atlas env "$NIM_VERSION" --binary --github-path
-
-      - name: Verify Nim
-        run: nim -v
-
-      - name: Install dependencies
-        run: atlas install -tuk --features:kosmo,chronos
-
-      - name: Avoid shared-only graphics linker flags
-        run: |
-          # FigDraw loads the graphics libraries through dynlib. The Ubuntu
-          # GLVND packages do not provide static archives, so do not let
-          # pkg-config inject their shared-only -l flags into this static link.
-          staticPkgConfigDir="$RUNNER_TEMP/kosmo-empty-pkgconfig"
-          mkdir -p "$staticPkgConfigDir"
-          echo "PKG_CONFIG_LIBDIR=$staticPkgConfigDir" >> "$GITHUB_ENV"
+      - name: Build NimKit
+        run: bash .github/scripts/build-release-apps.sh nimkit
 
       - name: Build Kosmo
-        run: |
-          # Zig holds the object files open during the static link.
-          ulimit -Sn "$(ulimit -Hn)"
-          version="${KOSMO_RELEASE_VERSION#v}"
-          revision="${GITHUB_SHA:0:12}"
-          mkdir -p build dist
-          nim c \
-            --cc:gcc \
-            --gcc.exe:"$MUSL_CC" \
-            --gcc.linkerexe:"$MUSL_CC" \
-            --passL:"-static -lc++" \
-            --opt:size \
-            --debugger:native \
-            --lineTrace:off \
-            --stackTrace:off \
-            -d:nimStackTraceOverride \
-            -d:libbacktraceDemangle=false \
-            -d:moe.embedded \
-            -d:KosmoVersion="$version" \
-            -d:KosmoGitHashOverride="$revision" \
-            --out:build/kosmo \
-            src/merenda/kosmo/kosmo.nim
-          binary_description="$(file -b build/kosmo)"
-          echo "$binary_description"
-          grep -q 'ELF 64-bit.*x86-64' <<< "$binary_description"
-          grep -q 'statically linked' <<< "$binary_description"
-          readelf --sections build/kosmo |
-            awk '/\.debug_info/ { found = 1 } END { exit !found }'
-          nm build/kosmo |
-            awk '$NF == "backtrace_create_state" { found = 1 } END { exit !found }'
-          cp data/FONT-LICENSES.md build/FONT-LICENSES.md
-          cp -R data/font-licenses build/font-licenses
-          mkdir -p build/text-library-licenses
-          cp deps/harfnim/LICENSE build/text-library-licenses/harfnim.txt
-          # The static binary still loads the graphics backends through dynlib.
-          # The Ubuntu runner only has glibc graphics libraries, which a musl
-          # binary cannot load. The ELF, symbol, and ldd checks above validate
-          # the artifact without requiring a musl graphics runtime here.
-          if ldd build/kosmo 2>&1 | grep -q 'not a dynamic executable'; then
-            :
-          else
-            ldd build/kosmo
-            exit 1
-          fi
+        run: bash .github/scripts/build-release-apps.sh kosmo
 
-      - name: Package Kosmo
-        run: tar -czf dist/kosmo-linux-amd64-musl.tar.gz -C build kosmo FONT-LICENSES.md font-licenses text-library-licenses
+      - name: Build Fixpoint
+        run: bash .github/scripts/build-release-apps.sh fixpoint
 
-      - name: Upload Linux musl binary
+      - name: Build Yoggy
+        run: bash .github/scripts/build-release-apps.sh yoggy
+
+      - name: Verify and package Linux apps
+        run: bash .github/scripts/package-unix.sh linux ${{ matrix.arch }}
+
+      - name: Upload Linux archive
         uses: actions/upload-artifact@v4
         with:
-          name: kosmo-linux-amd64-musl
-          path: dist/kosmo-linux-amd64-musl.tar.gz
+          name: kosmo-linux-${{ matrix.arch }}
+          path: dist/kosmo-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
   build-freebsd:
@@ -445,7 +147,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Build Kosmo in FreeBSD 15.1
+      - name: Prepare FreeBSD 15.1 and install Nim
         uses: vmactions/freebsd-vm@v1
         with:
           release: "15.1"
@@ -488,44 +190,27 @@ jobs:
             atlas -v
             nim -v
             atlas install -tuk --features:kosmo,chronos,yoggy
-            version="${KOSMO_RELEASE_VERSION#v}"
-            revision="$(printf '%s' "$GITHUB_SHA" | cut -c1-12)"
-            mkdir -p build dist
-            nim c \
-              --os:freebsd \
-              --cpu:amd64 \
-              --opt:size \
-              --passL:-Wl,-rpath,/usr/local/lib \
-              --debugger:native \
-              --lineTrace:off \
-              --stackTrace:off \
-              -d:nimStackTraceOverride \
-              -d:moe.embedded \
-              -d:KosmoVersion="$version" \
-              -d:KosmoGitHashOverride="$revision" \
-              --out:build/kosmo \
-              src/merenda/kosmo/kosmo.nim
-            binary_description="$(file -b build/kosmo)"
-            echo "$binary_description"
-            printf '%s\n' "$binary_description" | grep -q 'ELF 64-bit.*x86-64'
-            readelf --sections build/kosmo |
-              awk '/\.debug_info/ { found = 1 } END { exit !found }'
-            nm build/kosmo |
-              awk '$NF == "backtrace_create_state" { found = 1 } END { exit !found }'
-            cp data/FONT-LICENSES.md build/FONT-LICENSES.md
-            cp -R data/font-licenses build/font-licenses
-            mkdir -p build/text-library-licenses
-            cp deps/harfnim/LICENSE build/text-library-licenses/harfnim.txt
-            LD_LIBRARY_PATH="/usr/local/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-              build/kosmo --help
-            if ldd build/kosmo | grep -qi 'not found'; then
-              ldd build/kosmo
-              exit 1
-            fi
-            bash .github/scripts/build-release-apps.sh
-            tar -czf dist/kosmo-freebsd-amd64.tar.gz \
-              -C build kosmo FONT-LICENSES.md font-licenses text-library-licenses \
-              -C release fixpoint yoggy libmerenda_nimkit.so fixpoint-icon.png yoggy-icon.png
+            bash .github/scripts/setup-freebsd-nim.sh
+
+      - name: Build NimKit
+        shell: freebsd {0}
+        run: bash .github/scripts/build-release-apps.sh nimkit
+
+      - name: Build Kosmo
+        shell: freebsd {0}
+        run: bash .github/scripts/build-release-apps.sh kosmo
+
+      - name: Build Fixpoint
+        shell: freebsd {0}
+        run: bash .github/scripts/build-release-apps.sh fixpoint
+
+      - name: Build Yoggy
+        shell: freebsd {0}
+        run: bash .github/scripts/build-release-apps.sh yoggy
+
+      - name: Verify and package FreeBSD apps
+        shell: freebsd {0}
+        run: bash .github/scripts/package-unix.sh freebsd amd64
 
       - name: Upload FreeBSD binary
         uses: actions/upload-artifact@v4
@@ -636,8 +321,35 @@ jobs:
           echo "KOSMO_SIGNING_IDENTITY=$signing_identity" >> "$GITHUB_ENV"
           echo "KOSMO_SIGNING_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
 
-      - name: Build and sign native and cross-compiled macOS archives
-        run: bash .github/scripts/build-macos.sh
+      - name: Build NimKit (native)
+        run: bash .github/scripts/build-macos.sh native nimkit
+
+      - name: Build Kosmo (native)
+        run: bash .github/scripts/build-macos.sh native kosmo
+
+      - name: Build Fixpoint (native)
+        run: bash .github/scripts/build-macos.sh native fixpoint
+
+      - name: Build Yoggy (native)
+        run: bash .github/scripts/build-macos.sh native yoggy
+
+      - name: Sign and package macOS apps (native)
+        run: bash .github/scripts/build-macos.sh native package
+
+      - name: Build NimKit (cross)
+        run: bash .github/scripts/build-macos.sh cross nimkit
+
+      - name: Build Kosmo (cross)
+        run: bash .github/scripts/build-macos.sh cross kosmo
+
+      - name: Build Fixpoint (cross)
+        run: bash .github/scripts/build-macos.sh cross fixpoint
+
+      - name: Build Yoggy (cross)
+        run: bash .github/scripts/build-macos.sh cross yoggy
+
+      - name: Sign and package macOS apps (cross)
+        run: bash .github/scripts/build-macos.sh cross package
 
       - name: Notarize and staple macOS apps
         if: env.NOTARIZE_MACOS == 'true'
@@ -681,39 +393,109 @@ jobs:
 
   build-windows:
     name: build-windows (${{ matrix.renderer }})
-    runs-on: windows-2022
-    # Optimizing Kosmo's large C translation units can exceed 45 minutes.
-    timeout-minutes: 110
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        renderer: [standard, software]
+        include:
+          - renderer: standard
+            archive: kosmo-windows-amd64
+          - renderer: software
+            archive: kosmo-windows-amd64-software
     env:
       KOSMO_WINDOWS_RENDERER: ${{ matrix.renderer }}
+      WINEARCH: win64
+      WINEDEBUG: -all
+      WINEDLLOVERRIDES: mscoree,mshtml=
     steps:
       - uses: actions/checkout@v5
+
+      - name: Install Wine and PE tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            wine wine64 xvfb xauth binutils-mingw-w64-x86-64 zip unzip
+
+      - name: Install Windows Nim and MinGW-w64
+        run: bash .github/scripts/setup-windows-release.sh
 
       - name: Cache packages
         uses: actions/cache@v4
         with:
           path: deps/
-          key: kosmo-release-${{ runner.os }}-${{ runner.arch }}-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
+          key: kosmo-release-windows-amd64-nim${{ env.NIM_VERSION }}-${{ hashFiles('merenda.nimble') }}
 
-      - name: Install Atlas and set up Nim
-        shell: bash
+      - name: Install Atlas and host Nim for dependency setup
         run: |
           mkdir -p "$HOME/.local/bin"
-          cygpath -w "$HOME/.local/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/bin:$PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           bash .github/scripts/install-atlas.sh
-          "$HOME/.local/bin/atlas" env "$NIM_VERSION" --binary --github-path
+          atlas env "$NIM_VERSION" --binary --github-path
 
       - name: Install dependencies
-        shell: bash
         run: atlas install -tuk --features:kosmo,chronos,yoggy
 
-      - name: Set up MinGW
-        uses: ./.github/actions/setup-mingw
+      - name: Build NimKit
+        run: bash .github/scripts/build-release-apps.sh nimkit
+
+      - name: Build Kosmo
+        run: bash .github/scripts/build-release-apps.sh kosmo
+
+      - name: Build Fixpoint
+        run: bash .github/scripts/build-release-apps.sh fixpoint
+
+      - name: Build Yoggy
+        run: bash .github/scripts/build-release-apps.sh yoggy
+
+      - name: Inspect PE files and package Windows apps
+        run: bash .github/scripts/package-windows.sh
+
+      - name: Upload Windows archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: dist/${{ matrix.archive }}.zip
+          if-no-files-found: error
+
+      - name: Compile Windows verification programs
+        if: matrix.renderer == 'standard'
+        run: |
+          nim=(/usr/lib/wine/wine64 nim.exe c --cc:gcc)
+          "${nim[@]}" -d:merendaTestTextBackend=harfnim --out:build/textbackends.exe \
+            tests/nimkit/textbackends.nim
+          "${nim[@]}" --out:build/windowsstacktrace.exe tests/integrations/fixtures/windowsstacktrace.nim
+          "${nim[@]}" --out:build/windowsatomics.exe tests/integrations/fixtures/windowsatomics.nim
+
+      - name: Upload Windows verification programs
+        if: matrix.renderer == 'standard'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-verification
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            build/textbackends.exe
+            build/windowsstacktrace.exe
+            build/windowsatomics.exe
+
+  verify-windows:
+    name: Verify release archives on Windows
+    needs: build-windows
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kosmo-windows-amd64*
+          merge-multiple: true
+          path: archives
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-verification
+          path: probes
 
       - name: Set up software OpenGL for the startup check
         uses: ssciwr/setup-mesa-dist-win@v3.0.0
@@ -722,66 +504,33 @@ jobs:
           build-type: 'release-mingw'
           deployment-choice: '1'
 
-      - name: Build Kosmo
+      - name: Verify HarfNim, stack traces and worker shutdown
+        timeout-minutes: 5
         shell: pwsh
         run: |
-          $version = $env:KOSMO_RELEASE_VERSION.TrimStart('v')
-          $revision = $env:GITHUB_SHA.Substring(0, 12)
-          New-Item -ItemType Directory -Force -Path build, dist | Out-Null
-          Push-Location data
-          windres kosmo.rc -O coff -o ../build/kosmo.res
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Pop-Location
-          $rendererFlags = @()
-          if ($env:KOSMO_WINDOWS_RENDERER -eq 'software') {
-            $rendererFlags += '-d:merenda.softwareRenderer'
-          }
-          nim c `
-            --cc:gcc `
-            --opt:size `
-            --debugger:native `
-            --lineTrace:off `
-            --stackTrace:off `
-            --passL:-static-libgcc `
-            --passL:-static-libstdc++ `
-            "-d:nimStackTraceOverride" `
-            --app:gui `
-            "-d:moe.embedded" `
-            "-d:KosmoVersion=$version" `
-            "-d:KosmoGitHashOverride=$revision" `
-            @rendererFlags `
-            --passL:build/kosmo.res `
-            --out:dist/kosmo.exe `
-            src/merenda/kosmo/kosmo.nim
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-          if (-not (& objdump -h dist/kosmo.exe | Select-String -Quiet '\.debug_info')) {
-            throw 'Kosmo executable is missing native debug information.'
-          }
-          if (-not (& nm dist/kosmo.exe | Select-String -Quiet 'backtrace_create_state')) {
-            throw 'Kosmo executable is missing libbacktrace.'
-          }
-          $imports = & objdump -p dist/kosmo.exe
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect Kosmo executable imports.' }
-          if ($imports -match '(?i)DLL Name:\s*(libgcc_s[^\s]*|libstdc\+\+-6|libwinpthread-1)\.dll') {
-            throw 'Kosmo executable must link the MinGW runtimes statically.'
-          }
-          nim c --cc:gcc "-d:merendaTestTextBackend=harfnim" --out:build/textbackends.exe tests/nimkit/textbackends.nim
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Check both programs with the Windows system directories on PATH.
-          $buildPath = $env:PATH
           $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
-          try {
-            & "$PWD/build/textbackends.exe"
-            if ($LASTEXITCODE -ne 0) { throw 'HarfNim text shaping failed.' }
-            $process = Start-Process -FilePath "$PWD/dist/kosmo.exe" -PassThru
+          foreach ($probe in 'textbackends', 'windowsstacktrace', 'windowsatomics') {
+            & "$PWD/probes/$probe.exe"
+            if ($LASTEXITCODE -ne 0) { throw "$probe failed with code $LASTEXITCODE" }
+          }
+
+      - name: Start Kosmo and Yoggy from each extracted archive
+        shell: pwsh
+        run: |
+          foreach ($name in 'kosmo-windows-amd64', 'kosmo-windows-amd64-software') {
+            Expand-Archive -LiteralPath "archives/$name.zip" -DestinationPath $name
+          }
+          $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+          foreach ($name in 'kosmo-windows-amd64', 'kosmo-windows-amd64-software') {
+            & "$PWD/$name/yoggy.exe" --version
+            if ($LASTEXITCODE -ne 0) { throw "$name Yoggy failed with code $LASTEXITCODE" }
+            $process = Start-Process -FilePath "$PWD/$name/kosmo.exe" -PassThru
             try {
               if (-not $process.WaitForInputIdle(30000)) {
-                throw 'Kosmo did not become ready within 30 seconds.'
+                throw "$name Kosmo did not become ready within 30 seconds."
               }
               if ($process.HasExited) {
-                throw "Kosmo exited unexpectedly with code $($process.ExitCode)."
+                throw "$name Kosmo exited with code $($process.ExitCode)."
               }
             }
             finally {
@@ -791,53 +540,6 @@ jobs:
               }
             }
           }
-          finally {
-            $env:PATH = $buildPath
-          }
-
-      - name: Verify MinGW stack traces
-        shell: pwsh
-        run: |
-          nim c -r --cc:gcc --out:build/windowsstacktrace.exe `
-            tests/integrations/fixtures/windowsstacktrace.nim
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Verify MinGW atomic ownership and worker shutdown
-        shell: pwsh
-        timeout-minutes: 5
-        run: |
-          nim c -r --cc:gcc --out:build/windowsatomics.exe `
-            tests/integrations/fixtures/windowsatomics.nim
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Build NimKit, Fixpoint and Yoggy
-        shell: bash
-        run: bash .github/scripts/build-release-apps.sh
-
-      - name: Package apps
-        shell: pwsh
-        run: |
-          Copy-Item data/FONT-LICENSES.md dist/FONT-LICENSES.md
-          Copy-Item -Recurse data/font-licenses dist/font-licenses
-          New-Item -ItemType Directory -Force -Path dist/text-library-licenses | Out-Null
-          Copy-Item deps/harfnim/LICENSE dist/text-library-licenses/harfnim.txt
-          $archive = if ($env:KOSMO_WINDOWS_RENDERER -eq 'software') {
-            'dist/kosmo-windows-amd64-software.zip'
-          } else {
-            'dist/kosmo-windows-amd64.zip'
-          }
-          Compress-Archive `
-            -Path dist/kosmo.exe, build/release/fixpoint.exe, build/release/yoggy.exe, `
-                  build/release/libmerenda_nimkit.dll, dist/FONT-LICENSES.md, dist/font-licenses, dist/text-library-licenses `
-            -DestinationPath $archive `
-            -Force
-
-      - name: Upload Windows binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.renderer == 'software' && 'kosmo-windows-amd64-software' || 'kosmo-windows-amd64' }}
-          path: ${{ matrix.renderer == 'software' && 'dist/kosmo-windows-amd64-software.zip' || 'dist/kosmo-windows-amd64.zip' }}
-          if-no-files-found: error
 
   publish-release-assets:
     # Temporary exception: pushes to the release-repair branch replace the
@@ -848,8 +550,6 @@ jobs:
       github.ref == 'refs/heads/ci/update-release-binaries')
     needs:
       - build-linux
-      - build-linux-arm64
-      - build-linux-musl
       - build-freebsd
       - build-macos
     runs-on: ubuntu-24.04
@@ -868,7 +568,6 @@ jobs:
         run: |
           sha256sum \
             kosmo-linux-amd64.tar.gz \
-            kosmo-linux-amd64-musl.tar.gz \
             kosmo-linux-arm64.tar.gz \
             kosmo-freebsd-amd64.tar.gz \
             kosmo-macos-amd64.zip \
@@ -883,7 +582,6 @@ jobs:
         run: |
           gh release upload "$RELEASE_TAG" \
             dist/kosmo-linux-amd64.tar.gz \
-            dist/kosmo-linux-amd64-musl.tar.gz \
             dist/kosmo-linux-arm64.tar.gz \
             dist/kosmo-freebsd-amd64.tar.gz \
             dist/kosmo-macos-amd64.zip \
@@ -899,7 +597,7 @@ jobs:
     # The other platforms publish without waiting for Windows. Wait for their
     # checksum manifest before adding Windows, so the installer keeps one list.
     needs:
-      - build-windows
+      - verify-windows
       - publish-release-assets
     runs-on: ubuntu-24.04
     permissions:

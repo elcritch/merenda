@@ -1,6 +1,7 @@
 import std/unicode
 
-from figdraw import Utf8Runes, initUtf8Runes, len, `[]`, utf8RunesFromText
+from figdraw/common/fonttypes import
+  Utf8Runes, initUtf8Runes, len, `[]`, utf8RunesFromText
 
 import ./texttypes
 

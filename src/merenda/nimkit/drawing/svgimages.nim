@@ -1,6 +1,6 @@
 ## SVG resources for NimKit drawing.
 
-import figdraw/svgs/svgimages as figSvgImages
+import figdraw/svgs/svgimages as figSvgImages except parseSomePaint
 
 export figSvgImages
 

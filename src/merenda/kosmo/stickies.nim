@@ -6,7 +6,7 @@
 
 import std/[json, os, strutils, times]
 
-from figdraw import RenderStroke, ZLevel, drawableFilledQuad, toDrawOps, vec2
+from figdraw/fignodes import RenderStroke, ZLevel, drawableFilledQuad, toDrawOps, vec2
 
 import ../foundation/atomicfiles
 import

@@ -9,11 +9,11 @@ import pkg/vmath
 when not compileOption("threads") and not defined(nimdoc):
   {.error: "NimKit's split renderer runtime requires --threads:on".}
 
-import figdraw as figrender
+import figdraw as figrender except parseSomePaint
 from figdraw import clearColor, figUiScale, setFigUiScale, Renders, encodePng
-import figdraw/windowing as siwinshim
+import figdraw/windowing as siwinshim except parseSomePaint
 when defined(merenda.softwareRenderer) or defined(windows):
-  import figdraw/software/siwin as softwareSiwin
+  import figdraw/software/siwin as softwareSiwin except parseSomePaint
 when defined(windows):
   from std/widestrs import newWideCString
   from std/winlean import shellExecuteW, SW_SHOWNORMAL

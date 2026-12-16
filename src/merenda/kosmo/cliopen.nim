@@ -83,7 +83,7 @@ proc kosmoCliTicked(ticker: KosmoCliTicker) {.signal.}
 proc tick(ticker: KosmoCliTicker) {.slot.} =
   emit ticker.kosmoCliTicked()
 
-func defaultKosmoCliRegistryDirectory*(): string =
+proc defaultKosmoCliRegistryDirectory*(): string =
   getConfigDir() / "kosmo" / "cli"
 
 proc randomIdentifier*(): string =

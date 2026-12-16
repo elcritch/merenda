@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 set -eu
 
@@ -7,24 +7,18 @@ KOSMO_VERSION="${KOSMO_VERSION:-}"
 KOSMO_RELEASE_BASE_URL="${KOSMO_RELEASE_BASE_URL:-}"
 KOSMO_TMP_ROOT="${KOSMO_TMP_ROOT:-${TMPDIR:-/tmp}}"
 KOSMO_STAGED_PATH=""
-KOSMO_STATIC=0
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--static]
+Usage: install.sh
 
 Options:
-  --static  Install the statically linked Linux amd64 (musl) build.
-  -h, --help
-            Show this help.
+  -h, --help  Show this help.
 EOF
 }
 
-while [ "$#" -gt 0 ]; do
+if [ "$#" -gt 0 ]; then
   case "$1" in
-    --static)
-      KOSMO_STATIC=1
-      ;;
     -h | --help)
       usage
       exit 0
@@ -35,8 +29,7 @@ while [ "$#" -gt 0 ]; do
       exit 1
       ;;
   esac
-  shift
-done
+fi
 
 need_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -65,26 +58,11 @@ detect_release_archive() {
   os="$(uname -s 2>/dev/null || true)"
   arch="$(uname -m 2>/dev/null || true)"
 
-  if [ "$KOSMO_STATIC" -eq 1 ] && [ "$os" != Linux ]; then
-    return 1
-  fi
-
   case "$os" in
     Linux)
       case "$arch" in
-        x86_64 | amd64)
-          if [ "$KOSMO_STATIC" -eq 1 ]; then
-            echo "linux:kosmo-linux-amd64-musl.tar.gz"
-          else
-            echo "linux:kosmo-linux-amd64.tar.gz"
-          fi
-          ;;
-        arm64 | aarch64)
-          if [ "$KOSMO_STATIC" -eq 1 ]; then
-            return 1
-          fi
-          echo "linux:kosmo-linux-arm64.tar.gz"
-          ;;
+        x86_64 | amd64) echo "linux:kosmo-linux-amd64.tar.gz" ;;
+        arm64 | aarch64) echo "linux:kosmo-linux-arm64.tar.gz" ;;
         *) return 1 ;;
       esac
       ;;
@@ -139,7 +117,11 @@ install_command() {
   mv -f "$KOSMO_STAGED_PATH" "$installed_bin"
   KOSMO_STAGED_PATH=""
 
-  echo "install.sh: installed Kosmo to $installed_bin" >&2
+  echo "install.sh: installed $installed_bin" >&2
+  case "$target_name" in
+    kosmo | kosmo.exe) ;;
+    *) return ;;
+  esac
   case ":$PATH:" in
     *":$KOSMO_INSTALL_DIR:"*) ;;
     *) echo "install.sh: add $KOSMO_INSTALL_DIR to PATH to run kosmo directly" >&2 ;;
@@ -206,11 +188,7 @@ need_cmd rm
 need_cmd tr
 
 platform_archive="$(detect_release_archive)" || {
-  if [ "$KOSMO_STATIC" -eq 1 ]; then
-    echo "install.sh: --static is currently available only for Linux amd64" >&2
-  else
-    echo "install.sh: no Kosmo release is available for $(uname -s)/$(uname -m)" >&2
-  fi
+  echo "install.sh: no Kosmo release is available for $(uname -s)/$(uname -m)" >&2
   exit 1
 }
 platform="${platform_archive%%:*}"
@@ -276,6 +254,10 @@ case "$platform" in
       echo "install.sh: release archive did not contain kosmo" >&2
       exit 1
     fi
+    # Older releases selected with KOSMO_VERSION shipped a standalone executable.
+    if [ -f "$extract_dir/libmerenda_nimkit.so" ]; then
+      install_command "$extract_dir/libmerenda_nimkit.so" libmerenda_nimkit.so
+    fi
     install_command "$extract_dir/kosmo" kosmo
     install_notices "$extract_dir"
     ;;
@@ -312,13 +294,6 @@ esac
 case "$platform" in
   macos)
     printf 'macos\n%s\n' "$KOSMO_BIN_DIR" > "$KOSMO_INSTALL_DIR/.kosmo-update"
-    ;;
-  linux)
-    if [ "$KOSMO_STATIC" -eq 1 ]; then
-      printf 'linux-static\n\n' > "$KOSMO_INSTALL_DIR/.kosmo-update"
-    else
-      printf 'linux\n\n' > "$KOSMO_INSTALL_DIR/.kosmo-update"
-    fi
     ;;
   *)
     printf '%s\n\n' "$platform" > "$KOSMO_INSTALL_DIR/.kosmo-update"

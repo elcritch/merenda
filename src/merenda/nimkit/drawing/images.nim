@@ -1,6 +1,6 @@
 import std/[hashes, os, tables]
 
-import figdraw
+import figdraw except parseSomePaint
 
 import ../core/types
 

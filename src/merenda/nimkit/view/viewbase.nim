@@ -1,6 +1,6 @@
 import std/tables
 when defined(merendaPersistentLayout):
-  import pkg/kiwiberry
+  from pkg/kiwiberry import Constraint, Solver, Variable
 else:
   from pkg/kiwiberry import Variable
 

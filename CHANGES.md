@@ -1,5 +1,21 @@
 # Changes
 
+## 0.37.2
+
+- The release builds of Kosmo, Fixpoint and Yoggy now use the same NimKit
+  shared library. Keep it beside the executables on Linux, FreeBSD and Windows.
+  Each Mac app includes its own copy. Linux amd64 now has one release archive.
+- Build the Windows releases on Ubuntu under Wine and verify the resulting
+  archives on Windows.
+- NimKit compiles faster by keeping Pixie's paint converter and KiwiBerry's
+  numeric converters out of unrelated modules. If your code relied on these
+  implicit conversions through NimKit, import `pixie` or `kiwiberry` directly.
+- Compiling Kosmo against the NimKit shared library skips FigDraw's OpenGL
+  and Vulkan renderers. Rebuild the library and bindings with `nim buildDynlib`
+  to pick up the narrower imports in the generated bindings.
+- FreeBSD can build and load the NimKit shared library with terminal support
+  enabled, including when building Kosmo.
+
 ## 0.37.1
 
 - `nim install_apps` now builds the selected apps before installing them.

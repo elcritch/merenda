@@ -250,7 +250,7 @@ Write-Output ('Installed ' + $link)
 proc build(app: InstallApp, buildDir: string, forRelease = false) =
   echo "Building ", app.name
   when defined(macosx):
-    if app.command == "kosmo":
+    if app.command == "kosmo" and not forRelease:
       var args = @["packaging/macos/install-local.sh", "build"]
       if app.sharedNimkit:
         args.add "--nimkit-dynlib"
@@ -259,23 +259,45 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
 
   createDir(buildDir)
   let
-    cacheDir = absolutePath("deps/.nimcache" / (app.command & "-local-build"))
+    cacheName =
+      if forRelease:
+        app.command & "-release-" & getEnv("MERENDA_MACOS_ARCH", hostCPU)
+      else:
+        app.command & "-local-build"
+    cacheDir = absolutePath("deps/.nimcache" / cacheName)
     binary = cacheDir / addFileExt(app.command, ExeExt)
   createDir(cacheDir)
   var flags = @["c", "--hints:off", "--nimcache:" & cacheDir, "--out:" & binary]
   if forRelease:
-    flags.add ["--opt:size", "--debugger:off"]
+    flags.add "--opt:size"
+    if app.command == "kosmo":
+      var version = getEnv("KOSMO_RELEASE_VERSION", "0.0.0")
+      version.removePrefix('v')
+      let revision = getEnv("GITHUB_SHA")
+      flags.add [
+        "--debugger:native",
+        "--lineTrace:off",
+        "--stackTrace:off",
+        "-d:nimStackTraceOverride",
+        "-d:moe.embedded",
+        "-d:KosmoVersion=" & version,
+        "-d:KosmoGitHashOverride=" & revision[0 ..< min(revision.len, 12)],
+      ]
+    else:
+      flags.add "--debugger:off"
     when defined(macosx):
       let arch = getEnv("MERENDA_MACOS_ARCH")
       if arch.len > 0:
         let cpu = (if arch == "x86_64": "amd64" else: arch)
         flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
     when defined(windows):
-      flags.add ["--passL:-static-libgcc", "--passL:-static-libstdc++"]
+      # MinGW's C++ linker can switch back to a dynamic pthread runtime after
+      # -static-libstdc++. Keep all compiler runtimes static for release builds.
+      flags.add "--passL:-static"
       if getEnv("KOSMO_WINDOWS_RENDERER") == "software":
         flags.add "-d:merenda.softwareRenderer"
   var library: string
-  if app.sharedNimkit:
+  if app.sharedNimkit or forRelease:
     let builtLibrary = buildDir.parentDir / nimkitLibraryName
     when defined(macosx):
       library = cacheDir / builtLibrary.extractFilename
@@ -305,12 +327,20 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
   run("nim", flags)
 
   when defined(macosx):
-    buildMacBundle(app, binary, buildDir, library)
+    if app.command == "kosmo":
+      # The release workflow packages Kosmo's plist, debugger symbols and entitlements.
+      moveFile(binary, buildDir / app.command)
+    else:
+      buildMacBundle(app, binary, buildDir, library)
   elif defined(linux) or defined(bsd) or defined(windows):
     when defined(linux) or defined(bsd):
       copyFile(app.icon, buildDir / app.icon.extractFilename)
     if app.command == "kosmo":
-      let docs = buildDir / "notices"
+      let docs =
+        if forRelease:
+          buildDir
+        else:
+          buildDir / "notices"
       createDir(docs / "text-library-licenses")
       copyFile("data/FONT-LICENSES.md", docs / "FONT-LICENSES.md")
       copyDir("data/font-licenses", docs / "font-licenses")
@@ -477,12 +507,12 @@ proc runApps(
       install(app, buildRoot / app.command)
 
 when isMainModule:
-  if paramCount() == 1 and paramStr(1) == "release":
+  if paramCount() == 2 and paramStr(1) == "release":
     for app in apps:
-      # The release workflow builds Kosmo separately with its own compiler.
-      if app.command != "kosmo":
+      if app.command == paramStr(2):
         build(app, absolutePath("build/release"), forRelease = true)
-    quit(QuitSuccess)
+        quit(QuitSuccess)
+    quit("Unknown release app: " & paramStr(2), QuitFailure)
   const usage =
     "Usage: install_local build|install fixpoint|yoggy|kosmo [...] [--skip-atlas]" &
     " [--skip-build (install only)]"

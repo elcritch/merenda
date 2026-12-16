@@ -1,7 +1,7 @@
 import std/[atomics, sets, strutils, tables]
 from std/unicode import toUpper
 
-import figdraw except CornerRadii
+import figdraw except CornerRadii, parseSomePaint
 from sigils/selectors import DynamicAgent
 
 import ../core/types

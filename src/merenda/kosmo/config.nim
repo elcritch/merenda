@@ -46,7 +46,7 @@ type KosmoConfig* = object ## User choices persisted by the standalone editor.
   justifyMarkdown*: bool
     ## Justify Markdown paragraphs with optimal (Knuth-Plass) line breaking.
 
-func defaultKosmoConfigPath*(): string =
+proc defaultKosmoConfigPath*(): string =
   ## Return the standalone editor's JSON configuration file path.
   getConfigDir() / "kosmo" / "config.json"
 

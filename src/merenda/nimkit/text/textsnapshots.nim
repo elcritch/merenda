@@ -2,7 +2,7 @@
 
 import std/[sets, unicode]
 
-import figdraw
+import figdraw except parseSomePaint
 
 import ./texttypes
 
