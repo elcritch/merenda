@@ -1,249 +1,169 @@
-# Merenda Work Plan
+# Merenda work plan
 
-Updated **2026-10-14**. Focus on reliable long-running Kosmo sessions and bounded
-memory use, then extend Tekton's authoring workflow.
+Start with lifecycle failures and long-running Kosmo sessions. Use measured
+workloads to prioritize memory and layout changes. The remaining sections
+cover application features, experiments and optional refactors.
 
-Architecture and API decisions live in [design](docs/design.md) and
-[layout](docs/layout.md). Test procedures, ownership contracts, and memory
-measurements live in [reliability](docs/reliability.md); workspace behavior is
-covered in [Kosmo workspace](docs/kosmo-workspace.md).
+Keep open work here. Record shipped behavior in the [guides](docs/design.md)
+and [changelog](CHANGES.md), and measurements in [benchmarks](docs/benchmarks/).
 
-## 1. Lifecycle and platform reliability — active
+## Lifecycle and platform reliability
 
-The bounded multi-window/terminal regression passes, and dedicated rendering
-works with ARC and ORC. The remaining work is to close platform lifecycle gaps
-and verify extended use.
+- [ ] **Idle Kosmo sessions.** Reproduce the [idle session test](tests/kosmo/lifetimes.nim)
+  on macOS with Nim 2.4.4. On 2026-12-16 it failed both on `43468b33` and
+  after the agent-session rebase. The application, manager, window and content
+  references survived close and reopen. Check standard-menu targets and native
+  dispatch captures with a windowless application under ARC. Preserve menu
+  commands between windows and verify native and in-window dispatch.
+- [ ] **Long sessions.** Extend the [resource lifetime checks](tests/integrations/resourcelifetimes.nim)
+  with multiple windows, terminals, Git refreshes, Markdown and editor tabs.
+  Capture descriptor types and the failing allocation for the 0.24.0
+  “Too many open files” report. The bounded runs have not reproduced it.
+  Compare children, owned workers, descriptors and memory after warmup.
+- [ ] **Native close.** Verify that Siwin's Windows and X11 OS-close paths wait
+  for GPU completion and renderer destruction before native teardown. Cover
+  repeated close and runtime shutdown. See [shutdown ownership](docs/reliability.md#renderer-shutdown-ownership).
+- [ ] **macOS activation.** Reproduce the local window order and foreground
+  failures in [native window activation](tests/integrations/nativewindowactivation.nim).
+  Check modal windows and context menus. Commit `52a84ee9` also failed locally
+  while CI run `36279008824` passed. Keep the ordering assertions intact.
+- [ ] **Linux watches.** Exercise dmon on newly created nested directories,
+  multiple windows, missed events and shutdown before removing forced polling.
+- [ ] **Animation workers.** Preserve dispatcher reuse and the [descriptor
+  regression](tests/nimkit/animations.nim). Before changing Chronos teardown
+  in Sigils, audit timers, signals, channels, locks and thread ownership.
+  Exercise shared clocks stopping in either order and immediate shutdown on
+  Linux and macOS under ARC and ORC.
 
-- [ ] Add an earlier close barrier in Siwin's Windows/X11 OS-close paths so GPU
-  completion and renderer destruction finish before native window teardown.
-  Cover OS-driven close, runtime shutdown, and repeated close in integration tests.
-- [ ] Run extended sessions with multiple windows, terminals, Git activity, and
-  Markdown. Track children, descriptors, owned workers, and memory after warmup;
-  investigate growth and turn reproducible failures into bounded regressions.
-- [ ] Reproduce the reported Kosmo 0.24.0 `Too many open files` crash with a mix
-  of editor files, Git diffs, and Markdown open. No stack trace was available;
-  the preceding layout warning does not establish the source of the exhausted
-  descriptors. The current branch passes eight repeated mixed-document lifetimes
-  with three Git refreshes per cycle and bounded descriptors/children in
-  `tests/integrations/resourcelifetimes.nim`. Terminal-watch, workspace-watch,
-  and Git-process cleanup code is unchanged from 0.24.0. Capture descriptor
-  types/counts and the failing allocation in an extended session; this report
-  remains unresolved.
-- [ ] Verify dmon's Linux recursion fix before removing Kosmo's forced polling
-  fallback. Exercise deep trees, multiple windows, missed events, and shutdown.
+## Kosmo sessions and readers
 
-**Completion evidence:** supported close paths preserve window lifetime through
-render cleanup, and repeated sessions return owned resources to their warmed
-baseline. Native Windows/Linux behavior needs validation beyond macOS results.
+- [ ] Verify [Codex and Claude Code hooks](docs/agent-sessions.md#optional-live-status)
+  with both clients. Open Kosmo mid-turn and simulate missed permission,
+  stop and interrupt events. Compare **Working** and **Needs input** with
+  Codex transcript events and verify that stale status clears.
+- [ ] Investigate the intermittent macOS Nim 2.2.12 timeout in
+  `Kosmo Git diff::summary and expanded files share wheel scrolling`.
+  Capture repository, patch, highlight, Markdown and layout work pending at
+  the first `waitForDiff()`. Keep its deadline. Nine retries and a full Kosmo
+  run passed after a rebuild without a behavior change.
 
-## 2. Memory and responsiveness — next
+## Memory and responsiveness
 
-Downloads are bounded, incremental render updates are compact, and streamed
-Markdown color updates now change local runs. The next step is to measure retained
-memory across the whole workspace and budget its caches.
+Use the [reliability guide](docs/reliability.md), [text measurements](docs/benchmarks/text-memory.md)
+and [workspace probe](tests/benchmark_memory.nim). Measure live bytes, peak
+overlap, allocation traffic and process RSS separately. Record workload,
+revision, backend and timing endpoints.
 
-- [ ] Profile representative workspaces using `tests/benchmark_memory.nim` and
-  longer sessions. Separate live allocations and cache contents from allocator
-  retention; measure decoded images, Markdown, Git diffs, and downloaded files.
-- [ ] Set aggregate cache budgets and eviction policies from those measurements.
-  Verify that closing documents releases their working sets and that reopening
-  evicted content recovers correctly.
-- [ ] Profile editing and scrolling with UTF-8 gap storage, worker layout, and
-  retained rendering together. Use the fragment/snapshot benchmarks to identify
-  remaining costs. Add general visible-range text layout only if profiling
-  shows it is needed.
-- [ ] Revisit suffix copying when streamed edits change Moe segment counts.
-  Merenda's adapter currently shifts the remainder of Moe's flat segment array
-  for each replacement; the isolated diagnostic took about 131/496 ms for
-  32k/64k rows when replacing seven segments per row with one. A chunked or
-  indexed segment representation would require reviewing Moe's consumers.
-  **Do not modify Moe or open a Moe PR for this work.** Record required Moe
-  changes here for a later decision. The URI batch optimization is implemented
-  entirely in Merenda's adapter.
+- [ ] **Workspace budgets.** Measure images, downloads, Markdown previews,
+  embedded views, Git diffs and long chat histories together. Account for
+  in-flight workers and renderer replicas. Set aggregate budgets, then test
+  eviction, release on close and recovery on reopen.
+- [ ] **Terminal search.** Stream rows from scrollback and bound the match
+  index. Preserve literal and regex matches across wraps, newlines, wide and
+  combining cells, case conversion, eviction and reset.
+- [ ] **Highlighting.** Measure Matter source extraction during edit bursts.
+  Compare versioned immutable sources with changed lines and lexical
+  checkpoints. Budget queued and in-flight bytes across editors while
+  preserving cancellation, fallback colors and completion.
+- [ ] **Git diff.** Share immutable patches by file and revision across
+  snapshots, sections and highlighting. Keep distinct visible and full-context
+  patches where necessary. Count styles and layouts alongside existing limits.
+- [ ] **Moe adapter.** Measure suffix movement when a replacement changes the
+  segment count. Replacing seven segments per row with one took about 131 ms
+  for 32k rows and 496 ms for 64k. Record any required Moe changes here for
+  separate review. Do not modify Moe or open a Moe PR for this work.
+- [ ] **Text layout.** Profile width-only reflows, gap edits and scrolling
+  with [fragments](tests/benchmark_render_fragments.nim) and
+  [snapshots](tests/benchmark_render_snapshots.nim). Check both font backends
+  and partial fallback. Revisit source reuse only with a measured benefit.
+  Preserve request coalescing and generation checks. Viewport-only layout
+  needs height estimation, navigation, selection and offscreen invalidation.
+- [ ] **Editing.** Extend attributed undo deltas to safe cases, coalesce typing
+  and composition, and budget history bytes. Compare shared chunks or a piece
+  table with gap storage for large edits and replay. Preserve delegate,
+  grouping, marked-text and [checkpoint semantics](docs/undo-history.md).
+- [ ] **Syntax spans.** Extend SynEdit's incremental path to multiline state
+  and custom highlighters. Evaluate borrowed Markdown highlights and a byte
+  callback only where ownership and conversion costs justify them. Keep rune
+  ranges public and reject offsets inside a multibyte rune.
 
-**Completion evidence:** cache growth is bounded under the chosen workload, with
-before/after memory and latency measurements and coverage for eviction/recovery.
+## Layout and interaction
 
-## 3. Tekton authoring — remaining work
+### Solver limits
 
-View, guide, constraint, and flat resource editing now share undo, validation, and
-save/reload workflows. Property edits reuse the preview graph; guide outlines,
-constraint endpoint highlights, and unsatisfied-constraint diagnostics are available.
-See [the review and measurements](docs/tekton-review.md).
+NimKit already budgets solves, partitions independent groups and retries
+after input changes. See the [constraint tests](tests/nimkit/constraints.nim)
+and [persistent layout experiment](docs/benchmarks/persistent-layout/README.md).
 
-- [ ] Add tree operations and editable inspectors for controllers and menus, and
-  collection editors for localization strings, key bindings, and theme rules.
-- [ ] Add visual reparenting, anchor handles, multi-selection, alignment, and snapping.
-- [ ] Add inspection and change tracking for an attached running application's
-  resource graph, including custom view and controller types.
-- [ ] Add ambiguity diagnostics and runtime conflict attribution to generated layout
-  inputs; current diagnostics report authored constraints that remain unsatisfied.
-- [ ] Extend the palette to the remaining container/model-backed controls with
-  explicit serialization contracts, and add application command/outlet wiring.
+- [ ] Profile oversized graphs and dense substitutions. The original stall
+  involved about 31,858 views and 249,000 rows or constraints. Check work
+  inside pivots and coefficient merges, including a single slow insertion.
+  Exercise tiny deterministic budgets, atomic frame publication, diagnostics
+  and suppression of unchanged failures.
+- [ ] Compare selective geometry stays and generated inputs against fresh
+  solves. Check cross-container constraints, hidden views and fitting.
+  Measure retained solver overhead, invalidation, priority ties and fallback
+  before widening [persistent layout](docs/layout-measurement.md#experimental-persistent-solver).
+- [ ] If profiling still points to KiwiBerry, evaluate reverse row indexes
+  and bulk merges of sorted coefficients. Seek approval before editing a dependency.
 
-**Completion evidence:** users can author a multi-window interface, wire its
-controllers and actions, and inspect the running application without losing history
-or live object identities.
+### DirectView
 
-## 4. Cleanup
+- [ ] Validate an editable shipping screen beyond [Kosmo About](src/merenda/kosmo/about.nim).
+  Check Apply as one undoable change, Cancel, conflicting external edits,
+  save recovery and stale callbacks after reopening. Exercise keyboard focus,
+  accessibility and [IME composition](tests/integrations/nativecomposition.nim)
+  across hiding and switching windows.
+- [ ] Repeat scrolling, editing and teardown with [buffered rows](tests/nimkit/directcollectiondemo.nim).
+  Measure mounted views, subscriptions, collection publication copies and
+  p50/p95 input-to-presentation latency. Compare the [buffered fixture](docs/benchmarks/intrinsic-buffered/README.md).
+  Publish platform and revision details before stabilizing the [API](docs/declarative-direct-views.md).
 
-Five independent options from the 2026-10-14 Astra review, ordered by suggested
-implementation priority. Estimates are net production LOC removed after adding
-helpers and adapters; tests are excluded. Combined estimated reduction:
-**385–515 LOC**.
+### Declarative dragging
 
-- [ ] **Simplify SVG stroke parsing — 105–120 LOC; small effort.** In
-  `src/merenda/nimkit/drawing/svgpathloader.nim`, replace `strokeSegments`' full
-  SVG decoder with a reader for the absolute `M/L/C/Q/Z` commands already emitted
-  by `normalizePathArcs`. Preserve transforms, quadratic/cubic segment types,
-  zero-length line suppression, subpath closure, and incomplete-result fallback.
-  Cover relative and reflected commands, arcs, and multiple closed subpaths.
-- [ ] **Share button painting — 60–85 LOC; small–medium effort.** In
-  `src/merenda/nimkit/controls/buttons.nim`, extract shared choice/push painting
-  helpers for ButtonCell and Button. Keep caller-specific style resolution,
-  property proc boundaries, widget hover interpolation, matrix-cell state,
-  focus rings, icon/text placement, and active field-editor behavior.
-- [ ] **Consolidate Kosmo command dispatch — 55–75 LOC; small–medium effort.**
-  In `src/merenda/kosmo/application_editor.nim`, share action execution between
-  `KosmoEditorCommandDispatch` and `KosmoEditorPaneCommandDispatch` through an
-  explicit editor/pane context and thin protocol adapters. Preserve pane-document
-  versus buffer saving, standalone-view fallbacks, focused-group routing, and
-  selection synchronization. Keep Markdown read-only handling in its adapter.
-- [ ] **Share shortcut JSON loading — 35–55 LOC; small effort.** Reuse the
-  validation and atomic replacement workflow in
-  `src/merenda/nimkit/responder/keybindingjson.nim` from
-  `src/merenda/kosmo/shortcuts.nim`, with narrow sequence-parser and insertion
-  hooks and shared prefix comparison. Preserve Kosmo's profile/platform parsing
-  and duplicate rejection, NimKit's exact-sequence replacement, diagnostics,
-  allowed-command checks, and null/empty-array disabling.
-- [ ] **Share picker-button popup behavior — 130–180 LOC; medium effort.** In
-  `src/merenda/nimkit/controls/datepickers.nim`, use a private GUI base for Date,
-  Time, and DateTime button popup lifecycle, events, and common accessibility
-  behavior. Keep typed values, property setters, selection callbacks, and
-  accessibility value text concrete. Preserve stale-host guards, failed-open
-  cleanup, responder restoration, presentation switching, and open-state
-  invalidation. Retain Date's immediate selection and Time/DateTime's draft/Done
-  semantics; cover stale dismissals and presentation changes while open.
+- [ ] Profile preparation, movement and settlement in the [discrete drag implementation](docs/declarative-dragging.md).
+  Test variable heights, nested stacks, failed candidate solves and stale
+  revisions. Compare detached geometry with the committed result. Budget the
+  whole gesture, cap cached previews and evaluate the final pointer position.
+- [ ] Add autoscroll, keyboard equivalents, announcements and reduced motion.
+  Refresh or cancel on viewport, scale, font and appearance changes. Validate
+  virtualized target geometry without mounting every row.
+- [ ] Explore explicit creation and deletion targets, chaining and interpolation.
+  Start with two endpoints, ties and degenerate cases before 2D interpolation.
+  Keep previews separate from the model and commit one undoable transition.
+- [ ] For continuous controls, test bounded geometry-only optimization with
+  warm starts, explicit constraints and scaling. Reject non-finite or infeasible
+  results. Keep the last feasible state or cancel on exhaustion. Preserve
+  [Dragology attribution](docs/licenses/dragology.txt).
 
-**Completion evidence:** measure net LOC after each refactor and preserve behavior
-through the relevant existing NimKit/Kosmo tests and focused regression coverage.
-Keep public property hooks and ownership boundaries intact.
+## Tekton authoring
 
-### Shared collection caching and small helpers
+Build on the [authoring workflow and measurements](docs/tekton-review.md).
 
-PR #164 is narrowed to TableModel/ArrayController storage and arrangement caches,
-a small private template for arrangement dispatch, and reuse of existing ObjectValue
-accessors. The broader provider, snapshot, selection, reuse, and pointer migration
-was removed: it added 255 net production lines and did not justify its additional
-abstractions. The original 1,200–1,600 LOC-reduction forecast is withdrawn; those
-larger migrations are deferred rather than assumed to be follow-up work.
-The shared storage keeps mutation bookkeeping explicit so batching appends and
-removals does not repeatedly allocate identity tables.
+- [ ] Edit controller and menu trees, localization strings, bindings and theme rules.
+- [ ] Add visual reparenting, anchor handles, multi-selection, alignment and snapping.
+- [ ] Extend the palette to model-backed controls with serialization contracts.
+  Wire controllers, actions and outlets across a multi-window document.
+- [ ] Attach to a running application and track external changes, including
+  custom types, without losing history or live object identity.
+- [ ] Diagnose ambiguous layouts and attribute conflicts to generated inputs.
+  Measure complex layouts, assets and native rendering.
 
-- [x] **Shared collection cache.** Use private `ItemCollection[T]` value state for
-  a lazy source/visible identity table, reusable hidden/filter/sort arrangement,
-  incremental identity updates, and revision tracking. Keep model records,
-  lookup errors, comparison policies, edit writeback, and notification boundaries
-  concrete.
-- [x] **Small shared template.** Share only the cached-arrangement guard and
-  sorted/unsorted dispatch through `arrangeWithDescriptors`. Keep comparator
-  closures in separate sorted helpers so cached reads and unsorted rebuilds do
-  not allocate environments. Each model keeps its public sorting/filtering APIs.
-- [x] **Reuse established accessors.** Replace five copies of model-field type
-  checks with ObjectValue's typed optional accessors and borrowed field values.
-  Preserve absent/wrong-type defaults, and read document-tab style classes once
-  per projection.
+## Optional refactors
 
-**Evidence:** the repeated-query regression evaluates three source items across
-100 iterations of count/item/identity queries: filter calls fall from 1,200 to
-three until mutation invalidates the cache. This is an operation-count test, not
-a wall-clock benchmark. Coverage also checks filter refreshes, exception retries,
-duplicate identities, mixed mutations, payload borrowing, buffer reuse, typed
-field defaults, and existing widget bindings. `tests/benchmark_itemcollections.nim`
-measures controller/table append and removal batches, cold and warm identity
-queries, sorted/filtered refreshes, cached reads, and arranged-row exports.
-It measures refreshes both with and without an immediate identity query;
-allocation counts can be collected separately with `-d:nimAllocStats`.
-
-The final collection API exposes source `len`, borrowed `[]`/`items`/`pairs`,
-indexed field assignment through `[]=`, and owner-level `arrangedItems`
-traversal. The owner refreshes before yielding,
-so traversal consumers never prepare caches manually. The shared arrangement
-remains a sequence for sorting and random access. Arranged-row exports reserve
-their output capacity once.
-
-Astra's review identified a selective-visibility regression: a first arranged
-identity query indexed all hidden source identities. Arranged lookups now create
-entries only for visible identifiers, defer source positions until a source
-query, and use generations to reject stale positions without scanning hidden
-entries. Partial entries retain unknown source positions across insertions and
-moves; deletion removes only the affected identity. Tests cover these partial
-states, hidden-first duplicates, and a cold visible-lookup allocation bound.
-
-The generation stamp adds one `Natural` per identity entry (8 bytes on this
-platform; `ItemIndexes` grows from 16 to 24 bytes). Source lookup still builds a
-full identity cache on first use and can cost more than scanning near the front;
-controller appends retain an additional owned identifier key. These are explicit
-cache tradeoffs, rather than a claim that every workload improves.
-
-Benchmark timings use release/ARC builds, identical dependencies, alternating
-main/PR runs, and matching result checksums. Allocation counts come from separate
-instrumented builds. The permanent harness includes one-visible-of-100,000 cold
-and repeated identity queries so the review regression remains measurable.
-[PR #164](https://github.com/elcritch/merenda/pull/164) records the comparison
-against the committed source. Local timings are diagnostic, not CI thresholds.
+- [ ] Share remaining Button and ButtonCell choice painting while preserving
+  hover, focus, matrix state, editor behavior and icon placement.
+- [ ] Share editor and pane command execution while keeping focused-group
+  routing, selection, read-only Markdown and document-specific saves intact.
+- [ ] Share shortcut JSON validation and atomic loading. Keep platform parsing,
+  duplicate policies, prefix checks, diagnostics and disabled bindings distinct.
+- [ ] Share date and time popup lifecycle, accessibility and focus restoration.
+  Preserve immediate date selection and draft-based time controls. Test stale
+  dismissals, failed opens and presentation changes.
 
 ## Validation
 
-- [ ] Follow up on [Kosmo's optional Codex and Claude Code hooks](docs/agent-sessions.md#optional-live-status).
-  Check setup for both clients and verify that **Working** and **Needs input**
-  stay accurate when Kosmo opens mid-turn or misses a permission, stop, or
-  interrupt event. Compare hook status with Codex transcript events.
-
-### NimKit test audit: unresolved validation
-
-- [ ] Investigate native window ordering on the local macOS desktop. The
-  streaming-memory follow-up's full run and isolated integration retry failed
-  `nativeDocumentOrder(windows) == before` and `waitForNativeFront` in
-  `tests/integrations/nativewindowactivation.nim`. The same activation tests
-  also failed on Merenda commit `52a84ee9` with the same dependency checkouts.
-  That commit's GitHub Actions run `36279008824` passed. A 2026-09-29 full run
-  again failed `waitForNativeFront` at line 147 while the other three shared
-  runners passed. Reproduce desktop activation and modal/context-menu ordering
-  before changing window code or weakening the assertions; the local failure is
-  not explained yet.
-- [ ] Audit macOS standard-menu application lifetime. A freshly created
-  `Application` remains alive under ARC even without windows: it owns its
-  default menu, whose items target the application, and the native-menu
-  dispatch closure also captures it. Decide the intended owner and teardown
-  boundary before changing menu target retention; menu-created action targets
-  may need to remain owned. Cover both native and in-window menu dispatch.
-- [ ] Review eventual Chronos dispatcher teardown in Sigils. Main now retains
-  the shared animation worker between clock users, avoiding the per-restart
-  descriptor growth seen in PR #118's older Linux CI run 36078254071. Preserve
-  that fix and the enabled `repeated Chronos clock starts reuse dispatcher
-  descriptors` regression in `tests/nimkit/animations.nim`. Before replacing
-  process-lifetime reuse with full teardown, review thread-local dispatcher
-  ownership, pending timers/signals, channel and lock cleanup, and reclamation
-  of the shared thread allocation. Validate repeated starts, shared users
-  stopping in either order, active timers, and immediate shutdown on Linux and
-  macOS under ARC/ORC. This is follow-up lifecycle work, not a claim that the
-  old restart leak still reproduces on the rebased branch.
-- [ ] Investigate intermittent Kosmo Git-diff completion during full-suite
-  validation. On macOS with Nim 2.2.12, `summary and expanded files share wheel
-  scrolling` failed at its initial `panel.waitForDiff()` both in the full run
-  and a standalone retry, then passed nine focused runs and a complete Kosmo
-  run after rebuilding without a behavior change. Keep the regression and its
-  deadline intact.
-  Reproduce with `atlas-run tests kosmo`, or filter the compiled shared runner
-  with `Kosmo Git diff::summary and expanded files share wheel scrolling`.
-  Capture pending repository, patch/highlight, Markdown, and background-layout
-  work at the timeout to establish whether a completion is lost or relayout
-  does not converge. No root cause or large rewrite has been established;
-  review that evidence before changing worker/layout ownership.
-
-For each code increment, run the relevant shared runner and `atlas-run tests`.
-Compile examples with `atlas-run tests --compile-only examples/all_compile.nim`.
-Ownership changes also need ARC/ORC sanitizer coverage from the reliability
-guide. Record platform limitations and measured outcomes with the change;
-keep this plan focused on unfinished work.
+Run the relevant shared runner and `atlas-run tests` for code changes. Compile
+examples with `atlas-run tests --compile-only examples/all_compile.nim`.
+Use the [ownership sanitizer checks](docs/reliability.md#ownership-sanitizers)
+for lifetime changes. Document platform gaps and keep unresolved tests enabled.

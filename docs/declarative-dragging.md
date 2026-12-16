@@ -97,8 +97,8 @@ scheduler. Geometry tests and pointer-dispatch tests are part of `tests/tnimkit.
 
 ## Port scope
 
-This is the first native, discrete milestone from [the roadmap](../TODO-dragology.md).
-It supports single-pointer, single-window finite alternatives, nearest selection,
+The [dragging plan](../PLAN.md#declarative-dragging) tracks the remaining work.
+The native implementation supports single-pointer, single-window finite alternatives, nearest selection,
 floating, and translation transitions. It does not yet implement Dragology's
 continuous `vary` optimizer, `between` interpolation, behavior chaining, creation
 or explicit deletion targets, arbitrary path morphing, or native pasteboard DnD.

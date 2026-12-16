@@ -6,8 +6,8 @@ and may change incompatibly without a stability promise.
 A DirectView body creates or reuses NimKit views and configures them through
 their existing APIs. Controllers own application operations and collection
 structure, and bindings connect changes to the appropriate views.
-The [DirectView roadmap](../TODO-declarative.md) tracks correctness fixes,
-recovery from interrupted updates, and native application validation.
+The [DirectView plan](../PLAN.md#directview) covers validation on an editable
+application screen and the evidence needed to stabilize the API.
 
 ## Current prototype: collections and owned components
 

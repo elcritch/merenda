@@ -2,7 +2,7 @@
 
 This document summarizes the architecture that is already in place for
 Merenda's pure Nim UI layer. It keeps the completed work in a stable design
-form, while `PLAN.md` tracks what still needs to be done.
+form, while the [work plan](../PLAN.md) tracks what still needs to be done.
 
 For detailed layout input, invalidation, cache, and solver design, see
 [`docs/layout.md`](layout.md).
