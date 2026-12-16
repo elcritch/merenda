@@ -46,6 +46,12 @@ type
 
   AgentKeyEquivalentHandler* = proc(event: KeyEvent): bool {.closure.}
 
+  PromptQueue = object
+    prompts: seq[string]
+    selected: int
+    paused, editing: bool
+    savedDraft: string
+
   KosmoAgentPanel* = ref object of View
     markdownView*: MarkdownView
     composer*: TextEditor
@@ -55,7 +61,10 @@ type
     client: AgentSessionClient
     sending*, stopping, pumping, composingNew, awaitingTranscript: bool
     liveStatus*: string
-    drafts: Table[AgentKey, string]
+    drafts: Table[AgentKey, tuple[text: string, queue: PromptQueue]]
+    pending: PromptQueue
+    pendingButton*: PopupMenuButton
+    queueButton*, editButton*, removeButton*, resumeButton*: Button
     sessionButton*: PopupMenuButton
     chatSplit*: SplitView
     historyPane: ChatPane
@@ -105,6 +114,8 @@ type
     pendingSearchRange: Option[TextRange]
 
 proc refresh*(panel: KosmoAgentPanel)
+proc sendNext(panel: KosmoAgentPanel)
+proc syncPending(panel: KosmoAgentPanel)
 
 func sessionStatus(panel: KosmoAgentPanel): AgentSessionStatus =
   result = panel.statuses.getOrDefault(panel.session.key)
@@ -161,26 +172,52 @@ proc currentSummary(panel: KosmoAgentPanel): AgentSessionSummary =
     title: panel.session.title,
   )
 
-proc canSend(panel: KosmoAgentPanel): bool =
-  panel.client.isOpen() and not panel.closed and not panel.sending and
-    not panel.switchingChat and panel.session.errorMessage.len == 0 and
-    (panel.session.path.len == 0 or panel.session.id.len > 0) and
-    panel.composer.stringValue().strip().len > 0
+func busy(panel: KosmoAgentPanel): bool =
+  panel.sending or panel.sessionStatus().activity in {caWorking, caWaiting}
 
-proc composerChanged(panel: KosmoAgentPanel, sender: DynamicAgent) {.slot.} =
-  if panel.closed or panel.sending:
-    return
-  panel.sendButton.enabled = panel.canSend()
-  # A newer transcript must not redirect a draft to a different conversation.
-  if panel.composer.stringValue().len > 0 and not panel.switchingChat and
-      panel.query.selected.id.len == 0:
-    if panel.session.id.len > 0:
+proc acceptsPrompt(panel: KosmoAgentPanel): bool =
+  panel.client.isOpen() and not panel.closed and not panel.stopping and
+    not panel.switchingChat and panel.session.errorMessage.len == 0 and
+    (panel.session.path.len == 0 or panel.session.id.len > 0)
+
+proc canSend(panel: KosmoAgentPanel): bool =
+  panel.acceptsPrompt() and panel.composer.stringValue().strip().len > 0
+
+proc syncSubmission(panel: KosmoAgentPanel) =
+  let
+    editing = panel.pending.editing
+    action = (
+      if editing: "Save"
+      elif panel.busy() or panel.pending.prompts.len > 0: "Queue"
+      else: "Send"
+    )
+    enabled = panel.canSend()
+  panel.queueButton.hidden = not panel.sending
+  panel.queueButton.title = action
+  panel.queueButton.enabled = panel.sending and enabled
+  panel.sendButton.title = (if panel.sending: "Stop" else: action)
+  panel.sendButton.enabled =
+    (if panel.sending: not panel.stopping and not panel.closed else: enabled)
+
+proc pinChat(panel: KosmoAgentPanel) =
+  if panel.query.selected.id.len == 0:
+    if panel.session.id.len == 0:
+      panel.composingNew = true
+    else:
       panel.query.selected = panel.currentSummary()
       if panel.loading:
         # A follow-latest read may already be returning a different session.
         panel.refresh()
-    else:
-      panel.composingNew = true
+
+proc composerChanged(panel: KosmoAgentPanel, sender: DynamicAgent) {.slot.} =
+  if panel.closed:
+    return
+  panel.syncSubmission()
+  if panel.sending:
+    return
+  # A newer transcript must not redirect a draft to a different conversation.
+  if panel.composer.stringValue().len > 0 and not panel.switchingChat:
+    panel.pinChat()
 
 proc moveSpinner(panel: KosmoAgentPanel, owner: Responder) {.slot.} =
   # A tab can be detached or moved to another window during a turn.
@@ -213,16 +250,16 @@ proc syncControls(panel: KosmoAgentPanel) =
   panel.chatList.enabled = available
   panel.newChatButton.enabled =
     available and not panel.switchingChat and panel.client.isOpen()
+  panel.resumeButton.enabled = not panel.pending.editing and panel.acceptsPrompt()
   panel.composer.editable =
-    available and panel.client.isOpen() and
+    not panel.closed and panel.client.isOpen() and
     (not panel.switchingChat or panel.hasSnapshot)
-  panel.sendButton.title = (if panel.sending: "Stop" else: "Send")
-  panel.sendButton.enabled =
-    (if panel.sending: not panel.stopping and not panel.closed
-    else: panel.canSend())
+  panel.syncSubmission()
   panel.composerLabel.text = (
-    if panel.sendFailed: "Message failed · See details above"
+    if panel.pending.editing: "Editing pending prompt · " & SendShortcut & " to save"
+    elif panel.sendFailed: "Message failed · See details above"
     elif panel.liveStatus.len > 0: panel.liveStatus
+    elif panel.busy() or panel.pending.prompts.len > 0: SendShortcut & " to queue"
     else: "Message " & $panel.session.provider & "  ·  " & SendShortcut & " to send"
   )
   panel.composerLabel.toolTip =
@@ -348,7 +385,9 @@ proc render(panel: KosmoAgentPanel, scroll: ChatScroll = csKeep, reveal = "") =
     else:
       let root =
         (if panel.session.cwd.len > 0: panel.session.cwd else: panel.projectPath)
-      panel.session.chatMarkdown(root, panel.positions, panel.expanded, panel.groups)
+      panel.session.chatMarkdown(
+        root, panel.positions, panel.expanded, panel.groups, active = panel.busy()
+      )
   if panel.sendFailed:
     source.add "\n\n**" & $panel.session.provider &
       " could not finish this message**\n\n"
@@ -487,6 +526,73 @@ proc restoreDraft(editor: TextEditor, draft: string) =
   editor.stringValue = draft
   editor.syncComposerStyle(restored = true)
 
+proc syncPending(panel: KosmoAgentPanel) =
+  # Rebuild only on queue changes. Streaming output must leave an open menu alone.
+  let
+    count = panel.pending.prompts.len
+    editing = panel.pending.editing
+    menu = panel.pendingButton.menu()
+  menu.clear()
+  if count == 0:
+    panel.pending = PromptQueue()
+  else:
+    panel.pending.selected = min(panel.pending.selected, count - 1)
+    let offset = panel.pending.selected
+    let label = (if panel.pending.paused: "Paused " else: "Pending ")
+    panel.pendingButton.title =
+      label & $(offset + 1) & "/" & $count & " · " &
+      panel.pending.prompts[offset].strip().firstLine().truncated(80)
+    for i, prompt in panel.pending.prompts:
+      let action = actionSelector(sig"kosmo.selectPendingPrompt")
+      let item =
+        newMenuItem($(i + 1) & ". " & prompt.strip().firstLine().truncated(90), action)
+      item.validates = false
+      item.state = (if i == offset: bsOn else: bsOff)
+      item.target = newActionTarget(action, panel, i) do(
+        panel: KosmoAgentPanel, index: int, sender: DynamicAgent
+      ):
+        if not panel.closed and not panel.pending.editing and
+            index < panel.pending.prompts.len:
+          panel.pending.selected = index
+          panel.syncPending()
+      menu.add(item)
+  panel.pendingButton.hidden = count == 0
+  panel.pendingButton.enabled = not editing
+  panel.editButton.hidden = count == 0
+  panel.editButton.title = (if editing: "Cancel" else: "Edit")
+  panel.removeButton.hidden = count == 0
+  panel.resumeButton.hidden = not panel.pending.paused
+  panel.composer.superview().needsLayout = true
+  panel.syncControls()
+
+proc finishEdit(panel: KosmoAgentPanel) =
+  if panel.pending.editing:
+    panel.pending.editing = false
+    panel.composer.restoreDraft(move panel.pending.savedDraft)
+
+proc editPending(panel: KosmoAgentPanel) =
+  if panel.closed or panel.pending.prompts.len == 0:
+    return
+  if panel.pending.editing:
+    panel.finishEdit()
+  else:
+    panel.pending.savedDraft = panel.composer.stringValue()
+    panel.pending.editing = true
+    panel.composer.restoreDraft(panel.pending.prompts[panel.pending.selected])
+  panel.syncPending()
+  let owner = panel.window()
+  if owner of Window:
+    discard Window(owner).makeFirstResponder(panel.composer.textView())
+  panel.sendNext()
+
+proc removePending(panel: KosmoAgentPanel) =
+  if panel.closed or panel.pending.prompts.len == 0:
+    return
+  panel.finishEdit()
+  panel.pending.prompts.delete(panel.pending.selected)
+  panel.syncPending()
+  panel.sendNext()
+
 proc displayChat(panel: KosmoAgentPanel, session: AgentSession) =
   let sameSession = panel.hasSnapshot and panel.session.key == session.key
   let follow = panel.followsLatest()
@@ -495,13 +601,17 @@ proc displayChat(panel: KosmoAgentPanel, session: AgentSession) =
     panel.expanded.clear()
     panel.sendFailed = false
     let draft = panel.composer.stringValue()
-    if draft.len > 0:
-      panel.drafts[panel.session.key] = draft
-    else:
-      panel.drafts.del(panel.session.key)
+    if draft.len > 0 or panel.pending.prompts.len > 0:
+      # Returning to another chat never starts a turn on its own.
+      panel.pending.paused = panel.pending.prompts.len > 0
+      panel.drafts[panel.session.key] = (draft, move panel.pending)
   panel.session = session
   if not sameSession:
-    panel.composer.restoreDraft(panel.drafts.getOrDefault(panel.session.key))
+    var saved: tuple[text: string, queue: PromptQueue]
+    discard panel.drafts.pop(panel.session.key, saved)
+    panel.pending = move saved.queue
+    panel.composer.restoreDraft(saved.text)
+    panel.syncPending()
   panel.hasSnapshot = true
   panel.rebuildSessionMenu()
   panel.updateHistory()
@@ -567,6 +677,11 @@ proc sessionsFinished(
       if panel.query.selected.id.len > 0 and session.key == panel.query.selected.key:
         panel.query.selected.path = session.path
       panel.applySessions(sessions, session)
+    if panel.pending.prompts.len > 0 and not panel.pending.paused and
+        session.key == panel.session.key and session.turnAborted:
+      panel.pending.paused = true
+      panel.syncPending()
+    panel.sendNext()
     if panel.refreshPending and getMonoTime() >= panel.refreshDeadline:
       panel.refresh()
 
@@ -631,7 +746,11 @@ proc handleHookEvent*(panel: KosmoAgentPanel, event: AgentHookEvent): bool =
     status.applyHookEvent(event)
     panel.statuses[key] = status
     if key == panel.session.key:
-      panel.syncActivity()
+      if event.name in ["Interrupt", "SessionEnd"] and panel.pending.prompts.len > 0:
+        panel.pending.paused = true
+        panel.syncPending()
+      else:
+        panel.syncControls()
   if event.name in
       ["UserPromptSubmit", "Stop", "Interrupt", "SessionStart", "SessionEnd"] or
       event.changesFiles() or key != panel.session.key:
@@ -684,6 +803,9 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
     panel.client.stopChat()
   panel.cancelArrival()
   panel.closed = true
+  panel.drafts.clear()
+  panel.pending = PromptQueue()
+  panel.pendingButton.menu().clear()
   panel.sending = false
   panel.loading = false
   panel.refreshPending = false
@@ -879,7 +1001,26 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
         74.0'f32, max(32.0'f32, (bounds.size.height + ChatToolbarHeight) * 0.12'f32)
       )
       composerY = rowY - 6 - height
-      labelWidth = max(0.0'f32, composerWidth - sendWidth - newWidth - 3 * gap)
+      queueWidth = (if panel.sending: sendWidth + gap else: 0.0'f32)
+      labelWidth =
+        max(0.0'f32, composerWidth - sendWidth - newWidth - queueWidth - 3 * gap)
+      right = bounds.size.width - inset
+      pendingHeight = (if panel.pending.prompts.len > 0: 34.0'f32 else: 0.0'f32)
+    panel.queueButton.setFrameFromLayout(
+      rect(right - 2 * sendWidth - gap, rowY, sendWidth, 28)
+    )
+    if pendingHeight > 0:
+      let y = composerY - pendingHeight
+      var x = right
+      for button in [panel.removeButton, panel.editButton, panel.resumeButton]:
+        if not button.isHidden:
+          let width = min(74.0'f32, composerWidth * 0.20'f32)
+          x -= width
+          button.setFrameFromLayout(rect(x, y, width, 28))
+          x -= gap
+      panel.pendingButton.setFrameFromLayout(
+        rect(inset, y, max(0.0'f32, x - inset), 28)
+      )
     panel.composer.setFrameFromLayout(rect(inset, composerY, composerWidth, height))
     panel.newChatButton.setFrameFromLayout(rect(inset, rowY, newWidth, 28))
     panel.composerLabel.hidden = labelWidth < 64
@@ -890,7 +1031,7 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
       rect(bounds.size.width - inset - sendWidth, rowY, sendWidth, 28)
     )
     panel.markdownView.setFrameFromLayout(
-      rect(0, 0, bounds.size.width, max(composerY - 6, 0))
+      rect(0, 0, bounds.size.width, max(composerY - pendingHeight - 6, 0))
     )
 
 protocol AgentReaderPresentation of KosmoReaderPresentationProtocol:
@@ -970,13 +1111,8 @@ proc newChatItem(panel: BackRef[KosmoAgentPanel], provider: AgentProvider): Menu
     if not panel.isNil:
       panel{}.startNewChat(provider)
 
-proc sendMessage*(panel: KosmoAgentPanel): bool =
-  ## Send to the displayed conversation, including in Follow latest mode.
-  if not panel.canSend():
-    return
-  let
-    prompt = panel.composer.stringValue()
-    provider = panel.session.provider
+proc beginPrompt(panel: KosmoAgentPanel, prompt: string) =
+  let provider = panel.session.provider
   panel.checking = false
   panel.refreshPending = false
   panel.sendFailed = false
@@ -985,8 +1121,7 @@ proc sendMessage*(panel: KosmoAgentPanel): bool =
   panel.pumping = true
   panel.composingNew = false
   panel.liveStatus = $provider & " · Starting…"
-  panel.drafts.del(panel.session.key)
-  panel.composer.stringValue = ""
+  panel.composer.superview().needsLayout = true
   if panel.session.title.len == 0:
     panel.session.title = prompt.firstLine().truncated(80)
   panel.query.selected = panel.currentSummary()
@@ -997,6 +1132,37 @@ proc sendMessage*(panel: KosmoAgentPanel): bool =
   panel.positions = panel.session.chatPositions()
   panel.render(csArrival)
   panel.client.sendPrompt(panel.query, panel.session.key, prompt)
+
+proc sendNext(panel: KosmoAgentPanel) =
+  if panel.pending.prompts.len == 0 or panel.pending.paused or panel.pending.editing or
+      panel.busy() or panel.loading or not panel.acceptsPrompt():
+    return
+  let prompt = panel.pending.prompts[0]
+  panel.pending.prompts.delete(0)
+  panel.pending.selected = max(0, panel.pending.selected - 1)
+  panel.syncPending()
+  panel.beginPrompt(prompt)
+
+proc sendMessage*(panel: KosmoAgentPanel): bool =
+  ## Submit to this chat. Only an explicit submission enters the queue.
+  if not panel.canSend():
+    return
+  let prompt = panel.composer.stringValue()
+  if panel.pending.editing:
+    panel.pending.prompts[panel.pending.selected] = prompt
+    panel.finishEdit()
+    panel.syncPending()
+    panel.sendNext()
+  else:
+    panel.composer.stringValue = ""
+    if panel.busy() or panel.pending.prompts.len > 0:
+      if not panel.sending:
+        panel.pinChat()
+      panel.pending.prompts.add prompt
+      panel.syncPending()
+      panel.sendNext()
+    else:
+      panel.beginPrompt(prompt)
   true
 
 proc stopChat*(panel: KosmoAgentPanel) =
@@ -1016,22 +1182,24 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
     panel.session.path = ""
     panel.query.selected = panel.currentSummary()
   let status = $panel.session.provider & " · " & update.activity
-  if not update.done and update.replyDelta.len == 0 and panel.liveStatus == status:
+  if not update.done and not update.hasChanges() and panel.liveStatus == status:
     return
   panel.liveStatus = status
-  if update.replyDelta.len > 0:
+  if update.hasChanges():
     let follow = panel.followsLatest()
-    panel.session.prompts.updateLiveReply(update.replyOffset, update.replyDelta)
+    panel.session.prompts.applyChatUpdate(update)
     panel.positions = panel.session.chatPositions()
     panel.render((if follow: csArrival else: csKeep))
   if update.done:
     panel.sending = false
+    panel.composer.superview().needsLayout = true
     # Cancellation and process errors may arrive without a final Stop hook.
     if panel.sessionStatus().activity in {caWorking, caWaiting}:
       panel.statuses.del(panel.session.key)
     panel.stopping = false
     panel.liveStatus = ""
     if update.stopped or update.error.len > 0 or panel.session.id.len == 0:
+      panel.session.prompts.interruptCommands(update.stopped)
       panel.liveStatus = (
         if update.stopped: "Stopped"
         elif update.error.len > 0: update.error
@@ -1040,7 +1208,15 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
       if panel.session.prompts[^1].items.len == 0:
         let draft = panel.session.prompts.pop().text
         panel.positions = panel.session.chatPositions()
-        panel.composer.restoreDraft(draft)
+        if panel.pending.prompts.len == 0 and panel.composer.stringValue().len == 0:
+          panel.composer.restoreDraft(draft)
+        else:
+          panel.pending.prompts.insert(draft, 0)
+          if panel.pending.editing:
+            inc panel.pending.selected
+      if panel.pending.prompts.len > 0:
+        panel.pending.paused = true
+        panel.syncPending()
       panel.composingNew = panel.session.id.len == 0
       if panel.composingNew:
         panel.session.title = ""
@@ -1080,6 +1256,11 @@ proc newKosmoAgentPanel*(
     newChatButton: newPopupMenuButton("New chat", newMenu("New chat")),
     sendButton: newButton("Send"),
     composerLabel: newLabel(),
+    pendingButton: newPopupMenuButton("Pending", newMenu("Pending prompts")),
+    queueButton: newButton("Queue"),
+    editButton: newButton("Edit"),
+    removeButton: newButton("Remove"),
+    resumeButton: newButton("Resume"),
     chatSplit: newHorizontalSplitView(),
     chatList: newChatList(),
     chatFilter: newTextField(),
@@ -1168,7 +1349,8 @@ proc newKosmoAgentPanel*(
     result.historyPane.addSubview(view)
   for view in [
     View(result.markdownView), result.composer, result.composerLabel, result.sendButton,
-    result.newChatButton,
+    result.newChatButton, result.pendingButton, result.queueButton, result.editButton,
+    result.removeButton, result.resumeButton,
   ]:
     conversation.addSubview(view)
   for view in [
@@ -1176,6 +1358,32 @@ proc newKosmoAgentPanel*(
     result.statusLabel, result.refreshButton, result.latestButton, result.chatSplit,
   ]:
     result.addSubview(view)
+  result.pendingButton.accessibilityIdentifier = "kosmo.agent.pending"
+  result.pendingButton.toolTip = "Select a pending prompt to edit or remove"
+  result.queueButton.accessibilityIdentifier = "kosmo.agent.queue"
+  result.queueButton.action = actionSelector(sig"kosmo.queuePrompt")
+  result.queueButton.target = newActionTarget(result.queueButton.action, result) do(
+    panel: KosmoAgentPanel, sender: DynamicAgent
+  ):
+    discard panel.sendMessage()
+  result.editButton.action = actionSelector(sig"kosmo.editPrompt")
+  result.editButton.target = newActionTarget(result.editButton.action, result) do(
+    panel: KosmoAgentPanel, sender: DynamicAgent
+  ):
+    panel.editPending()
+  result.removeButton.action = actionSelector(sig"kosmo.removePrompt")
+  result.removeButton.target = newActionTarget(result.removeButton.action, result) do(
+    panel: KosmoAgentPanel, sender: DynamicAgent
+  ):
+    panel.removePending()
+  result.resumeButton.action = actionSelector(sig"kosmo.resumePrompts")
+  result.resumeButton.target = newActionTarget(result.resumeButton.action, result) do(
+    panel: KosmoAgentPanel, sender: DynamicAgent
+  ):
+    if panel.pending.paused and not panel.pending.editing and panel.acceptsPrompt():
+      panel.pending.paused = false
+      panel.syncPending()
+      panel.sendNext()
   for provider in AgentProvider:
     discard result.newChatButton.menu().add(newChatItem(weakPanel, provider))
   result.sendButton.action = actionSelector(sig"kosmo.sendAgentMessage")

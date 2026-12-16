@@ -73,6 +73,7 @@ type
     title*: string
     cwd*: string
     gitBranch*: string
+    turnAborted*: bool
     activeTurn*: Option[string] ## An open transcript turn, possibly without an ID.
     prompts*: AgentHistory
     errorMessage*: string
@@ -263,9 +264,17 @@ proc finishCommand*(
     prompt.items[position].command.status = completion.status
 
 proc updateLiveReply*(history: var AgentHistory, offset: Natural, delta: string) =
-  ## The provisional prompt has a single reply until its transcript arrives.
+  ## A command separates adjacent reply blocks. Offsets are local to the block.
   history.editPrompt(history.high):
-    if prompt.items.len == 0:
+    if prompt.items.len == 0 or prompt.items[^1].kind != ciReply:
       prompt.items.add ChatItem(kind: ciReply)
-    prompt.items[0].markdown.setLen(offset)
-    prompt.items[0].markdown.add delta
+    prompt.items[^1].markdown.setLen(offset)
+    prompt.items[^1].markdown.add delta
+
+proc interruptCommands*(history: var AgentHistory, stopped: bool) =
+  ## The child exited without reporting a final result for these rows.
+  if history.len > 0:
+    history.editPrompt(history.high):
+      for item in prompt.items.mitems:
+        if item.kind == ciCommand and item.command.status == "Running":
+          item.command.status = (if stopped: "Stopped" else: "Interrupted")

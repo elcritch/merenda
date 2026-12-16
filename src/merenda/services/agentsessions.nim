@@ -6,7 +6,7 @@ import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import ../foundation/backgroundworkers
 import ./agentsessions/[sessions, livechat]
-export sessions, ChatUpdate
+export sessions, ChatUpdate, hasChanges, applyChatUpdate
 
 type
   AgentRequestControl = object

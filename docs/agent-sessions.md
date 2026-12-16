@@ -23,16 +23,35 @@ filtered to Claude Code.
   client.
 - Kosmo sends each prompt through standard input and resumes by session ID.
   The tab shows progress and displays text as the client emits it. Claude
-  can stream partial text. Codex reports completed messages. Once the turn
-  finishes, Kosmo reads the saved transcript for commands and diffs.
+  can stream partial text. Codex reports completed messages. Expand a command
+  while it runs to see the input. Its output appears in the same row when
+  the client reports the result. Kosmo checks the saved transcript for
+  commands and diffs after each turn.
 - On macOS and Linux, if Codex refuses to resume a chat because another
   client owns it, Kosmo tries the shared local Codex server once. It only
-  retries when the refusal happens before the thread starts. If Codex is
-  already working on a turn, wait for that turn to finish and send again.
+  retries when the refusal happens before the thread starts.
 - **Stop** interrupts the current turn. Closing the tab also stops a running
   turn. Changes the agent has already made remain on disk. If a turn
-  fails, the chat shows the error. If no reply arrived, Kosmo also
-  restores the draft in the composer.
+  fails, the chat shows the error. If no reply or tool event arrived,
+  Kosmo restores the prompt in the composer or puts it at the front of a
+  paused queue to protect a newer draft.
+
+## Pending prompts
+
+While Claude Code or Codex is working, type a follow-up and click **Queue**
+or press `⌘Return` (`Ctrl+Enter` elsewhere). Kosmo sends pending prompts
+in order, one per turn, to the same conversation. You can also queue a
+follow-up when Kosmo detects activity from another client. That requires
+a transcript or hook event telling Kosmo when the external turn finishes.
+
+- Choose a prompt in **Pending** above the composer. **Edit** loads it into
+  the message box and holds the queue. **Save** keeps its place in line.
+  **Cancel** discards your changes. Both restore your previous draft.
+- **Remove** drops the selected prompt. If you stop the turn, it fails, or
+  you switch away from a chat with pending prompts, use **Resume** to
+  continue that queue. Review failed prompts before retrying.
+- Kosmo keeps pending prompts and drafts in memory for the lifetime of the
+  Agent Sessions tab. Closing the tab discards unsent text.
 
 ## Reading a chat
 
@@ -168,10 +187,11 @@ The client runs file and process operations on Merenda’s shared worker pool.
 - Call `sendPrompt(query, session.key, prompt)` to start a turn. An empty
   session ID starts a new conversation. Append the provisional prompt to
   your history before applying live replies.
-- For each `chatProgress` update with a nonempty `replyDelta`, call
-  `session.prompts.updateLiveReply(update.replyOffset, update.replyDelta)`.
-  The offset counts UTF-8 bytes to keep, so a completed paragraph can
-  replace streamed text. Call `pollChat()` from the event loop after each
-  update until `update.done`, including updates that only report activity.
+- For each `chatProgress` update, call `session.prompts.applyChatUpdate(update)`
+  on the provisional history. This preserves the order of text and tool
+  events, replaces partial paragraphs and matches results to earlier calls.
+  Use `update.hasChanges()` to skip unnecessary rendering. Call `pollChat()`
+  from the event loop after each update until `update.done`, including
+  updates that only report activity.
 - Use `stopChat()` to interrupt a running turn. Disconnect the receiver
   and call `client.close()` when leaving the conversation.

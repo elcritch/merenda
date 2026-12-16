@@ -54,16 +54,16 @@ proc codexCommand*(item: JsonNode): ChatCommand =
   let kind = item{"type"}.getStr()
   let command = item.shellCommand()
   var label = command.preview()
-  if kind == "McpToolCall":
+  if kind in ["McpToolCall", "mcp_tool_call"]:
     label = item{"server"}.getStr() & " / " & item{"tool"}.getStr()
   if label.len == 0:
     label = "Command"
   result = ChatCommand(
     id: item{"id"}.getStr(item{"call_id"}.getStr()),
     summary: label,
-    shell: kind != "McpToolCall",
+    shell: kind notin ["McpToolCall", "mcp_tool_call"],
   )
-  if kind == "McpToolCall":
+  if kind in ["McpToolCall", "mcp_tool_call"]:
     let args = item{"arguments"}
     if not args.isNil:
       result.input = args.pretty()
@@ -89,3 +89,8 @@ proc codexCommand*(item: JsonNode): ChatCommand =
     result.status = "Failed"
   else:
     result.status = "Done"
+
+proc claudeResult*(part: JsonNode): ChatCommand =
+  result.id = part{"tool_use_id"}.getStr()
+  result.status = (if part{"is_error"}.getBool(): "Failed" else: "Done")
+  result.output = part{"content"}.toolOutput()

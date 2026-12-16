@@ -34,7 +34,17 @@ if paramCount() >= 2 and paramStr(1) in ["exec", "-p"] and
     quit(1)
   if codex:
     echo $(%*{"type": "thread.started", "thread_id": thread})
-    echo $(%*{"type": "item.started", "item": {"type": "command_execution"}})
+    echo $(
+      %*{
+        "type": "item.started",
+        "item": {
+          "type": "command_execution",
+          "id": "live",
+          "command": "pwd",
+          "status": "in_progress",
+        },
+      }
+    )
     echo $(
       %*{
         "type": "item.completed",
@@ -43,6 +53,22 @@ if paramCount() >= 2 and paramStr(1) in ["exec", "-p"] and
     )
   else:
     echo $(%*{"type": "system", "subtype": "init", "session_id": thread})
+    if prompt == "use tool":
+      echo $(
+        %*{
+          "type": "assistant",
+          "message": {
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "bash-1",
+                "name": "Bash",
+                "input": {"command": "pwd"},
+              }
+            ]
+          },
+        }
+      )
     # The next block must replace only its own deltas, preserving this UTF-8 prefix.
     echo $(
       %*{
@@ -67,6 +93,18 @@ if paramCount() >= 2 and paramStr(1) in ["exec", "-p"] and
     if not fileExists("agent-finish"):
       quit(2)
   if codex:
+    echo $(
+      %*{
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "id": "live",
+          "aggregated_output": "folder",
+          "exit_code": 0,
+          "status": "completed",
+        },
+      }
+    )
     # Produce a real local transcript with an extra command, so the test
     # distinguishes a refreshed transcript from the provisional reply.
     let folder = home / "sessions"
@@ -77,7 +115,7 @@ if paramCount() >= 2 and paramStr(1) in ["exec", "-p"] and
       output.writeLine $(
         %*{"type": "session_meta", "payload": {"id": thread, "cwd": project}}
       )
-    let turn = (if "resume" in args: "two" else: "one")
+    let turn = $getCurrentProcessId()
     for item in [
       %*{"type": "UserMessage", "content": [{"type": "text", "text": prompt}]},
       %*{
@@ -107,6 +145,22 @@ if paramCount() >= 2 and paramStr(1) in ["exec", "-p"] and
         "message": {"content": [{"type": "text", "text": "First paragraph, complete."}]},
       }
     )
+    if prompt == "use tool":
+      echo $(
+        %*{
+          "type": "user",
+          "message": {
+            "content":
+              [{"type": "tool_result", "tool_use_id": "bash-1", "content": "folder"}]
+          },
+        }
+      )
+      echo $(
+        %*{
+          "type": "assistant",
+          "message": {"content": [{"type": "text", "text": "After the command"}]},
+        }
+      )
     # Omit the final newline to exercise draining on exit.
     stdout.write $(
       %*{"type": "result", "subtype": "success", "result": "First paragraph, complete."}

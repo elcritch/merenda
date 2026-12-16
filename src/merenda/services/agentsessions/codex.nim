@@ -206,7 +206,8 @@ proc consume(reader: var CodexReader, line: string) =
   if "session_meta" notin line and "UserMessage" notin line and "FileChange" notin line and
       "user_message" notin line and "patch_apply_end" notin line and
       "AgentMessage" notin line and "agent_message" notin line and
-      "CommandExecution" notin line and "exec_command_" notin line and
+      "CommandExecution" notin line and "command_execution" notin line and
+      "exec_command_" notin line and "mcp_tool_call" notin line and
       "McpToolCall" notin line and "task_started" notin line and
       "task_complete" notin line and "turn_aborted" notin line:
     return
@@ -227,18 +228,24 @@ proc consume(reader: var CodexReader, line: string) =
     event = data{"type"}.getStr()
     turn = data{"turn_id"}.getStr()
     timestamp = record{"timestamp"}.getStr()
-    item = (if event == "item_completed": data{"item"}
+    item = (if event in ["item_started", "item_completed"]: data{"item"}
     else: data)
     kind = item{"type"}.getStr()
+  if event == "item_started" and
+      kind notin
+      ["CommandExecution", "McpToolCall", "command_execution", "mcp_tool_call"]:
+    return
   # Task boundaries are independent of messages. A start can precede the
   # first prompt, and a turn can contain several user messages.
   case event
   of "task_started":
+    session.turnAborted = false
     session.activeTurn = some(turn)
     return
   of "task_complete", "turn_aborted":
     let active = session.activeTurn.get("")
     if turn.len == 0 or active.len == 0 or active == turn:
+      session.turnAborted = event == "turn_aborted"
       session.activeTurn = none(string)
     return
   else:
@@ -252,6 +259,8 @@ proc consume(reader: var CodexReader, line: string) =
     if session.prompts.len == 0:
       session.title = text.firstLine().truncated(80)
     reader.prompts[turn] = session.prompts.len
+    if turn.len == 0 and session.activeTurn.isSome:
+      reader.prompts[session.activeTurn.get()] = session.prompts.len
     session.prompts.add AgentPrompt(
       id: "p" & $session.prompts.len, text: text, timestamp: timestamp
     )
@@ -270,12 +279,16 @@ proc consume(reader: var CodexReader, line: string) =
     session.prompts.addReply(idx, markdown)
   of "agent_message":
     session.prompts.addReply(idx, item{"message"}.getStr())
-  of "CommandExecution", "McpToolCall", "exec_command_begin", "exec_command_end":
-    let command = item.codexCommand()
+  of "CommandExecution", "McpToolCall", "command_execution", "mcp_tool_call",
+      "exec_command_begin", "exec_command_end":
+    var command = item.codexCommand()
+    if event == "item_started":
+      command.status = "Running"
     if command.id.len > 0 and command.id in reader.commands:
       let (owner, position) = reader.commands[command.id]
       session.prompts.finishCommand(owner, position, command)
-      reader.commands.del(command.id)
+      if command.status != "Running":
+        reader.commands.del(command.id)
     else:
       if command.status == "Running" and command.id.len > 0:
         reader.commands[command.id] = (idx, session.prompts[idx].items.len)

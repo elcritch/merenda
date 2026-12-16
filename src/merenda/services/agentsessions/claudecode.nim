@@ -176,10 +176,7 @@ proc consume(reader: var ClaudeReader, line: string) =
       if id in reader.tools:
         let (promptIndex, itemIndex) = reader.tools[id]
         reader.tools.del(id)
-        var completion =
-          ChatCommand(status: (if part{"is_error"}.getBool(): "Failed" else: "Done"))
-        completion.output = part{"content"}.toolOutput()
-        session.prompts.finishCommand(promptIndex, itemIndex, completion)
+        session.prompts.finishCommand(promptIndex, itemIndex, part.claudeResult())
         continue
       if id notin reader.pending:
         continue

@@ -238,6 +238,60 @@ suite "Agent sessions":
     check not spinner.animating
     check panel.markdownView.markdown() == original
 
+  test "external command starts and completions share a row even for an untagged prompt":
+    let dir = createTempDir("codex-live-group-", "")
+    defer:
+      removeDir(dir)
+    let path = dir / "sessions" / "active.jsonl"
+    createDir(path.parentDir())
+    var records =
+      header(dir) &
+      """{"type":"event_msg","payload":{"type":"task_started","turn_id":"t"}}""" & "\n" &
+      """{"type":"event_msg","payload":{"type":"user_message","message":"Run tests"}}""" &
+      "\n"
+    for i in 1 .. 2:
+      records.add item(
+        "t", %*{"type": "CommandExecution", "id": $i, "command": "build"}
+      )
+    records.add """{"type":"event_msg","payload":{"type":"item_started","turn_id":"t","item":{"type":"CommandExecution","id":"3","command":"nim check"}}}""" &
+      "\n"
+    writeFile(path, records)
+    let panel = newKosmoAgentPanel(
+      dir,
+      codexDirectory = dir,
+      filter = afCodex,
+      programs = [dir / "missing", dir / "missing"],
+    )
+    defer:
+      panel.close()
+    require panel.waitForAgentSessions()
+    check "1 running" in panel.markdownView.markdown()
+    check "nim check" in panel.markdownView.markdown()
+    panel.composer.stringValue = "follow up"
+    require panel.sendMessage()
+    check not panel.sending
+    let output = open(path, fmAppend)
+    output.write item(
+      "t",
+      %*{
+        "type": "CommandExecution",
+        "id": "3",
+        "aggregated_output": "done",
+        "exit_code": 0,
+      },
+    )
+    output.write """{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t"}}""" &
+      "\n"
+    output.close()
+    panel.refresh()
+    require panel.waitForAgentSessions()
+    check not panel.resumeButton.isHidden
+    require panel.session.prompts.len == 1
+    require panel.session.prompts[0].items.len == 3
+    check panel.session.prompts[0].items[2].command.output == "done"
+    check panel.session.prompts[0].items[2].command.input == "nim check"
+    check panel.pendingButton.menu().items().len == 1
+
   test "Codex chat renders visible messages and expands recorded commands inline":
     let dir = createTempDir("chat-reader-", "")
     defer:

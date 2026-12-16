@@ -1,20 +1,27 @@
 ## Run one non-interactive turn at a time. The shared agent worker owns the
 ## process and services its pipes in bounded passes between other requests.
-import std/[json, os, osproc, streams, strtabs, strutils]
+import std/[json, os, osproc, streams, strtabs, strutils, tables]
 when defined(posix):
   import std/posix
 import ../backgroundprocesses
-import ./[types, claudecode, codex]
+import ./[types, claudecode, codex, commands]
 
 type
   ChatRequest* = object
     provider*: AgentProvider
     project*, directory*, program*, sessionId*, prompt*: string
 
+  LiveCommand = object
+    # Preserve text and command order when several events share a pipe read.
+    position, offset: int
+    precedingText: string
+    command: ChatCommand
+
   ChatUpdate* = object
     sessionId*, activity*, error*: string
     replyOffset*: int ## Keep this many UTF-8 bytes of the previous live reply.
     replyDelta*: string ## Replace the rest with this text, if nonempty.
+    commands: seq[LiveCommand]
     done*, stopped*: bool
 
   ChatChild = object
@@ -28,7 +35,10 @@ type
     committed: int ## Byte length of completed paragraphs, excluding Claude deltas.
     written: int
     update: ChatUpdate
-    completed, started, sharedServer: bool
+    completed, started, sharedServer, hasReply: bool
+    commands: seq[LiveCommand]
+    running: Table[string, int]
+    nextItem: int
     resume: ChatRequest
 
 proc `=destroy`(child: ChatChild) {.raises: [].} =
@@ -153,7 +163,47 @@ proc addReply(turn: var LiveTurn, text: string, partial = false) =
   turn.pending.add text
   if not partial:
     turn.committed = turn.replyLen
+  turn.hasReply = true
   turn.update.activity = "Responding"
+
+proc addCommand(turn: var LiveTurn, command: sink ChatCommand) =
+  if command.id in turn.running:
+    let position = turn.running[command.id]
+    if command.status != "Running":
+      turn.running.del(command.id)
+    turn.commands.add LiveCommand(position: position, command: command)
+    return
+  if command.summary.len == 0:
+    return # Unmatched Claude result.
+  if turn.replyLen > 0:
+    inc turn.nextItem
+  if command.id.len > 0 and command.status == "Running":
+    turn.running[command.id] = turn.nextItem
+  inc turn.nextItem
+  turn.commands.add LiveCommand(
+    position: -1,
+    offset: turn.update.replyOffset,
+    precedingText: move turn.pending,
+    command: command,
+  )
+  turn.committed = 0
+  turn.update.replyOffset = 0
+
+func hasChanges*(update: ChatUpdate): bool =
+  update.commands.len > 0 or update.replyDelta.len > 0
+
+proc applyChatUpdate*(history: var AgentHistory, update: ChatUpdate) =
+  ## Apply one worker batch to the provisional turn. A result can arrive
+  ## after another tool or reply, so match by ID rather than by proximity.
+  for change in update.commands:
+    if change.precedingText.len > 0:
+      history.updateLiveReply(change.offset, change.precedingText)
+    if change.position >= 0:
+      history.finishCommand(history.high, change.position, change.command)
+    else:
+      history.addCommand(history.high, change.command)
+  if update.replyDelta.len > 0:
+    history.updateLiveReply(update.replyOffset, update.replyDelta)
 
 proc codexEvent(turn: var LiveTurn, event: JsonNode) =
   case event{"type"}.getStr()
@@ -161,21 +211,31 @@ proc codexEvent(turn: var LiveTurn, event: JsonNode) =
     turn.started = true
     turn.resume = ChatRequest()
     turn.update.sessionId = event{"thread_id"}.getStr(turn.update.sessionId)
-  of "item.started":
-    case event{"item", "type"}.getStr()
-    of "command_execution":
-      turn.update.activity = "Running command"
-    of "file_change":
-      turn.update.activity = "Editing files"
-    else:
-      turn.update.activity = "Working"
-  of "item.completed":
+  of "item.started", "item.updated", "item.completed":
+    let
+      item = event{"item"}
+      kind = item{"type"}.getStr()
+      finished = event{"type"}.getStr() == "item.completed"
     turn.update.activity = "Working"
-    let item = event{"item"}
-    if item{"type"}.getStr() == "agent_message":
-      turn.addReply(item{"text"}.getStr())
-    elif item{"type"}.getStr() == "error" and item{"severity"}.getStr() != "warning":
-      turn.lastError = item{"message"}.getStr()
+    case kind
+    of "command_execution", "mcp_tool_call":
+      var command = item.codexCommand()
+      if not finished:
+        command.status = "Running"
+        turn.update.activity = "Running command"
+      if command.id.len > 0 or command.input.len > 0:
+        turn.addCommand(command)
+    of "file_change":
+      if not finished:
+        turn.update.activity = "Editing files"
+    of "agent_message":
+      if finished:
+        turn.addReply(item{"text"}.getStr())
+    of "error":
+      if finished and item{"severity"}.getStr() != "warning":
+        turn.lastError = item{"message"}.getStr()
+    else:
+      discard
   of "turn.completed":
     turn.completed = true
   of "error":
@@ -199,14 +259,22 @@ proc claudeEvent(turn: var LiveTurn, event: JsonNode) =
       of "text":
         turn.addReply(item{"text"}.getStr())
       of "tool_use":
-        turn.update.activity = "Using " & item{"name"}.getStr("tool").truncated(32)
+        let name = item{"name"}.getStr("tool")
+        turn.update.activity = "Using " & name.truncated(32)
+        if item{"input"} != nil:
+          turn.addCommand(claudeCommand(item{"id"}.getStr(), name, item{"input"}))
       else:
         discard
+  of "user":
+    for part in event{"message", "content"}.arrayItems():
+      if part{"type"}.getStr() == "tool_result":
+        turn.addCommand(part.claudeResult())
+        turn.update.activity = "Working"
   of "result":
     turn.completed = true
     if event{"is_error"}.getBool() or event{"subtype"}.getStr("success") != "success":
       turn.update.error = event{"result"}.getStr("Claude Code failed to reply")
-    elif turn.replyLen == 0:
+    elif not turn.hasReply:
       turn.addReply(event{"result"}.getStr())
   else:
     discard
@@ -270,7 +338,7 @@ proc advance*(turn: var LiveTurn, request: ChatRequest, stop: bool): ChatUpdate 
         # after the server might already have accepted the prompt.
         when defined(posix):
           if code != 0 and turn.resume.sessionId.len > 0 and not turn.started and
-              not turn.completed and turn.replyLen == 0 and
+              not turn.completed and not turn.hasReply and turn.nextItem == 0 and
               "thread/resume" in turn.diagnostic and
               "already has an active writer" in turn.diagnostic:
             let resume = move turn.resume
@@ -299,6 +367,7 @@ proc advance*(turn: var LiveTurn, request: ChatRequest, stop: bool): ChatUpdate 
     turn.update.error = err.msg
     turn.update.done = true
   result = turn.update
+  result.commands = move turn.commands
   result.replyDelta = move turn.pending
   turn.update.replyOffset += result.replyDelta.len
   if result.done:

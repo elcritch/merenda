@@ -94,15 +94,17 @@ func fenced(text: string): string =
 func disclosure(expanded: bool): string =
   if expanded: "  ⌄" else: "  ›"
 
-proc groupRow(prompt: AgentPrompt, pos: ChatPosition, expanded: bool): string =
+proc groupRow(prompt: AgentPrompt, pos: ChatPosition, expanded, active: bool): string =
   var shell = true
   var running, failed: int
+  var latest = pos.item + pos.groupSize - 1
   for i in pos.item ..< pos.item + pos.groupSize:
     let command {.cursor.} = prompt.items[i].command
     shell = shell and command.shell
     case command.status
     of "Running":
       inc running
+      latest = i
     of "Done":
       discard
     else:
@@ -117,6 +119,8 @@ proc groupRow(prompt: AgentPrompt, pos: ChatPosition, expanded: bool): string =
       "Used " & count & " tools"
   if failed > 0:
     label.add " · " & $failed & " failed"
+  if not expanded and (running > 0 or active):
+    label.add " · " & prompt.items[latest].command.summary.markdownText()
   "[" & label & disclosure(expanded) & "](" & AgentGroupLinkPrefix & pos.commandKey() &
     ")  \n"
 
@@ -179,6 +183,7 @@ proc chatMarkdown*(
     positions: seq[ChatPosition],
     expanded: OpenCommands,
     groups: HashSet[string],
+    active = false,
 ): string =
   if session.errorMessage.len > 0:
     return "Could not read this chat. " & session.errorMessage.markdownText()
@@ -227,7 +232,9 @@ proc chatMarkdown*(
     of ciCommand:
       if pos.groupSize > 0:
         let opened = pos.commandKey() in groups
-        result.add groupRow(prompt, pos, opened)
+        result.add groupRow(
+          prompt, pos, opened, active and index + pos.groupSize == positions.len
+        )
         if opened:
           indentUntil = index + pos.groupSize
         else:
