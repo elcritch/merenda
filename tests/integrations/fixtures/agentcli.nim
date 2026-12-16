@@ -69,6 +69,7 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     )
 
   var prompt, resume: string
+  var turnParams = newJObject()
   if codex:
     if shared:
       upgrade()
@@ -96,6 +97,7 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     reply(request, %*{"thread": {"id": thread}})
     let first = readMessage(shared)
     doAssert first["method"].getStr() == "turn/start"
+    turnParams = first["params"]
     prompt = first["params"]["input"][0]["text"].getStr()
     if prompt in ["busy", "already started"]:
       let reason = (
@@ -112,6 +114,7 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     $(
       %*{
         "args": args,
+        "turnParams": turnParams,
         "prompt": prompt,
         "directory": home,
         "pid": getCurrentProcessId(),

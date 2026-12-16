@@ -7,7 +7,7 @@ else:
   import std/streams
 import ../../packageversion
 import ../backgroundprocesses
-import ./[types, claudecode, codex, codexproxy, commands]
+import ./[types, models, claudecode, codex, codexproxy, commands]
 
 type
   ChatAction* = enum
@@ -19,6 +19,7 @@ type
 
   ChatRequest* = object
     action*: ChatAction
+    settings*: TurnSettings
     external*: bool
     turnId*: string
     provider*: AgentProvider
@@ -92,6 +93,10 @@ proc arguments(request: ChatRequest, sharedServer: bool): seq[string] =
       "-p", "--verbose", "--input-format", "stream-json", "--output-format",
       "stream-json", "--include-partial-messages", "--replay-user-messages",
     ]
+    if request.settings.model.len > 0:
+      result.add ["--model", request.settings.model]
+    if request.settings.effort.len > 0:
+      result.add ["--effort", request.settings.effort]
     if request.sessionId.len > 0:
       result.add ["--resume", request.sessionId]
 
@@ -397,12 +402,13 @@ proc codexResponse(turn: var LiveTurn, event: JsonNode) =
       turn.update.stopped = true
       turn.update.done = true
       return
-    turn.send %*{
-      "id": StartTurn,
-      "method": "turn/start",
-      "params":
-        {"threadId": opened, "input": [{"type": "text", "text": turn.request.prompt}]},
-    }
+    let params =
+      %*{"threadId": opened, "input": [{"type": "text", "text": turn.request.prompt}]}
+    if turn.request.settings.model.len > 0:
+      params["model"] = %turn.request.settings.model
+    if turn.request.settings.effort.len > 0:
+      params["effort"] = %turn.request.settings.effort
+    turn.send %*{"id": StartTurn, "method": "turn/start", "params": params}
     turn.request.prompt = ""
   of StartTurn:
     turn.turnId = response{"turn", "id"}.getStr()

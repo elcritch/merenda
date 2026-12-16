@@ -8,7 +8,7 @@ history without signing in or running either client.
 
 The message box receives keyboard focus when you open the tab.
 Choose **New chat** and pick **Claude Code** or **Codex**, or select an
-existing chat to continue it. Check the agent name beside the composer.
+existing chat to continue it. Check the agent name in the chat selector.
 If the project has no chats, the composer starts with Codex unless you
 filtered to Claude Code.
 
@@ -31,7 +31,25 @@ filtered to Claude Code.
   client owns it, Kosmo tries the shared local Codex server once. It only
   retries when the refusal happens before the thread starts.
 
+## Model and effort
+
+Choose **Model** and **Effort** below the message box to override the
+provider's settings for new turns in this chat. **Provider default** leaves
+that option up to the client. Kosmo remembers your choices per chat while
+the tab stays open.
+
+The Codex picker reads the local model catalog and lists each model's
+supported effort levels. The Claude Code picker uses model aliases.
+Availability depends on your client and account.
+
+Queued prompts keep their own model and effort. **Edit** lets you change
+both settings along with the text. Steering uses the running turn's settings.
+
 ## While a task is running
+
+Click **Steer** to send immediately, or open its arrow menu and choose
+**Queue**. Hover over the button to see both shortcuts. When the client
+only allows queuing, the button shows **Queue**.
 
 - **Steer** (⌘Return) sends the message immediately. Codex targets the active
   turn by ID. [Claude Code streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode)
@@ -41,7 +59,8 @@ filtered to Claude Code.
 - **Queue** (⌘Shift+Return) holds the message in Kosmo. Queued prompts run
   in order, one per turn, after the current task finishes. Steering leaves
   the queue in place.
-- **Stop** remains visible while you type or edit a queued message.
+- **Stop** shows a spinner while the agent works and stays visible while
+  you type or edit a queued message.
   It interrupts the task and pauses the queue. Changes the agent has
   already made remain on disk. If the client rejects a message, Kosmo
   restores it in the composer or puts it at the front of a paused queue
@@ -233,7 +252,10 @@ The client runs file and process operations on Merenda’s shared worker pool.
   generation of the last accepted `sessionsFinished` result and pass it
   to `checkForChanges(query, listingGeneration)`. The worker keeps the
   corresponding file stamps.
-- Call `sendPrompt(query, session.key, prompt)` to start a turn. An empty
+- Connect to `modelsChanged` to receive Codex picker entries when the
+  local catalog changes. Use `claudeModels()` for Claude Code aliases.
+- Call `sendPrompt(query, session.key, prompt, settings = TurnSettings(...))`
+  to start a turn. Omit `settings` to use provider defaults. An empty
   session ID starts a new conversation. Append the provisional prompt to
   your history before applying live replies.
 - For each `chatProgress` update, call `session.prompts.applyChatUpdate(update)`

@@ -77,6 +77,8 @@ type
     xPresentedNatively: bool
 
   PopupMenuButton* = ref object of Control
+    ## Assign a target and action for a split button. The title performs the
+    ## primary action and the arrow opens the menu.
     xTitle: string
     xMenu: Menu
     xPopupList: PopupListView
@@ -249,13 +251,18 @@ protocol PopupMenuButtonAccessibility of AccessibilityProtocol:
     true
 
   method accessibilityActionNames(button: PopupMenuButton): seq[string] =
-    @[AccessibilityActionShowMenu]
+    if not button.target().isNil:
+      result.add AccessibilityActionPress
+    result.add AccessibilityActionShowMenu
 
   method accessibilityPerformAction(button: PopupMenuButton, action: string): bool =
-    if action != AccessibilityActionShowMenu or not button.enabled():
+    if not button.enabled():
       return false
-    button.openPopup()
-    true
+    if action == AccessibilityActionPress and not button.target().isNil:
+      return button.sendAction()
+    if action == AccessibilityActionShowMenu:
+      button.openPopup()
+      return true
 
 protocol MenuBarAccessibility of AccessibilityProtocol:
   method accessibilityRole(menuBar: MenuBar): AccessibilityRole =
@@ -1935,6 +1942,17 @@ protocol PopupMenuButtonEvents of ResponderEventProtocol:
         if button.popupOpen():
           button.closePopup()
         else:
+          if not button.target().isNil:
+            let style = button.effectiveAppearance().resolveComboBoxStyle(
+                controlStyle(
+                  srComboBox,
+                  button.widgetStateSet(),
+                  id = button.styleId,
+                  classes = button.styleClasses,
+                )
+              )
+            if not style.comboBoxArrowRect(button.bounds).contains(event.location):
+              return button.sendAction()
           button.xOptionDown = kmOption in event.modifiers
           button.openPopup()
       return true
@@ -1954,6 +1972,8 @@ protocol PopupMenuButtonEvents of ResponderEventProtocol:
         root.closePopup()
       true
     of keyEnter, keyArrowDown:
+      if event.key == keyEnter and not button.target().isNil:
+        return button.enabled() and button.sendAction()
       button.xOptionDown = kmOption in event.modifiers
       button.openPopup()
       true

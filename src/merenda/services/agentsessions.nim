@@ -1,12 +1,12 @@
 ## Local Claude Code and Codex sessions, independent of Kosmo and NimKit.
 ## Use the synchronous readers for offline parsing. Interactive clients connect
-## to the three signals on `events` and leave file and process I/O to the pool.
+## to the signals on `events` and leave file and process I/O to the pool.
 import std/[atomics, os]
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import ../foundation/backgroundworkers
-import ./agentsessions/[sessions, livechat, turns]
-export sessions, ChatAction, ChatUpdate, hasChanges, applyChatUpdate
+import ./agentsessions/[sessions, livechat, models, turns]
+export sessions, models, ChatAction, ChatUpdate, hasChanges, applyChatUpdate
 
 type
   AgentRequestControl = object
@@ -16,6 +16,7 @@ type
     store: SessionStore
     stamps: seq[AgentFileStamp]
     stampGeneration: uint64
+    catalogStamp: AgentFileStamp
     turn: LiveTurn
     tracker: TurnTracker
 
@@ -43,6 +44,8 @@ proc readSessions(
   generation: uint64,
   control: SharedPtr[AgentRequestControl],
 ) {.signal.}
+
+proc modelsChanged*(worker: SessionWorker, catalog: seq[AgentModel]) {.signal.}
 
 proc sessionsFinished*(
   worker: SessionWorker,
@@ -92,6 +95,10 @@ proc readSessions(
 ) {.slot.} =
   if control[].cancelled.load(moAcquire):
     return
+  let catalog = fileStamp(query.codexDirectory / "models_cache.json")
+  if catalog != worker.catalogStamp:
+    worker.catalogStamp = catalog
+    emit worker.modelsChanged(codexModels(catalog))
   # File arguments need a filesystem check, so resolve them here.
   var query = query
   if fileExists(query.project):
@@ -189,6 +196,7 @@ proc sendPrompt*(
     prompt: string,
     action = chatStart,
     turnId = "",
+    settings = TurnSettings(),
 ) =
   ## An empty session ID starts a new conversation with the selected provider.
   client.cancelReads()
@@ -196,6 +204,7 @@ proc sendPrompt*(
     action: action,
     external: action != chatStart,
     turnId: turnId,
+    settings: settings,
     provider: session.provider,
     sessionId: session.id,
     prompt: prompt,

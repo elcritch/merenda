@@ -252,6 +252,34 @@ suite "nimkit menus":
     item.target = DynamicAgent(nil)
     check previous.isNil
 
+  test "a popup with a primary action separates the title from its menu arrow":
+    let
+      window = newWindow("Split action", frame = rect(0, 0, 400, 300))
+      root = newView(frame = rect(0, 0, 400, 300))
+      menu = newMenu("Actions")
+      button = newPopupMenuButton("Send", menu, rect(8, 8, 120, 28))
+    defer:
+      window.close()
+    var sent = 0
+    button.action = actionSelector("sendPrimary")
+    button.target = newActionTarget(button.action()) do(sender: DynamicAgent):
+      inc sent
+    discard menu.add(newMenuItem("Queue"))
+    button.popupPresentation = ppInline
+    root.addSubview(button)
+    window.setContentView(root)
+    for x in [20, 115]:
+      let event = MouseEvent(button: mbPrimary, location: initPoint(x.float32, 12))
+      require button.mouseDown(event)
+      require button.mouseUp(event)
+      check sent == 1
+      check button.popupOpen() == (x == 115)
+    button.closePopup()
+    require button.keyDown(KeyEvent(key: keyEnter))
+    check sent == 2
+    require button.keyDown(KeyEvent(key: keyArrowDown))
+    check button.popupOpen()
+
   test "open inline menus receive arrows and Enter before the focused view":
     let
       window = newWindow("Menu keyboard routing", frame = rect(0, 0, 400, 300))

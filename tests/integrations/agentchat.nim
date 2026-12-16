@@ -122,6 +122,56 @@ suite "Kosmo live chat":
       require panel.openLink(AgentSessionLinkPrefix)
       check shown.count("+during") == 1
 
+  test "a queued turn retains the chosen model and effort independently of the draft":
+    for provider in AgentProvider:
+      withLocalClients:
+        if provider == apCodex:
+          createDir(project / "codex")
+          writeFile(
+            project / "codex" / "models_cache.json",
+            """
+            {"models":[{"slug":"internal","visibility":"hide"},
+              {"slug":"test-a","display_name":"Alpha","visibility":"list",
+               "supported_reasoning_levels":[{"effort":"high"},{"effort":"max"}]},
+              {"slug":"test-b","display_name":"Beta","visibility":"list",
+               "supported_reasoning_levels":[{"effort":"low"}]}]}""",
+          )
+          panel.refresh()
+          require panel.waitForAgentSessions()
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "initial"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        require panel.modelButton.menu()[1].perform(panel)
+        require panel.effortButton.menu()[1].perform(panel)
+        if provider == apCodex:
+          check panel.modelButton.menu().len == 3
+          check panel.modelButton.title == "Alpha"
+          check panel.effortButton.title == "High"
+        panel.composer.stringValue = "next"
+        require panel.steerButton.menu()[1].perform(panel)
+        require panel.modelButton.menu()[2].perform(panel)
+        if provider == apCodex:
+          check panel.effortButton.menu()[0].state == bsOn
+        require panel.editButton.sendAction()
+        check panel.modelButton.menu()[1].state == bsOn
+        check panel.effortButton.menu()[1].state == bsOn
+        require panel.editButton.sendAction()
+        check panel.modelButton.menu()[2].state == bsOn
+        writeFile(project / "agent-finish", "")
+        require panel.waitForAgentSessions()
+        let request = parseFile(project / "request.json")
+        check request["prompt"].getStr() == "next"
+        if provider == apCodex:
+          check request["turnParams"]["model"].getStr() == "test-a"
+          check request["turnParams"]["effort"].getStr() == "high"
+        else:
+          let args = request["args"]
+          check args[args.len - 6].getStr() == "--model"
+          check args[args.len - 5].getStr() == "sonnet"
+          check args[args.len - 4].getStr() == "--effort"
+          check args[args.len - 3].getStr() == "low"
+
   test "a live Codex turn becomes recorded history and resumes the same thread":
     withLocalClients:
       panel.startNewChat(apCodex)
@@ -137,11 +187,14 @@ suite "Kosmo live chat":
         panel.frame = rect(0, 0, width, 560)
         panel.layoutSubtreeIfNeeded()
         let spinner = panel.workingIndicator.frame()
-        check not panel.queueButton.isHidden
+        check panel.queueButton.isHidden and not panel.steerButton.isHidden
         check spinner.size.width > 0
-        check spinner.minX > panel.newChatButton.frame().maxX
-        check spinner.maxX < panel.queueButton.frame().minX
-        check panel.queueButton.frame().maxX < panel.steerButton.frame().minX
+        check panel.workingIndicator.superview() == panel.sendButton
+        check panel.sendButton.hitTest(spinner.origin) == panel.sendButton
+        check spinner.maxX < panel.sendButton.bounds().size.width / 2
+        check panel.modelButton.frame().maxX < panel.effortButton.frame().minX
+        check panel.effortButton.frame().maxY < panel.steerButton.frame().minY or
+          panel.effortButton.frame().maxX < panel.steerButton.frame().minX
         check panel.steerButton.frame().maxX < panel.sendButton.frame().minX
       require panel.waitForReply()
       check panel.session.id == "codex-123"
@@ -151,6 +204,8 @@ suite "Kosmo live chat":
       check "Waiting for a result" in panel.markdownView.markdown()
       let request = parseFile(project / "request.json")
       check request["args"] == %["app-server"]
+      check not request["turnParams"].hasKey("model")
+      check not request["turnParams"].hasKey("effort")
       check request["prompt"].getStr() == message
       check request["directory"].getStr() == project / "codex"
       writeFile(project / "agent-finish", "")
@@ -292,7 +347,7 @@ suite "Kosmo live chat":
         require panel.sendMessage()
         check panel.composer.editable
         panel.composer.stringValue = "original"
-        require panel.queueButton.sendAction()
+        require panel.steerButton.menu()[1].perform(panel)
         require panel.waitForReply()
         panel.composer.stringValue = "remove me"
         require panel.sendMessage(queue = true)
