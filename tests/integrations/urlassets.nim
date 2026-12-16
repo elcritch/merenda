@@ -54,6 +54,8 @@ proc responseBody(state: ptr TestServerState): string =
     LargeTestBody
   of 2:
     readFile(TestImagePath)
+  of 3:
+    readFile(RepositoryRoot / "data" / "kosmo.ico")
   else:
     TestBody
 
@@ -582,11 +584,11 @@ suite "URL asset loader":
     check fileExists(loader.cachedAssetPath(assetUrl))
     check fileExists(loader.cachedAssetPath(secondAssetUrl))
 
-  test "deferred images fetch near the viewport and preserve the document":
+  proc checkDeferredImage(bodyKind: int, path: string) =
     let
       cache = createTempDir("merenda-deferred-image-", "")
-      server = newTestServer(bodyKind = 2, holdResponse = true)
-      url = server.url("/below-the-fold.png")
+      server = newTestServer(bodyKind = bodyKind, holdResponse = true)
+      url = server.url(path)
       loader = newUrlAssetLoader("org.example.merenda-tests", cache)
       view = newHtmlView(frame = rect(0, 0, 600, 240), urlAssetLoader = loader)
     defer:
@@ -625,6 +627,15 @@ suite "URL asset loader":
       sleep(1)
     check view.retainedMarkdownCost().viewBytes >= placeholderCost + 16_000
     check view.textStorage() == storage
+    check server.state.requestCount.load(moAcquire) == 1
+
+  test "deferred images fetch near the viewport and preserve the document":
+    checkDeferredImage(2, "/below-the-fold.png")
+
+  when defined(macosx):
+    test "deferred images use Image I/O for an extensionless HTTP response":
+      # Only Image I/O can decode the icon, served as application/octet-stream.
+      checkDeferredImage(3, "/media/42")
 
   test "cached assets also respect a smaller loader byte limit":
     let cache = createTempDir("merenda-url-cache-limit-", "")

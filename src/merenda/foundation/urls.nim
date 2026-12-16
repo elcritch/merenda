@@ -122,6 +122,8 @@ func mediaTypeForFileExtension*(fileExtension: string): string =
   of "avif": "image/avif"
   of "bmp": "image/bmp"
   of "gif": "image/gif"
+  of "heic": "image/heic"
+  of "heif": "image/heif"
   of "ico": "image/x-icon"
   of "jpeg", "jpg": "image/jpeg"
   of "png": "image/png"

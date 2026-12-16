@@ -8,6 +8,7 @@ import threading/smartptrs
 import sigils/[core, threadProxies, threads]
 
 import ../../foundation/backgroundworkers
+import ../../services/imagefiles
 import ../core/types
 import ./markdownmermaid
 
@@ -41,8 +42,7 @@ proc markdownMediaPrepared*(
   worker: MarkdownMediaWorker, prepared: SharedPtr[MarkdownMediaResult]
 ) {.signal.}
 
-proc readMarkdownPixels(path: string, maximumImageSize: Size): Image =
-  let pixels = readPixieImage(path)
+proc fittedPixels(pixels: Image, maximumImageSize: Size): Image =
   let size = initSize(pixels.width.float32, pixels.height.float32)
   let fitted = size.scaledDown(maximumImageSize)
   let width = max(1, ceil(fitted.width).int)
@@ -77,9 +77,13 @@ proc prepareMarkdownMedia(
         prepared.svg = prepareSvgMtsdfResource(readFile(path))
         prepared.isSvg = true
       except CatchableError:
-        prepared.pixels = readMarkdownPixels(path, maximumImageSize)
+        prepared.pixels = readPixieImage(path).fittedPixels(maximumImageSize)
     else:
-      prepared.pixels = readMarkdownPixels(path, maximumImageSize)
+      let decoded = readRasterImage(path)
+      if decoded.pixels.isNil:
+        prepared.failed = true
+      else:
+        prepared.pixels = decoded.pixels.fittedPixels(maximumImageSize)
   except CatchableError:
     prepared.failed = true
   # The worker created these buffers and no longer retains them.

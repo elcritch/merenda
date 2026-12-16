@@ -1,4 +1,4 @@
-## Decode local raster files on a worker. SVG uses Kosmo's editable diagram view.
+## Decode local and cached raster images on a worker.
 import std/[os, strutils]
 from pkg/pixie import Image, decodeImage, decodeImageDimensions
 when defined(macosx):
@@ -42,11 +42,10 @@ proc readRasterImage*(path: string): DecodedImage =
       result.error = "Image changed while reading. Reload to try again."
       return
     when defined(macosx):
-      let ext = path.splitFile.ext.toLowerAscii()
-      if ext.nativeFormat() or ext in [".gif", ".jpeg", ".jpg", ".jpe", ".jfif"]:
-        result.pixels = decodeNativeImage(bytes, MaxImagePixels)
-        if result.pixels.isNil:
-          result.error = "Unable to decode image or image exceeds 64 megapixels."
+      # Cached downloads may have no extension or a different negotiated format.
+      # Let Image I/O identify the bytes, then try Pixie for formats such as QOI.
+      result.pixels = decodeNativeImage(bytes, MaxImagePixels)
+      if not result.pixels.isNil:
         return
     let size = decodeImageDimensions(bytes)
     if size.width <= 0 or size.height <= 0 or size.width > MaxImagePixels div size.height:
