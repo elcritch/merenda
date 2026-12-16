@@ -2,7 +2,7 @@
 
 import std/[options, os]
 
-import ../services/claudecode
+import ../services/agentsessions/sessions
 import ./[application, cli, cliopen]
 when defined(windows):
   import std/strutils
@@ -54,11 +54,13 @@ proc runKosmo*(filePath = "") =
   else:
     runKosmo(newSeq[string]())
 
-proc forwardClaudeHook() =
-  ## Relay a hook event without ever blocking or failing the Claude Code session.
+proc forwardAgentHook(provider: AgentProvider) =
+  ## Relay a hook event without ever blocking or failing the agent session.
   try:
-    let event = parseClaudeHookEvent(stdin.readKosmoCliText(KosmoCliMaxDiffBytes))
-    discard sendClaudeEventToRunningKosmo(event.toJson())
+    let event =
+      parseAgentHookEvent(stdin.readKosmoCliText(KosmoCliMaxDiffBytes), provider)
+    let kind = (if provider == apClaude: kcrClaudeEvent else: kcrCodexEvent)
+    discard sendAgentEventToRunningKosmo(kind, event.toJson())
   except CatchableError:
     discard
 
@@ -76,8 +78,8 @@ proc runKosmoMain*() =
     if arguments.len == 2 and arguments[0] == KosmoLspExecFlag and
         arguments[1].startsWith("tcp://"):
       runLspTcpChild(arguments[1])
-  if arguments.len == 1 and arguments[0] == KosmoClaudeHookFlag:
-    forwardClaudeHook()
+  if arguments.len == 1 and arguments[0] in [KosmoClaudeHookFlag, KosmoCodexHookFlag]:
+    forwardAgentHook(if arguments[0] == KosmoClaudeHookFlag: apClaude else: apCodex)
     return
   kosmoLspLauncherExecutable = getAppFilename()
   let commandLine = parseKosmoCommandLine(arguments)

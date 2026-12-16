@@ -51,7 +51,7 @@ func hasFileBrowser*(frontend: KosmoApplication): bool
 proc showQuickOpen*(frontend: KosmoApplication): bool {.discardable.}
 proc showGitDiff*(frontend: KosmoApplication, path = ""): bool {.discardable.}
 proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.}
-proc showClaudeSessions*(frontend: KosmoApplication, path = ""): bool {.discardable.}
+proc showAgentSessions*(frontend: KosmoApplication, path = ""): bool {.discardable.}
 proc newEditorTab*(frontend: KosmoApplication): bool {.discardable.}
 proc newTerminal*(frontend: KosmoApplication): bool {.discardable.}
 proc showTerminal*(frontend: KosmoApplication): bool {.discardable.}
@@ -1316,11 +1316,22 @@ proc syncChrome(view: KosmoEditorView) =
     if not controller.frontend.isNil and not controller.frontend[].xSettingsWindow.isNil:
       controller.frontend[].xSettingsWindow.refreshNimdexStatus()
   if not view.statusLabel.isNil and view.isActiveEditorGroup():
-    let status = view.editor.status()
-    let text = status.statusText(tabs, view.editor.workingDirectory())
-    if view.statusLabel.text != text:
-      view.statusLabel.text = text
-    view.statusLabel.toolTip = status.message
+    let document = (
+      if view.dockGroup.isNil: nil
+      else:
+        view.dockGroup[].documentForIdentifier(view.dockGroup[].selectedTabIdentifier)
+    )
+    if document.isNil:
+      let status = view.editor.status()
+      let text = status.statusText(tabs, view.editor.workingDirectory())
+      if view.statusLabel.text != text:
+        view.statusLabel.text = text
+      view.statusLabel.toolTip = status.message
+    else:
+      # An editor refresh must not replace the active document's title with
+      # the status of an unrelated buffer behind it.
+      view.statusLabel.text = document.title
+      view.statusLabel.toolTip = document.tooltip
   if view.isActiveEditorGroup() and not view.tabsDelegate.isNil and
       not view.tabsDelegate.dockController.isNil:
     view.tabsDelegate.dockController[].syncKeyModeChoices()
@@ -2572,9 +2583,9 @@ protocol KosmoEditorCommandDispatch of nimkit.ResponderCommandDispatchProtocol:
     of KosmoShowGitHubAction:
       if not controller.frontend.isNil:
         discard controller.frontend[].showGitHub()
-    of KosmoShowClaudeAction:
+    of KosmoShowAgentAction:
       if not controller.frontend.isNil:
-        discard controller.frontend[].showClaudeSessions()
+        discard controller.frontend[].showAgentSessions()
     of KosmoShowGitDiffAction:
       if not controller.frontend.isNil:
         discard controller.frontend[].showGitDiff()
@@ -4228,9 +4239,9 @@ protocol KosmoEditorPaneCommandDispatch of nimkit.ResponderCommandDispatchProtoc
     of KosmoShowGitHubAction:
       if not controller.frontend.isNil:
         discard controller.frontend[].showGitHub()
-    of KosmoShowClaudeAction:
+    of KosmoShowAgentAction:
       if not controller.frontend.isNil:
-        discard controller.frontend[].showClaudeSessions()
+        discard controller.frontend[].showAgentSessions()
     of KosmoShowGitDiffAction:
       if not controller.frontend.isNil:
         discard controller.frontend[].showGitDiff()

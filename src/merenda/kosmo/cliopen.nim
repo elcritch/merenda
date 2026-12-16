@@ -15,9 +15,11 @@ const
   KosmoCliMaxPaths* = 64
   KosmoCliMaxDiffBytes* = 8 * 1024 * 1024
   KosmoCliMaxDiffCommandBytes* = 64 * 1024
-  KosmoCliMaxClaudeEventBytes* = 64 * 1024
-  KosmoCliClaudeEventTimeoutMilliseconds* = 1_000
-    ## Hooks run synchronously in Claude Code, so a busy Kosmo must not stall them.
+  KosmoCliMaxAgentEventBytes* = 64 * 1024
+  KosmoCliAgentEventTimeoutMilliseconds* = 1_000
+    ## Hooks run synchronously in coding agents, so a busy Kosmo must not stall them.
+  KosmoCliMaxClaudeEventBytes* = KosmoCliMaxAgentEventBytes
+  KosmoCliClaudeEventTimeoutMilliseconds* = KosmoCliAgentEventTimeoutMilliseconds
   KosmoCliMaxMessageBytes* = KosmoCliMaxDiffBytes * 6 + 64 * 1024
   KosmoCliConnectTimeoutMilliseconds* = 2_000
   KosmoCliResponseTimeoutMilliseconds* = 10_000
@@ -32,6 +34,7 @@ type
     kcrShowDiffCommand
     kcrAttachTmux
     kcrClaudeEvent
+    kcrCodexEvent
 
   KosmoCliOpenRequest* = object
     requestId*: string
@@ -45,6 +48,7 @@ type
     stdinName*: string
     stdinText*: string
     tmuxSession*, sshHost*: string
+    agentEvent*: string
     claudeEvent*: string ## Compact Claude Code hook event JSON.
 
   KosmoCliOpenResponse* = object
@@ -151,6 +155,7 @@ proc requestJson(endpoint: KosmoCliEndpoint, request: KosmoCliOpenRequest): Json
     "stdinText": request.stdinText,
     "tmuxSession": request.tmuxSession,
     "sshHost": request.sshHost,
+    "agentEvent": request.agentEvent,
     "claudeEvent": request.claudeEvent,
   }
 
@@ -175,6 +180,7 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
   result.stdinText = node{"stdinText"}.getStr()
   result.tmuxSession = node{"tmuxSession"}.getStr()
   result.sshHost = node{"sshHost"}.getStr()
+  result.agentEvent = node{"agentEvent"}.getStr()
   result.claudeEvent = node{"claudeEvent"}.getStr()
   for path in node["paths"]:
     result.paths.add path.getStr()
@@ -200,9 +206,13 @@ proc parseRequest(content: string, endpoint: KosmoCliEndpoint): KosmoCliOpenRequ
   of kcrAttachTmux:
     if result.tmuxSession.len > 1024 or result.sshHost.len > 1024:
       raise newException(ValueError, "Invalid tmux connection target")
+  of kcrCodexEvent:
+    if result.paths.len > 0 or result.agentEvent.len == 0 or
+        result.agentEvent.len > KosmoCliMaxAgentEventBytes:
+      raise newException(ValueError, "Invalid Kosmo CLI agent event request")
   of kcrClaudeEvent:
     if result.paths.len > 0 or result.claudeEvent.len == 0 or
-        result.claudeEvent.len > KosmoCliMaxClaudeEventBytes:
+        result.claudeEvent.len > KosmoCliMaxAgentEventBytes:
       raise newException(ValueError, "Invalid Kosmo CLI Claude event request")
   of kcrOpenStdin:
     if result.stdinName.len == 0 or result.stdinText.len > KosmoCliMaxDiffBytes or
@@ -404,26 +414,40 @@ proc showDiffCommandInRunningKosmo*(
     registryDirectory,
   )
 
+proc sendAgentEventToRunningKosmo*(
+    kind: range[kcrClaudeEvent .. kcrCodexEvent],
+    event: string,
+    preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
+    originWindow = getEnv(KosmoCliWindowEnvironment),
+    registryDirectory = defaultKosmoCliRegistryDirectory(),
+    timeoutMilliseconds = KosmoCliAgentEventTimeoutMilliseconds,
+): KosmoCliOpenResponse =
+  ## Forward a compact agent hook event to a responsive Kosmo process.
+  if event.len == 0 or event.len > KosmoCliMaxAgentEventBytes:
+    result.errors.add "Agent hook events must be between 1 byte and 64 KiB"
+    return
+  sendToRunningKosmo(
+    KosmoCliOpenRequest(
+      requestId: randomIdentifier(),
+      kind: kind,
+      originWindow: originWindow,
+      claudeEvent: (if kind == kcrClaudeEvent: event else: ""),
+      agentEvent: (if kind == kcrCodexEvent: event else: ""),
+    ),
+    preferredEndpoint,
+    registryDirectory,
+    timeoutMilliseconds,
+  )
+
 proc sendClaudeEventToRunningKosmo*(
     event: string,
     preferredEndpoint = getEnv(KosmoCliEndpointEnvironment),
     originWindow = getEnv(KosmoCliWindowEnvironment),
     registryDirectory = defaultKosmoCliRegistryDirectory(),
-    timeoutMilliseconds = KosmoCliClaudeEventTimeoutMilliseconds,
+    timeoutMilliseconds = KosmoCliAgentEventTimeoutMilliseconds,
 ): KosmoCliOpenResponse =
-  ## Forward a compact Claude Code hook event to a responsive Kosmo process.
-  if event.len == 0 or event.len > KosmoCliMaxClaudeEventBytes:
-    result.errors.add "Claude Code hook events must be between 1 byte and 64 KiB"
-    return
-  sendToRunningKosmo(
-    KosmoCliOpenRequest(
-      requestId: randomIdentifier(),
-      kind: kcrClaudeEvent,
-      originWindow: originWindow,
-      claudeEvent: event,
-    ),
-    preferredEndpoint,
-    registryDirectory,
+  sendAgentEventToRunningKosmo(
+    kcrClaudeEvent, event, preferredEndpoint, originWindow, registryDirectory,
     timeoutMilliseconds,
   )
 

@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- Kosmo’s [Agent Sessions](docs/agent-sessions.md) tab (`primary-Shift-K`)
+  lets you start or resume Claude Code and Codex chats, send multiline prompts,
+  and stop live replies. Search local history, expand commands, and review
+  diffs. Prompts are highlighted and the scrollbar keeps a fixed gutter. Add
+  `kosmo --codex-hook` for live Codex activity. Existing Claude hooks and
+  shortcut overrides continue to work.
+
 ## 0.37.2
 
 - After the last Kosmo window closes, menu commands remain available until

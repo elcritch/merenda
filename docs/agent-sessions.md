@@ -1,0 +1,121 @@
+# Agent sessions in Kosmo
+
+Choose **File › Show Agent Sessions** or press `primary-Shift-K` to open
+Claude Code and Codex chats for the current project. You can read local
+history without signing in or running either client.
+
+## Sending a message
+
+The message box receives keyboard focus when you open the tab.
+Choose **New chat** and pick **Claude Code** or **Codex**, or select an
+existing chat to continue it. Check the agent name beside the composer.
+If the project has no chats, the composer starts with Codex unless you
+filtered to Claude Code.
+
+- Type in the box below the conversation. Return inserts a line break.
+  Click **Send** or press `⌘Return` on macOS or `Ctrl+Enter` elsewhere.
+  Drafts stay with their chat while the tab is open.
+- Kosmo starts the installed [Codex CLI](https://developers.openai.com/codex/noninteractive/)
+  or [Claude Code](https://code.claude.com/docs/en/headless) in the project
+  directory. Sign in to the client first. Sending a message uses that
+  client's account and permissions. The agent can run tools or edit files
+  if its configuration allows it. Interactive approvals still require the
+  client.
+- Kosmo sends each prompt through standard input and resumes by session ID.
+  The tab shows progress and displays text as the client emits it. Claude
+  can stream partial text. Codex reports completed messages. Once the turn
+  finishes, Kosmo reads the saved transcript for commands and diffs.
+- **Stop** interrupts the current turn. Closing the tab also stops a running
+  turn. Changes the agent has already made remain on disk. A failure before
+  a reply restores the message in the composer.
+
+## Reading a chat
+
+- Pick a chat from the sidebar or the toolbar menu. Use **Search chats** to
+  filter titles or provider names. Narrow panes keep the menu and hide the
+  sidebar. **All**, **Claude Code**, and **Codex** start with the 30 most
+  recent chats for that filter. Use **Show older chats** to include the next
+  30 in the list and search results.
+- **Follow latest chat** switches to the most recently updated conversation.
+  Choosing a chat or starting to type a reply keeps that conversation selected.
+- Tinted **You** blocks mark your prompts. Replies show the agent’s name.
+  Messages run from oldest to newest. A chat opens at the latest message.
+  Long conversations have **Earlier messages** and **Newer messages** links.
+  **Latest** jumps to the end of the current chat. Find searches the displayed
+  page.
+- Select a command or tool name to see its recorded input and output.
+  Consecutive runs of three or more appear under a summary such as
+  **Ran 4 commands**. Select the summary to reveal the individual commands.
+  Select an open row again to collapse it.
+- Kosmo never runs commands from history. It loads
+  details on demand, shows up to 24 KiB each of input and output, and keeps
+  up to three commands expanded on the current page.
+- Click an edited filename to see its recorded diff or **Open** to see the file.
+  **View edits for this turn** and **View all edits** group hunks by file in
+  an **Agent Diff** tab. Hunk locations reflect the time of each edit. Rejected
+  edits and unavailable patches have no diff. Changes made through shell
+  commands may be missing.
+
+## Local history
+
+- Claude Code stores project transcripts in `$CLAUDE_CONFIG_DIR/projects`
+  (default `~/.claude/projects`).
+- Codex stores dated rollouts under `$CODEX_HOME/sessions` (default
+  `~/.codex/sessions`). Kosmo matches the recorded working directory to the
+  project root and skips archived sessions and separate subagent transcripts.
+  For several messages in one turn, each file change appears under the latest
+  preceding message in that turn.
+
+Kosmo checks for updates once a second while the tab is open. Both transcript
+formats can change. Unrecognized or incomplete records can leave gaps.
+
+## Optional live status
+
+Hooks update open tabs immediately and can show **Working**, **Needs input**
+or **Idle**. Each relay reads JSON from standard input, sends a compact event
+to running Kosmo, and exits silently with success. Delivery has a one-second
+deadline. The relay never launches Kosmo or approves a tool request. It can
+forward session and transcript identifiers, working directory, event and tool
+names, file path, notification type and a short prompt or message excerpt.
+
+## Codex hooks
+
+Merge the events you want into `~/.codex/hooks.json`. Follow the
+[Codex hooks guide](https://learn.chatgpt.com/docs/hooks) to review and
+enable the commands in Codex.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "PreToolUse": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "PermissionRequest": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "PostToolUse": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "Interrupt": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}]
+  }
+}
+```
+
+## Claude Code hooks
+
+Existing `kosmo --claude-hook` commands continue to work. See the
+[Claude Code hooks guide](https://docs.claude.com/en/docs/claude-code/hooks).
+
+Add this to `~/.claude/settings.json`, or to a project's
+`.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }]
+  }
+}
+```

@@ -192,6 +192,23 @@ Setext two
     check storage.attributesFor("Setext two").fontSize == style.headingFontSizes[1]
     check rendered.contains("ATX one\n\nATX two")
 
+  test "static headings cannot hide later messages even with saved folds":
+    var style = initMarkdownStyle()
+    style.staticHeadings = true
+    let view = newMarkdownView(frame = rect(0, 0, 480, 320), style = style)
+    view.updateMarkdown(
+      "## Results\n\nFirst reply\n\nNext message",
+      headingIdentifiers = ["result"],
+      initiallyCollapsedHeadings = ["result"],
+    )
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    discard view.buildRenders()
+    check view.markdownHeadingDisclosure("Results").isNil
+    check view.textStorage().attributesFor("Results").fontSize ==
+      style.headingFontSizes[1]
+    check "Next message" in view.textStorage().stringValue()
+
   test "heading disclosures collapse their Markdown section hierarchy":
     let view = newMarkdownView(
       """
@@ -509,6 +526,18 @@ sibling body
     check storage.attributesFor("reader@example.test").link ==
       "mailto:reader@example.test"
     check storage.attributesFor("reference").link == "https://example.test/reference"
+
+  test "muted actions remain clickable alongside standard Markdown links":
+    var style = initMarkdownStyle()
+    style.mutedLinkPrefix = "reader:"
+    let storage = markdownTextStorage(
+      "[Expand](reader:details) and [docs](https://example.test/)", style
+    )
+    let action = storage.attributesFor("Expand")
+    check action.link == "reader:details"
+    check action.underlineStyle == tldsNone
+    check action.foregroundColor == style.mutedColor
+    check storage.attributesFor("docs").underlineStyle == tldsSingle
 
   test "inline and reference images render linked, styled alt text":
     let

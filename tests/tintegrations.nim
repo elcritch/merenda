@@ -4,6 +4,7 @@ import integrations/fixtures/backgroundcommand
 import integrations/fixtures/devcontrol
 import integrations/fixtures/atomicsavefailure
 import integrations/fixtures/githubcli
+import integrations/fixtures/agentcli
 import integrations/fixtures/kosmolspexec
 import integrations/fixtures/moefrontendexec
 import integrations/processdescriptors
@@ -15,6 +16,7 @@ import integrations/carethittesting
 import integrations/figdraw_text_offsets
 import integrations/gitprocesslifecycle
 import integrations/githubviewer
+import integrations/agentchat
 import integrations/kosmoprocesses
 import integrations/moefrontendwork
 import integrations/kosmocliopen

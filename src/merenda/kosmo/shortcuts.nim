@@ -12,7 +12,8 @@ const
   KosmoShowTerminalAction* = "kosmo.showTerminal"
   KosmoShowGitDiffAction* = "kosmo.showGitDiff"
   KosmoShowGitHubAction* = "kosmo.showGitHub"
-  KosmoShowClaudeAction* = "kosmo.showClaude"
+  KosmoShowAgentAction* = "kosmo.showAgentSessions"
+  KosmoShowClaudeAction* = KosmoShowAgentAction
   KosmoNewStickyAction* = "kosmo.newSticky"
   KosmoSaveAction* = "kosmo.save"
   KosmoCloseTabAction* = "kosmo.closeTab"
@@ -216,9 +217,10 @@ func kosmoActions*(): seq[KosmoAction] =
       description: "Read the project's GitHub issues and pull requests in a tab.",
     ),
     KosmoAction(
-      identifier: KosmoShowClaudeAction,
-      title: "Show Claude Sessions",
-      description: "List the project's Claude Code prompts and the edits each one made.",
+      identifier: KosmoShowAgentAction,
+      title: "Show Agent Sessions",
+      description:
+        "Start or resume Claude Code and Codex chats, expand commands, and inspect edits.",
     ),
     KosmoAction(
       identifier: KosmoSaveAction,
@@ -456,7 +458,7 @@ proc initKosmoKeyBindings*(
   result.addBinding("primary-j", KosmoShowTerminalAction, profile, platform)
   result.addBinding("primary-shift-d", KosmoShowGitDiffAction, profile, platform)
   result.addBinding("primary-shift-h", KosmoShowGitHubAction, profile, platform)
-  result.addBinding("primary-shift-k", KosmoShowClaudeAction, profile, platform)
+  result.addBinding("primary-shift-k", KosmoShowAgentAction, profile, platform)
   result.addBinding("primary-s", KosmoSaveAction, profile, platform)
   if nimkit.kmControl notin profile.primaryModifiers(platform):
     result.addBinding("primary-w", KosmoCloseTabAction, profile, platform)
@@ -583,7 +585,8 @@ proc applyKosmoBindingOverrides(
     result.errors.add "Key bindings JSON must be an object"
     return
   let allowed = kosmoShortcutCommands()
-  for command, value in node.pairs:
+  for name, value in node.pairs:
+    let command = (if name == "kosmo.showClaude": KosmoShowAgentAction else: name)
     if command.len == 0:
       result.errors.add "Key binding command names cannot be empty"
     elif command notin allowed:

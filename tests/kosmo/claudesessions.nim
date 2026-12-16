@@ -320,29 +320,61 @@ suite "Claude Code transcripts":
     expect ValueError:
       discard parseClaudeHookEvent("{}")
 
-proc collapsedHeadings(view: MarkdownView): seq[string] =
-  for child in view.textView().subviews():
-    if child.accessibilityRole() == arDisclosureButton and
-        child.accessibilityValue() == "collapsed":
-      result.add child.accessibilityLabel()
+  test "Claude tool results resolve by ID across user turns and load only on demand":
+    let dir = createTempDir("claude-tool-", "")
+    defer:
+      removeDir(dir)
+    let path = dir / "session.jsonl"
+    var response = toolResult("cmd", nil, isError = true)
+    response["message"]["content"][0]["content"] =
+      %*[{"type": "text", "text": "build failed"}]
+    writeFile(
+      path,
+      $userRecord("p", dir, %"Build") & "\n" &
+        $toolUse("cmd", "Bash", %*{"command": "nim c app.nim"}) & "\n" &
+        $userRecord("q", dir, %"And test") & "\n" & $response & "\n",
+    )
+    let session = readClaudeSession(path)
+    require session.prompts.len == 2
+    let items = session.prompts[0].items
+    require items.len == 2
+    check items[0].markdown == "Editing."
+    require items[1].kind == ciCommand
+    let command = items[1].command
+    check command.status == "Failed"
+    let details = readCommandDetails(apClaude, path, command)
+    check details.input == "nim c app.nim"
+    check details.output == "build failed"
 
 suite "Kosmo Claude sessions tab":
-  test "only prompts beyond the newest eight start collapsed":
+  test "long chats open on the newest page and preserve the reader's place on refresh":
     var session = ClaudeSession(id: "s", path: "/x/s.jsonl", title: "Many prompts")
-    for index in 1 .. 10:
-      session.prompts.add ClaudePrompt(id: "p" & $index, text: "Prompt " & $index)
+    for index in 1 .. 55:
+      var prompt = ClaudePrompt(id: "p" & $index, text: "Turn " & $index & " text")
+      prompt.addReply("**Reply " & $index & "**")
+      session.prompts.add prompt
     let panel = newKosmoClaudePanel("/work/project", reads = false)
     defer:
       panel.close()
-    panel.frame = rect(0, 0, 800, 2000)
+    panel.frame = rect(0, 0, 800, 540)
     panel.applySessions(@[], session)
     require panel.waitForClaudeSessions()
-    panel.layoutSubtreeIfNeeded()
-    require panel.markdownView.waitForMarkdownLayout()
-    let collapsed = panel.markdownView.collapsedHeadings()
-    check collapsed.len == 2
-    for label in collapsed:
-      check label.endsWith("Prompt 1") or label.endsWith("Prompt 2")
+    template visible(): string =
+      panel.markdownView.textStorage().stringValue()
+
+    check "Reply 55" in visible()
+    check "Turn 1 text" notin visible()
+    require panel.openLink(AgentEarlierLink)
+    require panel.waitForClaudeSessions()
+    check "Turn 1 text" in visible()
+    check visible().find("Reply 1") > visible().find("Turn 1 text")
+    session.prompts.add ClaudePrompt(id: "p56", text: "Newest prompt")
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    check "Newest prompt" notin visible()
+    require panel.openLink(AgentLatestLink)
+    require panel.waitForClaudeSessions()
+    check "Newest prompt" in visible()
 
   test "the tab lists prompts, opens edit diffs, and follows hook events":
     let
@@ -365,9 +397,13 @@ suite "Kosmo Claude sessions tab":
     require frontend.editorPane.contentView of KosmoClaudePanel
     let panel = KosmoClaudePanel(frontend.editorPane.contentView)
     require panel.waitForClaudeSessions()
+    check frontend.window.firstResponder() == Responder(panel.composer.textView())
+    check panel.composer.textView().isFocusVisible()
+    check panel.markdownView.textView().focusRingType == frtNone
     check panel.session.prompts.len == 2
     let text = panel.markdownView.textStorage().stringValue()
-    check "Rename value" in text
+    check "Rename value" in panel.sessionButton.title
+    check "Rename `value` to *total*" in text
     check "/review src/app.nim" in text
     check "src/app.nim" in text
 

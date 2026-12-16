@@ -128,8 +128,12 @@ type
     strongColor*: Color ## Strong inline emphasis.
     emphasisColor*: Color ## Regular inline emphasis.
     linkColor*: Color ## Linked text and image descriptions.
+    mutedLinkPrefix*: string
+      ## When set, matching actions use muted text without an underline.
+      ## They retain the same native link metadata and activation behavior.
     codeColor*: Color ## Inline and fenced code text.
     quoteColor*: Color ## Block quote contents.
+    quoteBackgroundColor*: Color ## Optional tint behind a block quote.
     definitionGuides*: bool
       ## Draw the quote bar beside each definition (`<dd>`) while keeping its
       ## text color, as threaded replies are shown.
@@ -154,6 +158,9 @@ type
       ## Largest rendered image size; non-positive axes are unlimited.
     bodyFontSize*: float32 ## Base text size in points.
     headingFontSizes*: array[6, float32] ## Sizes for heading levels one through six.
+    staticHeadings*: bool
+      ## Keep heading typography and navigation without folding sections.
+      ## Useful when independent messages share a single document.
     documentInsets*: EdgeInsets ## Scrollable text padding.
     listIndent*: int ## Spaces added for each nested list level.
     imagePrefix*: string ## Marker prepended to linked image alt text.
@@ -280,7 +287,7 @@ type
     markdownHeadings: seq[MarkdownHeadingControlPresentation]
     markdownHeadingButtons: Table[string, MarkdownHeadingDisclosureButton]
     markdownQuotes: seq[MarkdownQuotePresentation]
-    quoteBarColor: Color
+    quoteBarColor, quoteBackgroundColor: Color
     codeLanguageStyle: TextStyle
     markdownEmbeddedViewport: Rect
     hasMarkdownEmbeddedViewport: bool
@@ -1173,9 +1180,12 @@ func linkAttributes(
     style: MarkdownStyle, attributes: TextAttributes, url: string
 ): TextAttributes =
   result = attributes
-  result.foregroundColor = style.linkColor
   result.link = url
-  result.underlineStyle = tldsSingle
+  if style.mutedLinkPrefix.len > 0 and url.startsWith(style.mutedLinkPrefix):
+    result.foregroundColor = style.mutedColor
+  else:
+    result.foregroundColor = style.linkColor
+    result.underlineStyle = tldsSingle
 
 func childBuilder(builder: MarkdownBuilder): MarkdownBuilder =
   ## An empty builder with the same style, loaders and highlighting.
@@ -3730,10 +3740,21 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
             max(style.outlineWidth, 0.0'f32),
             max(style.cornerRadius, 0.0'f32),
           )
-      if textView.quoteBarColor.a > 0.0'f32:
+      if textView.quoteBarColor.a > 0 or textView.quoteBackgroundColor.a > 0:
         for presentation in textView.markdownQuotes.mitems:
           let barRect = presentation.quoteBarRect(snapshot)
           if not barRect.isEmpty and not barRect.intersection(bufferedVisible).isEmpty:
+            if textView.quoteBackgroundColor.a > 0:
+              var tint = textView.quoteBackgroundColor
+              tint.a *= presentation.opacity
+              let
+                left = max(barRect.minX - 6, 0)
+                width = max(textView.bounds().size.width - 2 * left, 0)
+                background =
+                  rect(left, barRect.minY - 5, width, barRect.size.height + 10)
+              discard context.addRenderRectangle(
+                context.renderRectFor(background), fill(tint), cornerRadius = 9
+              )
             var barColor = textView.quoteBarColor
             barColor.a *= presentation.opacity
             discard context.addRenderRectangle(
@@ -3839,6 +3860,7 @@ proc applyMarkdownDocument(
   textView.setNeedsLayout()
   textView.markdownQuotes = move document.quotes
   textView.quoteBarColor = view.xMarkdownStyle.ruleColor
+  textView.quoteBackgroundColor = view.xMarkdownStyle.quoteBackgroundColor
   textView.codeLanguageStyle = view.xMarkdownStyle.codeLanguageTextStyle()
   view.xHasMarkdownTables = document.hasTables
   view.minimumWrappedDocumentWidth = 0.0'f32
@@ -4258,7 +4280,7 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
         else:
           0
       headingIdentifier =
-        if headingLevel > 0:
+        if headingLevel > 0 and not job.builder.style.staticHeadings:
           if job.headingIndex < job.headingIdentifiers.len:
             job.headingIdentifiers[job.headingIndex]
           else:

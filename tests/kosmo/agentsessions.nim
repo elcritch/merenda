@@ -1,0 +1,354 @@
+## Synthetic rollouts keep the viewer independent of installed agents and user history.
+import std/[json, os, strutils, tempfiles, times, unittest]
+import merenda/kosmo/kosmo
+import merenda/nimkit
+
+proc header(project: string, source = %"cli"): string =
+  $(
+    %*{
+      "type": "session_meta",
+      "payload": {"id": "same", "cwd": project, "source": source},
+    }
+  ) & "\n"
+
+proc item(turn: string, value: JsonNode): string =
+  $(
+    %*{
+      "type": "event_msg",
+      "timestamp": "2026-01-02T03:04:05Z",
+      "payload": {"type": "item_completed", "turn_id": turn, "item": value},
+    }
+  ) & "\n"
+
+proc message(turn, text: string): string =
+  item(turn, %*{"type": "UserMessage", "content": [{"type": "text", "text": text}]})
+
+proc changes(turn, status: string): string =
+  item(
+    turn,
+    %*{
+      "type": "FileChange",
+      "id": "one",
+      "status": status,
+      "changes": {
+        "a.nim": {"type": "update", "unified_diff": "@@ -2,1 +2,1 @@\n-old\n+new\n"},
+        "b.nim": {"type": "add", "content": "new file\n"},
+        "c.nim": {"type": "delete", "content": "gone\n"},
+      },
+    },
+  )
+
+suite "Agent sessions":
+  test "typed prompts and the caret use the current Kosmo field colors":
+    let dir = createTempDir("chat-composer-", "")
+    defer:
+      removeDir(dir)
+    let panel = newKosmoAgentPanel(dir, configDirectory = dir, codexDirectory = dir)
+    defer:
+      panel.close()
+    require panel.waitForAgentSessions()
+    panel.frame = rect(0, 0, 820, 560)
+    let input = panel.composer.textView()
+    for theme in [initDarkBSDTheme(), initAquaTheme()]:
+      panel.appearance = initAppearance(theme)
+      panel.layoutSubtreeIfNeeded()
+      let field =
+        panel.effectiveAppearance().resolveTextFieldStyle(controlStyle(srTextField))
+      input.insertTextValue("A")
+      require input.textStorage().len > 0
+      check input.insertionPointColor() == field.text.color
+      check input.typingAttributes().foregroundColor == field.text.color
+      check input.textStorage().attributesAt(0).foregroundColor == field.text.color
+
+  test "Codex appends complete partial records and associate each file with the right prompt":
+    let dir = createTempDir("codex-parser-", "")
+    defer:
+      removeDir(dir)
+    let path = dir / "session.jsonl"
+    let edit = changes("a", "completed")
+    writeFile(
+      path,
+      header(dir) & "bad json\n" & message("a", "first") & message("a", "follow-up") &
+        message("b", "other") & changes("b", "declined") & edit[0 .. 12],
+    )
+    var reader: CodexReader
+    let before = reader.readCodexSession(path)
+    require before.prompts.len == 3
+    check before.prompts[1].edits.len == 0
+    let file = open(path, fmAppend)
+    file.write(edit[13 ..^ 1])
+    file.close()
+    let after = reader.readCodexSession(path)
+    require after.prompts.len == 3
+    check after.prompts[0].edits.len == 0
+    let edits = after.prompts[1].edits
+    require edits.len == 3
+    check edits[0].editId != edits[1].editId
+    check edits[0].additions == 1 and edits[0].deletions == 1
+    check edits[1].created and edits[2].deleted
+    check parseGitDiff(edits.combinedPatch(), dir).files.len == 3
+    require after.prompts[2].edits.len == 3
+    check after.prompts[2].edits[0].status == cesFailed
+    check after.prompts[2].edits.combinedPatch().len == 0
+    check reader.readCodexSession(path).prompts[1].edits.len == 3
+
+  test "one worker lists both providers and isolates matching IDs, projects and subagents":
+    let dir = createTempDir("agents-viewer-", "")
+    defer:
+      removeDir(dir)
+    let project = dir / "project"
+    let claude = claudeProjectDirectory(project, dir)
+    let codex = dir / "sessions" / "2026" / "01" / "02"
+    createDir(claude)
+    createDir(codex)
+    writeFile(
+      claude / "same.jsonl",
+      $(
+        %*{
+          "type": "user",
+          "uuid": "p",
+          "cwd": project,
+          "message": {"content": "Claude prompt"},
+        }
+      ) & "\n",
+    )
+    setLastModificationTime(claude / "same.jsonl", getTime() - initDuration(hours = 1))
+    writeFile(
+      codex / "rollout.jsonl",
+      header(project) & message("t", "Codex prompt") & changes("t", "completed"),
+    )
+    writeFile(
+      codex / "child.jsonl", header(project, %*{"subagent": {"thread_spawn": {}}})
+    )
+    writeFile(codex / "other.jsonl", header(project & "-other"))
+    let panel = newKosmoAgentPanel(project, configDirectory = dir, codexDirectory = dir)
+    defer:
+      panel.close()
+    require panel.waitForAgentSessions()
+    require panel.sessions.len == 2
+    check panel.session.provider == apCodex
+    check panel.session.title == "Codex prompt"
+    var shown: string
+    panel.diffHandler = proc(title, root, patch: string): bool =
+      shown = patch
+      true
+    require panel.session.prompts.len == 1
+    require panel.session.prompts[0].edits.len == 3
+    check panel.openLink(AgentEditLinkPrefix & panel.session.prompts[0].edits[1].editId)
+    check "b.nim" in shown and "a.nim" notin shown
+    let hook = $(
+      %*{"hook_event_name": "PermissionRequest", "session_id": "same", "cwd": project}
+    )
+    check panel.handleHookEvent(parseAgentHookEvent(hook, apClaude))
+    check "Needs input" notin panel.tabTitle()
+    check panel.handleHookEvent(parseAgentHookEvent(hook, apCodex))
+    check "Needs input" in panel.tabTitle()
+    panel.composer.stringValue = "Codex draft"
+    # Pin the older Claude session even while Codex is newer. Both IDs are "same".
+    TableView(panel.chatList).selectedIndex = 1
+    require panel.waitForAgentSessions()
+    check panel.session.provider == apClaude
+    check panel.composer.stringValue == ""
+    panel.composer.stringValue = "Claude draft"
+    panel.refresh()
+    require panel.waitForAgentSessions()
+    check panel.session.provider == apClaude
+    require panel.sessionButton.menu()[0].perform(panel)
+    require panel.waitForAgentSessions()
+    check panel.session.provider == apCodex
+    check panel.composer.stringValue == "Codex draft"
+    require panel.filterButton.menu()[1].perform(panel)
+    require panel.waitForAgentSessions()
+    check panel.sessions.len == 1 and panel.session.title == "Claude prompt"
+    check panel.composer.stringValue == "Claude draft"
+    check not panel.handleHookEvent(parseAgentHookEvent(hook, apCodex))
+    panel.selectProvider(afCodex)
+    require panel.waitForAgentSessions()
+    check panel.sessions.len == 1 and panel.session.provider == apCodex
+
+  test "Codex chat renders visible messages and expands recorded commands inline":
+    let dir = createTempDir("chat-reader-", "")
+    defer:
+      removeDir(dir)
+    let folder = dir / "sessions" / "2026" / "01" / "02"
+    createDir(folder)
+    let path = folder / "test.jsonl"
+    let output = "test output\n```\n" & repeat("a", 30_000) & "hidden tail"
+    writeFile(
+      path,
+      header(dir) & message("t", "Run tests") &
+        item("t", %*{"type": "Reasoning", "text": "hidden reasoning"}) &
+        item(
+          "t",
+          %*{
+            "type": "AgentMessage",
+            "content": [{"type": "Text", "text": "Checking **now**"}],
+          },
+        ) &
+        item(
+          "t",
+          %*{
+            "type": "CommandExecution",
+            "id": "test",
+            "command": ["/bin/zsh", "-lc", "nim c -r tests.nim"],
+            "exit_code": 1,
+            "aggregated_output": output,
+          },
+        ) &
+        item(
+          "t",
+          %*{
+            "type": "AgentMessage",
+            "content": [{"type": "Text", "text": "One test failed."}],
+          },
+        ),
+    )
+    let panel = newKosmoAgentPanel(dir, configDirectory = dir, codexDirectory = dir)
+    defer:
+      panel.close()
+    panel.frame = rect(0, 0, 960, 540)
+    require panel.waitForAgentSessions()
+    let text = panel.markdownView.textStorage().stringValue()
+    check "hidden reasoning" notin text
+    check "Checking now" in text
+    check text.find("nim c -r tests.nim") > text.find("Checking now")
+    check text.find("One test failed.") > text.find("nim c -r tests.nim")
+    check "Exit 1" in text
+    check "test output" notin panel.markdownView.markdown()
+    check not panel.openLink(AgentCommandLinkPrefix & "0-0")
+    let link = AgentCommandLinkPrefix & "0-1"
+    require panel.openLink(link)
+    require panel.waitForAgentSessions()
+    check "test output" in panel.markdownView.markdown()
+    check "Output truncated" in panel.markdownView.markdown()
+    check "hidden tail" notin panel.markdownView.markdown()
+    panel.refresh()
+    require panel.waitForAgentSessions()
+    check "test output" in panel.markdownView.markdown()
+    require panel.openLink(link)
+    require panel.waitForAgentSessions()
+    check "test output" notin panel.markdownView.markdown()
+
+  test "a live command keeps its original row when a later record supplies output":
+    let dir = createTempDir("codex-live-", "")
+    defer:
+      removeDir(dir)
+    let path = dir / "live.jsonl"
+    let prefix =
+      header(dir) & message("t", "Test") &
+      item(
+        "t",
+        %*{
+          "type": "CommandExecution",
+          "id": "call",
+          "command": ["test"],
+          "status": "in_progress",
+        },
+      )
+    writeFile(path, prefix)
+    var reader: CodexReader
+    let before = reader.readCodexSession(path)
+    let running = before.prompts[0].items[0].command
+    check running.resultOffset < 0
+    let file = open(path, fmAppend)
+    file.write item(
+      "t",
+      %*{
+        "type": "CommandExecution",
+        "id": "call",
+        "status": "completed",
+        "aggregated_output": "all passed",
+      },
+    )
+    file.close()
+    let after = reader.readCodexSession(path)
+    require after.prompts[0].items.len == 1
+    let done = after.prompts[0].items[0].command
+    check done.summary == "test"
+    check readCommandDetails(apCodex, path, done).output == "all passed"
+    writeFile(
+      path,
+      prefix &
+        item(
+          "t",
+          %*{
+            "type": "CommandExecution",
+            "id": "other",
+            "aggregated_output": "wrong command",
+          },
+        ),
+    )
+    check "transcript changed" in readCommandDetails(apCodex, path, done).output
+
+  test "a command group reports failures and discards late results when folded":
+    let dir = createTempDir("chat-group-", "")
+    defer:
+      removeDir(dir)
+    let folder = dir / "sessions"
+    createDir(folder)
+    var records = header(dir) & message("t", "Build the project")
+    for index in 0 .. 2:
+      records.add item(
+        "t",
+        %*{
+          "type": "CommandExecution",
+          "id": $index,
+          "command": ["build", $index],
+          "exit_code": index div 2,
+          "aggregated_output": "command output",
+        },
+      )
+    writeFile(folder / "tools.jsonl", records)
+    let panel = newKosmoAgentPanel(dir, configDirectory = dir, codexDirectory = dir)
+    defer:
+      panel.close()
+    panel.frame = rect(0, 0, 800, 540)
+    require panel.waitForAgentSessions()
+    template visible(): string =
+      panel.markdownView.textStorage().stringValue()
+
+    check "Ran 3 commands" in visible()
+    check "1 failed" in visible()
+    check "build 2" notin visible()
+    let group = AgentGroupLinkPrefix & "0-0"
+    require panel.openLink(group)
+    require panel.waitForAgentSessions()
+    check "Ran build 2" in visible()
+    require panel.openLink(AgentCommandLinkPrefix & "0-2")
+    require panel.openLink(group)
+    panel.refresh()
+    require panel.waitForAgentSessions()
+    require panel.openLink(group)
+    require panel.waitForAgentSessions()
+    check "Ran build 2" in visible()
+    check "command output" notin panel.markdownView.markdown()
+
+  test "the chat picker loads older sessions without changing the displayed chat":
+    let dir = createTempDir("chat-history-", "")
+    defer:
+      removeDir(dir)
+    let folder = claudeProjectDirectory(dir, dir)
+    createDir(folder)
+    let now = getTime()
+    for i in 0 .. AgentSessionListLimit:
+      let path = folder / ($i & ".jsonl")
+      writeFile(
+        path, $(%*{"type": "user", "message": {"content": "Chat " & $i}}) & "\n"
+      )
+      setLastModificationTime(path, now - initDuration(minutes = i))
+    let panel = newKosmoAgentPanel(dir, configDirectory = dir, codexDirectory = dir)
+    defer:
+      panel.close()
+    require panel.waitForAgentSessions()
+    check panel.sessions.len == AgentSessionListLimit
+    check panel.session.title == "Chat 0"
+    require panel.sessionButton.menu()[1].perform(panel)
+    require panel.waitForAgentSessions()
+    require panel.chatList.entries.len == AgentSessionListLimit + 1
+    check panel.chatList.entries[^1].title == "Chat " & $AgentSessionListLimit
+    check panel.session.title == "Chat 0"
+
+  test "legacy shortcut overrides still replace the default binding":
+    let loaded = applyKosmoShortcutConfiguration(%*{"kosmo.showClaude": nil})
+    check loaded.errors.len == 0
+    check loaded.applied == 1

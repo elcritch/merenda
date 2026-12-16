@@ -1394,18 +1394,18 @@ iterator gitHubPanels(frontend: KosmoApplication): KosmoGitHubPanel =
           if document.contentView of KosmoGitHubPanel:
             yield KosmoGitHubPanel(document.contentView)
 
-iterator claudeDocuments(
+iterator agentDocuments(
     frontend: KosmoApplication
-): (KosmoEditorGroup, KosmoPaneDocument, KosmoClaudePanel) =
+): (KosmoEditorGroup, KosmoPaneDocument, KosmoAgentPanel) =
   if not frontend.isNil and not frontend.xClosed and not frontend.dockController.isNil:
     for group in frontend.dockController.groups:
       if not group.window.isNil and not group.window.isClosed():
         for document in group.documents:
-          if document.contentView of KosmoClaudePanel:
-            yield (group, document, KosmoClaudePanel(document.contentView))
+          if document.contentView of KosmoAgentPanel:
+            yield (group, document, KosmoAgentPanel(document.contentView))
 
-proc syncClaudeTitle(
-    group: KosmoEditorGroup, document: KosmoPaneDocument, panel: KosmoClaudePanel
+proc syncAgentTitle(
+    group: KosmoEditorGroup, document: KosmoPaneDocument, panel: KosmoAgentPanel
 ) =
   let title = panel.tabTitle()
   if document.title != title:
@@ -1430,9 +1430,9 @@ proc pollWorkspaceGit(lifecycle: KosmoWindowLifecycle) {.slot.} =
       discard panel.pollRepositoryRefresh()
     for panel in frontend.gitHubPanels():
       discard panel.pollRepositoryRefresh()
-    for (group, document, panel) in frontend.claudeDocuments():
+    for (group, document, panel) in frontend.agentDocuments():
       panel.pollTranscripts()
-      group.syncClaudeTitle(document, panel)
+      group.syncAgentTitle(document, panel)
     if lifecycle.monitorsGitStatus:
       frontend.fileTree.workspaceFiles.setGitRoots(controller.editor.gitWatchRoots())
     if controller.editor.pollGitStatus():

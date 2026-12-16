@@ -1,0 +1,267 @@
+## Run one non-interactive turn at a time. The shared agent worker owns the
+## process and services its pipes in bounded passes between other requests.
+import std/[json, os, osproc, streams, strtabs, strutils]
+when defined(posix):
+  import std/posix
+import ../backgroundprocesses
+import ./[types, claudecode, codex]
+
+type
+  ChatRequest* = object
+    provider*: AgentProvider
+    project*, directory*, program*, sessionId*, prompt*: string
+
+  ChatUpdate* = object
+    sessionId*, activity*, reply*, error*: string
+    changed*, done*, stopped*: bool
+
+  ChatChild = object
+    process: Process
+
+  LiveTurn* = object
+    child: ChatChild
+    provider: AgentProvider
+    input, line, diagnostic, reply, partial, lastError: string
+    written: int
+    update: ChatUpdate
+    completed: bool
+
+proc `=destroy`(child: ChatChild) {.raises: [].} =
+  # Also reap if a remote actor is released with a turn in flight.
+  if not child.process.isNil:
+    var process = child.process
+    try:
+      releaseProcess(process)
+    except Exception:
+      discard
+    `=destroy`(child.process)
+
+proc `=wasMoved`(child: var ChatChild) =
+  wasMoved(child.process)
+
+proc `=copy`(dest: var ChatChild, source: ChatChild) {.error.}
+proc `=dup`(source: ChatChild): ChatChild {.error.}
+
+proc arguments(request: ChatRequest): seq[string] =
+  if request.sessionId.startsWith("-") or '\0' in request.sessionId:
+    raise newException(ValueError, "Invalid chat ID")
+  case request.provider
+  of apCodex:
+    result = @["exec"]
+    if request.sessionId.len > 0:
+      result.add "resume"
+    result.add "--json"
+    if request.sessionId.len > 0:
+      result.add request.sessionId
+    result.add "-"
+  of apClaude:
+    result = @[
+      "-p", "--verbose", "--output-format", "stream-json", "--include-partial-messages"
+    ]
+    if request.sessionId.len > 0:
+      result.add ["--resume", request.sessionId]
+
+proc start(turn: var LiveTurn, request: ChatRequest) =
+  turn = LiveTurn(provider: request.provider, input: request.prompt)
+  turn.update = ChatUpdate(sessionId: request.sessionId, activity: "Working")
+  let name = (if request.provider == apCodex: "codex" else: "claude")
+  var program = request.program
+  var extraPath: string
+  if program.len == 0:
+    program = findExe(name, followSymlinks = false)
+    when defined(posix):
+      if program.len == 0:
+        for directory in [
+          getHomeDir() / ".local/bin", "/opt/homebrew/bin", "/usr/local/bin"
+        ]:
+          if fileExists(directory / name):
+            program = directory / name
+            extraPath = directory
+            break
+  if program.len == 0:
+    raise newException(IOError, "Could not find " & name & " on PATH")
+  let defaultDirectory =
+    (if request.provider == apCodex: codexHome()
+    else: claudeConfigDirectory())
+  var environment: StringTableRef
+  if extraPath.len > 0 or
+      (request.directory.len > 0 and request.directory != defaultDirectory):
+    environment = newStringTable(modeCaseSensitive)
+    for key, value in envPairs():
+      environment[key] = value
+    if extraPath.len > 0:
+      # GUI launches may also need the adjacent Node executable.
+      environment["PATH"] = extraPath & PathSep & getEnv("PATH")
+    if request.directory.len > 0 and request.directory != defaultDirectory:
+      let key = (
+        if request.provider == apCodex: CodexHomeEnvironment
+        else: ClaudeConfigDirectoryEnvironment
+      )
+      environment[key] = request.directory
+  turn.child.process =
+    startBackgroundProcess(program, request.arguments(), request.project, environment)
+  when defined(posix):
+    let handle = turn.child.process.inputHandle()
+    let flags = fcntl(handle, F_GETFL)
+    if flags < 0 or fcntl(handle, F_SETFL, flags or O_NONBLOCK) < 0:
+      raiseOSError(osLastError())
+
+proc writePrompt(turn: var LiveTurn) =
+  if turn.input.len == 0:
+    return
+  let child = turn.child.process
+  when defined(posix):
+    let count = posix.write(
+      child.inputHandle(), addr turn.input[turn.written], turn.input.len - turn.written
+    )
+    if count < 0:
+      if errno in [EINTR, EAGAIN]:
+        return
+      raiseOSError(osLastError())
+    turn.written += count
+    if turn.written < turn.input.len:
+      return
+  else:
+    child.inputStream().write(turn.input)
+  child.inputStream().close()
+  turn.input = ""
+
+proc addReply(turn: var LiveTurn, text: string) =
+  if text.len > 0:
+    if turn.reply.len > 0:
+      turn.reply.add "\n\n"
+    turn.reply.add text
+    turn.update.changed = true
+    turn.update.activity = "Responding"
+
+proc codexEvent(turn: var LiveTurn, event: JsonNode) =
+  case event{"type"}.getStr()
+  of "thread.started":
+    turn.update.sessionId = event{"thread_id"}.getStr(turn.update.sessionId)
+  of "item.started":
+    case event{"item", "type"}.getStr()
+    of "command_execution":
+      turn.update.activity = "Running command"
+    of "file_change":
+      turn.update.activity = "Editing files"
+    else:
+      turn.update.activity = "Working"
+  of "item.completed":
+    turn.update.activity = "Working"
+    if event{"item", "type"}.getStr() == "agent_message":
+      turn.addReply(event{"item", "text"}.getStr())
+  of "turn.completed":
+    turn.completed = true
+  of "error":
+    # Reconnect notices can be followed by a successful turn.
+    turn.lastError = event{"message"}.getStr()
+  of "turn.failed":
+    turn.update.error = event{"error", "message"}.getStr("Codex failed to reply")
+  else:
+    discard
+
+proc claudeEvent(turn: var LiveTurn, event: JsonNode) =
+  turn.update.sessionId = event{"session_id"}.getStr(turn.update.sessionId)
+  case event{"type"}.getStr()
+  of "stream_event":
+    let delta = event{"event", "delta"}
+    if delta{"type"}.getStr() == "text_delta":
+      turn.partial.add delta{"text"}.getStr()
+      turn.update.activity = "Responding"
+      turn.update.changed = true
+  of "assistant":
+    # A complete block supersedes its deltas. The final result repeats it.
+    turn.partial = ""
+    for item in event{"message", "content"}.arrayItems():
+      case item{"type"}.getStr()
+      of "text":
+        turn.addReply(item{"text"}.getStr())
+      of "tool_use":
+        turn.update.activity = "Using " & item{"name"}.getStr("tool").truncated(32)
+      else:
+        discard
+  of "result":
+    turn.completed = true
+    if event{"is_error"}.getBool() or event{"subtype"}.getStr("success") != "success":
+      turn.update.error = event{"result"}.getStr("Claude Code failed to reply")
+    elif turn.reply.len == 0 and turn.partial.len == 0:
+      turn.addReply(event{"result"}.getStr())
+  else:
+    discard
+
+proc consumeLine(turn: var LiveTurn) =
+  try:
+    let event = parseJson(turn.line)
+    case turn.provider
+    of apClaude:
+      turn.claudeEvent(event)
+    of apCodex:
+      turn.codexEvent(event)
+  except ValueError:
+    if turn.line.strip().len > 0:
+      turn.diagnostic = turn.line.truncated(1024)
+  turn.line.setLen(0)
+
+proc drain(turn: var LiveTurn): bool =
+  let child = turn.child.process
+  var buffer: array[16_384, char]
+  for _ in 0 ..< 16:
+    var received = false
+    when defined(posix):
+      let n = readAvailable(child.errorHandle(), buffer)
+      if n > 0:
+        received = true
+        for i in 0 ..< n:
+          turn.diagnostic.add buffer[i]
+        if turn.diagnostic.len > 2048:
+          turn.diagnostic = turn.diagnostic[^2048 .. ^1]
+    let count = readAvailable(child.outputHandle(), buffer)
+    if count == 0 and not received:
+      return true
+    for i in 0 ..< count:
+      if buffer[i] == '\n':
+        turn.consumeLine()
+      else:
+        if turn.line.len >= 16 * 1024 * 1024:
+          raise newException(IOError, "Chat event exceeds 16 MiB")
+        turn.line.add buffer[i]
+
+proc advance*(turn: var LiveTurn, request: ChatRequest, stop: bool): ChatUpdate =
+  ## A nonempty prompt starts a turn. Subsequent requests just pump the pipes.
+  try:
+    if stop:
+      turn.update.stopped = true
+      turn.update.done = true
+    else:
+      if request.prompt.len > 0:
+        turn.start(request)
+      if turn.child.process.isNil:
+        raise newException(IOError, "No active chat")
+      turn.writePrompt()
+      let exited = not turn.child.process.running()
+      if turn.drain() and exited:
+        if turn.line.len > 0:
+          turn.consumeLine()
+        let code = turn.child.process.waitForExit()
+        if (code != 0 or not turn.completed) and turn.update.error.len == 0:
+          turn.update.error = turn.lastError
+          if turn.update.error.len == 0:
+            turn.update.error = turn.diagnostic.strip()
+          if turn.update.error.len == 0:
+            turn.update.error =
+              $turn.provider & " ended before completing the turn (exit " & $code & ")"
+        turn.update.done = true
+  except CatchableError as err:
+    turn.update.error = err.msg
+    turn.update.done = true
+  result = turn.update
+  if result.changed:
+    result.reply = turn.reply
+    if turn.partial.len > 0:
+      if result.reply.len > 0:
+        result.reply.add "\n\n"
+      result.reply.add turn.partial
+    turn.update.changed = false
+  if result.done:
+    result.error = result.error.strip().truncated(1024)
+    turn = LiveTurn()

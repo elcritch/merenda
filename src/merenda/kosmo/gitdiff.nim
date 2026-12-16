@@ -1,7 +1,7 @@
 ## Standard Git hunks in retained native sections with full-context syntax highlighting.
 
 import std/[atomics, isolation, monotimes, os, sets, strutils, tables, times, unicode]
-from std/options import Option, some
+from std/options import Option, some, none, isSome, get
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import merenda/nimkit
@@ -3685,6 +3685,7 @@ proc newKosmoGitDiffPanel(
     refreshesRepository: bool,
     scopePath = "",
     patchLimits = initGitDiffPatchLimits(),
+    grammarSources = none(seq[nimkit.MatterGrammarSource]),
 ): KosmoGitDiffPanel =
   ## Construct a syntax-highlighted hunk reader with ordinary files expanded.
   startLocalThreadDefault()
@@ -3721,7 +3722,10 @@ proc newKosmoGitDiffPanel(
   )
   result.repositoryBacked = refreshesRepository
   result.comparisonButton = result.toRevisionButton
-  result.matterGrammarSources = installedVscodeGrammars().viewerGrammarSources()
+  if grammarSources.isSome:
+    result.matterGrammarSources = grammarSources.get()
+  else:
+    result.matterGrammarSources = installedVscodeGrammars().viewerGrammarSources()
   result.initViewFields()
   discard result.withProtocol(GitDiffReaderPresentation)
   discard result.withProtocol(KosmoGitDiffHintSurface)
@@ -3896,11 +3900,17 @@ proc newKosmoGitDiffPanel*(
   )
 
 proc newKosmoGitDiffPanel*(
-    snapshot: GitDiffSnapshot, markdownStyle = nimkit.initMarkdownStyle()
+    snapshot: GitDiffSnapshot,
+    markdownStyle = nimkit.initMarkdownStyle(),
+    grammarSources = none(seq[nimkit.MatterGrammarSource]),
 ): KosmoGitDiffPanel =
   ## Construct a Git Diff view from a static snapshot such as piped input.
-  result =
-    newKosmoGitDiffPanel(snapshot.rootPath, markdownStyle, refreshesRepository = false)
+  result = newKosmoGitDiffPanel(
+    snapshot.rootPath,
+    markdownStyle,
+    refreshesRepository = false,
+    grammarSources = grammarSources,
+  )
   result.displayDiff(snapshot)
 
 var gitDiffWorkerLifetime {.used.}: BackgroundWorkerLifetime
