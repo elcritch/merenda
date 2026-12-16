@@ -363,7 +363,7 @@ proc consume(reader: var CodexReader, line: string) =
       "CommandExecution" notin line and "command_execution" notin line and
       "exec_command_" notin line and "mcp_tool_call" notin line and
       "McpToolCall" notin line and "task_started" notin line and
-      "task_complete" notin line and "turn_aborted" notin line:
+      "task_complete" notin line and "turn_aborted" notin line and "turn_diff" notin line:
     return
   let record = parseJson(line)
   let data = record{"payload"}
@@ -394,6 +394,11 @@ proc consume(reader: var CodexReader, line: string) =
   if session.activeTurn.applyTurn(event, turn):
     session.turnAborted = event == "turn_aborted"
     return
+  let turnId = (if turn.len > 0: turn else: session.activeTurn.get(""))
+  if event == "turn_diff" and turnId.len > 0:
+    let patch = data{"unified_diff"}.getStr(data{"diff"}.getStr())
+    session.turnDiffs[turnId] = turnDiff(session.cwd, patch)
+    return
   if kind in ["UserMessage", "user_message"]:
     let text =
       (if kind == "UserMessage": item.userText()
@@ -406,7 +411,7 @@ proc consume(reader: var CodexReader, line: string) =
     if turn.len == 0 and session.activeTurn.isSome:
       reader.prompts[session.activeTurn.get()] = session.prompts.len
     session.prompts.add AgentPrompt(
-      id: "p" & $session.prompts.len, text: text, timestamp: timestamp
+      id: "p" & $session.prompts.len, turnId: turnId, text: text, timestamp: timestamp
     )
     return
   let idx =

@@ -16,6 +16,7 @@ import ./panehost
 import ../foundation/backrefs
 
 import ./[chatdocument, chatlist, github, viewerbuttons, viewersearch]
+from ./gitdiff import parseGitDiff
 
 export agentsessions, chatdocument, chatlist
 
@@ -750,7 +751,10 @@ proc refresh*(panel: KosmoAgentPanel) =
   # Passive reads leave the displayed chat and its controls interactive.
   if panel.switchingChat:
     panel.syncControls()
-  panel.client.requestSessions(panel.query)
+  var query = panel.query
+  if panel.session.provider == apClaude and panel.busy():
+    query.workingClaude = panel.session.id
+  panel.client.requestSessions(query)
 
 proc scheduleRefresh*(panel: KosmoAgentPanel) =
   ## Coalesce transcript changes into one read.
@@ -832,11 +836,42 @@ proc findEdit(panel: KosmoAgentPanel, editId: string): Option[AgentEdit] =
       if edit.editId == editId:
         return some(edit)
 
-proc showDiff(panel: KosmoAgentPanel, title, patch: string): bool =
+proc showDiff(panel: KosmoAgentPanel, title, patch: string, directory = ""): bool =
   if patch.len == 0 or panel.diffHandler.isNil:
     return
-  let root = if panel.session.cwd.len > 0: panel.session.cwd else: panel.projectPath
+  let root = (
+    if directory.len > 0: directory
+    elif panel.session.cwd.len > 0: panel.session.cwd
+    else: panel.projectPath
+  )
   panel.diffHandler(title, root, patch)
+
+proc sessionPatch(panel: KosmoAgentPanel): string =
+  ## Group a file's hunks across turns only when the user opens View all edits.
+  let session {.cursor.} = panel.session
+  let root = (if session.cwd.len > 0: session.cwd else: panel.projectPath)
+  var edits: seq[AgentEdit]
+  for span in session.changedTurns():
+    let captured = session.turnDiffs.getOrDefault(session.prompts[span.a].turnId)
+    if captured.patch.len == 0:
+      for i in span:
+        edits.add session.prompts[i].edits
+      continue
+    let directory = (if captured.root.len > 0: captured.root else: root)
+    for file in parseGitDiff(captured.patch, directory).files:
+      let path = absolutePath(file.path, directory)
+      var patch = file.patch
+      if directory != root:
+        let relative = relativeDiffPath(path, root)
+        let hunk = patch.find("\n@@ ")
+        let boundary = (if hunk < 0: patch.len else: hunk)
+        let header = patch[0 ..< boundary].replace("a/" & file.path, "a/" & relative)
+        patch =
+          header.replace("b/" & file.path, "b/" & relative) & patch[boundary .. ^1]
+      if not patch.endsWith('\n'):
+        patch.add '\n'
+      edits.add AgentEdit(filePath: path, patch: patch, status: cesApplied)
+  edits.combinedPatch()
 
 proc openLink*(panel: KosmoAgentPanel, link: string): bool =
   ## Perform a `kosmo-agent:` link action.
@@ -856,14 +891,14 @@ proc openLink*(panel: KosmoAgentPanel, link: string): bool =
       return panel.openFileHandler(edit.get.filePath)
   elif link.startsWith(AgentPromptLinkPrefix):
     let id = link[AgentPromptLinkPrefix.len .. ^1]
-    for prompt in panel.session.prompts:
-      if prompt.id == id:
-        return panel.showDiff("Prompt edits", prompt.edits.combinedPatch())
+    for span in panel.session.changedTurns():
+      if $span.a == id or panel.session.prompts[span.a].id == id:
+        let diff = panel.session.changesForTurn(span)
+        let title =
+          (if diff.workspace: "Workspace changes this turn" else: "Turn changes")
+        return panel.showDiff(title, diff.patch, diff.root)
   elif link == AgentSessionLinkPrefix:
-    var edits: seq[AgentEdit]
-    for prompt in panel.session.prompts:
-      edits.add prompt.edits
-    return panel.showDiff("Session edits", edits.combinedPatch())
+    return panel.showDiff("Session edits", panel.sessionPatch())
 
 proc close*(panel: KosmoAgentPanel) {.slot.} =
   ## Cancel pending reads and stop delivering results to this panel.
@@ -1347,6 +1382,8 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
   if update.hasChanges():
     let follow = panel.followsLatest()
     panel.session.prompts.applyChatUpdate(update)
+    if update.diffChanged and update.turnId.len > 0:
+      panel.session.turnDiffs[update.turnId] = update.diff
     panel.positions = panel.session.chatPositions()
     panel.render((if follow: csArrival else: csKeep))
   if update.done:
@@ -1366,7 +1403,7 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
         elif update.error.len > 0: update.error
         else: "The agent did not return a session ID"
       )
-      if panel.session.prompts[^1].items.len == 0:
+      if panel.session.prompts[^1].items.len == 0 and update.diff.patch.len == 0:
         let draft = panel.session.prompts.pop().text
         panel.positions = panel.session.chatPositions()
         panel.recoverPrompt(draft)

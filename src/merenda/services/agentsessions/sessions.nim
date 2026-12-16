@@ -6,6 +6,7 @@ export claudecode, codex, commands, hooks
 type
   SessionQuery* = object
     project*, claudeDirectory*, codexDirectory*: string
+    workingClaude*: string
     filter*: AgentFilter
     selected*: AgentSessionSummary
     limit*: int

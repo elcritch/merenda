@@ -64,3 +64,31 @@ proc combinedPatch*(edits: openArray[AgentEdit]): string =
         sections[edit.filePath].add edit.patch[hunk + 1 .. ^1]
   for path in order:
     result.add sections[path]
+
+iterator changedTurns*(session: AgentSession): Slice[int] =
+  ## A steer adds another prompt in the same turn. Link the whole group once,
+  ## including turns which ended with no reply or a folded command group.
+  var first = 0
+  var changed = false
+  for i, prompt in session.prompts:
+    for edit in prompt.edits:
+      if edit.status == cesApplied and edit.patch.len > 0:
+        changed = true
+        break
+    let id = prompt.turnId
+    if id.len > 0 and i < session.prompts.high and session.prompts[i + 1].turnId == id:
+      continue
+    if changed or session.turnDiffs.getOrDefault(id).patch.len > 0:
+      yield first .. i
+    first = i + 1
+    changed = false
+
+proc changesForTurn*(session: AgentSession, prompts: Slice[int]): TurnDiff =
+  let id = session.prompts[prompts.a].turnId
+  result = session.turnDiffs.getOrDefault(id)
+  if result.patch.len > 0:
+    return
+  var edits: seq[AgentEdit]
+  for index in prompts:
+    edits.add session.prompts[index].edits
+  result = turnDiff(session.cwd, edits.combinedPatch())

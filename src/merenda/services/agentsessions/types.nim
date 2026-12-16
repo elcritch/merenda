@@ -1,5 +1,5 @@
 ## Shared values and transcript utilities for local coding agents.
-import std/[json, options, os, strutils, times]
+import std/[json, options, os, strutils, tables, times]
 import thetos/[box, trievec]
 
 const
@@ -57,6 +57,7 @@ type
 
   AgentPrompt* = object
     id*: string
+    turnId*: string ## Steering messages can share the original turn.
     text*: string
     timestamp*: string
     edits*: seq[AgentEdit]
@@ -65,6 +66,11 @@ type
   AgentHistory* = object
     ## A snapshot shares its tree and prompt payloads until a prompt changes.
     entries: TrieVec[Box[AgentPrompt]]
+
+  TurnDiff* = object
+    root*: string
+    workspace*: bool
+    content: Box[string]
 
   AgentSession* = object
     provider*: AgentProvider
@@ -75,6 +81,7 @@ type
     gitBranch*: string
     turnAborted*: bool
     activeTurn*: Option[string] ## An open transcript turn, possibly without an ID.
+    turnDiffs*: Table[string, TurnDiff]
     prompts*: AgentHistory
     errorMessage*: string
 
@@ -160,6 +167,10 @@ proc commandText(text: sink string): Box[string] =
   if text.len > 0:
     result = box(text)
 
+proc turnDiff*(root: string, patch: sink string, workspace = false): TurnDiff =
+  if patch.startsWith("diff --git ") or patch.startsWith("--- "):
+    result = TurnDiff(root: root, workspace: workspace, content: box(patch))
+
 proc `input=`*(command: var ChatCommand, text: sink string) =
   command.inputText = commandText(text)
 
@@ -167,6 +178,16 @@ proc `output=`*(command: var ChatCommand, text: sink string) =
   command.outputText = commandText(text)
 
 let emptyCommandText = ""
+
+proc patch*(diff: TurnDiff): lent string =
+  if diff.content.isEmpty:
+    return emptyCommandText
+  return diff.content[]
+
+proc markTurn*(history: var AgentHistory, index: Natural, id: string) =
+  if id.len > 0 and history[index].turnId != id:
+    history.editPrompt(index):
+      prompt.turnId = id
 
 proc input*(command: ChatCommand): lent string =
   if command.inputText.isEmpty:

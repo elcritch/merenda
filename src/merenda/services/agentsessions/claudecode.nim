@@ -163,7 +163,10 @@ proc consume(reader: var ClaudeReader, line: string) =
       if reader.firstPrompt.len == 0:
         reader.firstPrompt = text.firstLine()
       session.prompts.add AgentPrompt(
-        id: record{"uuid"}.getStr(), text: text, timestamp: record{"timestamp"}.getStr()
+        id: record{"uuid"}.getStr(),
+        turnId: record{"uuid"}.getStr(),
+        text: text,
+        timestamp: record{"timestamp"}.getStr(),
       )
       return
     let content = record{"message", "content"}

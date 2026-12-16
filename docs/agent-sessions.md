@@ -101,10 +101,29 @@ transcript or hook reports completion.
   The viewer shows up to 24 KiB each of input and output per command and
   keeps up to three commands expanded at once.
 - Click an edited filename to see its recorded diff or **Open** to see the file.
-  **View edits for this turn** and **View all edits** group hunks by file in
-  an **Agent Diff** tab. Hunk locations reflect the time of each edit. Rejected
-  edits and unavailable patches have no diff. Changes made through shell
-  commands may be missing.
+  **View changes this turn** opens an **Agent Diff** tab even for a single
+  file. Codex follow-ups that share a turn share one link. **View all edits**
+  groups changes by file across the conversation. Rejected edits and
+  unavailable patches have no diff.
+
+### Workspace changes
+
+Kosmo can display a live diff from Codex. For Git projects it also compares
+the working tree before and after a turn, including edits made by scripts,
+new files, and changes committed during the turn. The comparison uses the
+shared worker pool and leaves your Git index alone.
+
+The **Workspace** label means that the comparison covers everything that
+changed in the project during that interval, including concurrent edits by
+you or another tool. For a chat running elsewhere, the interval starts
+when Kosmo sees the selected turn running. Keep that chat selected until
+it finishes. Claude Code needs activity hooks for external turns.
+
+Kosmo keeps up to 32 MiB of these diffs in memory per Agent Sessions tab.
+Reopening a tab relies on the provider's recorded patches. Older shell edits
+without a recorded diff cannot be reconstructed. The comparison skips
+ignored untracked files and binary content. Large files or large changes
+can exceed the comparison limits.
 
 ## Local history
 

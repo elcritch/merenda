@@ -33,6 +33,9 @@ type
 
   ChatUpdate* = object
     sessionId*, activity*, error*: string
+    turnId*: string
+    diff*: TurnDiff
+    diffChanged*, toolFinished*: bool
     replyOffset*: int ## Keep this many UTF-8 bytes of the previous live reply.
     replyDelta*: string ## Replace the rest with this text, if nonempty.
     changes: seq[LiveChange]
@@ -193,7 +196,8 @@ proc start(turn: var LiveTurn, request: ChatRequest, sharedServer = false) =
   elif turn.provider == apCodex:
     turn.initializeCodex()
   else:
-    turn.sendClaude(request.prompt, messageId())
+    turn.turnId = messageId()
+    turn.sendClaude(request.prompt, turn.turnId)
 
 proc writePending(turn: var LiveTurn) =
   if turn.input.len == 0:
@@ -235,6 +239,8 @@ proc addReply(turn: var LiveTurn, text: string, partial = false) =
   turn.update.activity = "Responding"
 
 proc addCommand(turn: var LiveTurn, command: sink ChatCommand) =
+  if command.status != "Running":
+    turn.update.toolFinished = true
   if command.id in turn.running:
     let (owner, position) = turn.running[command.id]
     if command.status != "Running":
@@ -260,17 +266,20 @@ proc addCommand(turn: var LiveTurn, command: sink ChatCommand) =
   turn.update.replyOffset = 0
 
 func hasChanges*(update: ChatUpdate): bool =
-  update.changes.len > 0 or update.replyDelta.len > 0
+  update.diffChanged or update.changes.len > 0 or update.replyDelta.len > 0
 
 proc applyChatUpdate*(history: var AgentHistory, update: ChatUpdate) =
   ## Apply one worker batch to the provisional turn. A result can arrive
   ## after another tool or reply, so match by ID rather than by proximity.
+  history.markTurn(history.high, update.turnId)
   for change in update.changes:
     if change.precedingText.len > 0:
       history.updateLiveReply(change.offset, change.precedingText)
     if change.prompt.len > 0:
       history.add AgentPrompt(
-        text: change.prompt, timestamp: now().utc().format("yyyy-MM-dd'T'HH:mm:ss'Z'")
+        text: change.prompt,
+        turnId: update.turnId,
+        timestamp: now().utc().format("yyyy-MM-dd'T'HH:mm:ss'Z'"),
       )
     elif change.position >= 0:
       history.finishCommand(
@@ -432,6 +441,9 @@ proc codexEvent(turn: var LiveTurn, event: JsonNode) =
       data{"turnId"}.getStr(data{"turn", "id"}.getStr()) != turn.turnId:
     return
   case name
+  of "turn/diff/updated":
+    turn.update.diff = turnDiff(turn.request.project, data{"diff"}.getStr())
+    turn.update.diffChanged = true
   of "item/started", "item/completed":
     let
       item = data{"item"}
@@ -445,7 +457,9 @@ proc codexEvent(turn: var LiveTurn, event: JsonNode) =
         turn.update.activity = "Running command"
       turn.addCommand(command)
     of "fileChange":
-      if not finished:
+      if finished:
+        turn.update.toolFinished = true
+      else:
         turn.update.activity = "Editing files"
     of "agentMessage":
       if finished:
@@ -643,6 +657,9 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
     turn.update.error = err.msg
     turn.update.done = true
   result = turn.update
+  result.turnId = turn.turnId
+  turn.update.diffChanged = false
+  turn.update.toolFinished = false
   turn.update.steered = false
   turn.update.controlError = ""
   result.changes = move turn.changes

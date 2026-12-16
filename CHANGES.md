@@ -9,7 +9,8 @@
   lets you start or resume Claude Code and Codex chats, steer live tasks
   (`primary-Return`), queue editable follow-ups (`primary-Shift-Return`),
   and stop live replies. Spinners mark active chats in the list. Search local
-  history, expand commands as they run, and review diffs. Transcripts follow
+  history, expand commands as they run, and review changes by turn, including
+  shell edits observed in a Git workspace. Transcripts follow
   Kosmo’s interface theme and highlight shell commands, JSON tool arguments,
   and code snippets in prompts and replies. The scrollbar keeps a fixed gutter. Add
   `kosmo --codex-hook` for live Codex activity. Existing Claude hooks and

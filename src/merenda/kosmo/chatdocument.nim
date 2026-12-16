@@ -1,7 +1,7 @@
 ## One continuous conversation for MarkdownView's DocTree. Only expanded tools
 ## contribute their input/output to Markdown, layout and syntax highlighting.
 import std/[os, sets, strutils, tables]
-import ../services/agentsessions/types
+import ../services/agentsessions/[types, patches]
 import ./github
 
 const
@@ -284,15 +284,18 @@ proc chatMarkdown*(
     return "Could not read this chat. " & session.errorMessage.markdownText()
   if positions.len == 0:
     return "Waiting for the first message…"
-  var changes: int
-  for prompt in session.prompts:
-    for edit in prompt.edits:
-      if edit.patch.len > 0:
-        inc changes
+  var links: Table[int, string]
+  for span in session.changedTurns():
+    let id = session.prompts[span.a].turnId
+    let note =
+      (if session.turnDiffs.getOrDefault(id).workspace: "  ·  Workspace" else: "")
+    links[span.b] =
+      "\n[View changes this turn  ›](" & AgentPromptLinkPrefix & $span.a & ")" & note &
+      "\n\n"
   var navigation: seq[string]
   if session.gitBranch.len > 0:
     navigation.add session.gitBranch.markdownCode()
-  if changes > 0:
+  if links.len > 0:
     navigation.add "[View all edits  ›](" & AgentSessionLinkPrefix & ")"
   if navigation.len > 0:
     result.add navigation.join("  ·  ") & "\n\n"
@@ -304,6 +307,8 @@ proc chatMarkdown*(
       continue
     let prompt {.cursor.} = session.prompts[pos.prompt]
     if pos.item < 0:
+      if pos.prompt > 0:
+        result.add links.getOrDefault(pos.prompt - 1)
       result.add "\n> **You**"
       if prompt.timestamp.len > 0:
         result.add "   ·   " & prompt.timestamp.displayTime().markdownText()
@@ -340,9 +345,4 @@ proc chatMarkdown*(
     of ciEdit:
       result.add editRow(prompt.edits[item.editIndex], root)
       compact = true
-    if (
-      pos.item == prompt.items.high or
-      (index < skipUntil and pos.item + pos.groupSize == prompt.items.len)
-    ) and prompt.edits.len > 1 and prompt.id.len > 0:
-      result.add "\n[View edits for this turn  ›](" & AgentPromptLinkPrefix & prompt.id &
-        ")\n\n"
+  result.add links.getOrDefault(session.prompts.high)

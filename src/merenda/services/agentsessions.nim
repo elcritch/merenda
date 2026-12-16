@@ -5,7 +5,7 @@ import std/[atomics, os]
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import ../foundation/backgroundworkers
-import ./agentsessions/[sessions, livechat]
+import ./agentsessions/[sessions, livechat, turns]
 export sessions, ChatAction, ChatUpdate, hasChanges, applyChatUpdate
 
 type
@@ -17,6 +17,7 @@ type
     stamps: seq[AgentFileStamp]
     stampGeneration: uint64
     turn: LiveTurn
+    tracker: TurnTracker
 
   AgentSessionClient* = object
     events*: AgentProxy[SessionWorker]
@@ -29,7 +30,11 @@ proc driveChat(worker: AgentProxy[SessionWorker], request: ChatRequest) {.signal
 proc chatProgress*(worker: SessionWorker, update: ChatUpdate) {.signal.}
 
 proc driveChat(worker: SessionWorker, request: ChatRequest) {.slot.} =
-  let update = worker.turn.advance(request)
+  if request.action == chatStart:
+    worker.tracker.beginTurn(request)
+  var update = worker.turn.advance(request)
+  if request.action != chatClose:
+    worker.tracker.progress(update)
   emit worker.chatProgress(update)
 
 proc readSessions(
@@ -120,6 +125,8 @@ proc readSessions(
         selected = sessions[0]
     if selected.path.len > 0:
       session = worker.store.readSession(selected)
+    if not control[].cancelled.load(moAcquire):
+      worker.tracker.observe(query.project, session, query.workingClaude)
   except CatchableError as error:
     session.path = query.selected.path
     session.errorMessage = error.msg

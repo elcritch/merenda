@@ -41,6 +41,42 @@ proc changes(turn, status: string): string =
   )
 
 suite "Agent sessions":
+  test "one applied file links the entire steered turn and rejected edits have no link":
+    let dir = createTempDir("codex-edits-", "")
+    defer:
+      removeDir(dir)
+    let path = dir / "session.jsonl"
+    let single = item(
+      "turn",
+      %*{
+        "type": "FileChange",
+        "status": "completed",
+        "changes":
+          {"a.nim": {"type": "update", "unified_diff": "@@ -1 +1 @@\n-old\n+new\n"}},
+      },
+    )
+    writeFile(
+      path,
+      header(dir) & message("turn", "first") & single & message("turn", "steer") &
+        message("other", "second") & changes("other", "declined"),
+    )
+    var reader: CodexReader
+    let panel = newKosmoAgentPanel(dir, reads = false)
+    defer:
+      panel.close()
+    panel.applySessions(@[], reader.readCodexSession(path))
+    let source = panel.markdownView.markdown()
+    check source.count("View changes this turn") == 1
+    check source.find("steer") < source.find("View changes this turn")
+    check source.find("View changes this turn") < source.find("second")
+    var shown: string
+    panel.diffHandler = proc(title, root, patch: string): bool =
+      shown = patch
+      true
+    check panel.openLink(AgentPromptLinkPrefix & "0")
+    check "+new" in shown
+    check not panel.openLink(AgentPromptLinkPrefix & "2")
+
   test "dragging the history split resizes the transcript and composer together":
     let
       window = newWindow("Chat split", frame = rect(0, 0, 1000, 600))

@@ -122,7 +122,25 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
   if prompt == "fail":
     stderr.write("Please sign in first")
     quit(1)
+  if prompt == "shell edits":
+    writeFile("source.txt", "draft\nnew line\n")
+    writeFile("created file.txt", "new file\n")
+    removeFile("deleted.txt")
   if codex:
+    if prompt == "live diff":
+      for text in ["first", "replacement"]:
+        send(
+          %*{
+            "method": "turn/diff/updated",
+            "params": {
+              "threadId": thread,
+              "turnId": "begin",
+              "diff":
+                "diff --git a/lib.nim b/lib.nim\n--- a/lib.nim\n+++ b/lib.nim\n@@ -1 +1 @@\n-old\n+" &
+                text & "\n",
+            },
+          }
+        )
     notify(
       "item/started",
       %*{
@@ -241,7 +259,9 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
       output.writeLine $(
         %*{"type": "session_meta", "payload": {"id": thread, "cwd": project}}
       )
-    let turn = $getCurrentProcessId()
+    let turn =
+      (if prompt in ["shell edits", "live diff"]: "begin"
+      else: $getCurrentProcessId())
     for item in [
       %*{"type": "UserMessage", "content": [{"type": "text", "text": prompt}]},
       %*{

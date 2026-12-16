@@ -5,6 +5,7 @@ import sigils/threads
 import merenda/foundation/mainthreadwork
 import merenda/nimkit
 import merenda/kosmo/kosmo
+import merenda/services/git/processes
 
 proc waitForReply(panel: KosmoAgentPanel, text = "First paragraph"): bool =
   let deadline = getMonoTime() + initDuration(seconds = 60)
@@ -36,6 +37,91 @@ template withLocalClients(body: untyped) =
     body
 
 suite "Kosmo live chat":
+  test "a cumulative Codex diff replaces the earlier preview and survives a transcript refresh":
+    withLocalClients:
+      var shown: string
+      panel.diffHandler = proc(title, root, patch: string): bool =
+        shown = patch
+        true
+      panel.startNewChat(apCodex)
+      panel.composer.stringValue = "live diff"
+      require panel.sendMessage()
+      require panel.waitForReply()
+      check "View changes this turn" in panel.markdownView.markdown()
+      require panel.openLink(AgentPromptLinkPrefix & "0")
+      check "+replacement" in shown and "+first" notin shown
+      writeFile(project / "agent-finish", "")
+      require panel.waitForAgentSessions()
+      require panel.openLink(AgentPromptLinkPrefix & "0")
+      check "+replacement" in shown
+
+  test "shell edits compare against dirty content and leave the real index alone":
+    for provider in AgentProvider:
+      withLocalClients:
+        require runGitCommand(project, ["init", "-q"]).exitCode == 0
+        writeFile(project / ".gitignore", "codex/\nclaude/\nrequest.json\nagent-*\n")
+        writeFile(project / "source.txt", "staged\n")
+        writeFile(project / "deleted.txt", "old file\n")
+        require runGitCommand(project, ["add", "."]).exitCode == 0
+        let index = runGitCommand(project, ["ls-files", "-s"]).output
+        writeFile(project / "source.txt", "draft\n")
+        writeFile(project / "unrelated.txt", "unrelated\n")
+        writeFile(project / "agent-finish", "")
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "shell edits"
+        require panel.sendMessage()
+        require panel.waitForAgentSessions()
+        var shown: string
+        panel.diffHandler = proc(title, root, patch: string): bool =
+          shown = patch
+          true
+        check "View changes this turn" in panel.markdownView.markdown()
+        require panel.openLink(AgentPromptLinkPrefix & "0")
+        check "+new line" in shown and "-old file" in shown and "+new file" in shown
+        check "+draft" notin shown and "staged" notin shown and "unrelated" notin shown
+        check parseGitDiff(shown, project).files.len == 3
+        check runGitCommand(project, ["ls-files", "-s"]).output == index
+
+  test "external shell changes belong only to the observed Codex turn":
+    withLocalClients:
+      require runGitCommand(project, ["init", "-q"]).exitCode == 0
+      writeFile(project / ".gitignore", "codex/\n")
+      let folder = project / "codex" / "sessions"
+      createDir(folder)
+      let path = folder / "test.jsonl"
+      writeFile(
+        path,
+        $(%*{"type": "session_meta", "payload": {"id": "codex-123", "cwd": project}}) &
+          "\n" &
+          """{"type":"event_msg","payload":{"type":"user_message","message":"old"}}""" &
+          "\n" &
+          """{"type":"event_msg","payload":{"type":"task_started","turn_id":"run"}}""" &
+          "\n" &
+          """{"type":"event_msg","payload":{"type":"user_message","message":"current"}}""" &
+          "\n",
+      )
+      writeFile(project / "outside.txt", "already here\n")
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      writeFile(project / "script.txt", "during\n")
+      let log = open(path, fmAppend)
+      log.writeLine """{"type":"event_msg","payload":{"type":"task_complete","turn_id":"run"}}"""
+      log.close()
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      writeFile(project / "script.txt", "later\n")
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      var shown: string
+      panel.diffHandler = proc(title, root, patch: string): bool =
+        shown = patch
+        true
+      check not panel.openLink(AgentPromptLinkPrefix & "0")
+      require panel.openLink(AgentPromptLinkPrefix & "1")
+      check "+during" in shown and "later" notin shown and "outside.txt" notin shown
+      require panel.openLink(AgentSessionLinkPrefix)
+      check shown.count("+during") == 1
+
   test "a live Codex turn becomes recorded history and resumes the same thread":
     withLocalClients:
       panel.startNewChat(apCodex)
