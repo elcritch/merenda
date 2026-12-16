@@ -108,7 +108,8 @@ proc refresh*(panel: KosmoAgentPanel)
 
 func sessionStatus(panel: KosmoAgentPanel): AgentSessionStatus =
   result = panel.statuses.getOrDefault(panel.session.key)
-  if panel.sending and result.activity != caWaiting:
+  if (panel.sending and result.activity != caWaiting) or
+      (result.activity == caUnknown and panel.session.activeTurn.isSome):
     result.activity = caWorking
 
 func tabTitle*(panel: KosmoAgentPanel): string =

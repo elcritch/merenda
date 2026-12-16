@@ -1,5 +1,5 @@
 ## Read user-visible Codex events. Raw model input also contains injected context.
-import std/[algorithm, json, os, strutils, tables, times]
+import std/[algorithm, json, options, os, strutils, tables, times]
 import ./[types, patches, commands]
 
 const CodexHomeEnvironment* = "CODEX_HOME"
@@ -207,7 +207,8 @@ proc consume(reader: var CodexReader, line: string) =
       "user_message" notin line and "patch_apply_end" notin line and
       "AgentMessage" notin line and "agent_message" notin line and
       "CommandExecution" notin line and "exec_command_" notin line and
-      "McpToolCall" notin line:
+      "McpToolCall" notin line and "task_started" notin line and
+      "task_complete" notin line and "turn_aborted" notin line:
     return
   let record = parseJson(line)
   let data = record{"payload"}
@@ -229,6 +230,19 @@ proc consume(reader: var CodexReader, line: string) =
     item = (if event == "item_completed": data{"item"}
     else: data)
     kind = item{"type"}.getStr()
+  # Task boundaries are independent of messages. A start can precede the
+  # first prompt, and a turn can contain several user messages.
+  case event
+  of "task_started":
+    session.activeTurn = some(turn)
+    return
+  of "task_complete", "turn_aborted":
+    let active = session.activeTurn.get("")
+    if turn.len == 0 or active.len == 0 or active == turn:
+      session.activeTurn = none(string)
+    return
+  else:
+    discard
   if kind in ["UserMessage", "user_message"]:
     let text =
       (if kind == "UserMessage": item.userText()

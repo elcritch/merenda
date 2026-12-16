@@ -201,6 +201,43 @@ suite "Agent sessions":
     require panel.waitForAgentSessions()
     check panel.sessions.len == 1 and panel.session.provider == apCodex
 
+  test "an external Codex turn drives the spinner without hooks":
+    let dir = createTempDir("codex-activity-", "")
+    defer:
+      removeDir(dir)
+    let path = dir / "sessions" / "active.jsonl"
+    createDir(path.parentDir())
+    proc boundary(event, turn: string): string =
+      $(%*{"type": "event_msg", "payload": {"type": event, "turn_id": turn}}) & "\n"
+
+    writeFile(path, header(dir) & boundary("task_started", "a") & message("a", "Test"))
+    let panel = newKosmoAgentPanel(dir, codexDirectory = dir, filter = afCodex)
+    defer:
+      panel.close()
+    require panel.waitForAgentSessions()
+    let spinner = panel.workingIndicator
+    check spinner.animating and not spinner.isHidden
+    check "Working" in panel.tabTitle()
+    check not panel.sending
+    let original = panel.markdownView.markdown()
+
+    template appendEvents(records: string) =
+      block:
+        let file = open(path, fmAppend)
+        file.write(records)
+        file.close()
+        panel.refresh()
+        require panel.waitForAgentSessions()
+
+    appendEvents(boundary("task_complete", "a"))
+    check not spinner.animating and spinner.isHidden
+    check "Working" notin panel.tabTitle()
+    appendEvents(boundary("task_started", "b") & boundary("task_complete", "a"))
+    check spinner.animating
+    appendEvents(boundary("turn_aborted", "b"))
+    check not spinner.animating
+    check panel.markdownView.markdown() == original
+
   test "Codex chat renders visible messages and expands recorded commands inline":
     let dir = createTempDir("chat-reader-", "")
     defer:

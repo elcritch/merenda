@@ -79,9 +79,11 @@ formats can change. Unrecognized or incomplete records can leave gaps.
 
 ## Optional live status
 
-The toolbar shows a spinner beside **Working** during a live turn. Hooks
-also report activity for chats running outside Kosmo. The spinner stops
-when the agent needs input or finishes. Refreshing history leaves it alone.
+The toolbar shows a spinner beside **Working** during a live turn. For Codex
+chats running in another client, Kosmo also reads turn starts, completions,
+and interruptions from the transcript. No hook setup is needed for this.
+Hooks can report additional states such as **Needs input**, which pauses
+the spinner.
 
 Each relay reads JSON from standard input, sends a compact event
 to running Kosmo, and exits silently with success. Delivery has a one-second

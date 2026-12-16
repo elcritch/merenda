@@ -195,6 +195,11 @@ against the committed source. Local timings are diagnostic, not CI thresholds.
 
 ## Validation
 
+- [ ] Follow up on [Kosmo's optional Codex and Claude Code hooks](docs/agent-sessions.md#optional-live-status).
+  Check setup for both clients and verify that **Working** and **Needs input**
+  stay accurate when Kosmo opens mid-turn or misses a permission, stop, or
+  interrupt event. Compare hook status with Codex transcript events.
+
 ### NimKit test audit: unresolved validation
 
 - [ ] Investigate native window ordering on the local macOS desktop. The

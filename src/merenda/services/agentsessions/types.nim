@@ -1,5 +1,5 @@
 ## Shared values and transcript utilities for local coding agents.
-import std/[json, os, strutils, times]
+import std/[json, options, os, strutils, times]
 import thetos/[box, trievec]
 
 const
@@ -73,6 +73,7 @@ type
     title*: string
     cwd*: string
     gitBranch*: string
+    activeTurn*: Option[string] ## An open transcript turn, possibly without an ID.
     prompts*: AgentHistory
     errorMessage*: string
 
