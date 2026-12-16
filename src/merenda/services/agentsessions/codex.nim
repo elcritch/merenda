@@ -17,12 +17,14 @@ type
     id, cwd: string
     matches: bool
     stamp: AgentFileStamp
+    title: string
+    activeTurn: Option[string]
+    offset: int64
 
   CodexIndex* = object
     root, project: string
     directories: seq[AgentFileStamp]
     files: Table[string, CodexRollout]
-    titles: Table[string, string]
 
 proc codexHome*(): string =
   result = getEnv(CodexHomeEnvironment)
@@ -165,6 +167,10 @@ proc codexStamps*(index: var CodexIndex, home, project: string): seq[AgentFileSt
     let stamp = fileStamp(path)
     if not rollout.matches and stamp != rollout.stamp:
       rollout.matches = stamp.recentWork(index.project, rollout.cwd)
+    if stamp != rollout.stamp and stamp.size <= rollout.stamp.size:
+      rollout.offset = 0
+      rollout.activeTurn = none(string)
+      rollout.title.setLen(0)
     rollout.stamp = stamp
     if rollout.matches:
       result.add stamp
@@ -184,17 +190,80 @@ proc userText(item: JsonNode): string =
   if result.len == 0:
     result = "[Attachment]"
 
-proc title(path: string): string =
+iterator records(file: File, offset: var int64): string =
+  ## Retry an incomplete final record on the next append.
+  file.setFilePos(offset)
+  var line: string
+  while file.readLine(line):
+    let next = file.getFilePos()
+    if next - offset == line.len:
+      try:
+        discard parseJson(line)
+      except CatchableError:
+        break
+    yield line
+    offset = next
+
+func applyTurn(active: var Option[string], event, turn: string): bool =
+  ## A late completion for an older turn must not stop the current one.
+  case event
+  of "task_started":
+    active = some(turn)
+    return true
+  of "task_complete", "turn_aborted":
+    if turn.len == 0 or active.get("").len == 0 or active.get() == turn:
+      active = none(string)
+      return true
+  else:
+    discard
+
+proc scanTurns(rollout: var CodexRollout, file: File): bool =
+  ## A start makes any earlier activity irrelevant.
+  for line in file.records(rollout.offset):
+    if "task_started" notin line and "task_complete" notin line and
+        "turn_aborted" notin line:
+      continue
+    let data = line.payload("event_msg")
+    let event = data{"type"}.getStr()
+    if rollout.activeTurn.applyTurn(event, data{"turn_id"}.getStr()) and
+        event == "task_started":
+      result = true
+
+proc updateSummary(rollout: var CodexRollout) =
+  # Keep a lightweight cursor for each listed chat. Only the selected chat
+  # retains messages and tool output.
+  if rollout.offset >= rollout.stamp.size:
+    return
   try:
-    if not path.fileExists():
-      return
-    for line in lines(path):
-      if "UserMessage" in line or "user_message" in line:
+    let file = open(rollout.stamp.path)
+    defer:
+      file.close()
+    if rollout.title.len == 0:
+      var offset = rollout.offset
+      for line in file.records(offset):
+        if "UserMessage" notin line and "user_message" notin line:
+          continue
         let data = line.payload("event_msg")
         if data{"item", "type"}.getStr() == "UserMessage":
-          return data{"item"}.userText().firstLine().truncated(80)
-        if data{"type"}.getStr() == "user_message":
-          return data{"message"}.getStr().firstLine().truncated(80)
+          rollout.title = data{"item"}.userText().firstLine().truncated(80)
+        elif data{"type"}.getStr() == "user_message":
+          rollout.title = data{"message"}.getStr().firstLine().truncated(80)
+        if rollout.title.len > 0:
+          break
+    # On first open, look near EOF first. Widen the search for long turns
+    # whose latest start precedes a large tool result.
+    if rollout.offset == 0:
+      var window = 64 * 1024'i64
+      while window < rollout.stamp.size:
+        file.setFilePos(rollout.stamp.size - window - 1)
+        var partial: string
+        discard file.readLine(partial)
+        rollout.offset = file.getFilePos()
+        if rollout.scanTurns(file):
+          return
+        rollout.offset = 0
+        window *= 2
+    discard rollout.scanTurns(file)
   except CatchableError:
     discard
 
@@ -219,11 +288,10 @@ proc listCodexSessions*(
   if result.len > limit:
     result.setLen(limit)
   for summary in result.mitems:
-    if summary.path notin index.titles:
-      let text = title(summary.path)
-      if text.len > 0:
-        index.titles[summary.path] = text
-    summary.title = index.titles.getOrDefault(summary.path)
+    index.files.withValue(summary.path, rollout):
+      rollout[].updateSummary()
+      summary.title = rollout.title
+      summary.working = rollout.activeTurn.isSome
 
 proc changeEdit(
     change: JsonNode, path, root, id, timestamp, status: string
@@ -323,19 +391,9 @@ proc consume(reader: var CodexReader, line: string) =
     return
   # Task boundaries are independent of messages. A start can precede the
   # first prompt, and a turn can contain several user messages.
-  case event
-  of "task_started":
-    session.turnAborted = false
-    session.activeTurn = some(turn)
+  if session.activeTurn.applyTurn(event, turn):
+    session.turnAborted = event == "turn_aborted"
     return
-  of "task_complete", "turn_aborted":
-    let active = session.activeTurn.get("")
-    if turn.len == 0 or active.len == 0 or active == turn:
-      session.turnAborted = event == "turn_aborted"
-      session.activeTurn = none(string)
-    return
-  else:
-    discard
   if kind in ["UserMessage", "user_message"]:
     let text =
       (if kind == "UserMessage": item.userText()
@@ -410,21 +468,11 @@ proc readCodexSession*(reader: var CodexReader, path: string): AgentSession =
     let file = open(path)
     defer:
       file.close()
-    file.setFilePos(reader.offset)
-    var line: string
-    while file.readLine(line):
-      let next = file.getFilePos()
-      if next - reader.offset == line.len:
-        # Without a newline even the record type can still be incomplete.
-        try:
-          discard parseJson(line)
-        except CatchableError:
-          break
+    for line in file.records(reader.offset):
       try:
         reader.consume(line)
       except CatchableError:
         discard
-      reader.offset = next
     reader.stamp = stamp
     result = reader.session
   except CatchableError as error:

@@ -11,16 +11,22 @@ type
   ChatList* = ref object of TableView
     entries*: seq[AgentSessionSummary]
     updating*: bool
+    workingRows: seq[int]
+    phase: float32
 
   ChatRow = ref object of View
     title, detail: Label
+    spinner: ProgressIndicator
 
 protocol ChatRowLayout of ViewLayoutProtocol:
   method layoutSubviews(cell: ChatRow) =
     let size = cell.bounds().size
     let width = max(size.width - 18, 0)
     cell.title.setFrameFromLayout(rect(9, 2, width, 22))
-    cell.detail.setFrameFromLayout(rect(9, 24, width, 18))
+    # Reserve the trailing slot on the metadata line to keep labels stable.
+    cell.detail.setFrameFromLayout(rect(9, 24, max(0, width - 20), 18))
+    if not cell.spinner.isNil:
+      cell.spinner.setFrameFromLayout(rect(size.width - 23, 26, 14, 14))
 
 func chatTitle*(entry: AgentSessionSummary): string =
   if entry.title.len > 0:
@@ -34,11 +40,44 @@ func sameChatRow*(left, right: AgentSessionSummary): bool =
   left.key == right.key and left.path == right.path and left.title == right.title and
     left.modified.toUnix() div 60 == right.modified.toUnix() div 60
 
-proc configure(cell: ChatRow, entry: AgentSessionSummary) =
+proc newChatSpinner*(identifier: string): ProgressIndicator =
+  result = newProgressIndicator()
+  result.accessibilityIdentifier = identifier
+  result.accessibilityLabel = "Agent working"
+  result.progressIndicatorStyle = pisSpinning
+  result.indeterminate = true
+  result.displayedWhenStopped = false
+  result.hidden = true
+
+proc showWorking*(spinner: ProgressIndicator, working: bool) =
+  if spinner.animating == working:
+    return
+  spinner.hidden = not working
+  if working:
+    spinner.startAnimation()
+  else:
+    spinner.stopAnimation()
+
+proc showWorking(cell: ChatRow, working: bool, phase: float32) =
+  if cell.spinner.isNil:
+    if not working:
+      return
+    cell.spinner = newChatSpinner("kosmo.agent.chat.working")
+    cell.addSubview(cell.spinner)
+    cell.needsLayout = true
+  cell.spinner.showWorking(working)
+  if working:
+    cell.spinner.animationPhase = phase
+
+proc configureLabels(cell: ChatRow, entry: AgentSessionSummary) =
   cell.title.text = entry.chatTitle()
   cell.detail.text =
     $entry.provider & "  ·  " & entry.modified.local().format("MMM d, HH:mm")
   cell.toolTip = cell.title.text
+
+proc configure(cell: ChatRow, list: ChatList, row: int) =
+  cell.configureLabels(list.entries[row])
+  cell.showWorking(row in list.workingRows, list.phase)
 
 protocol ChatListSource of TableViewDataSource:
   method numberOfRows(list: ChatList, tableView: TableView): int =
@@ -66,7 +105,7 @@ protocol ChatListCells of TableViewDelegate:
     discard cell.withProtocol(ChatRowLayout)
     cell.addSubview(cell.title)
     cell.addSubview(cell.detail)
-    cell.configure(list.entries[row])
+    cell.configure(list, row)
     result = cell
 
   method configureCellView(
@@ -78,7 +117,7 @@ protocol ChatListCells of TableViewDelegate:
       view: View,
   ) =
     if row in 0 ..< list.entries.len:
-      ChatRow(view).configure(list.entries[row])
+      ChatRow(view).configure(list, row)
 
   method shouldTrackCell(
       list: ChatList, tableView: TableView, row: int, column: TableColumn, target: View
@@ -124,10 +163,38 @@ proc updateChats*(
       if not row.sameChatRow(list.entries[i]):
         let cell = table.visibleCellView(i, table.columnAt(0))
         if not cell.isNil:
-          ChatRow(cell).configure(row)
+          ChatRow(cell).configureLabels(row)
     list.entries = move rows
   if table.selectedIndex != index:
     table.selectedIndex = index
+
+proc hasWorkingRows*(list: ChatList): bool =
+  list.workingRows.len > 0
+
+proc updateWorkingRows*(list: ChatList, rows: sink seq[int]) =
+  # Update only changed cells. Filtering and scrolling can recycle them.
+  if rows == list.workingRows:
+    return
+  let table = TableView(list)
+  for row in list.workingRows:
+    if row notin rows:
+      let cell = table.visibleCellView(row, table.columnAt(0))
+      if not cell.isNil:
+        ChatRow(cell).showWorking(false, list.phase)
+  for row in rows:
+    if row notin list.workingRows:
+      let cell = table.visibleCellView(row, table.columnAt(0))
+      if not cell.isNil:
+        ChatRow(cell).showWorking(true, list.phase)
+  list.workingRows = move rows
+
+proc advanceSpinners*(list: ChatList, phase: float32) =
+  list.phase = phase
+  let table = TableView(list)
+  for row in list.workingRows:
+    let cell = table.visibleCellView(row, table.columnAt(0))
+    if not cell.isNil and not ChatRow(cell).spinner.isNil:
+      ChatRow(cell).spinner.animationPhase = phase
 
 proc newChatList*(): ChatList =
   result = ChatList()

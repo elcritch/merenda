@@ -113,11 +113,12 @@ formats can change. Unrecognized or incomplete records can leave gaps.
 
 ## Optional live status
 
-The composer shows a spinner just left of **Queue** during a live turn. For Codex
-chats running in another client, Kosmo also reads turn starts, completions,
-and interruptions from the transcript. No hook setup is needed for this.
-Hooks can report additional states such as **Needs input**, which pauses
-the spinner.
+Each working chat shows a spinner beside its timestamp in the history list.
+The open chat also shows one next to **Send** or **Queue**. For Codex chats
+running in another client, Kosmo reads turn starts, completions and
+interruptions from the transcript, even when a different chat is open.
+External Claude Code chats report activity through the hooks below.
+A **Needs input** event pauses the spinner until work resumes.
 
 Each relay reads JSON from standard input, sends a compact event
 to running Kosmo, and exits silently with success. Delivery has a one-second

@@ -80,6 +80,7 @@ type
 
   AgentSessionSummary* = object
     provider*: AgentProvider
+    working*: bool ## Open transcript turn, before live or hook status overrides.
     id*: string
     path*: string
     title*: string

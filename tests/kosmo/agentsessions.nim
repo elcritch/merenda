@@ -304,6 +304,14 @@ suite "Agent sessions":
         provider: apCodex, name: "PreToolUse", sessionId: panel.session.id, cwd: origin
       )
     )
+    panel.startNewChat(apCodex)
+    check panel.chatList.hasWorkingRows()
+    check panel.handleHookEvent(
+      AgentHookEvent(
+        provider: apCodex, name: "Stop", sessionId: panel.sessions[0].id, cwd: origin
+      )
+    )
+    check not panel.chatList.hasWorkingRows()
     var index: CodexIndex
     check index.codexStamps(dir, origin).len == 1
     check index.codexStamps(dir, alias).len == 1
@@ -342,6 +350,72 @@ suite "Agent sessions":
     var index: CodexIndex
     check index.codexStamps(dir, project).len == 2
 
+  test "chat rows share one animation and follow activity across providers and filtering":
+    let
+      window = newWindow("Chat list", frame = rect(0, 0, 980, 600))
+      clock = window.animationScheduler()
+      panel = newKosmoAgentPanel("/work", reads = false)
+      table = TableView(panel.chatList)
+      claude = AgentSessionSummary(
+        provider: apClaude, id: "same", title: "First", path: "/work/a"
+      )
+      codex = AgentSessionSummary(
+        provider: apCodex, id: "same", title: "Second", path: "/work/b"
+      )
+      selected = AgentSession(provider: apClaude, id: claude.id, path: claude.path)
+    defer:
+      panel.close()
+      window.close()
+    window.setContentView(panel)
+    panel.applySessions(@[claude, codex], selected)
+    require panel.waitForAgentSessions()
+    panel.layoutSubtreeIfNeeded()
+
+    proc spinner(row: int): ProgressIndicator =
+      let cell = table.visibleCellView(row, table.columnAt(0))
+      if not cell.isNil:
+        for view in cell.subviews():
+          if view of ProgressIndicator and not view.isHidden:
+            return ProgressIndicator(view)
+
+    proc hook(provider: AgentProvider, name: string) =
+      require panel.handleHookEvent(
+        AgentHookEvent(provider: provider, name: name, sessionId: "same", cwd: "/work")
+      )
+      panel.layoutSubtreeIfNeeded()
+
+    hook(apCodex, "UserPromptSubmit")
+    check not panel.workingIndicator.animating
+    check spinner(0).isNil
+    let background = spinner(1)
+    require not background.isNil
+    check background.animating and background.progressIndicatorStyle == pisSpinning
+    check background.frame().size.width > 0
+    check clock.animationCount() == 1
+    clock.tick(initDuration(milliseconds = 250))
+    check background.animationPhase > 0
+    hook(apClaude, "PreToolUse")
+    require not spinner(0).isNil
+    check clock.animationCount() == 1
+    clock.tick(initDuration(milliseconds = 200))
+    check spinner(0).animationPhase == background.animationPhase
+    check background.animationPhase == panel.workingIndicator.animationPhase
+    hook(apClaude, "PermissionRequest")
+    check spinner(0).isNil
+    check spinner(1) == background
+    panel.chatFilter.stringValue = "First"
+    panel.layoutSubtreeIfNeeded()
+    check table.rowCount == 1
+    check spinner(0).isNil
+    check clock.animationCount() == 0
+    panel.chatFilter.stringValue = "Second"
+    panel.layoutSubtreeIfNeeded()
+    require not spinner(0).isNil
+    check clock.animationCount() == 1
+    hook(apCodex, "Stop")
+    check spinner(0).isNil
+    check clock.animationCount() == 0
+
   test "an external Codex turn drives the spinner without hooks":
     let dir = createTempDir("codex-activity-", "")
     defer:
@@ -351,12 +425,18 @@ suite "Agent sessions":
     proc boundary(event, turn: string): string =
       $(%*{"type": "event_msg", "payload": {"type": event, "turn_id": turn}}) & "\n"
 
-    writeFile(path, header(dir) & boundary("task_started", "a") & message("a", "Test"))
+    let output =
+      $(%*{"type": "response_item", "payload": {"output": repeat("x", 80_000)}}) & "\n"
+    writeFile(
+      path, header(dir) & boundary("task_started", "a") & message("a", "Test") & output
+    )
     let panel = newKosmoAgentPanel(dir, codexDirectory = dir, filter = afCodex)
     defer:
       panel.close()
     require panel.waitForAgentSessions()
     let spinner = panel.workingIndicator
+    require panel.sessions.len == 1
+    check panel.sessions[0].working
     check spinner.animating and not spinner.isHidden
     check "Working" in panel.tabTitle()
     check not panel.sending
@@ -378,6 +458,16 @@ suite "Agent sessions":
     appendEvents(boundary("turn_aborted", "b"))
     check not spinner.animating
     check panel.markdownView.markdown() == original
+
+    panel.startNewChat(apCodex)
+    appendEvents(boundary("task_started", "c") & boundary("task_complete", "b"))
+    check not spinner.animating
+    check panel.chatList.hasWorkingRows()
+    let finish = boundary("task_complete", "c")
+    appendEvents(finish[0 ..< finish.len - 3])
+    check panel.chatList.hasWorkingRows()
+    appendEvents(finish[^3 .. ^1])
+    check not panel.chatList.hasWorkingRows()
 
   test "external command starts and completions share a row even for an untagged prompt":
     let dir = createTempDir("codex-live-group-", "")

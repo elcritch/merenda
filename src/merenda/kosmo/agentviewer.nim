@@ -1,6 +1,6 @@
 ## Kosmo chat presentation and interaction for the agent session service.
 
-import std/[monotimes, options, os, sets, strutils, tables, times]
+import std/[monotimes, options, os, sequtils, sets, strutils, tables, times]
 import sigils/[core, threadProxies, threads]
 import merenda/nimkit/core as nimkitCore
 import merenda/nimkit/tables as nimkitTables
@@ -117,6 +117,7 @@ type
 proc refresh*(panel: KosmoAgentPanel)
 proc sendNext(panel: KosmoAgentPanel)
 proc syncPending(panel: KosmoAgentPanel)
+proc syncActivity(panel: KosmoAgentPanel)
 
 func sessionStatus(panel: KosmoAgentPanel): AgentSessionStatus =
   result = panel.statuses.getOrDefault(panel.session.key)
@@ -156,6 +157,7 @@ proc chooseChat(panel: KosmoAgentPanel, selected: AgentSessionSummary) =
 proc filterChanged(panel: KosmoAgentPanel, sender: DynamicAgent) {.slot.} =
   if not panel.closed:
     panel.updateHistory()
+    panel.syncActivity()
 
 proc chatSelected(panel: KosmoAgentPanel, sender: DynamicAgent) {.slot.} =
   let list = panel.chatList
@@ -220,12 +222,24 @@ proc composerChanged(panel: KosmoAgentPanel, sender: DynamicAgent) {.slot.} =
   if panel.composer.stringValue().len > 0 and not panel.switchingChat:
     panel.pinChat()
 
+proc needsSpinner(panel: KosmoAgentPanel): bool =
+  not panel.closed and (
+    panel.workingIndicator.animating or
+    (not panel.historyPane.isHidden and panel.chatList.hasWorkingRows())
+  )
+
+proc advanceSpinners(panel: KosmoAgentPanel, phase: float32) {.slot.} =
+  if panel.workingIndicator.animating:
+    panel.workingIndicator.animationPhase = phase
+  if not panel.historyPane.isHidden:
+    panel.chatList.advanceSpinners(phase)
+
 proc moveSpinner(panel: KosmoAgentPanel, owner: Responder) {.slot.} =
   # A tab can be detached or moved to another window during a turn.
   let previous = panel.window()
   if panel.spinnerAnimation.isRunning() and previous of Window:
     discard Window(previous).stopAnimation(panel.spinnerAnimation)
-  if panel.workingIndicator.animating and owner of Window:
+  if panel.needsSpinner() and owner of Window:
     discard Window(owner).startAnimation(panel.spinnerAnimation)
 
 proc syncActivity(panel: KosmoAgentPanel) =
@@ -234,12 +248,20 @@ proc syncActivity(panel: KosmoAgentPanel) =
     working = not panel.closed and status.activity == caWorking
     indicator = panel.workingIndicator
     title = status.activity.activityTitle()
-  if working != indicator.animating:
-    indicator.hidden = not working
-    if working:
-      indicator.startAnimation()
-    else:
-      indicator.stopAnimation()
+  indicator.showWorking(working)
+  var rows: seq[int]
+  if not panel.closed:
+    for row, entry in panel.chatList.entries:
+      let activity = panel.statuses.getOrDefault(entry.key).activity
+      let active = (
+        if entry.key == panel.session.key: working
+        elif activity == caUnknown: entry.working
+        else: activity == caWorking
+      )
+      if active:
+        rows.add row
+  panel.chatList.updateWorkingRows(move rows)
+  if panel.needsSpinner() != panel.spinnerAnimation.isRunning():
     panel.moveSpinner(panel.window())
   if panel.statusLabel.text != title:
     panel.statusLabel.text = title
@@ -743,23 +765,24 @@ proc handleHookEvent*(panel: KosmoAgentPanel, event: AgentHookEvent): bool =
   let key: AgentKey = (event.provider, event.sessionId)
   # A Codex hook still reports the launch directory after a cross-project cd.
   # Use the worker's existing match, without resolving paths on the UI thread.
-  if not panel.query.matches(event) and
-      not (
-        event.provider == apCodex and panel.query.filter.includes(apCodex) and
-        event.sessionId.len > 0 and key == panel.session.key
-      ):
-    return
+  if not panel.query.matches(event):
+    if event.provider != apCodex or not panel.query.filter.includes(apCodex) or
+        event.sessionId.len == 0:
+      return
+    if key != panel.session.key and not panel.sessions.anyIt(it.key == key):
+      return
   result = true
   if event.sessionId.len > 0:
     var status = panel.statuses.getOrDefault(key)
     status.applyHookEvent(event)
     panel.statuses[key] = status
-    if key == panel.session.key:
-      if event.name in ["Interrupt", "SessionEnd"] and panel.pending.prompts.len > 0:
-        panel.pending.paused = true
-        panel.syncPending()
-      else:
-        panel.syncControls()
+    if key != panel.session.key:
+      panel.syncActivity()
+    elif event.name in ["Interrupt", "SessionEnd"] and panel.pending.prompts.len > 0:
+      panel.pending.paused = true
+      panel.syncPending()
+    else:
+      panel.syncControls()
   if event.name in
       ["UserPromptSubmit", "Stop", "Interrupt", "SessionStart", "SessionEnd"] or
       event.changesFiles() or key != panel.session.key:
@@ -953,7 +976,10 @@ protocol AgentLayout of ViewLayoutProtocol:
     panel.sessionButton.setFrameFromLayout(rect(sessionX, 8, sessionWidth, 28))
     panel.latestButton.setFrameFromLayout(rect(latestX, 8, latestWidth, 28))
     panel.refreshButton.setFrameFromLayout(rect(refreshX, 8, refreshWidth, 28))
-    panel.historyPane.hidden = bounds.size.width < ChatSplitMinimumWidth
+    let hideHistory = bounds.size.width < ChatSplitMinimumWidth
+    if panel.historyPane.isHidden != hideHistory:
+      panel.historyPane.hidden = hideHistory
+      panel.syncActivity()
     panel.chatSplit.setFrameFromLayout(
       rect(
         0,
@@ -1291,7 +1317,7 @@ proc newKosmoAgentPanel*(
     sessionButton: newPopupMenuButton("Latest session", newMenu("Agent Sessions")),
     refreshButton: newViewerRefreshButton("Refresh chats"),
     statusLabel: newLabel(),
-    workingIndicator: newProgressIndicator(),
+    workingIndicator: newChatSpinner("kosmo.agent.working"),
     projectPath: projectPath,
     loading: reads,
     switchingChat: reads,
@@ -1339,21 +1365,8 @@ proc newKosmoAgentPanel*(
   result.markdownView.connect(markdownDidLayoutDocument, result, documentReady)
   result.sessionButton.accessibilityIdentifier = "kosmo.agent.session"
   result.statusLabel.accessibilityIdentifier = "kosmo.agent.status"
-  let indicator = result.workingIndicator
-  indicator.accessibilityIdentifier = "kosmo.agent.working"
-  indicator.accessibilityLabel = "Agent working"
-  indicator.progressIndicatorStyle = pisSpinning
-  indicator.indeterminate = true
-  indicator.displayedWhenStopped = false
-  indicator.hidden = true
-  result.spinnerAnimation = newPropertyAnimation[float32](
-    DynamicAgent(indicator),
-    `animationPhase=`(),
-    0.0'f32,
-    1.0'f32,
-    duration = initDuration(seconds = 1),
-  )
-  result.spinnerAnimation.loopCount = -1
+  result.spinnerAnimation = newAnimation(initDuration(seconds = 1), loopCount = -1)
+  result.spinnerAnimation.connect(progressChanged, result, advanceSpinners)
   result.connect(viewWillMoveToWindow, result, moveSpinner)
   var weakPanel: BackRef[KosmoAgentPanel]
   weakPanel.target = result
