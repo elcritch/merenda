@@ -37,8 +37,9 @@ filtered to Claude Code.
 ## Reading a chat
 
 - Pick a chat from the sidebar or the toolbar menu. Use **Search chats** to
-  filter titles or provider names. Narrow panes keep the menu and hide the
-  sidebar. **All**, **Claude Code**, and **Codex** start with the 30 most
+  filter titles or provider names. Drag the divider to resize chat history
+  and the conversation together. Narrow panes hide the sidebar and keep the
+  menu. **All**, **Claude Code**, and **Codex** start with the 30 most
   recent chats for that filter. Use **Show older chats** to include the next
   30 in the list and search results.
 - **Follow latest chat** switches to the most recently updated conversation.

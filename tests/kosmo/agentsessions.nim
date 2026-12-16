@@ -39,6 +39,40 @@ proc changes(turn, status: string): string =
   )
 
 suite "Agent sessions":
+  test "dragging the history split resizes the transcript and composer together":
+    let
+      window = newWindow("Chat split", frame = rect(0, 0, 1000, 600))
+      panel = newKosmoAgentPanel("/work", reads = false)
+      split = panel.chatSplit
+    defer:
+      panel.close()
+      window.close()
+    window.setContentView(panel)
+    panel.layoutSubtreeIfNeeded()
+    let
+      original = panel.frame()
+      historyWidth = panel.chatList.frame().size.width
+      chatWidth = panel.markdownView.frame().size.width
+      inputWidth = panel.composer.frame().size.width
+      divider = split.dividerRect(0)
+      start = split.pointToWindow(initPoint(divider.minX + divider.size.width / 2, 100))
+      finish = initPoint(start.x + 80, start.y)
+    require historyWidth > 0
+    require window.mouseDownAt(start)
+    require window.mouseDraggedAt(finish)
+    require window.mouseUpAt(finish)
+    panel.layoutSubtreeIfNeeded()
+    check abs(panel.chatList.frame().size.width - historyWidth - 80) < 1
+    check abs(panel.markdownView.frame().size.width - chatWidth + 80) < 1
+    check abs(panel.composer.frame().size.width - inputWidth + 80) < 1
+    panel.frame = rect(0, 0, 620, original.size.height)
+    panel.layoutSubtreeIfNeeded()
+    check panel.chatList.isHiddenOrHasHiddenAncestor()
+    check abs(panel.markdownView.frame().size.width - 620) < 1
+    panel.frame = original
+    panel.layoutSubtreeIfNeeded()
+    check abs(panel.chatList.frame().size.width - historyWidth - 80) < 1
+
   test "typed prompts and the caret use the current Kosmo field colors":
     let dir = createTempDir("chat-composer-", "")
     defer:
