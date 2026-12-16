@@ -517,10 +517,14 @@ suite "Kosmo settings":
       saveRow = -1
       horizontalSplitRow = -1
       verticalSplitRow = -1
+      unassigned: seq[string]
     for row in 0 ..< shortcutsTable.rowCount:
       let action = shortcutsTable.tableCellText(row, actionColumn)
+      let keys = shortcutsTable.tableCellText(row, keysColumn)
       check shortcutsTable.tableCellText(row, descriptionColumn).len > 0
-      check shortcutsTable.tableCellText(row, keysColumn).len > 0
+      check keys.len > 0
+      if keys == "Unassigned":
+        unassigned.add action
       case action
       of KosmoSaveAction:
         saveRow = row
@@ -530,6 +534,7 @@ suite "Kosmo settings":
         verticalSplitRow = row
       else:
         discard
+    check unassigned == @[KosmoNewStickyAction]
     require saveRow >= 0
     require horizontalSplitRow >= 0
     require verticalSplitRow >= 0
