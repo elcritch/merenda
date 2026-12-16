@@ -172,6 +172,88 @@ suite "Kosmo live chat":
           check args[args.len - 4].getStr() == "--effort"
           check args[args.len - 3].getStr() == "low"
 
+  test "another chat can be read while a local turn keeps running":
+    for provider in AgentProvider:
+      withLocalClients:
+        let folder = project / "codex" / "sessions"
+        createDir(folder)
+        writeFile(
+          folder / "other.jsonl",
+          $(%*{"type": "session_meta", "payload": {"id": "other", "cwd": project}}) &
+            "\n" &
+            """{"type":"event_msg","payload":{"type":"user_message","message":"Another conversation"}}""" &
+            "\n",
+        )
+        panel.refresh()
+        require panel.waitForAgentSessions()
+        check panel.session.id == "other"
+
+        proc selectRow(id: string) =
+          for index, row in panel.chatList.entries:
+            if row.id == id:
+              TableView(panel.chatList).selectedIndex = index
+              return
+          check false
+
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "initial"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        let liveId = panel.session.id
+        require liveId.len > 0
+        panel.composer.stringValue = "queued for the live chat"
+        require panel.sendMessage(queue = true)
+        panel.composer.stringValue = "draft for the live chat"
+
+        check panel.chatList.enabled
+        selectRow("other")
+        require panel.waitForAgentSessions()
+        check panel.session.id == "other"
+        check "Another conversation" in panel.markdownView.markdown()
+        check "First paragraph" notin panel.markdownView.markdown()
+        check panel.chatList.hasWorkingRows()
+        check not panel.sending
+        check not panel.workingIndicator.animating
+        panel.composer.stringValue = "draft for the other chat"
+        check not panel.sendMessage()
+
+        selectRow(liveId)
+        let returned = getMonoTime() + initDuration(seconds = 60)
+        while panel.session.id != liveId and getMonoTime() < returned:
+          discard panel.pollTranscripts()
+          discard getCurrentSigilThread().pollAll(NonBlocking)
+          discard drainMainThreadWork()
+          sleep(1)
+        require panel.session.id == liveId
+        require panel.waitForReply()
+        check panel.sending
+        check panel.sendButton.title == "Stop"
+        check panel.sendButton.enabled
+        check panel.composer.stringValue() == "draft for the live chat"
+        check "Paused" in panel.pendingButton.title
+        check "queued for the live chat" in panel.pendingButton.title
+
+        selectRow("other")
+        require panel.waitForAgentSessions()
+        writeFile(project / "agent-finish", "")
+        let deadline = getMonoTime() + initDuration(seconds = 60)
+        while not panel.sendButton.enabled and getMonoTime() < deadline:
+          discard panel.pollTranscripts()
+          discard getCurrentSigilThread().pollAll(NonBlocking)
+          discard drainMainThreadWork()
+          sleep(1)
+        require panel.sendButton.enabled
+        check panel.session.id == "other"
+        check panel.composer.stringValue() == "draft for the other chat"
+        check "First paragraph" notin panel.markdownView.markdown()
+
+        selectRow(liveId)
+        require panel.waitForAgentSessions()
+        check panel.session.id == liveId
+        check "First paragraph" in panel.markdownView.markdown()
+        check panel.composer.stringValue() == "draft for the live chat"
+        check "Paused" in panel.pendingButton.title
+
   test "a live Codex turn becomes recorded history and resumes the same thread":
     withLocalClients:
       panel.startNewChat(apCodex)

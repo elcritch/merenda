@@ -68,6 +68,9 @@ only allows queuing, the button shows **Queue**.
   already made remain on disk. If the client rejects a message, Kosmo
   restores it in the composer or puts it at the front of a paused queue
   to protect a newer draft.
+- You can open another chat while a turn is running. The turn continues in
+  the background. Select its chat again to steer or stop it, or wait for
+  it to finish before sending from another chat in the same tab.
 
 Use Ctrl+Enter and Ctrl+Shift+Enter on other platforms. Return on its own
 inserts a line break.
@@ -92,9 +95,10 @@ transcript or hook reports completion.
 ## Reading a chat
 
 - Pick a chat from the sidebar or the toolbar menu. Use **Search chats** to
-  filter titles or provider names. Drag the divider to resize chat history
-  and the conversation together. Narrow panes hide the sidebar and keep the
-  menu. **All**, **Claude Code**, and **Codex** start with the 30 most
+  filter titles or provider names. Use the sidebar button at the left of the
+  toolbar to show or hide chat history. Drag the divider to resize it.
+  Narrow panes start with the sidebar hidden. **All**, **Claude Code**, and
+  **Codex** start with the 30 most
   recent chats for that filter. Use **Show older chats** to include the next
   30 in the list and search results.
 - **Follow latest chat** switches to the most recently updated conversation.

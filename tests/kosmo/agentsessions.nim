@@ -135,6 +135,53 @@ suite "Agent sessions":
     panel.layoutSubtreeIfNeeded()
     check abs(panel.chatList.frame().size.width - historyWidth - 80) < 1
 
+  test "the history button animates the split and restores its previous width":
+    let
+      window = newWindow("Chat history", frame = rect(0, 0, 1000, 600))
+      panel = newKosmoAgentPanel("/work", reads = false)
+      split = panel.chatSplit
+      clock = window.animationScheduler()
+    defer:
+      panel.close()
+      window.close()
+    window.setContentView(panel)
+    panel.layoutSubtreeIfNeeded()
+    split.setPositionOfDivider(0, 330)
+    panel.layoutSubtreeIfNeeded()
+    let start = panel.chatList.frame().size.width
+    check abs(start - 330) < 1
+    check panel.historyButton.toolTip == "Hide chat history"
+
+    require panel.historyButton.sendAction()
+    clock.tick(initDuration(milliseconds = 90))
+    panel.layoutSubtreeIfNeeded()
+    let during = split.positionOfDivider(0)
+    check during > 0 and during < start
+    check panel.chatList.frame().size.width == start
+    check panel.historyButton.accessibilityLabel() == "Show chat history"
+
+    require panel.historyButton.sendAction()
+    panel.layoutSubtreeIfNeeded()
+    check abs(split.positionOfDivider(0) - during) < 1
+    clock.tick(initDuration(milliseconds = 250))
+    panel.layoutSubtreeIfNeeded()
+    check abs(split.positionOfDivider(0) - start) < 1
+
+    require panel.historyButton.sendAction()
+    clock.tick(initDuration(milliseconds = 250))
+    panel.layoutSubtreeIfNeeded()
+    check panel.chatList.isHiddenOrHasHiddenAncestor()
+    check panel.markdownView.frame().size.width == panel.frame().size.width
+
+    panel.frame = rect(0, 0, 620, 560)
+    panel.layoutSubtreeIfNeeded()
+    require panel.historyButton.sendAction()
+    clock.tick(initDuration(milliseconds = 250))
+    panel.layoutSubtreeIfNeeded()
+    check not panel.chatList.isHiddenOrHasHiddenAncestor()
+    check panel.markdownView.frame().size.width >= 360
+    check panel.historyButton.toolTip == "Hide chat history"
+
   test "dragging the composer divider resizes the input and keeps its draft":
     let
       window = newWindow("Chat composer split", frame = rect(0, 0, 620, 560))
@@ -457,7 +504,11 @@ suite "Agent sessions":
         provider: apClaude, id: "same", title: "First", path: "/work/a"
       )
       codex = AgentSessionSummary(
-        provider: apCodex, id: "same", title: "Second", path: "/work/b"
+        provider: apCodex,
+        id: "same",
+        title: "Second",
+        path: "/work/b",
+        modified: dateTime(2026, mDec, 16, 15, 10, zone = local()).toTime(),
       )
       selected = AgentSession(provider: apClaude, id: claude.id, path: claude.path)
     defer:
@@ -467,6 +518,10 @@ suite "Agent sessions":
     panel.applySessions(@[claude, codex], selected)
     require panel.waitForAgentSessions()
     panel.layoutSubtreeIfNeeded()
+    let codexRow = table.visibleCellView(1, table.columnAt(0))
+    require not codexRow.isNil
+    let detail = Label(codexRow.subviews()[1])
+    check detail.text == "Codex • Dec 16 · 15:10"
 
     proc spinner(row: int): ProgressIndicator =
       let cell = table.visibleCellView(row, table.columnAt(0))

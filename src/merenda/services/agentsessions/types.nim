@@ -235,13 +235,17 @@ proc fileStamp*(path: string): AgentFileStamp =
   except OSError:
     discard
 
+proc displayTime*(timestamp: Time): string =
+  ## Format a chat timestamp in the local time zone.
+  timestamp.local().format("MMM d '·' HH:mm")
+
 proc displayTime*(timestamp: string): string =
   ## Format an ISO 8601 transcript timestamp in local time.
   if timestamp.len < 19:
     return timestamp
   try:
     let time = parse(timestamp[0 .. 18], "yyyy-MM-dd'T'HH:mm:ss", utc()).toTime()
-    result = time.local().format("MMM d, HH:mm")
+    result = time.displayTime()
   except CatchableError:
     result = timestamp
 

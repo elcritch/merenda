@@ -311,7 +311,7 @@ proc chatMarkdown*(
         result.add links.getOrDefault(pos.prompt - 1)
       result.add "\n> **You**"
       if prompt.timestamp.len > 0:
-        result.add "   ·   " & prompt.timestamp.displayTime().markdownText()
+        result.add " • " & prompt.timestamp.displayTime().markdownText()
       result.add "  \n"
       result.add messageMarkdown(prompt.text, prompt = true)
       speaking = false

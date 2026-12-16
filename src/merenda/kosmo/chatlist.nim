@@ -4,6 +4,7 @@ import sigils/core
 import merenda/nimkit/core as nimkitCore
 import
   merenda/nimkit/[accessibility, containers, controls, tables, text, view, viewgeometry]
+import merenda/nimkit/[drawing, themes]
 import ../services/agentsessions/types
 import ./scrolling
 
@@ -17,6 +18,16 @@ type
   ChatRow = ref object of View
     title, detail: Label
     spinner: ProgressIndicator
+
+protocol ChatMetadataDrawing of ViewDrawingProtocol:
+  method draw(label: Label, context: DrawContext) =
+    var style = context.appearance.resolveTextFieldStyle(
+      controlStyle(srTextField, label.widgetStateSet(), classes = label.styleClasses)
+    ).text
+    style.fontSize = max(1.0'f32, style.fontSize - 2)
+    style.color.a *= 0.78'f32
+    let bounds = label.bounds().inset(style.insets)
+    context.addText(bounds, label.text.clippedText(bounds.size.width, style), style)
 
 protocol ChatRowLayout of ViewLayoutProtocol:
   method layoutSubviews(cell: ChatRow) =
@@ -71,8 +82,7 @@ proc showWorking(cell: ChatRow, working: bool, phase: float32) =
 
 proc configureLabels(cell: ChatRow, entry: AgentSessionSummary) =
   cell.title.text = entry.chatTitle()
-  cell.detail.text =
-    $entry.provider & "  ·  " & entry.modified.local().format("MMM d, HH:mm")
+  cell.detail.text = $entry.provider & " • " & entry.modified.displayTime()
   cell.toolTip = cell.title.text
 
 proc configure(cell: ChatRow, list: ChatList, row: int) =
@@ -100,7 +110,7 @@ protocol ChatListCells of TableViewDelegate:
     if row notin 0 ..< list.entries.len:
       return
     let cell = ChatRow(title: newLabel(), detail: newLabel())
-    cell.detail.alphaValue = 0.78
+    discard cell.detail.withProtocol(ChatMetadataDrawing)
     cell.initViewFields()
     discard cell.withProtocol(ChatRowLayout)
     cell.addSubview(cell.title)
