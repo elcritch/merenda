@@ -148,16 +148,28 @@ if session.errorMessage.len > 0:
 echo session.title
 ```
 
+`session.prompts` is an `AgentHistory`. Read prompts by index or iterate
+over them. Copies share unchanged prompts, so you can keep a snapshot while
+the reader processes later replies, edits, and command results. To change
+your own copy, use history operations such as `prompts.addReply(index, text)`.
+
 For interactive use, call `var client = initAgentSessionClient()` once per conversation.
 Connect to `sessionsFinished`, `transcriptsChecked`, and `chatProgress` on
 `client.events` with Sigils' `connectThreaded` before sending requests.
 The client runs file and process operations on Merenda’s shared worker pool.
 
 - Call `requestSessions(query)` for the listing and selected transcript.
-  Use `checkForChanges(query, stamps)` to check the returned file stamps.
-  Ignore results when `client.isCurrent(generation)` is false.
+  Ignore results when `client.isCurrent(generation)` is false. Save the
+  generation of the last accepted `sessionsFinished` result and pass it
+  to `checkForChanges(query, listingGeneration)`. The worker keeps the
+  corresponding file stamps.
 - Call `sendPrompt(query, session.key, prompt)` to start a turn. An empty
-  session ID starts a new conversation. After each progress update, call
-  `pollChat()` again from the event loop until the turn is done.
+  session ID starts a new conversation. Append the provisional prompt to
+  your history before applying live replies.
+- For each `chatProgress` update with a nonempty `replyDelta`, call
+  `session.prompts.updateLiveReply(update.replyOffset, update.replyDelta)`.
+  The offset counts UTF-8 bytes to keep, so a completed paragraph can
+  replace streamed text. Call `pollChat()` from the event loop after each
+  update until `update.done`, including updates that only report activity.
 - Use `stopChat()` to interrupt a running turn. Disconnect the receiver
   and call `client.close()` when leaving the conversation.

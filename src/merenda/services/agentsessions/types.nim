@@ -1,6 +1,6 @@
 ## Shared values and transcript utilities for local coding agents.
 import std/[json, os, strutils, times]
-import threading/smartptrs
+import thetos/[box, trievec]
 
 const
   AgentSessionListLimit* = 30
@@ -44,7 +44,7 @@ type
     ## The reader and the UI share immutable payloads across snapshots.
     id*, summary*, status*: string
     shell*: bool
-    inputText, outputText: SharedPtr[string]
+    inputText, outputText: Box[string]
 
   ChatItem* = object
     case kind*: ChatItemKind
@@ -62,6 +62,10 @@ type
     edits*: seq[AgentEdit]
     items*: seq[ChatItem] ## Visible events in transcript order.
 
+  AgentHistory* = object
+    ## A snapshot shares its tree and prompt payloads until a prompt changes.
+    entries: TrieVec[Box[AgentPrompt]]
+
   AgentSession* = object
     provider*: AgentProvider
     id*: string
@@ -69,7 +73,7 @@ type
     title*: string
     cwd*: string
     gitBranch*: string
-    prompts*: seq[AgentPrompt]
+    prompts*: AgentHistory
     errorMessage*: string
 
   AgentSessionSummary* = object
@@ -109,23 +113,63 @@ type
     transcriptPath*: string
     cwd*: string
 
+func len*(history: AgentHistory): int =
+  history.entries.len
+
+func high*(history: AgentHistory): int =
+  history.entries.high
+
+func `[]`*(history: AgentHistory, index: Natural | BackwardsIndex): lent AgentPrompt =
+  history.entries[index][]
+
+iterator items*(history: AgentHistory): lent AgentPrompt =
+  for entry in history.entries:
+    yield entry[]
+
+iterator pairs*(history: AgentHistory): tuple[key: int, val: lent AgentPrompt] =
+  var index = 0
+  for prompt in history:
+    yield (index, prompt)
+    inc index
+
+proc add*(history: var AgentHistory, prompt: sink AgentPrompt) =
+  history.entries.add box(prompt)
+
+proc pop*(history: var AgentHistory): AgentPrompt =
+  history.entries.pop().unbox()
+
+template editPrompt(history: var AgentHistory, index: Natural, body: untyped) =
+  # Release this vector's reference before mget so parsing successive events
+  # updates a uniquely owned prompt in place. Only older snapshots force a copy.
+  block:
+    var entry = history.entries[index]
+    history.entries[index] = default(Box[AgentPrompt])
+    defer:
+      history.entries[index] = entry
+    template prompt(): untyped {.inject.} =
+      entry.mget()
+
+    body
+
+proc commandText(text: sink string): Box[string] =
+  if text.len > 0:
+    result = box(text)
+
 proc `input=`*(command: var ChatCommand, text: sink string) =
-  command.inputText = newSharedPtr(string)
-  command.inputText[] = move text
+  command.inputText = commandText(text)
 
 proc `output=`*(command: var ChatCommand, text: sink string) =
-  command.outputText = newSharedPtr(string)
-  command.outputText[] = move text
+  command.outputText = commandText(text)
 
 let emptyCommandText = ""
 
 proc input*(command: ChatCommand): lent string =
-  if command.inputText.isNil:
+  if command.inputText.isEmpty:
     return emptyCommandText
   return command.inputText[]
 
 proc output*(command: ChatCommand): lent string =
-  if command.outputText.isNil:
+  if command.outputText.isEmpty:
     return emptyCommandText
   return command.outputText[]
 
@@ -183,10 +227,44 @@ func activityTitle*(activity: AgentActivity): string =
   of caWaiting: "Needs input"
   of caEnded: "Ended"
 
-proc addReply*(prompt: var AgentPrompt, text: string) =
-  if text.strip().len > 0:
+proc addReply*(prompt: var AgentPrompt, text: sink string) =
+  if not text.isEmptyOrWhitespace():
     prompt.items.add ChatItem(kind: ciReply, markdown: text)
 
 proc addEdit*(prompt: var AgentPrompt, edit: sink AgentEdit) =
   prompt.items.add ChatItem(kind: ciEdit, editIndex: prompt.edits.len)
   prompt.edits.add edit
+
+proc addReply*(history: var AgentHistory, index: Natural, text: sink string) =
+  history.editPrompt(index):
+    prompt.addReply(text)
+
+proc addEdit*(history: var AgentHistory, index: Natural, edit: sink AgentEdit) =
+  history.editPrompt(index):
+    prompt.addEdit(edit)
+
+proc replaceEdit*(
+    history: var AgentHistory, index, position: Natural, edit: sink AgentEdit
+) =
+  history.editPrompt(index):
+    prompt.edits[position] = edit
+
+proc addCommand*(history: var AgentHistory, index: Natural, command: sink ChatCommand) =
+  history.editPrompt(index):
+    prompt.items.add ChatItem(kind: ciCommand, command: command)
+
+proc finishCommand*(
+    history: var AgentHistory, index, position: Natural, completion: sink ChatCommand
+) =
+  ## A completion can omit the command line. Keep the original row and input.
+  history.editPrompt(index):
+    prompt.items[position].command.outputText = completion.outputText
+    prompt.items[position].command.status = completion.status
+
+proc updateLiveReply*(history: var AgentHistory, offset: Natural, delta: string) =
+  ## The provisional prompt has a single reply until its transcript arrives.
+  history.editPrompt(history.high):
+    if prompt.items.len == 0:
+      prompt.items.add ChatItem(kind: ciReply)
+    prompt.items[0].markdown.setLen(offset)
+    prompt.items[0].markdown.add delta

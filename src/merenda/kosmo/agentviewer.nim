@@ -97,8 +97,8 @@ type
     hasSnapshot: bool
     refreshPending: bool
     checking: bool ## A worker is comparing transcript stamps.
+    listingGeneration: uint64
     refreshDeadline, nextPoll: MonoTime
-    transcriptStamps: seq[AgentFileStamp]
     diffHandler: AgentDiffHandler
     openFileHandler: AgentOpenFileHandler
     keyEquivalentHandler: AgentKeyEquivalentHandler
@@ -448,11 +448,7 @@ proc rebuildSessionMenu(panel: KosmoAgentPanel) =
       item.state = bsOn
     discard menu.add(item)
 
-proc updateListing(
-    panel: KosmoAgentPanel,
-    sessions: seq[AgentSessionSummary],
-    stamps: seq[AgentFileStamp],
-) =
+proc updateListing(panel: KosmoAgentPanel, sessions: seq[AgentSessionSummary]) =
   let hasOlder = sessions.len > panel.query.limit
   if panel.hasOlder != hasOlder:
     panel.hasOlder = hasOlder
@@ -469,7 +465,6 @@ proc updateListing(
   panel.sessions = sessions
   if panel.hasOlder:
     panel.sessions.setLen(panel.query.limit)
-  panel.transcriptStamps = stamps
 
 proc syncComposerStyle(editor: TextEditor, restored = false) =
   # Use Kosmo's native input colors even if the Markdown reader has a different
@@ -527,16 +522,12 @@ proc displayChat(panel: KosmoAgentPanel, session: AgentSession) =
   panel.render(mode)
 
 proc applySessions*(
-    panel: KosmoAgentPanel,
-    sessions: seq[AgentSessionSummary],
-    session: AgentSession,
-    stamps: seq[AgentFileStamp] = @[],
+    panel: KosmoAgentPanel, sessions: seq[AgentSessionSummary], session: AgentSession
 ) =
   ## Show a session listing and one parsed session, including test fixtures.
-  ## `stamps` describe the files as they were before they were read.
   if panel.isNil or panel.closed:
     return
-  panel.updateListing(sessions, stamps)
+  panel.updateListing(sessions)
   if session.id.len == 0 and session.path.len == 0 and session.errorMessage.len == 0 and
       session.prompts.len == 0:
     let provider = (if panel.query.filter == afClaude: apClaude else: apCodex)
@@ -549,12 +540,12 @@ proc sessionsFinished(
     project: string,
     sessions: seq[AgentSessionSummary],
     session: AgentSession,
-    stamps: seq[AgentFileStamp],
     generation: uint64,
 ) {.slot.} =
   if not panel.closed and panel.client.isCurrent(generation):
     panel.loading = false
     panel.switchingChat = false
+    panel.listingGeneration = generation
     panel.query.project = project
     panel.projectPath = project
     # Keep the live reply until the client's transcript catches up. A new
@@ -566,7 +557,7 @@ proc sessionsFinished(
         (panel.session.prompts[^1].items.len > 0 and session.prompts[^1].items.len == 0)
       )
     ):
-      panel.updateListing(sessions, stamps)
+      panel.updateListing(sessions)
       panel.rebuildSessionMenu()
       panel.updateHistory()
       panel.syncControls()
@@ -574,7 +565,7 @@ proc sessionsFinished(
       panel.awaitingTranscript = false
       if panel.query.selected.id.len > 0 and session.key == panel.query.selected.key:
         panel.query.selected.path = session.path
-      panel.applySessions(sessions, session, stamps)
+      panel.applySessions(sessions, session)
     if panel.refreshPending and getMonoTime() >= panel.refreshDeadline:
       panel.refresh()
 
@@ -625,7 +616,7 @@ proc pollTranscripts*(panel: KosmoAgentPanel): bool {.discardable.} =
     return true
   if not panel.refreshPending and not panel.checking and now >= panel.nextPoll:
     panel.checking = true
-    panel.client.checkForChanges(panel.query, panel.transcriptStamps)
+    panel.client.checkForChanges(panel.query, panel.listingGeneration)
 
 proc handleHookEvent*(panel: KosmoAgentPanel, event: AgentHookEvent): bool =
   ## Record a hook event for this project's sessions. Returns whether the
@@ -1024,13 +1015,12 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
     panel.session.path = ""
     panel.query.selected = panel.currentSummary()
   let status = $panel.session.provider & " · " & update.activity
-  if not update.done and not update.changed and panel.liveStatus == status:
+  if not update.done and update.replyDelta.len == 0 and panel.liveStatus == status:
     return
   panel.liveStatus = status
-  if update.changed:
+  if update.replyDelta.len > 0:
     let follow = panel.followsLatest()
-    panel.session.prompts[^1].items.setLen(0)
-    panel.session.prompts[^1].addReply(update.reply)
+    panel.session.prompts.updateLiveReply(update.replyOffset, update.replyDelta)
     panel.positions = panel.session.chatPositions()
     panel.render((if follow: csArrival else: csKeep))
   if update.done:

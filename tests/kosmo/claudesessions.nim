@@ -458,7 +458,7 @@ suite "Kosmo Claude sessions tab":
     clock.tick(initDuration(milliseconds = 100))
     check scroll.contentOffset().y == finish
 
-    session.prompts[^1].addReply("Another reply")
+    session.prompts.addReply(session.prompts.high, "Another reply")
     panel.applySessions(@[], session)
     require panel.waitForClaudeSessions()
     clock.tick(initDuration(milliseconds = 50))

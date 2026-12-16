@@ -43,6 +43,13 @@ if paramCount() >= 2 and paramStr(1) in ["exec", "-p"] and
     )
   else:
     echo $(%*{"type": "system", "subtype": "init", "session_id": thread})
+    # The next block must replace only its own deltas, preserving this UTF-8 prefix.
+    echo $(
+      %*{
+        "type": "assistant",
+        "message": {"content": [{"type": "text", "text": "Résumé ✓"}]},
+      }
+    )
     echo $(
       %*{
         "type": "stream_event",

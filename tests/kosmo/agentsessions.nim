@@ -114,6 +114,7 @@ suite "Agent sessions":
     file.close()
     let after = reader.readCodexSession(path)
     require after.prompts.len == 3
+    check before.prompts[1].edits.len == 0
     check after.prompts[0].edits.len == 0
     let edits = after.prompts[1].edits
     require edits.len == 3
@@ -280,7 +281,11 @@ suite "Agent sessions":
           "status": "in_progress",
         },
       )
-    writeFile(path, prefix)
+    # Complete a command in an older vector leaf, after newer prompts arrived.
+    var records = prefix
+    for i in 1 .. 40:
+      records.add message($i, "follow-up " & $i)
+    writeFile(path, records)
     var reader: CodexReader
     let before = reader.readCodexSession(path)
     let running = before.prompts[0].items[0].command
@@ -302,7 +307,11 @@ suite "Agent sessions":
     check done.summary == "test"
     check done.input == "test"
     check done.output == "all passed"
-    check running.output.len == 0
+    check before.prompts[0].items[0].command.output.len == 0
+    check before.prompts[0].items[0].command.status == "Running"
+    check done.status == "Done"
+    check after.prompts[^1].text == "follow-up 40"
+    check addr(before.prompts[^1]) == addr(after.prompts[^1])
 
   test "a command group reports failures and expands from memory after the file goes away":
     let dir = createTempDir("chat-group-", "")

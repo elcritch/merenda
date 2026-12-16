@@ -176,18 +176,16 @@ proc consume(reader: var ClaudeReader, line: string) =
       if id in reader.tools:
         let (promptIndex, itemIndex) = reader.tools[id]
         reader.tools.del(id)
-        template command(): untyped =
-          session.prompts[promptIndex].items[itemIndex].command
-
-        command.output = part{"content"}.toolOutput()
-        command.status = (if part{"is_error"}.getBool(): "Failed" else: "Done")
+        var completion =
+          ChatCommand(status: (if part{"is_error"}.getBool(): "Failed" else: "Done"))
+        completion.output = part{"content"}.toolOutput()
+        session.prompts.finishCommand(promptIndex, itemIndex, completion)
         continue
       if id notin reader.pending:
         continue
       let (promptIndex, editIndex, input) = reader.pending[id]
       reader.pending.del(id)
-      template edit(): untyped =
-        session.prompts[promptIndex].edits[editIndex]
+      var edit = session.prompts[promptIndex].edits[editIndex]
 
       if part{"is_error"}.getBool():
         edit.status = cesFailed
@@ -199,16 +197,18 @@ proc consume(reader: var ClaudeReader, line: string) =
           if output.isNil or output.kind != JObject: nil else: output,
           session.cwd,
         )
+      session.prompts.replaceEdit(promptIndex, editIndex, edit)
   of "assistant":
     if record{"isSidechain"}.getBool() or record{"isMeta"}.getBool() or
         session.prompts.len == 0:
       return
+    let idx = session.prompts.high
     let content = record{"message", "content"}
     if not content.isNil and content.kind == JString:
-      session.prompts[^1].addReply(content.getStr())
+      session.prompts.addReply(idx, content.getStr())
     for part in content.arrayItems():
       if part{"type"}.getStr() == "text":
-        session.prompts[^1].addReply(part{"text"}.getStr())
+        session.prompts.addReply(idx, part{"text"}.getStr())
         continue
       let name = part{"name"}.getStr()
       if part{"type"}.getStr() != "tool_use" or name.len == 0:
@@ -219,20 +219,20 @@ proc consume(reader: var ClaudeReader, line: string) =
       let id = part{"id"}.getStr()
       if not name.isEditingTool():
         if id.len > 0:
-          reader.tools[id] = (session.prompts.high, session.prompts[^1].items.len)
-          session.prompts[^1].items.add ChatItem(
-            kind: ciCommand, command: claudeCommand(id, name, input)
-          )
+          reader.tools[id] = (idx, session.prompts[idx].items.len)
+          session.prompts.addCommand(idx, claudeCommand(id, name, input))
         continue
-      session.prompts[^1].addEdit AgentEdit(
-        editId: id,
-        tool: name,
-        filePath: input{"file_path"}.getStr(),
-        timestamp: record{"timestamp"}.getStr(),
+      session.prompts.addEdit(
+        idx,
+        AgentEdit(
+          editId: id,
+          tool: name,
+          filePath: input{"file_path"}.getStr(),
+          timestamp: record{"timestamp"}.getStr(),
+        ),
       )
       if id.len > 0:
-        reader.pending[id] =
-          (session.prompts.high, session.prompts[^1].edits.high, input)
+        reader.pending[id] = (idx, session.prompts[idx].edits.high, input)
   else:
     discard
 

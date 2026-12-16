@@ -12,8 +12,10 @@ type
     project*, directory*, program*, sessionId*, prompt*: string
 
   ChatUpdate* = object
-    sessionId*, activity*, reply*, error*: string
-    changed*, done*, stopped*: bool
+    sessionId*, activity*, error*: string
+    replyOffset*: int ## Keep this many UTF-8 bytes of the previous live reply.
+    replyDelta*: string ## Replace the rest with this text, if nonempty.
+    done*, stopped*: bool
 
   ChatChild = object
     process: Process
@@ -21,7 +23,9 @@ type
   LiveTurn* = object
     child: ChatChild
     provider: AgentProvider
-    input, line, diagnostic, reply, partial, lastError: string
+    input, line, diagnostic, lastError: string
+    pending: string ## Reply text accumulated during one pass through the pipes.
+    committed: int ## Byte length of completed paragraphs, excluding Claude deltas.
     written: int
     update: ChatUpdate
     completed, started, sharedServer: bool
@@ -133,13 +137,23 @@ proc writePrompt(turn: var LiveTurn) =
   child.inputStream().close()
   turn.input = ""
 
-proc addReply(turn: var LiveTurn, text: string) =
-  if text.len > 0:
-    if turn.reply.len > 0:
-      turn.reply.add "\n\n"
-    turn.reply.add text
-    turn.update.changed = true
-    turn.update.activity = "Responding"
+func replyLen(turn: LiveTurn): int =
+  turn.update.replyOffset + turn.pending.len
+
+proc addReply(turn: var LiveTurn, text: string, partial = false) =
+  if text.len == 0:
+    return
+  if not partial and turn.replyLen > turn.committed:
+    # A complete Claude block supersedes its deltas. Some may already be
+    # displayed and some may still be pending in this pass.
+    turn.update.replyOffset = min(turn.update.replyOffset, turn.committed)
+    turn.pending.setLen(turn.committed - turn.update.replyOffset)
+  if turn.committed > 0 and turn.replyLen == turn.committed:
+    turn.pending.add "\n\n"
+  turn.pending.add text
+  if not partial:
+    turn.committed = turn.replyLen
+  turn.update.activity = "Responding"
 
 proc codexEvent(turn: var LiveTurn, event: JsonNode) =
   case event{"type"}.getStr()
@@ -178,12 +192,8 @@ proc claudeEvent(turn: var LiveTurn, event: JsonNode) =
   of "stream_event":
     let delta = event{"event", "delta"}
     if delta{"type"}.getStr() == "text_delta":
-      turn.partial.add delta{"text"}.getStr()
-      turn.update.activity = "Responding"
-      turn.update.changed = true
+      turn.addReply(delta{"text"}.getStr(), partial = true)
   of "assistant":
-    # A complete block supersedes its deltas. The final result repeats it.
-    turn.partial = ""
     for item in event{"message", "content"}.arrayItems():
       case item{"type"}.getStr()
       of "text":
@@ -196,7 +206,7 @@ proc claudeEvent(turn: var LiveTurn, event: JsonNode) =
     turn.completed = true
     if event{"is_error"}.getBool() or event{"subtype"}.getStr("success") != "success":
       turn.update.error = event{"result"}.getStr("Claude Code failed to reply")
-    elif turn.reply.len == 0 and turn.partial.len == 0:
+    elif turn.replyLen == 0:
       turn.addReply(event{"result"}.getStr())
   else:
     discard
@@ -260,7 +270,7 @@ proc advance*(turn: var LiveTurn, request: ChatRequest, stop: bool): ChatUpdate 
         # after the server might already have accepted the prompt.
         when defined(posix):
           if code != 0 and turn.resume.sessionId.len > 0 and not turn.started and
-              not turn.completed and turn.reply.len == 0 and
+              not turn.completed and turn.replyLen == 0 and
               "thread/resume" in turn.diagnostic and
               "already has an active writer" in turn.diagnostic:
             let resume = move turn.resume
@@ -289,13 +299,8 @@ proc advance*(turn: var LiveTurn, request: ChatRequest, stop: bool): ChatUpdate 
     turn.update.error = err.msg
     turn.update.done = true
   result = turn.update
-  if result.changed:
-    result.reply = turn.reply
-    if turn.partial.len > 0:
-      if result.reply.len > 0:
-        result.reply.add "\n\n"
-      result.reply.add turn.partial
-    turn.update.changed = false
+  result.replyDelta = move turn.pending
+  turn.update.replyOffset += result.replyDelta.len
   if result.done:
     result.error = result.error.strip().truncated(1024)
     turn = LiveTurn()

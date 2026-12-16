@@ -77,6 +77,7 @@ suite "Kosmo live chat":
       require panel.sendMessage()
       require panel.waitForReply()
       check panel.session.provider == apClaude
+      let partial = panel.session.prompts
       let request = parseFile(project / "request.json")
       check request["directory"].getStr() == project / "claude"
       check request["args"] ==
@@ -88,6 +89,9 @@ suite "Kosmo live chat":
       require panel.waitForAgentSessions()
       check panel.markdownView.markdown().count("First paragraph") == 1
       check "First paragraph, complete." in panel.markdownView.markdown()
+      check partial[^1].items[0].markdown == "Résumé ✓\n\nFirst paragraph"
+      check panel.session.prompts[^1].items[0].markdown ==
+        "Résumé ✓\n\nFirst paragraph, complete."
       panel.composer.stringValue = "Next"
       require panel.sendMessage()
       require panel.waitForAgentSessions()

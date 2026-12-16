@@ -14,6 +14,8 @@ type
 
   SessionWorker* = ref object of AgentActor
     store: SessionStore
+    stamps: seq[AgentFileStamp]
+    stampGeneration: uint64
     turn: LiveTurn
 
   AgentSessionClient* = object
@@ -44,14 +46,13 @@ proc sessionsFinished*(
   project: string,
   sessions: seq[AgentSessionSummary],
   session: AgentSession,
-  stamps: seq[AgentFileStamp],
   generation: uint64,
 ) {.signal.}
 
 proc checkTranscripts(
   worker: AgentProxy[SessionWorker],
   query: SessionQuery,
-  stamps: seq[AgentFileStamp],
+  listingGeneration: uint64,
   generation: uint64,
   control: SharedPtr[AgentRequestControl],
 ) {.signal.}
@@ -63,7 +64,7 @@ proc transcriptsChecked*(
 proc checkTranscripts(
     worker: SessionWorker,
     query: SessionQuery,
-    stamps: seq[AgentFileStamp],
+    listingGeneration: uint64,
     generation: uint64,
     control: SharedPtr[AgentRequestControl],
 ) {.slot.} =
@@ -72,7 +73,9 @@ proc checkTranscripts(
     return
   var changed: bool
   try:
-    changed = worker.store.stamps(query) != stamps
+    changed =
+      listingGeneration != worker.stampGeneration or
+      worker.store.stamps(query) != worker.stamps
   except CatchableError:
     changed = true
   if not control[].cancelled.load(moAcquire):
@@ -123,7 +126,9 @@ proc readSessions(
     session.path = query.selected.path
     session.errorMessage = error.msg
   if not control[].cancelled.load(moAcquire):
-    emit worker.sessionsFinished(query.project, sessions, session, stamps, generation)
+    worker.stamps = move stamps
+    worker.stampGeneration = generation
+    emit worker.sessionsFinished(query.project, sessions, session, generation)
 
 proc initAgentSessionClient*(
     programs: array[AgentProvider, string] = default(array[AgentProvider, string])
@@ -163,10 +168,14 @@ proc requestSessions*(client: var AgentSessionClient, query: SessionQuery) =
   emit client.events.readSessions(query, client.generation, control)
 
 proc checkForChanges*(
-    client: var AgentSessionClient, query: SessionQuery, stamps: seq[AgentFileStamp]
+    client: var AgentSessionClient, query: SessionQuery, listingGeneration: uint64
 ) =
+  ## Compare against the last accepted sessionsFinished listing. Cancelling
+  ## outstanding requests can advance the client generation independently.
   let control = client.requestControl()
-  emit client.events.checkTranscripts(query, stamps, client.generation, control)
+  emit client.events.checkTranscripts(
+    query, listingGeneration, client.generation, control
+  )
 
 proc sendPrompt*(
     client: var AgentSessionClient,

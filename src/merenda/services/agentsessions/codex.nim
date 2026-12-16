@@ -246,8 +246,6 @@ proc consume(reader: var CodexReader, line: string) =
     reader.prompts.getOrDefault(turn, (if turn.len == 0: session.prompts.high else: -1))
   if idx < 0:
     return
-  template prompt(): untyped =
-    session.prompts[idx]
 
   case kind
   of "AgentMessage":
@@ -255,23 +253,19 @@ proc consume(reader: var CodexReader, line: string) =
     for part in item{"content"}.arrayItems():
       if part{"type"}.getStr() in ["Text", "text", "output_text"]:
         markdown.add part{"text"}.getStr()
-    prompt.addReply(markdown)
+    session.prompts.addReply(idx, markdown)
   of "agent_message":
-    prompt.addReply(item{"message"}.getStr())
+    session.prompts.addReply(idx, item{"message"}.getStr())
   of "CommandExecution", "McpToolCall", "exec_command_begin", "exec_command_end":
     let command = item.codexCommand()
     if command.id.len > 0 and command.id in reader.commands:
       let (owner, position) = reader.commands[command.id]
-      template previous(): untyped =
-        session.prompts[owner].items[position].command
-
-      previous.output = command.output
-      previous.status = command.status
+      session.prompts.finishCommand(owner, position, command)
       reader.commands.del(command.id)
     else:
       if command.status == "Running" and command.id.len > 0:
-        reader.commands[command.id] = (idx, prompt.items.len)
-      prompt.items.add ChatItem(kind: ciCommand, command: command)
+        reader.commands[command.id] = (idx, session.prompts[idx].items.len)
+      session.prompts.addCommand(idx, command)
   of "FileChange", "patch_apply_end":
     if not session.cwd.isAbsolute():
       return
@@ -284,8 +278,9 @@ proc consume(reader: var CodexReader, line: string) =
     for path, change in changes:
       if path.len == 0:
         continue
-      prompt.addEdit change.changeEdit(
-        path, session.cwd, $idx & "-" & $prompt.edits.len, timestamp, status
+      let id = $idx & "-" & $session.prompts[idx].edits.len
+      session.prompts.addEdit(
+        idx, change.changeEdit(path, session.cwd, id, timestamp, status)
       )
   else:
     discard
