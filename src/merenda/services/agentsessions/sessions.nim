@@ -53,6 +53,8 @@ proc summaries*(
 proc readSession*(store: var SessionStore, summary: AgentSessionSummary): AgentSession =
   case summary.provider
   of apClaude:
+    # Drop the previous chat's cached command payloads when switching providers.
+    store.reader = CodexReader()
     readClaudeSession(summary.path)
   of apCodex:
     store.reader.readCodexSession(summary.path)

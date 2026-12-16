@@ -24,7 +24,8 @@ type
     input, line, diagnostic, reply, partial, lastError: string
     written: int
     update: ChatUpdate
-    completed: bool
+    completed, started, sharedServer: bool
+    resume: ChatRequest
 
 proc `=destroy`(child: ChatChild) {.raises: [].} =
   # Also reap if a remote actor is released with a turn in flight.
@@ -42,7 +43,7 @@ proc `=wasMoved`(child: var ChatChild) =
 proc `=copy`(dest: var ChatChild, source: ChatChild) {.error.}
 proc `=dup`(source: ChatChild): ChatChild {.error.}
 
-proc arguments(request: ChatRequest): seq[string] =
+proc arguments(request: ChatRequest, sharedServer: bool): seq[string] =
   if request.sessionId.startsWith("-") or '\0' in request.sessionId:
     raise newException(ValueError, "Invalid chat ID")
   case request.provider
@@ -50,6 +51,8 @@ proc arguments(request: ChatRequest): seq[string] =
     result = @["exec"]
     if request.sessionId.len > 0:
       result.add "resume"
+      if sharedServer:
+        result.add ["--remote", "unix://"]
     result.add "--json"
     if request.sessionId.len > 0:
       result.add request.sessionId
@@ -61,8 +64,11 @@ proc arguments(request: ChatRequest): seq[string] =
     if request.sessionId.len > 0:
       result.add ["--resume", request.sessionId]
 
-proc start(turn: var LiveTurn, request: ChatRequest) =
+proc start(turn: var LiveTurn, request: ChatRequest, sharedServer = false) =
   turn = LiveTurn(provider: request.provider, input: request.prompt)
+  turn.sharedServer = sharedServer
+  if request.provider == apCodex and request.sessionId.len > 0 and not sharedServer:
+    turn.resume = request
   turn.update = ChatUpdate(sessionId: request.sessionId, activity: "Working")
   let name = (if request.provider == apCodex: "codex" else: "claude")
   var program = request.program
@@ -98,8 +104,9 @@ proc start(turn: var LiveTurn, request: ChatRequest) =
         else: ClaudeConfigDirectoryEnvironment
       )
       environment[key] = request.directory
-  turn.child.process =
-    startBackgroundProcess(program, request.arguments(), request.project, environment)
+  turn.child.process = startBackgroundProcess(
+    program, request.arguments(sharedServer), request.project, environment
+  )
   when defined(posix):
     let handle = turn.child.process.inputHandle()
     let flags = fcntl(handle, F_GETFL)
@@ -136,7 +143,9 @@ proc addReply(turn: var LiveTurn, text: string) =
 
 proc codexEvent(turn: var LiveTurn, event: JsonNode) =
   case event{"type"}.getStr()
-  of "thread.started":
+  of "thread.started", "turn.started":
+    turn.started = true
+    turn.resume = ChatRequest()
     turn.update.sessionId = event{"thread_id"}.getStr(turn.update.sessionId)
   of "item.started":
     case event{"item", "type"}.getStr()
@@ -148,8 +157,11 @@ proc codexEvent(turn: var LiveTurn, event: JsonNode) =
       turn.update.activity = "Working"
   of "item.completed":
     turn.update.activity = "Working"
-    if event{"item", "type"}.getStr() == "agent_message":
-      turn.addReply(event{"item", "text"}.getStr())
+    let item = event{"item"}
+    if item{"type"}.getStr() == "agent_message":
+      turn.addReply(item{"text"}.getStr())
+    elif item{"type"}.getStr() == "error" and item{"severity"}.getStr() != "warning":
+      turn.lastError = item{"message"}.getStr()
   of "turn.completed":
     turn.completed = true
   of "error":
@@ -243,6 +255,19 @@ proc advance*(turn: var LiveTurn, request: ChatRequest, stop: bool): ChatUpdate 
         if turn.line.len > 0:
           turn.consumeLine()
         let code = turn.child.process.waitForExit()
+        # A Codex TUI or IDE can hold the only writer on the local server.
+        # Retry only an explicit pre-start refusal, never an ambiguous exit
+        # after the server might already have accepted the prompt.
+        when defined(posix):
+          if code != 0 and turn.resume.sessionId.len > 0 and not turn.started and
+              not turn.completed and turn.reply.len == 0 and
+              "thread/resume" in turn.diagnostic and
+              "already has an active writer" in turn.diagnostic:
+            let resume = move turn.resume
+            releaseProcess(turn.child.process)
+            turn.start(resume, sharedServer = true)
+            turn.update.activity = "Connecting to local Codex server…"
+            return turn.update
         if (code != 0 or not turn.completed) and turn.update.error.len == 0:
           turn.update.error = turn.lastError
           if turn.update.error.len == 0:
@@ -250,6 +275,15 @@ proc advance*(turn: var LiveTurn, request: ChatRequest, stop: bool): ChatUpdate 
           if turn.update.error.len == 0:
             turn.update.error =
               $turn.provider & " ended before completing the turn (exit " & $code & ")"
+        if turn.sharedServer and not turn.started and turn.update.error.len > 0:
+          if "already has an active turn" in turn.update.error:
+            turn.update.error =
+              "Codex is still working in this chat. Wait for the current turn to finish, then send again."
+          else:
+            turn.update.error =
+              "This chat is open in another Codex client. " &
+              "Kosmo couldn't resume it through the local server. Close the chat " &
+              "in the other client and try again.\n" & turn.update.error
         turn.update.done = true
   except CatchableError as err:
     turn.update.error = err.msg

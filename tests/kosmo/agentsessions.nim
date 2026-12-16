@@ -216,6 +216,7 @@ suite "Agent sessions":
     check "Exit 1" in text
     check "test output" notin panel.markdownView.markdown()
     check not panel.openLink(AgentCommandLinkPrefix & "0-0")
+    check panel.session.prompts[0].items[1].command.output == output
     let link = AgentCommandLinkPrefix & "0-1"
     require panel.openLink(link)
     require panel.waitForAgentSessions()
@@ -249,7 +250,7 @@ suite "Agent sessions":
     var reader: CodexReader
     let before = reader.readCodexSession(path)
     let running = before.prompts[0].items[0].command
-    check running.resultOffset < 0
+    check running.status == "Running"
     let file = open(path, fmAppend)
     file.write item(
       "t",
@@ -265,22 +266,11 @@ suite "Agent sessions":
     require after.prompts[0].items.len == 1
     let done = after.prompts[0].items[0].command
     check done.summary == "test"
-    check readCommandDetails(apCodex, path, done).output == "all passed"
-    writeFile(
-      path,
-      prefix &
-        item(
-          "t",
-          %*{
-            "type": "CommandExecution",
-            "id": "other",
-            "aggregated_output": "wrong command",
-          },
-        ),
-    )
-    check "transcript changed" in readCommandDetails(apCodex, path, done).output
+    check done.input == "test"
+    check done.output == "all passed"
+    check running.output.len == 0
 
-  test "a command group reports failures and discards late results when folded":
+  test "a command group reports failures and expands from memory after the file goes away":
     let dir = createTempDir("chat-group-", "")
     defer:
       removeDir(dir)
@@ -314,9 +304,10 @@ suite "Agent sessions":
     require panel.openLink(group)
     require panel.waitForAgentSessions()
     check "Ran build 2" in visible()
+    removeFile(folder / "tools.jsonl")
     require panel.openLink(AgentCommandLinkPrefix & "0-2")
+    check "command output" in panel.markdownView.markdown()
     require panel.openLink(group)
-    panel.refresh()
     require panel.waitForAgentSessions()
     require panel.openLink(group)
     require panel.waitForAgentSessions()

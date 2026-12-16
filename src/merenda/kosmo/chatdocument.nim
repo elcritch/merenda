@@ -1,7 +1,7 @@
-## A page of conversation for MarkdownView's DocTree. Only expanded tools
+## One continuous conversation for MarkdownView's DocTree. Only expanded tools
 ## contribute their input/output to Markdown, layout and syntax highlighting.
 import std/[os, sets, strutils, tables]
-import ../services/agentsessions/[types, commands]
+import ../services/agentsessions/types
 import ./github
 
 const
@@ -12,11 +12,7 @@ const
   AgentSessionLinkPrefix* = AgentLinkPrefix & "session"
   AgentCommandLinkPrefix* = AgentLinkPrefix & "command/"
   AgentGroupLinkPrefix* = AgentLinkPrefix & "group/"
-  AgentEarlierLink* = AgentLinkPrefix & "earlier"
-  AgentLaterLink* = AgentLinkPrefix & "later"
-  AgentLatestLink* = AgentLinkPrefix & "latest"
-  ChatPageItems = 96
-  ChatPageBytes = 48 * 1024
+  CommandDetailBytes = 24 * 1024
   MaxExpandedCommands* = 3
 
 type
@@ -24,48 +20,23 @@ type
     prompt*, item*: int ## -1 denotes the user's message.
     groupSize*: int ## Only the first command of a foldable run has a size.
 
-  ChatPage* = seq[ChatPosition]
-  ExpandedCommand* = object
-    request*: uint64
-    pending*: bool
-    details*: CommandDetails
-    command*: ChatCommand
-
-  OpenCommands* = OrderedTable[string, ExpandedCommand]
+  OpenCommands* = OrderedTable[string, string] ## Position to recorded tool ID.
 
 func commandKey*(pos: ChatPosition): string =
   $pos.prompt & "-" & $pos.item
 
-func chatPages*(session: AgentSession): seq[ChatPage] =
-  ## Keep page boundaries stable while more messages arrive. Prefer starting
-  ## a new page at a prompt, but allow long runs of tools to span pages.
-  var page: ChatPage
-  var bytes, consecutive: int
+func chatPositions*(session: AgentSession): seq[ChatPosition] =
   for i, prompt in session.prompts:
-    for j in -1 .. prompt.items.high:
-      let cost =
-        if j < 0:
-          prompt.text.len
-        elif prompt.items[j].kind == ciReply:
-          prompt.items[j].markdown.len
-        else:
-          128
-      if page.len > 0 and (
-        page.len >= ChatPageItems or bytes + cost > ChatPageBytes or
-        (j < 0 and page.len >= ChatPageItems * 3 div 4)
-      ):
-        result.add move page
-        bytes = 0
-      if page.len == 0 or j < 0 or prompt.items[j].kind != ciCommand:
-        consecutive = 0
-      page.add ChatPosition(prompt: i, item: j)
-      if j >= 0 and prompt.items[j].kind == ciCommand:
+    result.add ChatPosition(prompt: i, item: -1)
+    var consecutive: int
+    for j, item in prompt.items:
+      result.add ChatPosition(prompt: i, item: j)
+      if item.kind == ciCommand:
         inc consecutive
         if consecutive >= 3:
-          page[^consecutive].groupSize = consecutive
-      bytes += cost
-  if page.len > 0:
-    result.add page
+          result[^consecutive].groupSize = consecutive
+      else:
+        consecutive = 0
 
 func editLabel(edit: AgentEdit): string =
   case edit.status
@@ -164,16 +135,21 @@ proc commandRow(command: ChatCommand, key: string, expanded: OpenCommands): stri
     "[" & label & disclosure(key in expanded) & "](" & AgentCommandLinkPrefix & key &
     ")  \n"
   if key in expanded:
-    let state {.cursor.} = expanded[key]
-    result.add "\n"
-    if state.pending:
-      result.add "*Loading command…*\n\n"
+    var body: string
+    if command.input.len > 0:
+      body =
+        (if command.shell: "$ " else: "") & command.input.truncated(CommandDetailBytes) &
+        "\n\n"
+    if command.output.len == 0:
+      body.add (
+        if command.status == "Running": "Waiting for a result…"
+        else: "No output recorded."
+      )
     else:
-      var body: string
-      if state.details.input.len > 0:
-        body = (if command.shell: "$ " else: "") & state.details.input & "\n\n"
-      body.add state.details.output.strip(leading = false)
-      result.add fenced(body)
+      body.add command.output.truncated(CommandDetailBytes).strip(leading = false)
+      if command.output.len > CommandDetailBytes:
+        body.add "\n[Output truncated]"
+    result.add "\n" & fenced(body)
 
 proc assistantMarkdown(text: string): string =
   ## Close an unfinished code fence in a live message so it cannot consume
@@ -200,14 +176,13 @@ proc assistantMarkdown(text: string): string =
 proc chatMarkdown*(
     session: AgentSession,
     root: string,
-    pages: seq[ChatPage],
-    page: int,
+    positions: seq[ChatPosition],
     expanded: OpenCommands,
     groups: HashSet[string],
 ): string =
   if session.errorMessage.len > 0:
     return "Could not read this chat. " & session.errorMessage.markdownText()
-  if pages.len == 0:
+  if positions.len == 0:
     return "Waiting for the first message…"
   var changes: int
   for prompt in session.prompts:
@@ -215,10 +190,6 @@ proc chatMarkdown*(
       if edit.patch.len > 0:
         inc changes
   var navigation: seq[string]
-  if page > 0:
-    navigation.add "[‹  Earlier messages](" & AgentEarlierLink & ")"
-  if pages.len > 1:
-    navigation.add "Page " & $(page + 1) & " of " & $pages.len
   if session.gitBranch.len > 0:
     navigation.add session.gitBranch.markdownCode()
   if changes > 0:
@@ -228,7 +199,7 @@ proc chatMarkdown*(
   var speaking = false
   var compact = false
   var skipUntil, indentUntil: int
-  for index, pos in pages[page]:
+  for index, pos in positions:
     if index < skipUntil:
       continue
     let prompt {.cursor.} = session.prompts[pos.prompt]
@@ -275,6 +246,3 @@ proc chatMarkdown*(
     ) and prompt.edits.len > 1 and prompt.id.len > 0:
       result.add "\n[View edits for this turn  ›](" & AgentPromptLinkPrefix & prompt.id &
         ")\n\n"
-  if page < pages.high:
-    result.add "\n[Newer messages  ›](" & AgentLaterLink &
-      ")  ·  [Jump to latest  ↓](" & AgentLatestLink & ")\n"

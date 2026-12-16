@@ -25,9 +25,14 @@ filtered to Claude Code.
   The tab shows progress and displays text as the client emits it. Claude
   can stream partial text. Codex reports completed messages. Once the turn
   finishes, Kosmo reads the saved transcript for commands and diffs.
+- On macOS and Linux, if Codex refuses to resume a chat because another
+  client owns it, Kosmo tries the shared local Codex server once. It only
+  retries when the refusal happens before the thread starts. If Codex is
+  already working on a turn, wait for that turn to finish and send again.
 - **Stop** interrupts the current turn. Closing the tab also stops a running
-  turn. Changes the agent has already made remain on disk. A failure before
-  a reply restores the message in the composer.
+  turn. Changes the agent has already made remain on disk. If a turn
+  fails, the chat shows the error. If no reply arrived, Kosmo also
+  restores the draft in the composer.
 
 ## Reading a chat
 
@@ -40,16 +45,17 @@ filtered to Claude Code.
   Choosing a chat or starting to type a reply keeps that conversation selected.
 - Tinted **You** blocks mark your prompts. Replies show the agent’s name.
   Messages run from oldest to newest. A chat opens at the latest message.
-  Long conversations have **Earlier messages** and **Newer messages** links.
-  **Latest** jumps to the end of the current chat. Find searches the displayed
-  page.
+  Scroll back through the whole conversation or use **Latest** to return
+  to the end. Find searches the full conversation, including expanded
+  command details.
 - Select a command or tool name to see its recorded input and output.
   Consecutive runs of three or more appear under a summary such as
   **Ran 4 commands**. Select the summary to reveal the individual commands.
   Select an open row again to collapse it.
-- Kosmo never runs commands from history. It loads
-  details on demand, shows up to 24 KiB each of input and output, and keeps
-  up to three commands expanded on the current page.
+- Kosmo keeps the selected chat and its recorded command details in memory.
+  Expanding a command needs no file access and never runs the command.
+  The viewer shows up to 24 KiB each of input and output per command and
+  keeps up to three commands expanded at once.
 - Click an edited filename to see its recorded diff or **Open** to see the file.
   **View edits for this turn** and **View all edits** group hunks by file in
   an **Agent Diff** tab. Hunk locations reflect the time of each edit. Rejected

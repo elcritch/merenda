@@ -131,7 +131,7 @@ type ClaudeReader = object
   tools: Table[string, (int, int)]
   firstPrompt: string
 
-proc consume(reader: var ClaudeReader, line: string, offset: int64) =
+proc consume(reader: var ClaudeReader, line: string) =
   if line.len == 0 or line[0] != '{':
     return
   let record =
@@ -179,7 +179,7 @@ proc consume(reader: var ClaudeReader, line: string, offset: int64) =
         template command(): untyped =
           session.prompts[promptIndex].items[itemIndex].command
 
-        command.resultOffset = offset
+        command.output = part{"content"}.toolOutput()
         command.status = (if part{"is_error"}.getBool(): "Failed" else: "Done")
         continue
       if id notin reader.pending:
@@ -221,7 +221,7 @@ proc consume(reader: var ClaudeReader, line: string, offset: int64) =
         if id.len > 0:
           reader.tools[id] = (session.prompts.high, session.prompts[^1].items.len)
           session.prompts[^1].items.add ChatItem(
-            kind: ciCommand, command: claudeCommand(id, name, input, offset)
+            kind: ciCommand, command: claudeCommand(id, name, input)
           )
         continue
       session.prompts[^1].addEdit AgentEdit(
@@ -247,14 +247,12 @@ proc finish(reader: sink ClaudeReader): AgentSession =
 proc parseClaudeSession*(content: string, path = ""): AgentSession =
   ## Parse a transcript without retaining the source in the session.
   var reader = initClaudeReader(path)
-  var offset: int64
-  for line in content.splitLines(keepEol = true):
-    reader.consume(line, offset)
-    offset += line.len
+  for line in content.splitLines():
+    reader.consume(line)
   reader.finish()
 
 proc readClaudeSession*(path: string): AgentSession =
-  ## Stream records so large tool results only live for one iteration.
+  ## Keep visible content and tool details, discarding the raw JSON records.
   try:
     if not path.isRegularFile():
       raise newException(IOError, "Not a regular file: " & path)
@@ -263,10 +261,8 @@ proc readClaudeSession*(path: string): AgentSession =
     defer:
       file.close()
     var line: string
-    var offset: int64
     while file.readLine(line):
-      reader.consume(line, offset)
-      offset = file.getFilePos()
+      reader.consume(line)
     result = reader.finish()
   except CatchableError as error:
     result.path = path

@@ -102,6 +102,7 @@ suite "Kosmo live chat":
       require panel.waitForAgentSessions()
       check panel.composer.stringValue == "fail"
       check "Please sign in first" in panel.liveStatus
+      check "Please sign in first" in panel.markdownView.markdown()
       check panel.session.prompts.len == 0
       panel.composer.stringValue = "retry"
       require panel.sendMessage()
@@ -113,6 +114,34 @@ suite "Kosmo live chat":
       check panel.sendButton.title == "Send"
 
   when defined(posix):
+    test "Send retries a refused Codex resume through the local server only before startup":
+      withLocalClients:
+        writeFile(project / "agent-finish", "")
+        panel.startNewChat(apCodex)
+        panel.composer.stringValue = "initial"
+        require panel.sendMessage()
+        require panel.waitForAgentSessions()
+        panel.composer.stringValue = "shared"
+        require panel.sendButton.sendAction()
+        require panel.waitForAgentSessions()
+        let request = parseFile(project / "request.json")
+        check request["args"] ==
+          %["exec", "resume", "--remote", "unix://", "--json", "codex-123", "-"]
+        check request["prompt"].getStr() == "shared"
+        check panel.session.prompts.len == 2
+        check panel.composer.stringValue.len == 0
+        panel.composer.stringValue = "busy"
+        require panel.sendMessage()
+        require panel.waitForAgentSessions()
+        check panel.composer.stringValue == "busy"
+        check "Codex is still working" in panel.markdownView.markdown()
+        panel.composer.stringValue = "already started"
+        require panel.sendMessage()
+        require panel.waitForAgentSessions()
+        check panel.composer.stringValue == "already started"
+        check "active writer" in panel.markdownView.markdown()
+        check panel.session.prompts.len == 2
+
     test "closing a tab reaps its child even without another workspace pulse":
       withLocalClients:
         panel.startNewChat(apCodex)

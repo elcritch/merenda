@@ -1,5 +1,6 @@
 ## Shared values and transcript utilities for local coding agents.
 import std/[json, os, strutils, times]
+import threading/smartptrs
 import ../filesystem/filekinds
 export filekinds
 
@@ -42,10 +43,10 @@ type
     ciEdit
 
   ChatCommand* = object
-    ## Keep the summary and JSONL locations. Output is read only on demand.
+    ## The reader and the UI share immutable payloads across snapshots.
     id*, summary*, status*: string
     shell*: bool
-    inputOffset*, resultOffset*: int64
+    inputText, outputText: SharedPtr[string]
 
   ChatItem* = object
     case kind*: ChatItemKind
@@ -109,6 +110,26 @@ type
     detail*: string
     transcriptPath*: string
     cwd*: string
+
+proc `input=`*(command: var ChatCommand, text: sink string) =
+  command.inputText = newSharedPtr(string)
+  command.inputText[] = move text
+
+proc `output=`*(command: var ChatCommand, text: sink string) =
+  command.outputText = newSharedPtr(string)
+  command.outputText[] = move text
+
+let emptyCommandText = ""
+
+proc input*(command: ChatCommand): lent string =
+  if command.inputText.isNil:
+    return emptyCommandText
+  return command.inputText[]
+
+proc output*(command: ChatCommand): lent string =
+  if command.outputText.isNil:
+    return emptyCommandText
+  return command.outputText[]
 
 func key*(session: AgentSession | AgentSessionSummary): AgentKey =
   (session.provider, session.id)

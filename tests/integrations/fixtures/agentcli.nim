@@ -18,6 +18,17 @@ if paramCount() >= 2 and paramStr(1) in ["exec", "-p"] and
       }
     ),
   )
+  if codex and "resume" in args and "--remote" notin args and
+      prompt in ["shared", "already started", "busy"]:
+    if prompt == "already started":
+      echo $(%*{"type": "thread.started", "thread_id": thread})
+    stderr.write(
+      "Error: thread/resume: thread " & thread & " already has an active writer"
+    )
+    quit(1)
+  if prompt == "busy" and "--remote" in args:
+    stderr.write("Error: remote thread already has an active turn")
+    quit(1)
   if prompt == "fail":
     stderr.write("Please sign in first")
     quit(1)

@@ -259,17 +259,17 @@ proc consume(reader: var CodexReader, line: string) =
   of "agent_message":
     prompt.addReply(item{"message"}.getStr())
   of "CommandExecution", "McpToolCall", "exec_command_begin", "exec_command_end":
-    let command = item.codexCommand(reader.offset)
+    let command = item.codexCommand()
     if command.id.len > 0 and command.id in reader.commands:
       let (owner, position) = reader.commands[command.id]
       template previous(): untyped =
         session.prompts[owner].items[position].command
 
-      previous.resultOffset = command.resultOffset
+      previous.output = command.output
       previous.status = command.status
       reader.commands.del(command.id)
     else:
-      if command.resultOffset < 0 and command.id.len > 0:
+      if command.status == "Running" and command.id.len > 0:
         reader.commands[command.id] = (idx, prompt.items.len)
       prompt.items.add ChatItem(kind: ciCommand, command: command)
   of "FileChange", "patch_apply_end":

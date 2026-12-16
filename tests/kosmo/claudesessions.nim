@@ -320,7 +320,7 @@ suite "Claude Code transcripts":
     expect ValueError:
       discard parseClaudeHookEvent("{}")
 
-  test "Claude tool results resolve by ID across user turns and load only on demand":
+  test "Claude tool results remain available across user turns without the source file":
     let dir = createTempDir("claude-tool-", "")
     defer:
       removeDir(dir)
@@ -342,12 +342,12 @@ suite "Claude Code transcripts":
     require items[1].kind == ciCommand
     let command = items[1].command
     check command.status == "Failed"
-    let details = readCommandDetails(apClaude, path, command)
-    check details.input == "nim c app.nim"
-    check details.output == "build failed"
+    removeFile(path)
+    check command.input == "nim c app.nim"
+    check command.output == "build failed"
 
 suite "Kosmo Claude sessions tab":
-  test "long chats open on the newest page and preserve the reader's place on refresh":
+  test "long chats keep early and recent messages together across refreshes":
     var session = ClaudeSession(id: "s", path: "/x/s.jsonl", title: "Many prompts")
     for index in 1 .. 55:
       var prompt = ClaudePrompt(id: "p" & $index, text: "Turn " & $index & " text")
@@ -363,17 +363,12 @@ suite "Kosmo Claude sessions tab":
       panel.markdownView.textStorage().stringValue()
 
     check "Reply 55" in visible()
-    check "Turn 1 text" notin visible()
-    require panel.openLink(AgentEarlierLink)
-    require panel.waitForClaudeSessions()
     check "Turn 1 text" in visible()
     check visible().find("Reply 1") > visible().find("Turn 1 text")
     session.prompts.add ClaudePrompt(id: "p56", text: "Newest prompt")
     panel.applySessions(@[], session)
     require panel.waitForClaudeSessions()
-    check "Newest prompt" notin visible()
-    require panel.openLink(AgentLatestLink)
-    require panel.waitForClaudeSessions()
+    check "Turn 1 text" in visible()
     check "Newest prompt" in visible()
 
   test "the tab lists prompts, opens edit diffs, and follows hook events":

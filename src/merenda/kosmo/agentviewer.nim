@@ -35,7 +35,6 @@ const
 type
   ChatScroll = enum
     csKeep
-    csStart
     csEnd
 
   AgentRequestControl = object
@@ -72,12 +71,11 @@ type
     latestButton*: Button
     olderButton: Button
     hasOlder: bool
-    pages: seq[ChatPage]
-    page: int
+    positions: seq[ChatPosition]
+    sendFailed: bool
     expanded: OpenCommands
     groups: HashSet[string]
     revealLink: string
-    nextRequest: uint64
     pendingScroll: ChatScroll
     savedOffset: Point
     scrollVersion: uint64
@@ -240,34 +238,6 @@ func tabTitle*(panel: KosmoAgentPanel): string =
   elif activity in {caWorking, caWaiting}:
     result.add " · " & activity.activityTitle()
 
-proc readCommand(
-  worker: AgentProxy[AgentWorker],
-  provider: AgentProvider,
-  path, key: string,
-  command: ChatCommand,
-  request: uint64,
-) {.signal.}
-
-proc commandFinished(
-  worker: AgentWorker, key: string, request: uint64, details: CommandDetails
-) {.signal.}
-
-proc readCommand(
-    worker: AgentWorker,
-    provider: AgentProvider,
-    path, key: string,
-    command: ChatCommand,
-    request: uint64,
-) {.slot.} =
-  let details = readCommandDetails(provider, path, command)
-  emit worker.commandFinished(key, request, details)
-
-proc currentPage(panel: KosmoAgentPanel): int =
-  if panel.page < 0:
-    panel.pages.high
-  else:
-    min(panel.page, panel.pages.high)
-
 proc updateHistory(panel: KosmoAgentPanel) =
   panel.chatList.updateChats(
     panel.sessions, panel.chatFilter.stringValue, panel.session.key
@@ -278,6 +248,7 @@ proc chooseChat(panel: KosmoAgentPanel, selected: AgentSessionSummary) =
     return
   panel.composingNew = false
   panel.liveStatus = ""
+  panel.sendFailed = false
   panel.awaitingTranscript = false
   panel.query.selected = selected
   panel.refresh()
@@ -332,12 +303,14 @@ proc syncControls(panel: KosmoAgentPanel) =
     (if panel.sending: not panel.stopping and not panel.closed
     else: panel.canSend())
   panel.composerLabel.text = (
-    if panel.liveStatus.len > 0: panel.liveStatus
+    if panel.sendFailed: "Message failed · See details above"
+    elif panel.liveStatus.len > 0: panel.liveStatus
     else: "Message " & $panel.session.provider & "  ·  " & SendShortcut & " to send"
   )
-  panel.composerLabel.toolTip = panel.composerLabel.text
+  panel.composerLabel.toolTip =
+    (if panel.sendFailed: panel.liveStatus else: panel.composerLabel.text)
   panel.olderButton.enabled = available and not panel.loading
-  panel.latestButton.enabled = not panel.closed and panel.pages.len > 0
+  panel.latestButton.enabled = not panel.closed and panel.positions.len > 0
   panel.refreshButton.enabled = available and not panel.loading
   panel.filterButton.enabled = available
   for index, item in panel.filterButton.menu().items():
@@ -389,8 +362,6 @@ proc documentReady(panel: KosmoAgentPanel) {.slot.} =
         scroll.scrollTo(weak[].savedOffset)
         if weak[].revealLink.len > 0:
           view.revealAction(weak[].revealLink)
-      of csStart:
-        scroll.scrollTo(initPoint(0, 0))
       of csEnd:
         scroll.scrollTo(initPoint(0, scroll.maximumContentOffset().y))
       weak[].pendingScroll = csKeep
@@ -398,7 +369,7 @@ proc documentReady(panel: KosmoAgentPanel) {.slot.} =
   )
 
 proc render(panel: KosmoAgentPanel, scroll: ChatScroll = csKeep, reveal = "") =
-  let source =
+  var source =
     if panel.session.prompts.len == 0 and panel.session.path.len == 0 and
         panel.session.errorMessage.len == 0:
       if panel.loading:
@@ -410,9 +381,12 @@ proc render(panel: KosmoAgentPanel, scroll: ChatScroll = csKeep, reveal = "") =
     else:
       let root =
         (if panel.session.cwd.len > 0: panel.session.cwd else: panel.projectPath)
-      panel.session.chatMarkdown(
-        root, panel.pages, panel.currentPage(), panel.expanded, panel.groups
-      )
+      panel.session.chatMarkdown(root, panel.positions, panel.expanded, panel.groups)
+  if panel.sendFailed:
+    source.add "\n\n**" & $panel.session.provider &
+      " could not finish this message**\n\n"
+    for line in panel.liveStatus.splitLines():
+      source.add "> " & line.markdownText() & "  \n"
   panel.syncControls()
   if panel.markdownView.markdown() == source:
     return
@@ -422,50 +396,19 @@ proc render(panel: KosmoAgentPanel, scroll: ChatScroll = csKeep, reveal = "") =
   panel.savedOffset = panel.markdownView.scrollView().contentOffset()
   panel.markdownView.updateMarkdown(source)
 
-proc showPage(panel: KosmoAgentPanel, page: int) =
-  panel.page = (if page >= panel.pages.high: -1
-  else: max(page, 0))
-  panel.groups.clear()
-  panel.expanded.clear()
-  panel.render(csStart)
-
 proc jumpToLatest(panel: KosmoAgentPanel) =
-  if panel.page < 0:
-    let scroll = panel.markdownView.scrollView()
-    scroll.scrollTo(initPoint(0, scroll.maximumContentOffset().y))
-  else:
-    panel.page = -1
-    panel.groups.clear()
-    panel.expanded.clear()
-    panel.render(csEnd)
-
-proc commandFinished(
-    panel: KosmoAgentPanel, key: string, request: uint64, details: CommandDetails
-) {.slot.} =
-  if panel.closed or key notin panel.expanded or panel.expanded[key].request != request:
-    return
-  panel.expanded[key].pending = false
-  panel.expanded[key].details = details
-  panel.render(reveal = AgentCommandLinkPrefix & key)
-
-proc loadCommand(panel: KosmoAgentPanel, key: string, command: ChatCommand) =
-  inc panel.nextRequest
-  panel.expanded[key] =
-    ExpandedCommand(request: panel.nextRequest, command: command, pending: true)
-  emit panel.worker.readCommand(
-    panel.session.provider, panel.session.path, key, command, panel.nextRequest
-  )
+  let scroll = panel.markdownView.scrollView()
+  scroll.scrollTo(initPoint(0, scroll.maximumContentOffset().y))
 
 proc toggleGroup(panel: KosmoAgentPanel, key: string): bool =
-  if panel.pages.len == 0:
+  if panel.positions.len == 0:
     return
-  let page {.cursor.} = panel.pages[panel.currentPage()]
-  for index, pos in page:
+  for index, pos in panel.positions:
     if pos.groupSize > 0 and pos.commandKey() == key:
       if key in panel.groups:
         panel.groups.excl key
         for child in index ..< index + pos.groupSize:
-          panel.expanded.del(page[child].commandKey())
+          panel.expanded.del(panel.positions[child].commandKey())
         panel.render()
       else:
         panel.groups.incl key
@@ -473,13 +416,13 @@ proc toggleGroup(panel: KosmoAgentPanel, key: string): bool =
       return true
 
 proc toggleCommand(panel: KosmoAgentPanel, key: string): bool =
-  if panel.worker.isNil or panel.pages.len == 0:
+  if panel.positions.len == 0:
     return
   if key in panel.expanded:
     panel.expanded.del(key)
     panel.render()
     return true
-  for pos in panel.pages[panel.currentPage()]:
+  for pos in panel.positions:
     if pos.item < 0 or pos.commandKey() != key:
       continue
     let item {.cursor.} = panel.session.prompts[pos.prompt].items[pos.item]
@@ -491,8 +434,8 @@ proc toggleCommand(panel: KosmoAgentPanel, key: string): bool =
         first = id
         break
       panel.expanded.del(first)
-    panel.loadCommand(key, item.command)
-    panel.render()
+    panel.expanded[key] = item.command.id
+    panel.render(reveal = AgentCommandLinkPrefix & key)
     return true
 
 proc newSessionItem(
@@ -563,11 +506,10 @@ proc displayChat(panel: KosmoAgentPanel, session: AgentSession) =
   let sameSession = panel.hasSnapshot and panel.session.key == session.key
   let scroll = panel.markdownView.scrollView()
   let atEnd = scroll.maximumContentOffset().y - scroll.contentOffset().y < 6
-  let oldPage = panel.currentPage()
   if not sameSession:
     panel.groups.clear()
     panel.expanded.clear()
-    panel.page = -1
+    panel.sendFailed = false
     let draft = panel.composer.stringValue()
     if draft.len > 0:
       panel.drafts[panel.session.key] = draft
@@ -579,29 +521,19 @@ proc displayChat(panel: KosmoAgentPanel, session: AgentSession) =
   panel.hasSnapshot = true
   panel.rebuildSessionMenu()
   panel.updateHistory()
-  panel.pages = session.chatPages()
-  if sameSession and panel.page < 0 and not atEnd and oldPage >= 0 and
-      oldPage < panel.pages.high:
-    panel.page = oldPage
-  if panel.page >= panel.pages.high:
-    panel.page = -1
+  panel.positions = session.chatPositions()
   if panel.expanded.len > 0:
     var retained: OpenCommands
-    if panel.pages.len > 0:
-      for pos in panel.pages[panel.currentPage()]:
-        if pos.item < 0:
-          continue
-        let key = pos.commandKey()
-        if key notin panel.expanded:
-          continue
+    for pos in panel.positions:
+      if pos.item < 0:
+        continue
+      let key = pos.commandKey()
+      if key in panel.expanded:
         let item {.cursor.} = session.prompts[pos.prompt].items[pos.item]
-        if item.kind == ciCommand and item.command.id == panel.expanded[key].command.id:
-          if item.command != panel.expanded[key].command:
-            panel.loadCommand(key, item.command)
-          retained[key] = panel.expanded[key]
+        if item.kind == ciCommand and item.command.id == panel.expanded[key]:
+          retained[key] = item.command.id
     panel.expanded = move retained
-  let follow =
-    not sameSession or (panel.page < 0 and atEnd and not panel.search.searchVisible())
+  let follow = not sameSession or (atEnd and not panel.search.searchVisible())
   panel.render((if follow: csEnd else: csKeep))
 
 proc applySessions*(
@@ -747,15 +679,6 @@ proc openLink*(panel: KosmoAgentPanel, link: string): bool =
     return panel.toggleGroup(link[AgentGroupLinkPrefix.len .. ^1])
   elif link.startsWith(AgentCommandLinkPrefix):
     return panel.toggleCommand(link[AgentCommandLinkPrefix.len .. ^1])
-  elif link == AgentEarlierLink and panel.currentPage() > 0:
-    panel.showPage(panel.currentPage() - 1)
-    return true
-  elif link == AgentLaterLink and panel.currentPage() < panel.pages.high:
-    panel.showPage(panel.currentPage() + 1)
-    return true
-  elif link == AgentLatestLink:
-    panel.jumpToLatest()
-    return true
   elif link.startsWith(AgentEditLinkPrefix):
     let edit = panel.findEdit(link[AgentEditLinkPrefix.len .. ^1])
     if edit.isSome:
@@ -791,8 +714,6 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
   if not panel.worker.isNil:
     panel.worker.disconnect(chatProgress, panel)
     panel.worker.disconnect(driveChat, panel.worker)
-    panel.worker.disconnect(commandFinished, panel)
-    panel.worker.disconnect(readCommand, panel.worker)
     panel.worker.disconnect(grammarsLoaded, panel)
     panel.worker.disconnect(sessionsFinished, panel)
     panel.worker.disconnect(readSessions, panel.worker)
@@ -811,11 +732,8 @@ proc waitForAgentSessions*(panel: KosmoAgentPanel, timeoutMilliseconds = 60_000)
     discard panel.pollTranscripts()
     discard getCurrentSigilThread().pollAll(NonBlocking)
     discard drainMainThreadWork()
-    var commandsPending: bool
-    for cmd in panel.expanded.values:
-      commandsPending = commandsPending or cmd.pending
-    if not commandsPending and not panel.sending and not panel.loading and
-        not panel.refreshPending and not panel.markdownView.isMarkdownParsing() and
+    if not panel.sending and not panel.loading and not panel.refreshPending and
+        not panel.markdownView.isMarkdownParsing() and
         not panel.markdownView.isMarkdownRendering() and
         not panel.markdownView.textView().layoutManager().isBackgroundLayoutPending():
       return true
@@ -1003,6 +921,7 @@ proc selectProvider*(panel: KosmoAgentPanel, filter: AgentFilter) =
   if panel.closed or panel.sending or panel.query.filter == filter:
     return
   panel.liveStatus = ""
+  panel.sendFailed = false
   panel.composingNew = false
   panel.awaitingTranscript = false
   panel.query.filter = filter
@@ -1026,6 +945,7 @@ proc startNewChat*(panel: KosmoAgentPanel, provider: AgentProvider) =
   panel.composingNew = true
   panel.awaitingTranscript = false
   panel.liveStatus = ""
+  panel.sendFailed = false
   panel.refreshPending = false
   panel.checking = false
   inc panel.generation
@@ -1067,6 +987,7 @@ proc sendMessage*(panel: KosmoAgentPanel): bool =
   inc panel.generation
   panel.checking = false
   panel.refreshPending = false
+  panel.sendFailed = false
   panel.sending = true
   panel.pumping = true
   panel.composingNew = false
@@ -1080,8 +1001,7 @@ proc sendMessage*(panel: KosmoAgentPanel): bool =
   panel.session.prompts.add AgentPrompt(
     text: prompt, timestamp: now().utc().format("yyyy-MM-dd'T'HH:mm:ss'Z'")
   )
-  panel.pages = panel.session.chatPages()
-  panel.page = -1
+  panel.positions = panel.session.chatPositions()
   panel.render(csEnd)
   emit panel.worker.driveChat(request, false)
   true
@@ -1109,13 +1029,13 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
   if update.changed:
     let scroll = panel.markdownView.scrollView()
     let follow =
-      panel.page < 0 and not panel.search.searchVisible() and (
+      not panel.search.searchVisible() and (
         panel.pendingScroll == csEnd or
         scroll.maximumContentOffset().y - scroll.contentOffset().y < 6
       )
     panel.session.prompts[^1].items.setLen(0)
     panel.session.prompts[^1].addReply(update.reply)
-    panel.pages = panel.session.chatPages()
+    panel.positions = panel.session.chatPositions()
     panel.render((if follow: csEnd else: csKeep))
   if update.done:
     panel.sending = false
@@ -1129,12 +1049,13 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
       )
       if panel.session.prompts[^1].items.len == 0:
         let draft = panel.session.prompts.pop().text
-        panel.pages = panel.session.chatPages()
+        panel.positions = panel.session.chatPositions()
         panel.composer.restoreDraft(draft)
       panel.composingNew = panel.session.id.len == 0
       if panel.composingNew:
         panel.session.title = ""
-      panel.render()
+      panel.sendFailed = not update.stopped
+      panel.render(csEnd)
     else:
       panel.awaitingTranscript = true
       panel.refresh()
@@ -1294,10 +1215,6 @@ proc newKosmoAgentPanel*(
     )
     connectThreaded(result.worker, driveChat, result.worker, driveChat)
     connectThreaded(result.worker, chatProgress, result, KosmoAgentPanel.chatProgress())
-    connectThreaded(result.worker, readCommand, result.worker, readCommand)
-    connectThreaded(
-      result.worker, commandFinished, result, KosmoAgentPanel.commandFinished()
-    )
     connectThreaded(result.worker, readSessions, result.worker, readSessions)
     connectThreaded(result.worker, checkTranscripts, result.worker, checkTranscripts)
     connectThreaded(
