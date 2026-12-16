@@ -1,29 +1,23 @@
-## Shared session viewer. Its actor owns all transcript I/O and mutable caches.
+## Kosmo chat presentation and interaction for the agent session service.
 
-import std/[atomics, monotimes, options, os, sets, strutils, tables, times]
+import std/[monotimes, options, os, sets, strutils, tables, times]
 import sigils/[core, threadProxies, threads]
-import threading/smartptrs
 import merenda/nimkit/core as nimkitCore
 import merenda/nimkit/tables as nimkitTables
 import merenda/nimkit/[containers, drawing, themes]
 import
   merenda/nimkit/
     [accessibility, app, controls, mainthread, responder, text, view, viewgeometry]
-import ../foundation/backgroundworkers
-import ../services/agentsessions/[sessions, livechat]
+import ../services/agentsessions
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
 import ./panehost
 import ../foundation/backrefs
 
-import
-  ./[
-    chatdocument, chatlist, github, githubviewer, viewerbuttons, viewersearch,
-    vscodegrammars,
-  ]
+import ./[chatdocument, chatlist, github, githubviewer, viewerbuttons, viewersearch]
 
-export sessions, chatdocument, chatlist
+export agentsessions, chatdocument, chatlist
 
 const
   KosmoAgentTabIdentifier* = "kosmo.agent"
@@ -38,14 +32,6 @@ type
     csKeep
     csEnd
     csArrival
-
-  AgentRequestControl = object
-    cancelled: Atomic[bool]
-
-  AgentWorker = ref object of AgentActor
-    store: SessionStore
-    turn: LiveTurn
-    loadedGrammars: bool
 
   ChatPane = ref object of View
     panel: BackRef[KosmoAgentPanel]
@@ -66,7 +52,7 @@ type
     newChatButton*: PopupMenuButton
     sendButton*: Button
     composerLabel: Label
-    programs: array[AgentProvider, string]
+    client: AgentSessionClient
     sending*, stopping, pumping, composingNew, awaitingTranscript: bool
     liveStatus*: string
     drafts: Table[AgentKey, string]
@@ -94,15 +80,12 @@ type
     refreshButton*: Button
     statusLabel: Label
     search: KosmoViewerSearch
-    worker: AgentProxy[AgentWorker]
-    control: SharedPtr[AgentRequestControl]
     projectPath*: string
     query: SessionQuery
     filterButton*: PopupMenuButton
     sessions*: seq[AgentSessionSummary]
     session*: AgentSession
     statuses: Table[AgentKey, AgentSessionStatus]
-    generation: uint64
     loading*: bool
     closed*: bool
     hasSnapshot: bool
@@ -116,121 +99,6 @@ type
     pendingSearchRange: Option[TextRange]
 
 proc refresh*(panel: KosmoAgentPanel)
-
-proc driveChat(
-  worker: AgentProxy[AgentWorker], request: ChatRequest, stop: bool
-) {.signal.}
-
-proc chatProgress(worker: AgentWorker, update: ChatUpdate) {.signal.}
-
-proc driveChat(worker: AgentWorker, request: ChatRequest, stop: bool) {.slot.} =
-  let update = worker.turn.advance(request, stop)
-  emit worker.chatProgress(update)
-
-proc readSessions(
-  worker: AgentProxy[AgentWorker],
-  query: SessionQuery,
-  generation: uint64,
-  control: SharedPtr[AgentRequestControl],
-) {.signal.}
-
-proc grammarsLoaded(worker: AgentWorker, sources: seq[MatterGrammarSource]) {.signal.}
-
-proc grammarsLoaded(
-    panel: KosmoAgentPanel, sources: seq[MatterGrammarSource]
-) {.slot.} =
-  if not panel.closed:
-    panel.markdownView.matterGrammarSources = sources
-
-proc sessionsFinished(
-  worker: AgentWorker,
-  project: string,
-  sessions: seq[AgentSessionSummary],
-  session: AgentSession,
-  stamps: seq[AgentFileStamp],
-  generation: uint64,
-) {.signal.}
-
-proc checkTranscripts(
-  worker: AgentProxy[AgentWorker],
-  query: SessionQuery,
-  stamps: seq[AgentFileStamp],
-  generation: uint64,
-  control: SharedPtr[AgentRequestControl],
-) {.signal.}
-
-proc transcriptsChecked(
-  worker: AgentWorker, changed: bool, generation: uint64
-) {.signal.}
-
-proc checkTranscripts(
-    worker: AgentWorker,
-    query: SessionQuery,
-    stamps: seq[AgentFileStamp],
-    generation: uint64,
-    control: SharedPtr[AgentRequestControl],
-) {.slot.} =
-  ## Compare file metadata off the UI thread; a project can hold many sessions.
-  if control[].cancelled.load(moAcquire):
-    return
-  var changed: bool
-  try:
-    changed = worker.store.stamps(query) != stamps
-  except CatchableError:
-    changed = true
-  if not control[].cancelled.load(moAcquire):
-    emit worker.transcriptsChecked(changed, generation)
-
-proc readSessions(
-    worker: AgentWorker,
-    query: SessionQuery,
-    generation: uint64,
-    control: SharedPtr[AgentRequestControl],
-) {.slot.} =
-  # File arguments need a filesystem check, so resolve them here.
-  var query = query
-  if fileExists(query.project):
-    query.project = query.project.parentDir()
-    for parent in parentDirs(query.project):
-      if dirExists(parent / ".git") or fileExists(parent / ".git"):
-        query.project = parent
-        break
-  if control[].cancelled.load(moAcquire):
-    return
-  if not worker.loadedGrammars:
-    worker.loadedGrammars = true
-    try:
-      emit worker.grammarsLoaded(installedVscodeGrammars().viewerGrammarSources())
-    except CatchableError:
-      discard
-  var
-    stamps: seq[AgentFileStamp]
-    sessions: seq[AgentSessionSummary]
-    session: AgentSession
-  try:
-    # Stamp before reading so appends during a read trigger another refresh.
-    stamps = worker.store.stamps(query)
-    # Read one extra summary so the chooser knows whether more are available.
-    inc query.limit
-    sessions = worker.store.summaries(query)
-    if control[].cancelled.load(moAcquire):
-      return
-    var selected = query.selected
-    if selected.path.len == 0:
-      if selected.id.len > 0:
-        for summary in sessions:
-          if summary.key == selected.key:
-            selected = summary
-            break
-      elif sessions.len > 0:
-        selected = sessions[0]
-    if selected.path.len > 0:
-      session = worker.store.readSession(selected)
-  except CatchableError as error:
-    session.path = query.selected.path
-    session.errorMessage = error.msg
-  if not control[].cancelled.load(moAcquire):
-    emit worker.sessionsFinished(query.project, sessions, session, stamps, generation)
 
 func sessionStatus(panel: KosmoAgentPanel): AgentSessionStatus =
   panel.statuses.getOrDefault(panel.session.key)
@@ -286,7 +154,7 @@ proc currentSummary(panel: KosmoAgentPanel): AgentSessionSummary =
   )
 
 proc canSend(panel: KosmoAgentPanel): bool =
-  not panel.worker.isNil and not panel.closed and not panel.sending and not panel.loading and
+  panel.client.isOpen() and not panel.closed and not panel.sending and not panel.loading and
     panel.session.errorMessage.len == 0 and
     (panel.session.path.len == 0 or panel.session.id.len > 0) and
     panel.composer.stringValue().strip().len > 0
@@ -307,9 +175,9 @@ proc syncControls(panel: KosmoAgentPanel) =
   let available = not panel.closed and not panel.sending
   panel.chatList.enabled = available
   panel.newChatButton.enabled =
-    available and not panel.loading and not panel.worker.isNil
+    available and not panel.loading and panel.client.isOpen()
   panel.composer.editable =
-    available and not panel.worker.isNil and (not panel.loading or panel.hasSnapshot)
+    available and panel.client.isOpen() and (not panel.loading or panel.hasSnapshot)
   panel.sendButton.title = (if panel.sending: "Stop" else: "Send")
   panel.sendButton.enabled =
     (if panel.sending: not panel.stopping and not panel.closed
@@ -631,7 +499,7 @@ proc sessionsFinished(
     stamps: seq[AgentFileStamp],
     generation: uint64,
 ) {.slot.} =
-  if not panel.closed and generation == panel.generation:
+  if not panel.closed and panel.client.isCurrent(generation):
     panel.loading = false
     panel.query.project = project
     panel.projectPath = project
@@ -658,19 +526,14 @@ proc sessionsFinished(
 
 proc refresh*(panel: KosmoAgentPanel) =
   ## Re-read the project's sessions and the displayed transcript.
-  if panel.isNil or panel.closed or panel.worker.isNil or panel.sending:
+  if panel.isNil or panel.closed or not panel.client.isOpen() or panel.sending:
     return
-  if not panel.control.isNil:
-    panel.control[].cancelled.store(true, moRelease)
-  panel.control = newSharedPtr(AgentRequestControl)
-  panel.control[].cancelled.store(false, moRelaxed)
-  inc panel.generation
   panel.refreshPending = false
   panel.checking = false
   panel.loading = true
   panel.nextPoll = getMonoTime() + AgentPollInterval
   panel.syncControls()
-  emit panel.worker.readSessions(panel.query, panel.generation, panel.control)
+  panel.client.requestSessions(panel.query)
 
 proc scheduleRefresh*(panel: KosmoAgentPanel) =
   ## Coalesce transcript changes into one read.
@@ -682,7 +545,7 @@ proc scheduleRefresh*(panel: KosmoAgentPanel) =
 proc transcriptsChecked(
     panel: KosmoAgentPanel, changed: bool, generation: uint64
 ) {.slot.} =
-  if panel.closed or generation != panel.generation:
+  if panel.closed or not panel.client.isCurrent(generation):
     return
   panel.checking = false
   panel.nextPoll = getMonoTime() + AgentPollInterval
@@ -693,12 +556,12 @@ proc transcriptsChecked(
 proc pollTranscripts*(panel: KosmoAgentPanel): bool {.discardable.} =
   ## Refresh after a pending change, and periodically ask the worker whether
   ## the transcripts changed on disk. At most one check is in flight.
-  if panel.isNil or panel.closed or panel.worker.isNil or panel.loading:
+  if panel.isNil or panel.closed or not panel.client.isOpen() or panel.loading:
     return
   if panel.sending:
     if not panel.pumping and not panel.stopping:
       panel.pumping = true
-      emit panel.worker.driveChat(ChatRequest(), false)
+      panel.client.pollChat()
     return
   let now = getMonoTime()
   if panel.refreshPending and now >= panel.refreshDeadline:
@@ -706,9 +569,7 @@ proc pollTranscripts*(panel: KosmoAgentPanel): bool {.discardable.} =
     return true
   if not panel.refreshPending and not panel.checking and now >= panel.nextPoll:
     panel.checking = true
-    emit panel.worker.checkTranscripts(
-      panel.query, panel.transcriptStamps, panel.generation, panel.control
-    )
+    panel.client.checkForChanges(panel.query, panel.transcriptStamps)
 
 proc handleHookEvent*(panel: KosmoAgentPanel, event: AgentHookEvent): bool =
   ## Record a hook event for this project's sessions. Returns whether the
@@ -772,23 +633,17 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
   if panel.isNil or panel.closed:
     return
   if panel.sending and not panel.stopping:
-    emit panel.worker.driveChat(ChatRequest(), true)
+    panel.client.stopChat()
   panel.cancelArrival()
   panel.closed = true
   panel.sending = false
   panel.loading = false
   panel.refreshPending = false
-  inc panel.generation
-  if not panel.control.isNil:
-    panel.control[].cancelled.store(true, moRelease)
-  if not panel.worker.isNil:
-    panel.worker.disconnect(chatProgress, panel)
-    panel.worker.disconnect(driveChat, panel.worker)
-    panel.worker.disconnect(grammarsLoaded, panel)
-    panel.worker.disconnect(sessionsFinished, panel)
-    panel.worker.disconnect(readSessions, panel.worker)
-    panel.worker.disconnect(transcriptsChecked, panel)
-    panel.worker.disconnect(checkTranscripts, panel.worker)
+  if panel.client.isOpen():
+    panel.client.events.disconnect(chatProgress, panel)
+    panel.client.events.disconnect(sessionsFinished, panel)
+    panel.client.events.disconnect(transcriptsChecked, panel)
+    panel.client.close()
   panel.expanded.clear()
   panel.diffHandler = nil
   panel.openFileHandler = nil
@@ -1032,7 +887,7 @@ proc composerFocused(panel: KosmoAgentPanel): bool =
       focused == Responder(panel.composer.textView())
 
 proc startNewChat*(panel: KosmoAgentPanel, provider: AgentProvider) =
-  if panel.closed or panel.sending or panel.loading or panel.worker.isNil:
+  if panel.closed or panel.sending or panel.loading or not panel.client.isOpen():
     return
   panel.composingNew = true
   panel.awaitingTranscript = false
@@ -1040,7 +895,7 @@ proc startNewChat*(panel: KosmoAgentPanel, provider: AgentProvider) =
   panel.sendFailed = false
   panel.refreshPending = false
   panel.checking = false
-  inc panel.generation
+  panel.client.cancelReads()
   panel.query.selected = AgentSessionSummary()
   if not panel.query.filter.includes(provider):
     panel.query.filter = afAll
@@ -1065,18 +920,6 @@ proc sendMessage*(panel: KosmoAgentPanel): bool =
   let
     prompt = panel.composer.stringValue()
     provider = panel.session.provider
-    request = ChatRequest(
-      provider: provider,
-      prompt: prompt,
-      sessionId: panel.session.id,
-      program: panel.programs[provider],
-      project: panel.projectPath,
-      directory: (
-        if provider == apClaude: panel.query.claudeDirectory
-        else: panel.query.codexDirectory
-      ),
-    )
-  inc panel.generation
   panel.checking = false
   panel.refreshPending = false
   panel.sendFailed = false
@@ -1095,7 +938,7 @@ proc sendMessage*(panel: KosmoAgentPanel): bool =
   )
   panel.positions = panel.session.chatPositions()
   panel.render(csArrival)
-  emit panel.worker.driveChat(request, false)
+  panel.client.sendPrompt(panel.query, panel.session.key, prompt)
   true
 
 proc stopChat*(panel: KosmoAgentPanel) =
@@ -1104,7 +947,7 @@ proc stopChat*(panel: KosmoAgentPanel) =
   panel.stopping = true
   panel.liveStatus = "Stopping…"
   panel.syncControls()
-  emit panel.worker.driveChat(ChatRequest(), true)
+  panel.client.stopChat()
 
 proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
   if panel.closed or not panel.sending or (panel.stopping and not update.stopped):
@@ -1177,7 +1020,6 @@ proc newKosmoAgentPanel*(
     newChatButton: newPopupMenuButton("New chat", newMenu("New chat")),
     sendButton: newButton("Send"),
     composerLabel: newLabel(),
-    programs: programs,
     chatSplit: newHorizontalSplitView(),
     chatList: newChatList(),
     chatFilter: newTextField(),
@@ -1313,19 +1155,13 @@ proc newKosmoAgentPanel*(
     panel.refresh()
   result.applySessions(@[], AgentSession())
   if reads:
-    var worker = AgentWorker()
-    result.worker = worker.moveToThread(backgroundWorkerPool())
+    result.client = initAgentSessionClient(programs)
+    let events = result.client.events
+    connectThreaded(events, chatProgress, result, KosmoAgentPanel.chatProgress())
     connectThreaded(
-      result.worker, grammarsLoaded, result, KosmoAgentPanel.grammarsLoaded()
-    )
-    connectThreaded(result.worker, driveChat, result.worker, driveChat)
-    connectThreaded(result.worker, chatProgress, result, KosmoAgentPanel.chatProgress())
-    connectThreaded(result.worker, readSessions, result.worker, readSessions)
-    connectThreaded(result.worker, checkTranscripts, result.worker, checkTranscripts)
-    connectThreaded(
-      result.worker, transcriptsChecked, result, KosmoAgentPanel.transcriptsChecked()
+      events, transcriptsChecked, result, KosmoAgentPanel.transcriptsChecked()
     )
     connectThreaded(
-      result.worker, sessionsFinished, result, KosmoAgentPanel.sessionsFinished()
+      events, sessionsFinished, result, KosmoAgentPanel.sessionsFinished()
     )
     result.refresh()

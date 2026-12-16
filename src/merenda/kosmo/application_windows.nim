@@ -1533,6 +1533,7 @@ proc openAgentSessions(
     group.pane.markdownControls.markdownPresentationStyle(KosmoThemeTarget.Markdown),
     filter = filter.get(afAll),
   )
+  panel.markdownView.matterGrammarSources = controller.editor.viewerGrammarSources()
   let weakFrontend = frontend.xWindowLifecycle.frontend
   let document = newKosmoPaneDocument(
     identifier,

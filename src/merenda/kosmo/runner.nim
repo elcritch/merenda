@@ -2,7 +2,7 @@
 
 import std/[options, os]
 
-import ../services/agentsessions/sessions
+import ../services/agentsessions
 import ./[application, cli, cliopen]
 when defined(windows):
   import std/strutils
