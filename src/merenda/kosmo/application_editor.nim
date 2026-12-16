@@ -1787,8 +1787,21 @@ proc mayReusePristineBuffer(view: KosmoEditorView): bool =
     if tab.active and tab.id in view.bufferIds:
       return true
 
+proc openImageTab(view: KosmoEditorView, path: string, temporary: bool): bool
+
+proc closeImagePreview(view: KosmoEditorView, keep = "") =
+  if view.dockGroup.isNil:
+    return
+  for document in view.dockGroup[].documents:
+    if document.identifier != keep and document.contentView of KosmoImageView and
+        KosmoPreviewTabStyleClass in document.styleClasses:
+      discard view.documentTabs.closeTab(document.identifier)
+      return
+
 proc openFile*(view: KosmoEditorView, path: string): bool {.discardable.} =
-  ## Load a file selected by the frontend and refresh the cell grid.
+  ## Open images in their own pane documents and text in the editor.
+  if path.isRasterImagePath():
+    return view.openImageTab(path, temporary = false)
   view.selectVisibleBuffer(view.visibleTabs(view.editor.tabs()))
   let outcome = view.editor.openFile(
     path,
@@ -1799,12 +1812,15 @@ proc openFile*(view: KosmoEditorView, path: string): bool {.discardable.} =
     if view.adoptActiveBuffer():
       return true
     view.refresh()
+    view.closeImagePreview()
     return true
   if not view.statusLabel.isNil:
     view.statusLabel.text = outcome.message
 
 proc previewFile*(view: KosmoEditorView, path: string): bool {.discardable.} =
-  ## Load `path` as the replaceable file-tree preview and refresh the grid.
+  ## Load `path` as the replaceable file-tree preview.
+  if path.isRasterImagePath():
+    return view.openImageTab(path, temporary = true)
   view.selectVisibleBuffer(view.visibleTabs(view.editor.tabs()))
   let outcome = view.editor.previewFile(
     path,
@@ -1815,6 +1831,7 @@ proc previewFile*(view: KosmoEditorView, path: string): bool {.discardable.} =
     if view.adoptActiveBuffer():
       return true
     view.refresh()
+    view.closeImagePreview()
     return true
   if not view.statusLabel.isNil:
     view.statusLabel.text = outcome.message
@@ -2891,6 +2908,11 @@ protocol KosmoEditorTabsDelegate of nimkit.DocumentTabsDelegate:
       return
     var id: KosmoBufferId
     if not item.identifier.parseTabIdentifier(id):
+      if not view.dockGroup.isNil:
+        let document = view.dockGroup[].documentForIdentifier(item.identifier())
+        if not document.isNil and document.contentView of KosmoImageView:
+          document.styleClasses.setLen(0)
+          view.syncTabs(view.editor.tabs())
       return
     for tab in view.editor.tabs():
       if tab.id == id and tab.temporary and tab.filePath.isSome:
@@ -4335,12 +4357,15 @@ protocol KosmoMarkdownLinkDelegate of nimkit.TextViewDelegateProtocol:
     let pane = handler.pane.target
     if pane.isNil:
       return
-    if textView.attachmentAtIndex(int(range.location)).attachment.identifier.len > 0:
-      return true
     let
+      attachment = textView.attachmentAtIndex(int(range.location)).attachment
       url = urls.initUrl(link)
       isWebLink = url.isHttpUrl()
       path = pane.localMarkdownLinkPath(url)
+    # A click on a local raster attachment can use the full-size image tab.
+    # Preserve the existing behavior for embedded diagrams and remote media.
+    if attachment.identifier.len > 0 and not path.isRasterImagePath():
+      return true
     if not isWebLink and path.len == 0:
       return link.len > 0
     if not isWebLink and not fileExists(path) and not dirExists(path):
@@ -4523,6 +4548,53 @@ proc newKosmoMarkdownView(editorView: KosmoEditorView): KosmoMarkdownView =
       invocation.setResult(markdownView.handleMarkdownNavigationKey(event))
   discard
     result.replaceMethod(nimkitSelectors.performKeyEquivalent(), keyEquivalentMethod)
+
+proc openImageTab(view: KosmoEditorView, path: string, temporary: bool): bool =
+  if view.dockGroup.isNil or view.tabsDelegate.isNil or
+      view.tabsDelegate.dockController.isNil:
+    return
+  let
+    controller = view.tabsDelegate.dockController[]
+    resolved = resolvedEditorFilePath(path, view.editor.workingDirectory())
+    identifier = "kosmo.image." & resolved
+  for group in controller.groups:
+    let document = group.documentForIdentifier(identifier)
+    if not document.isNil:
+      if not temporary:
+        document.styleClasses.setLen(0)
+      controller.activatePaneTab(group, identifier)
+      return true
+
+  let
+    panel = newKosmoImageView(resolved)
+    weakController = controller.unsafeWeakRef()
+  let keyHandler: nimkit.DynamicMethod = proc(
+      self: nimkit.DynamicAgent, invocation: var nimkit.Invocation
+  ) =
+    if not weakController.isNil:
+      for group in weakController[].groups:
+        if group.selectedTabIdentifier == identifier:
+          invocation.setResult(
+            group.editorView.handlePaneKey(invocation.argsAs(nimkit.KeyEvent))
+          )
+          return
+  discard panel.replaceMethod(nimkitSelectors.performKeyEquivalent(), keyHandler)
+  let document = newKosmoPaneDocument(
+    identifier,
+    resolved.lastPathPart(),
+    panel,
+    tooltip = resolved,
+    onClose = proc(document: KosmoPaneDocument): bool =
+      KosmoImageView(document.contentView).close()
+      true,
+  )
+  if temporary:
+    document.styleClasses.add KosmoPreviewTabStyleClass
+  result = controller.openPaneDocument(view.dockGroup[], document)
+  if result:
+    view.closeImagePreview(keep = identifier)
+  else:
+    panel.close()
 
 proc openHelpDocument(view: KosmoEditorView): bool =
   if view.isNil or view.dockGroup.isNil or view.tabsDelegate.dockController.isNil:

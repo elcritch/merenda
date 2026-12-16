@@ -42,6 +42,23 @@ When the file tree has keyboard focus, `j` and `k` move down and up, and `h` and
 unmodified keys remain ordinary text in the file filter. Shifted browser shortcuts
 such as `Shift-H` keep their existing behavior.
 
+## Image tabs
+
+Open an image from the file browser, Quick Open, **File > Open**, or a local
+image in a Markdown preview. A single click in the browser creates a temporary
+preview. Double-click to keep it. Opening the same image again selects its tab.
+
+The toolbar shows dimensions, file type, and size. Use **−** and **+** to zoom,
+click the percentage for **100%**, and choose **Fit** to shrink a large image to
+the pane. Scroll to inspect a zoomed image. **Reload** reads the file again
+after an external change.
+
+Kosmo opens PNG, JPEG, GIF, BMP, QOI, and PPM files. On macOS, Image I/O
+also handles WebP, HEIC, HEIF, TIFF, AVIF, and ICO when supported by the
+system. Animated images show a still frame. Image tabs are read-only and
+accept files up to 128 MiB and 67,108,864 pixels.
+SVG files keep their source and diagram views.
+
 ## Sticky notes
 
 Choose **File > New Sticky Note** to put a note over the workspace. Drag its

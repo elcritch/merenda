@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Kosmo opens [individual images](docs/kosmo-workspace.md#image-tabs) in
+  read-only tabs with zoom, fit, scroll, and reload controls. Click a local
+  image in a Markdown preview to open it at full resolution.
 - Kosmo’s [Agent Sessions](docs/agent-sessions.md) tab (`primary-Shift-K`)
   lets you start or resume Claude Code and Codex chats, send multiline prompts,
   and stop live replies. Search local history, expand commands, and review

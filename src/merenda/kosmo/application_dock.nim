@@ -1310,6 +1310,8 @@ proc openFileLocation(
     controller = frontend.dockController
     view = controller.editorDestinationView()
   if not view.isNil and view.openFile(location.path):
+    if location.path.isRasterImagePath():
+      return true
     let target = controller.activeEditorView()
     if location.line > 0:
       for tab in controller.editor.tabs():

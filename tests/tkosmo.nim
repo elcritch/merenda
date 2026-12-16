@@ -19,6 +19,7 @@ import kosmo/filetreeinteractions
 import kosmo/gitdiff
 import kosmo/github
 import kosmo/hostcommands
+import kosmo/imageviewer
 import kosmo/frontendwork
 import kosmo/hintsmode
 import kosmo/lifetimes
