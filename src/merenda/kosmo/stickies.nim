@@ -4,14 +4,17 @@
 ## translucent backdrop. Each folder's notes live in one JSON file inside
 ## Kosmo's configuration directory rather than in the project itself.
 
-import std/[json, os, strutils, times]
+import std/[json, options, os, strutils, times, unicode]
 
 from figdraw/fignodes import RenderStroke, ZLevel, drawableFilledQuad, toDrawOps, vec2
 
 import ../foundation/atomicfiles
+import ./shortcuts
 import
-  merenda/nimkit/
-    [accessibility, app, core, drawing, mainthread, text, view, viewgeometry]
+  merenda/nimkit/[
+    accessibility, app, controls, core, drawing, mainthread, responder, text, view,
+    viewgeometry,
+  ]
 
 const
   StickyDrawLevel* = ZLevel(95)
@@ -27,13 +30,20 @@ const
   StickyDefaultHeight* = 180.0'f32
   StickyBlurRadius = 18.0'f32
   StickySaveDelay = initDuration(milliseconds = 400)
-  StickyStorageVersion = 1
+  StickyStorageVersion = 2
+  StickyFormatNames: array[TextFormat, string] =
+    ["bold", "italic", "underline", "strikethrough"]
 
 type
+  StickyFormatRun = object
+    range: TextRange
+    formats: set[TextFormat]
+
   KosmoStickyNote* = object ## Persisted placement and contents of one note.
     id*: string
     x*, y*, width*, height*: float32
     text*: string
+    styles: seq[StickyFormatRun]
 
   StickyDragMode = enum
     sdmNone
@@ -81,6 +91,31 @@ func stickyNotesPath*(storageDirectory, folder: string): string =
     name = "root" & name
   storageDirectory / (name & "-" & folderDigest(folder) & ".json")
 
+proc readStyles(item: JsonNode, text: string): seq[StickyFormatRun] =
+  let total = text.runeLen
+  for run in item{"styles"}.getElems():
+    let start = run{"start"}.getInt(-1)
+    let length = run{"length"}.getInt()
+    if start < 0 or start >= total or length <= 0 or length > total - start:
+      continue
+    var formats: set[TextFormat]
+    for name in run{"formats"}.getElems():
+      for format, label in StickyFormatNames:
+        if name.getStr() == label:
+          formats.incl format
+    if formats != {}:
+      result.add StickyFormatRun(range: initTextRange(start, length), formats: formats)
+
+proc savedStyles(note: KosmoStickyNote): JsonNode =
+  result = newJArray()
+  for run in note.styles:
+    var formats: seq[string]
+    for format in run.formats:
+      formats.add StickyFormatNames[format]
+    result.add %*{
+      "start": run.range.location, "length": run.range.length, "formats": formats
+    }
+
 proc loadStickyNotes*(path, folder: string): seq[KosmoStickyNote] =
   ## Load the notes stored for `folder`, ignoring missing or unreadable files.
   if path.len == 0 or not fileExists(path):
@@ -92,6 +127,7 @@ proc loadStickyNotes*(path, folder: string): seq[KosmoStickyNote] =
     for item in root{"notes"}.getElems():
       if item.kind != JObject:
         continue
+      let text = item{"text"}.getStr()
       result.add KosmoStickyNote(
         id: item{"id"}.getStr(),
         x: item{"x"}.getFloat().float32,
@@ -100,7 +136,8 @@ proc loadStickyNotes*(path, folder: string): seq[KosmoStickyNote] =
           max(item{"width"}.getFloat(StickyDefaultWidth).float32, StickyMinimumWidth),
         height:
           max(item{"height"}.getFloat(StickyDefaultHeight).float32, StickyMinimumHeight),
-        text: item{"text"}.getStr(),
+        text: text,
+        styles: item.readStyles(text),
       )
   except CatchableError:
     result.setLen(0)
@@ -123,6 +160,7 @@ proc saveStickyNotes*(path, folder: string, notes: openArray[KosmoStickyNote]): 
         "width": note.width,
         "height": note.height,
         "text": note.text,
+        "styles": note.savedStyles(),
       }
     createDir(path.parentDir())
     atomicWriteFile(
@@ -135,10 +173,15 @@ proc saveStickyNotes*(path, folder: string, notes: openArray[KosmoStickyNote]): 
 
 # Geometry
 
-func stickyNote*(view: KosmoStickyView): KosmoStickyNote =
+proc stickyNote*(view: KosmoStickyView): KosmoStickyNote =
   ## Return the note's current placement and text.
   if not view.isNil:
     result = view.note
+    result.text = view.textView.stringValue()
+    for run in view.textView.textStorage().attributeRuns():
+      let formats = run.attributes.textFormats()
+      if formats != {}:
+        result.styles.add StickyFormatRun(range: run.range, formats: formats)
 
 func textView*(view: KosmoStickyView): TextView =
   ## Return the editable text area of the note.
@@ -215,7 +258,7 @@ proc saveStickies*(board: KosmoStickyBoard): bool {.discardable.} =
     board.cancelSave = nil
   var notes: seq[KosmoStickyNote]
   for view in board.views:
-    notes.add view.note
+    notes.add view.stickyNote()
   result = saveStickyNotes(board.storagePath(), board.folder, notes)
 
 proc scheduleStickySave(board: KosmoStickyBoard) =
@@ -269,10 +312,6 @@ proc removeSticky*(board: KosmoStickyBoard, view: KosmoStickyView) =
 
 proc stickyTextDidChange(view: KosmoStickyView, sender: DynamicAgent) {.slot.} =
   discard sender
-  let text = view.textView.stringValue()
-  if text == view.note.text:
-    return
-  view.note.text = text
   if not view.board.isNil:
     view.board[].scheduleStickySave()
 
@@ -403,6 +442,47 @@ protocol KosmoStickyDrawing of ViewDrawingProtocol:
         1.0'f32,
       )
 
+proc stickyMenu(editor: TextView): Menu =
+  result = newMenu("Sticky Note")
+  result.add("Undo", core.undo())
+  result.add("Redo", core.redo())
+  result.addSeparator()
+  result.add("Cut", core.cut())
+  result.add("Copy", core.copy())
+  result.add("Paste", core.paste())
+  result.add("Select All", core.selectAll())
+  result.addSeparator()
+  let weakEditor = editor.unsafeWeakRef()
+  proc formatItem(
+      title: string, format: TextFormat, key: Key, shift = false
+  ): MenuItem =
+    let action = actionSelector("kosmo.sticky." & StickyFormatNames[format])
+    result = newMenuItem(title, action)
+    result.setKeyEquivalent(key, shortcutModifiers() + (if shift: {kmShift} else: {}))
+    result.validates = false
+    result.target = newActionTarget(action) do(sender: DynamicAgent):
+      if not weakEditor.isNil:
+        discard weakEditor[].toggleTextFormat(format)
+
+  result.add formatItem("Bold", tfBold, keyB)
+  result.add formatItem("Italic", tfItalic, keyI)
+  result.add formatItem("Underline", tfUnderline, keyU)
+  result.add formatItem("Strikethrough", tfStrikethrough, keyX, shift = true)
+
+let performKeyEquivalent = core.performKeyEquivalent()
+
+protocol KosmoStickyCommands of ResponderCommandDispatchProtocol:
+  method dispatchCommand(view: KosmoStickyView, args: TryToPerformArgs): bool =
+    let command = args.selector.nativeEditingCommand()
+    if command.isNone:
+      return
+    # Keep even an empty undo stack local to the focused sticky note.
+    discard view.textView.performTextInputCommand(command.get(), args.sender)
+    true
+
+  method performKeyEquivalent(view: KosmoStickyView, event: KeyEvent): bool =
+    controls.performKeyEquivalent(view.textView.menu(), event, view.textView)
+
 protocol KosmoStickyEvents of ResponderEventProtocol:
   method mouseDown(view: KosmoStickyView, event: MouseEvent): bool =
     if event.button != mbPrimary:
@@ -470,6 +550,9 @@ proc newKosmoStickyView(
     board: KosmoStickyBoard, note: KosmoStickyNote
 ): KosmoStickyView =
   result = KosmoStickyView(note: note, board: board.unsafeWeakRef())
+  # The text view owns the live contents. Only snapshot runs when saving.
+  result.note.text = ""
+  result.note.styles = @[]
   result.initViewFields()
   result.background = color(0.0, 0.0, 0.0, 0.0)
   result.clipsToBounds = true
@@ -480,12 +563,24 @@ proc newKosmoStickyView(
   result.textView.textColor = color(0.16, 0.13, 0.03, 1.0)
   result.textView.insertionPointColor = color(0.16, 0.13, 0.03, 1.0)
   result.textView.accessibilityLabel = "Sticky note text"
+  result.textView.menu = stickyMenu(result.textView)
+  if note.styles.len > 0:
+    let storage = result.textView.textStorage()
+    var overlays: seq[TextAttributeRun]
+    for run in note.styles:
+      var attributes = result.textView.typingAttributes()
+      for format in run.formats:
+        attributes.setTextFormat(format, true)
+      overlays.add TextAttributeRun(range: run.range, attributes: attributes)
+    storage.overlayAttributeRanges(overlays)
+    result.textView.setCursor(storage.len)
   result.addSubview(result.textView)
   result.textView.connect(textDidChange, result, stickyTextDidChange)
   discard result.withProtocol(KosmoStickyLayout)
   discard result.withProtocol(KosmoStickyHitTesting)
   discard result.withProtocol(KosmoStickyDrawing)
   discard result.withProtocol(KosmoStickyEvents)
+  discard result.withProtocol(KosmoStickyCommands)
 
 proc attachSticky(board: KosmoStickyBoard, note: KosmoStickyNote): KosmoStickyView =
   let host = board.host()

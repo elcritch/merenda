@@ -1213,7 +1213,7 @@ proc recordUndo(
       textView.xGroupedUndoSelection = beforeSelection
       textView.xHasGroupedUndo = true
     return
-  if before.sameStorageText(textView.xTextStorage) and beforeSelection == afterSelection:
+  if beforeSelection == afterSelection and before.sameUndoContent(textView.xTextStorage):
     return
   textView.xRedoStack.setLen(0)
   var hasDeltas = false
@@ -1308,6 +1308,7 @@ proc replaceRange(
     clearMark = true,
     captureMarkedUndo = false,
     localInsertion = false,
+    preserveSelection = false,
 ): TextReplaceResult {.discardable.} =
   if not textView.editable:
     return
@@ -1359,7 +1360,10 @@ proc replaceRange(
   textView.xTextStorage.replace(clamped, inserted)
   if clearMark:
     textView.clearMarkedText()
-  textView.setSelection(nextSelection)
+  if preserveSelection:
+    textView.updateTypingAttributesForSelection()
+  else:
+    textView.setSelection(nextSelection)
   textView.finishTextMutation(
     initTextRange(int(clamped.location), insertedLength), valueChanged
   )
@@ -1406,6 +1410,29 @@ proc replaceRange(
     captureMarkedUndo = captureMarkedUndo,
     localInsertion = true,
   )
+
+proc toggleTextFormat*(textView: TextView, format: TextFormat): bool =
+  ## Apply one undoable style change across the selection, preserving other
+  ## attributes. With a caret only, change the style of subsequent input.
+  if not textView.editable or not textView.richText or textView.xHasMarkedText:
+    return
+  let selected = textView.textViewSelectedRange()
+  if selected.length == 0:
+    let enabled = format notin textView.xTypingAttributes.textFormats()
+    textView.xTypingAttributes.setTextFormat(format, enabled)
+    return true
+
+  let replacement = textView.xTextStorage.sliceTextStorage(selected)
+  var runs = replacement.attributeRuns()
+  var enable = false
+  for run in runs:
+    if format notin run.attributes.textFormats():
+      enable = true
+      break
+  for run in runs.mitems:
+    run.attributes.setTextFormat(format, enable)
+  replacement.overlayAttributeRanges(runs)
+  textView.replaceRange(selected, replacement, preserveSelection = true).accepted
 
 proc foldedSearchText(text: string): string =
   result = newStringOfCap(text.len)

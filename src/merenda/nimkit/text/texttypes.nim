@@ -112,6 +112,12 @@ type
     size*: Size
     metadata*: seq[TextMetadataItem]
 
+  TextFormat* = enum
+    tfBold
+    tfItalic
+    tfUnderline
+    tfStrikethrough
+
   TextAttributes* = object
     foregroundColor*: Color
     fontName*: string
@@ -131,6 +137,7 @@ type
     underlineStyle*: TextLineDecorationStyle
     strikethroughStyle*: TextLineDecorationStyle
     attachment*: TextAttachment
+    bold*, italic*: bool
     underline*: bool
     strikethrough*: bool
 
@@ -312,6 +319,31 @@ func hasUnderline*(attributes: TextAttributes): bool =
 
 func hasStrikethrough*(attributes: TextAttributes): bool =
   attributes.strikethrough or attributes.strikethroughStyle != tldsNone
+
+func textFormats*(attributes: TextAttributes): set[TextFormat] =
+  if attributes.bold:
+    result.incl tfBold
+  if attributes.italic:
+    result.incl tfItalic
+  if attributes.hasUnderline:
+    result.incl tfUnderline
+  if attributes.hasStrikethrough:
+    result.incl tfStrikethrough
+
+proc setTextFormat*(attributes: var TextAttributes, format: TextFormat, enabled: bool) =
+  case format
+  of tfBold:
+    attributes.bold = enabled
+  of tfItalic:
+    attributes.italic = enabled
+  of tfUnderline:
+    attributes.underline = enabled
+    if not enabled:
+      attributes.underlineStyle = tldsNone
+  of tfStrikethrough:
+    attributes.strikethrough = enabled
+    if not enabled:
+      attributes.strikethroughStyle = tldsNone
 
 func hasBackgroundColor*(attributes: TextAttributes): bool =
   attributes.backgroundColor.a > 0.0

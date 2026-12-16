@@ -223,6 +223,11 @@ func kosmoActions*(): seq[KosmoAction] =
         "Start or resume Claude Code and Codex chats, expand commands, and inspect edits.",
     ),
     KosmoAction(
+      identifier: KosmoNewStickyAction,
+      title: "New Sticky Note",
+      description: "Create a floating note for the current project.",
+    ),
+    KosmoAction(
       identifier: KosmoSaveAction,
       title: "Save",
       description: "Save the active editor tab.",

@@ -61,13 +61,19 @@ SVG files keep their source and diagram views.
 
 ## Sticky notes
 
-Choose **File > New Sticky Note** to put a note over the workspace. Drag its
-header to move it, drag the bottom-right grip to resize it, and click × to
-delete it. Notes stay inside the window when it shrinks, and return to their
-saved place when it grows again.
+Choose **File > New Sticky Note** or type `>new sticky` in Quick Open.
+Drag the note's header to move it, drag the bottom-right grip to resize it,
+and click × to delete it. Notes stay inside the window when it shrinks and
+return to their saved place when it grows again.
 
-Notes belong to the window's first project folder. Kosmo saves them in the
-`stickies` folder beside its `config.json`, such as
+Right-click the text for editing and formatting commands. Use **⌘B** for
+bold, **⌘I** for italic, **⌘U** for underline, and **⌘⇧X** for
+strikethrough. Select text first or choose a style before typing. **⌘Z**
+and **⌘⇧Z** undo and redo changes in the focused note. On Windows and
+Linux, use Ctrl in place of ⌘.
+
+Notes and their formatting belong to the window's first project folder.
+Kosmo saves them in the `stickies` folder beside its `config.json`, such as
 `~/.config/kosmo/stickies/`, so the project itself stays untouched. Opening
 the folder again, in any window, restores its notes.
 

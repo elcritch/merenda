@@ -118,8 +118,10 @@ var defaultTypefaceIds {.threadvar.}: Table[string, TypefaceId]
 when AutomaticFontFallbackEnabled:
   installAutomaticFontFallbackResolver()
 
-proc typefaceVariantNames(fontName: string, slant: FontSlant): seq[string] =
-  if slant == fsUpright:
+proc typefaceVariantNames(
+    fontName: string, slant: FontSlant, bold = false
+): seq[string] =
+  if slant == fsUpright and not bold:
     return @[fontName]
   let parts = fontName.splitFile()
   var stem = parts.name
@@ -130,6 +132,13 @@ proc typefaceVariantNames(fontName: string, slant: FontSlant): seq[string] =
     if stem.endsWith(suffix):
       stem.setLen(stem.len - suffix.len)
       break
+  if bold:
+    let suffix = (if slant == fsUpright: "Bold" else: "BoldItalic")
+    let words = (if slant == fsUpright: "Bold" else: "Bold Italic")
+    return @[
+      parts.dir / (stem & "-" & suffix & parts.ext),
+      parts.dir / (stem & " " & words & parts.ext),
+    ]
   let variants =
     if slant == fsOblique:
       ["Oblique", "Italic"]
@@ -140,17 +149,25 @@ proc typefaceVariantNames(fontName: string, slant: FontSlant): seq[string] =
     result.add parts.dir / (stem & " " & variant & parts.ext)
 
 proc defaultTypefaceRequest(
-    fontName = defaultFontName(), slant = fsUpright, role = frUI
+    fontName = defaultFontName(), slant = fsUpright, role = frUI, bold = false
 ): tuple[name: string, fallbackNames: seq[string]] =
   let baseName =
     if fontName.len > 0:
       fontName
     else:
       defaultFontName(role)
-  let variants = baseName.typefaceVariantNames(slant)
+  let variants = baseName.typefaceVariantNames(slant, bold)
   result.name = variants[0]
   for index in 1 ..< variants.len:
     result.fallbackNames.add variants[index]
+  if bold:
+    # Some bundled families only provide separate bold and italic faces.
+    if slant == fsUpright:
+      result.fallbackNames.add ["Arial Bold.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"]
+    else:
+      result.fallbackNames.add [
+        "Arial Bold Italic.ttf", "arialbi.ttf", "DejaVuSans-BoldOblique.ttf"
+      ]
   if slant != fsUpright:
     case role
     of frUI:
@@ -196,6 +213,7 @@ proc defaultFont(
     role = frUI,
     fontFace = SystemTypeface(),
     italicFontFace = SystemTypeface(),
+    bold = false,
 ): FontRef =
   let
     resolvedLanguage =
@@ -203,7 +221,7 @@ proc defaultFont(
         defaultLanguageTag()
       else:
         language
-    request = defaultTypefaceRequest(fontName, slant, role)
+    request = defaultTypefaceRequest(fontName, slant, role, bold)
     exactFontFace =
       if slant == fsUpright:
         fontFace
@@ -604,27 +622,27 @@ proc fontStyleForAttributes(attributes: TextAttributes, style: TextStyle): FontS
     fontName = if attributes.fontName.len > 0: attributes.fontName else: style.fontName
     language =
       if attributes.language.isAutomatic: style.language else: attributes.language
-    fontFace =
-      if attributes.fontFace.file.path.len > 0:
+    slant = (if attributes.italic: fsItalic else: style.fontSlant)
+    face =
+      if not attributes.bold and not attributes.italic and
+          attributes.fontFace.file.path.len > 0:
         attributes.fontFace
-      elif fontName == style.fontName:
-        style.fontFace
-      else:
+      elif fontName != style.fontName:
         SystemTypeface()
-    italicFontFace =
-      if attributes.fontFace.file.path.len > 0:
-        attributes.fontFace
-      elif fontName == style.fontName:
+      elif attributes.bold:
+        (if slant == fsUpright: style.boldFontFace else: style.boldItalicFontFace)
+      elif attributes.italic or
+        (slant != fsUpright and style.italicFontFace.file.path.len > 0):
         style.italicFontFace
       else:
-        SystemTypeface()
+        style.fontFace
   var font = defaultFont(
     attributes.fontSize,
     fontName,
     language,
-    style.fontSlant,
-    fontFace = fontFace,
-    italicFontFace = italicFontFace,
+    slant,
+    fontFace = face,
+    bold = attributes.bold,
   ).font
   font.underline = attributes.hasUnderline
   font.strikethrough = attributes.hasStrikethrough
