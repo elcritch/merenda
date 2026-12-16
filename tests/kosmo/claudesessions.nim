@@ -371,6 +371,47 @@ suite "Kosmo Claude sessions tab":
     check "Turn 1 text" in visible()
     check "Newest prompt" in visible()
 
+  test "the working spinner follows hook activity and the chat window":
+    let
+      window = newWindow("Chat activity", frame = rect(0, 0, 860, 560))
+      panel = newKosmoClaudePanel("/work", reads = false)
+      spinner = panel.workingIndicator
+      clock = window.animationScheduler()
+    defer:
+      panel.close()
+      window.close()
+    window.setContentView(panel)
+    panel.applySessions(@[], ClaudeSession(id: SessionId, path: "/work/s.jsonl"))
+    require panel.waitForClaudeSessions()
+    panel.layoutSubtreeIfNeeded()
+    let picker = panel.sessionButton.frame()
+    check spinner.isHidden
+    require panel.handleHookEvent(hookEvent("UserPromptSubmit", "/work"))
+    panel.layoutSubtreeIfNeeded()
+    check spinner.progressIndicatorStyle == pisSpinning
+    check spinner.animating and not spinner.isHidden
+    check spinner.frame().minX >= picker.maxX
+    check panel.sessionButton.frame() == picker
+    clock.tick(initDuration(milliseconds = 250))
+    let phase = spinner.animationPhase
+    check phase > 0
+    require panel.handleHookEvent(hookEvent("PreToolUse", "/work"))
+    check spinner.animationPhase == phase
+    clock.tick(initDuration(milliseconds = 900))
+    check spinner.animationPhase < phase
+    window.setContentView(nil)
+    check clock.animationCount() == 0
+    window.setContentView(panel)
+    check clock.animationCount() == 1
+    require panel.handleHookEvent(hookEvent("PermissionRequest", "/work"))
+    check spinner.isHidden and not spinner.animating
+    check clock.animationCount() == 0
+    require panel.handleHookEvent(hookEvent("PostToolUse", "/work"))
+    check spinner.animating
+    require panel.handleHookEvent(hookEvent("Stop", "/work"))
+    check spinner.isHidden and not spinner.animating
+    check clock.animationCount() == 0
+
   test "incoming turns keep a drawable transcript and follow it over 200 ms":
     let
       window = newWindow("Chat arrivals", frame = rect(0, 0, 980, 590))

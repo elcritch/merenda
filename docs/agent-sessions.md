@@ -79,8 +79,11 @@ formats can change. Unrecognized or incomplete records can leave gaps.
 
 ## Optional live status
 
-Hooks update open tabs immediately and can show **Working**, **Needs input**
-or **Idle**. Each relay reads JSON from standard input, sends a compact event
+The toolbar shows a spinner beside **Working** during a live turn. Hooks
+also report activity for chats running outside Kosmo. The spinner stops
+when the agent needs input or finishes. Refreshing history leaves it alone.
+
+Each relay reads JSON from standard input, sends a compact event
 to running Kosmo, and exits silently with success. Delivery has a one-second
 deadline. The relay never launches Kosmo or approves a tool request. It can
 forward session and transcript identifiers, working directory, event and tool

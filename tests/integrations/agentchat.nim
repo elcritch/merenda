@@ -44,6 +44,7 @@ suite "Kosmo live chat":
       panel.composer.stringValue = message
       require panel.sendMessage()
       check panel.sending
+      check panel.workingIndicator.animating
       check not panel.sendMessage()
       check panel.sendButton.title == "Stop"
       require panel.waitForReply()
@@ -55,6 +56,7 @@ suite "Kosmo live chat":
       check request["directory"].getStr() == project / "codex"
       writeFile(project / "agent-finish", "")
       require panel.waitForAgentSessions()
+      check not panel.workingIndicator.animating
       require panel.session.prompts.len == 1
       require panel.session.prompts[0].items.len == 2
       check panel.session.prompts[0].items[0].kind == ciCommand
@@ -110,6 +112,7 @@ suite "Kosmo live chat":
       panel.stopChat()
       require panel.waitForAgentSessions()
       check panel.liveStatus == "Stopped"
+      check not panel.workingIndicator.animating
       check not panel.sending
       check panel.sendButton.title == "Send"
 
