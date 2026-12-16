@@ -8,6 +8,8 @@ var
   sessionStoppedObserver {.threadvar.}: nimkit.NotificationObserverToken
 
 proc close*(manager: KosmoWindowManager)
+proc rememberWorkflow(frontend: KosmoApplication): bool
+proc performWorkflowAction(manager: KosmoWindowManager, identifier: string)
 proc openProject*(
   manager: KosmoWindowManager, path: string
 ): KosmoApplication {.discardable.}
@@ -1963,6 +1965,9 @@ proc performKosmoMenuAction(
   of KosmoOpenProjectAction:
     manager.chooseProject()
     return
+  of KosmoResumeWorkflowAction, KosmoSaveWorkflowAction, KosmoOpenWorkflowAction:
+    manager.performWorkflowAction(identifier)
+    return
   of KosmoCloseTabAction, KosmoCloseWindowAction:
     if manager.closeKeyAuxiliaryWindow():
       return
@@ -2024,7 +2029,8 @@ proc performKosmoMenuAction(
 proc installKosmoMenuActions(manager: KosmoWindowManager) =
   for identifier in [
     "orderFrontStandardAboutPanel", KosmoQuitAction, KosmoOpenFileAction,
-    KosmoOpenProjectAction, KosmoShowSettingsAction, KosmoNewFileAction,
+    KosmoOpenProjectAction, KosmoResumeWorkflowAction, KosmoSaveWorkflowAction,
+    KosmoOpenWorkflowAction, KosmoShowSettingsAction, KosmoNewFileAction,
     KosmoQuickOpenAction, KosmoNewTerminalAction, KosmoShowTerminalAction,
     KosmoShowGitDiffAction, KosmoShowGitHubAction, KosmoShowClaudeAction,
     KosmoNewStickyAction, KosmoSaveAction, KosmoCloseTabAction, KosmoCloseWindowAction,
@@ -2484,6 +2490,18 @@ proc newKosmoApplication*(
   discard fileMenu.add(newItem)
   discard fileMenu.add(openItem)
   discard fileMenu.add(openProjectItem)
+  let workflowItem = nimkit.newMenuItem("Workflows")
+  workflowItem.submenu = nimkit.newMenu("Workflows")
+  for (title, identifier) in [
+    ("Resume Last Workflow", KosmoResumeWorkflowAction),
+    ("Save Workflow As…", KosmoSaveWorkflowAction),
+    ("Open Workflow…", KosmoOpenWorkflowAction),
+  ]:
+    let item = nimkit.newMenuItem(title, nimkit.actionSelector(identifier))
+    item.identifier = identifier
+    item.target = manager
+    discard workflowItem.submenu().add(item)
+  discard fileMenu.add(workflowItem)
   fileMenu.addSeparator()
   discard fileMenu.add(quickOpenItem)
   discard fileMenu.add(terminalItem)
@@ -3197,6 +3215,9 @@ proc close*(frontend: KosmoApplication) =
   ## Release the editor resources held by the frontend.
   if frontend.isNil or frontend.xClosed:
     return
+  let manager = frontend.xWindowManager{}
+  if not manager.isNil and frontend in manager.frontends:
+    discard frontend.rememberWorkflow()
   frontend.xClosed = true
   frontend.stickyBoard().saveStickies()
   for attachment in frontend.tmuxAttachments:
@@ -3232,7 +3253,6 @@ proc close*(frontend: KosmoApplication) =
   if not frontend.fileTree.isNil:
     frontend.fileTree.stopGitStatusMonitoring()
     frontend.fileTree.workspaceFiles.close()
-  let manager = frontend.xWindowManager{}
   frontend.xWindowManager.clear()
   if not manager.isNil:
     manager.unregister(frontend)
@@ -3256,7 +3276,15 @@ proc close*(manager: KosmoWindowManager) =
       app.installKosmoSettingsSaveHandler(lastKnownSession(app))
   if restoresPalette:
     adaptiveSession.target = lastKnownSession(nil)
+  # On quit, prefer the focused project. An empty window must never replace a
+  # workflow containing files, even if it was the last window created.
   let frontends = manager.frontends
+  if manager.configPath.len > 0 and frontends.len > 0:
+    let active = manager.activeFrontend()
+    if active.isNil or not active.rememberWorkflow():
+      for index in countdown(frontends.high, 0):
+        if frontends[index] != active and frontends[index].rememberWorkflow():
+          break
   manager.frontends.setLen(0)
   manager.closeAbout()
   for frontend in frontends:

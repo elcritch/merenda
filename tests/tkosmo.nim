@@ -48,6 +48,7 @@ import kosmo/viewersearch
 import kosmo/viewclipboard
 import kosmo/viewergrammars
 import kosmo/vscodegrammars
+import kosmo/workflows
 import kosmo/workspacefiles
 import kosmo/workspaceroots
 

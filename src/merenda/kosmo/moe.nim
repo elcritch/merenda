@@ -2296,6 +2296,28 @@ func bufferId*(state: KosmoEditorViewState): Option[KosmoBufferId] =
   ## Return the buffer projected by a captured frontend view state.
   state.bufferId
 
+func filePosition*(
+    state: KosmoEditorViewState
+): tuple[line, column, topLine: int, detached: bool] =
+  ## Keep a manually scrolled view independent of the cursor across sessions.
+  (
+    state.cursorLine, state.cursorColumn, state.viewportTopLine,
+    state.viewportDetachedFromCursor,
+  )
+
+func initKosmoEditorViewState*(
+    id: KosmoBufferId, line, column, topLine: int, detached: bool
+): KosmoEditorViewState =
+  ## Bind a saved file position to the buffer opened for it in this session.
+  KosmoEditorViewState(
+    bufferId: some(id),
+    cursorLine: line,
+    cursorColumn: column,
+    preferredColumn: column,
+    viewportTopLine: topLine,
+    viewportDetachedFromCursor: detached,
+  )
+
 proc clampSelectionPosition(
     buffer: TextBuffer, position: moeTypes.BufferPosition, blockSelection: bool
 ): moeTypes.BufferPosition =

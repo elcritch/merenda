@@ -8,6 +8,9 @@ const
   KosmoNewFileAction* = "kosmo.newFile"
   KosmoOpenFileAction* = "kosmo.openFile"
   KosmoOpenProjectAction* = "kosmo.openProject"
+  KosmoResumeWorkflowAction* = "kosmo.resumeWorkflow"
+  KosmoSaveWorkflowAction* = "kosmo.saveWorkflow"
+  KosmoOpenWorkflowAction* = "kosmo.openWorkflow"
   KosmoNewTerminalAction* = "kosmo.newTerminal"
   KosmoShowTerminalAction* = "kosmo.showTerminal"
   KosmoShowGitDiffAction* = "kosmo.showGitDiff"
@@ -189,6 +192,21 @@ func kosmoActions*(): seq[KosmoAction] =
       identifier: KosmoOpenProjectAction,
       title: "Open Project",
       description: "Open a folder in a new project window.",
+    ),
+    KosmoAction(
+      identifier: KosmoResumeWorkflowAction,
+      title: "Resume Last Workflow",
+      description: "Reopen the last saved editor tabs and layout in a new window.",
+    ),
+    KosmoAction(
+      identifier: KosmoSaveWorkflowAction,
+      title: "Save Workflow As",
+      description: "Save the current project's file tabs and layout under a name.",
+    ),
+    KosmoAction(
+      identifier: KosmoOpenWorkflowAction,
+      title: "Open Workflow",
+      description: "Restore a named set of editor tabs and panes in a new window.",
     ),
     KosmoAction(
       identifier: KosmoQuickOpenAction,

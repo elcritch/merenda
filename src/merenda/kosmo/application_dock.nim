@@ -1170,23 +1170,15 @@ protocol KosmoDetachedWindowLifecycleDelegate of nimkit.WindowDelegateProtocol:
       if controller.hosts[index].window == window:
         controller.hosts.delete(index)
 
-proc detachPaneTab(
-    controller: KosmoDockController,
-    source: KosmoEditorGroup,
-    identifier: string,
-    screenLocation: nimkit.Point,
-) =
-  if controller.frontend.isNil:
-    return
+proc newDetachedHost(
+    controller: KosmoDockController, frame: nimkit.Rect
+): KosmoDockHost =
   let
     frontend = controller.frontend[]
     workspace = nimkit.newDockView()
     statusLabel = nimkit.newStatusLabel("Ready")
     contentView = newKosmoDetachedContentView(workspace, statusLabel)
-    window = nimkit.newWindow(
-      "Kosmo",
-      nimkit.rect(screenLocation.x - 360.0'f32, screenLocation.y - 24.0'f32, 720, 520),
-    )
+    window = nimkit.newWindow("Kosmo", frame)
     host = KosmoDockHost(
       workspace: workspace,
       window: window,
@@ -1204,15 +1196,31 @@ proc detachPaneTab(
   contentView.statusBar.configureKeyModeChoice(controller)
   contentView.statusBar.configureNimdexButton(controller)
   controller.installShortcutBindings(window)
+  host
+
+proc detachPaneTab(
+    controller: KosmoDockController,
+    source: KosmoEditorGroup,
+    identifier: string,
+    screenLocation: nimkit.Point,
+) =
+  if controller.frontend.isNil:
+    return
+  let
+    frontend = controller.frontend[]
+    host = controller.newDetachedHost(
+      nimkit.rect(screenLocation.x - 360.0'f32, screenLocation.y - 24.0'f32, 720, 520)
+    )
+    window = host.window
   var
     id: KosmoBufferId
     bufferIds: seq[KosmoBufferId]
   if identifier.parseTabIdentifier(id):
     bufferIds.add id
   let group =
-    controller.newEditorGroup(workspace, window, bufferIds, addToWorkspace = true)
+    controller.newEditorGroup(host.workspace, window, bufferIds, addToWorkspace = true)
   controller.finishPaneTabMove(source, group, identifier)
-  window.setContentView(contentView)
+  window.setContentView(host.contentView)
   frontend.application.addWindow(window)
   if frontend.application.isRunning():
     frontend.application.activateWindow(window)

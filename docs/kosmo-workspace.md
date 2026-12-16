@@ -42,6 +42,28 @@ When the file tree has keyboard focus, `j` and `k` move down and up, and `h` and
 unmodified keys remain ordinary text in the file filter. Shifted browser shortcuts
 such as `Shift-H` keep their existing behavior.
 
+## Saved workflows
+
+Choose **File > Workflows > Save Workflow As…** to name the current project
+layout. Use **Open Workflow…** to return to it in a new window. You can keep
+separate layouts for different tasks in the same project. Kosmo suggests the
+`workflows` folder beside its `config.json` for these `.kosmo-workflow` files.
+
+**Resume Last Workflow** reopens the most recently closed project that had
+files on disk. When you quit with several projects open, Kosmo prefers the
+focused project. Closing an empty window leaves the previous workflow
+available. This automatic copy lives in `last.kosmo-workflow` beside
+`config.json` and is separate from the named layouts.
+
+A workflow remembers project folders, the sidebar, editor splits and detached
+windows, tab order and selection, and each pane's cursor and scroll position.
+It stores absolute paths and reads the files from disk when you reopen it.
+Kosmo skips missing files and folders, keeping the remaining panes usable.
+
+Save edits you want to carry over. Unsaved text, untitled tabs, tool panels,
+and running terminals stay in their original window. Opening a workflow
+leaves that window and its edits alone.
+
 ## Sticky notes
 
 Choose **File > New Sticky Note** to put a note over the workspace. Drag its

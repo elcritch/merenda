@@ -202,10 +202,14 @@ protocol KosmoShortcutsTableDataSource of nimkit.TableViewDataSource:
       return
     let shortcut = source.shortcuts[row]
     case column.identifier()
-    of KosmoShortcutActionColumnIdentifier: shortcut.action
-    of KosmoShortcutDescriptionColumnIdentifier: shortcut.description
-    of KosmoShortcutKeysColumnIdentifier: shortcut.keys
-    else: ""
+    of KosmoShortcutActionColumnIdentifier:
+      shortcut.action
+    of KosmoShortcutDescriptionColumnIdentifier:
+      shortcut.description
+    of KosmoShortcutKeysColumnIdentifier:
+      (if shortcut.keys.len > 0: shortcut.keys else: "Unassigned")
+    else:
+      ""
 
 protocol KosmoShortcutsTableDelegate of nimkit.TableViewDelegate:
   method shouldSelectTableRow(
