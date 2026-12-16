@@ -46,9 +46,10 @@ filtered to Claude Code.
   Choosing a chat or starting to type a reply keeps that conversation selected.
 - Tinted **You** blocks mark your prompts. Replies show the agent’s name.
   Messages run from oldest to newest. A chat opens at the latest message.
-  Scroll back through the whole conversation or use **Latest** to return
-  to the end. Find searches the full conversation, including expanded
-  command details.
+  At the end of the chat, new text fades in as the conversation scrolls
+  over 200 ms. Scroll up to pause following new messages. Use **Latest**
+  to return to the end. Find searches the full conversation, including
+  expanded command details.
 - Select a command or tool name to see its recorded input and output.
   Consecutive runs of three or more appear under a summary such as
   **Ran 4 commands**. Select the summary to reveal the individual commands.
@@ -126,3 +127,34 @@ Add this to `~/.claude/settings.json`, or to a project's
   }
 }
 ```
+
+## Using the session service in another Nim app
+
+Import `merenda/services/agentsessions` to parse transcripts or run local
+chats without Kosmo or NimKit. This command-line example reads a local
+Codex transcript. Reuse the reader across calls to pick up later appends.
+
+```nim
+import std/os
+import merenda/services/agentsessions
+
+var reader: CodexReader
+let session = reader.readCodexSession(paramStr(1))
+if session.errorMessage.len > 0:
+  quit(session.errorMessage)
+echo session.title
+```
+
+For interactive use, call `var client = initAgentSessionClient()` once per conversation.
+Connect to `sessionsFinished`, `transcriptsChecked`, and `chatProgress` on
+`client.events` with Sigils' `connectThreaded` before sending requests.
+The client runs file and process operations on Merenda’s shared worker pool.
+
+- Call `requestSessions(query)` for the listing and selected transcript.
+  Use `checkForChanges(query, stamps)` to check the returned file stamps.
+  Ignore results when `client.isCurrent(generation)` is false.
+- Call `sendPrompt(query, session.key, prompt)` to start a turn. An empty
+  session ID starts a new conversation. After each progress update, call
+  `pollChat()` again from the event loop until the turn is done.
+- Use `stopChat()` to interrupt a running turn. Disconnect the receiver
+  and call `client.close()` when leaving the conversation.

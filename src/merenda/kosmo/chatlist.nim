@@ -28,6 +28,12 @@ func chatTitle*(entry: AgentSessionSummary): string =
   else:
     entry.id
 
+func sameChatRow*(left, right: AgentSessionSummary): bool =
+  ## The list and menu display minute precision. Appending transcript bytes
+  ## within that minute usually changes no visible part of either control.
+  left.key == right.key and left.path == right.path and left.title == right.title and
+    left.modified.toUnix() div 60 == right.modified.toUnix() div 60
+
 proc configure(cell: ChatRow, entry: AgentSessionSummary) =
   cell.title.text = entry.chatTitle()
   cell.detail.text =
@@ -100,9 +106,25 @@ proc updateChats*(
   defer:
     list.updating = false
   let table = TableView(list)
-  if rows != list.entries:
+  var reordered = rows.len != list.entries.len
+  if not reordered:
+    for i, row in rows:
+      if row.path != list.entries[i].path or row.key != list.entries[i].key:
+        reordered = true
+        break
+  if reordered:
+    table.reloadData(
+      proc() =
+        list.entries = move rows
+    )
+  else:
+    # Preserve the table's viewport, cell views and selection on live appends.
+    for i, row in rows:
+      if not row.sameChatRow(list.entries[i]):
+        let cell = table.visibleCellView(i, table.columnAt(0))
+        if not cell.isNil:
+          ChatRow(cell).configure(row)
     list.entries = move rows
-    table.reloadData()
   if table.selectedIndex != index:
     table.selectedIndex = index
 

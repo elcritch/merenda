@@ -364,14 +364,45 @@ suite "Agent sessions":
     let panel = newKosmoAgentPanel(dir, configDirectory = dir, codexDirectory = dir)
     defer:
       panel.close()
+    panel.frame = rect(0, 0, 1000, 600)
+    panel.layoutSubtreeIfNeeded()
     require panel.waitForAgentSessions()
+    panel.layoutSubtreeIfNeeded()
     check panel.sessions.len == AgentSessionListLimit
     check panel.session.title == "Chat 0"
-    require panel.sessionButton.menu()[1].perform(panel)
+    let
+      older = panel.sessionButton.menu()[1]
+      table = TableView(panel.chatList)
+      scroll = table.scrollView()
+      path = folder / "0.jsonl"
+    scroll.scrollTo(initPoint(0, 110))
+    require scroll.contentOffset().y == 110
+    let size = panel.chatList.entries[0].size
+    let file = open(path, fmAppend)
+    file.write $(%*{"type": "assistant", "message": {"content": "New reply"}}) & "\n"
+    file.close()
+    setLastModificationTime(path, now)
+    panel.refresh()
+    require panel.loading
+    check panel.olderButton.enabled and not panel.olderButton.isHidden
+    check panel.newChatButton.enabled
+    require panel.waitForAgentSessions()
+    check "New reply" in panel.markdownView.markdown()
+    check panel.chatList.entries[0].size > size
+    check scroll.contentOffset().y == 110
+    check table.selectedIndex == 0
+    check panel.sessionButton.menu()[1] == older
+    require older.perform(panel)
     require panel.waitForAgentSessions()
     require panel.chatList.entries.len == AgentSessionListLimit + 1
     check panel.chatList.entries[^1].title == "Chat " & $AgentSessionListLimit
     check panel.session.title == "Chat 0"
+    check panel.olderButton.isHidden
+    panel.refresh()
+    require panel.newChatButton.menu()[ord(apClaude)].perform(panel)
+    require panel.waitForAgentSessions()
+    check panel.session.id.len == 0
+    check panel.session.provider == apClaude
 
   test "legacy shortcut overrides still replace the default binding":
     let loaded = applyKosmoShortcutConfiguration(%*{"kosmo.showClaude": nil})

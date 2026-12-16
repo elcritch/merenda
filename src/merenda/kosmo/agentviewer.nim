@@ -63,8 +63,11 @@ type
     chatList*: ChatList
     chatFilter*: TextField
     latestButton*: Button
-    olderButton: Button
+    olderButton*: Button
     hasOlder: bool
+    menuDirty: bool
+    menuSelection: AgentKey
+    menuComposingNew: bool
     positions: seq[ChatPosition]
     sendFailed: bool
     expanded: OpenCommands
@@ -87,6 +90,7 @@ type
     session*: AgentSession
     statuses: Table[AgentKey, AgentSessionStatus]
     loading*: bool
+    switchingChat: bool
     closed*: bool
     hasSnapshot: bool
     refreshPending: bool
@@ -131,6 +135,7 @@ proc chooseChat(panel: KosmoAgentPanel, selected: AgentSessionSummary) =
   panel.sendFailed = false
   panel.awaitingTranscript = false
   panel.query.selected = selected
+  panel.switchingChat = panel.client.isOpen()
   panel.refresh()
 
 proc filterChanged(panel: KosmoAgentPanel, sender: DynamicAgent) {.slot.} =
@@ -154,8 +159,8 @@ proc currentSummary(panel: KosmoAgentPanel): AgentSessionSummary =
   )
 
 proc canSend(panel: KosmoAgentPanel): bool =
-  panel.client.isOpen() and not panel.closed and not panel.sending and not panel.loading and
-    panel.session.errorMessage.len == 0 and
+  panel.client.isOpen() and not panel.closed and not panel.sending and
+    not panel.switchingChat and panel.session.errorMessage.len == 0 and
     (panel.session.path.len == 0 or panel.session.id.len > 0) and
     panel.composer.stringValue().strip().len > 0
 
@@ -164,10 +169,13 @@ proc composerChanged(panel: KosmoAgentPanel, sender: DynamicAgent) {.slot.} =
     return
   panel.sendButton.enabled = panel.canSend()
   # A newer transcript must not redirect a draft to a different conversation.
-  if panel.composer.stringValue().len > 0 and not panel.loading and
+  if panel.composer.stringValue().len > 0 and not panel.switchingChat and
       panel.query.selected.id.len == 0:
     if panel.session.id.len > 0:
       panel.query.selected = panel.currentSummary()
+      if panel.loading:
+        # A follow-latest read may already be returning a different session.
+        panel.refresh()
     else:
       panel.composingNew = true
 
@@ -175,9 +183,10 @@ proc syncControls(panel: KosmoAgentPanel) =
   let available = not panel.closed and not panel.sending
   panel.chatList.enabled = available
   panel.newChatButton.enabled =
-    available and not panel.loading and panel.client.isOpen()
+    available and not panel.switchingChat and panel.client.isOpen()
   panel.composer.editable =
-    available and panel.client.isOpen() and (not panel.loading or panel.hasSnapshot)
+    available and panel.client.isOpen() and
+    (not panel.switchingChat or panel.hasSnapshot)
   panel.sendButton.title = (if panel.sending: "Stop" else: "Send")
   panel.sendButton.enabled =
     (if panel.sending: not panel.stopping and not panel.closed
@@ -189,9 +198,9 @@ proc syncControls(panel: KosmoAgentPanel) =
   )
   panel.composerLabel.toolTip =
     (if panel.sendFailed: panel.liveStatus else: panel.composerLabel.text)
-  panel.olderButton.enabled = available and not panel.loading
+  panel.olderButton.enabled = available and not panel.switchingChat
   panel.latestButton.enabled = not panel.closed and panel.positions.len > 0
-  panel.refreshButton.enabled = available and not panel.loading
+  panel.refreshButton.enabled = available and not panel.switchingChat
   panel.filterButton.enabled = available
   for index, item in panel.filterButton.menu().items():
     item.state = (if index == ord(panel.query.filter): bsOn else: bsOff)
@@ -209,10 +218,15 @@ proc syncControls(panel: KosmoAgentPanel) =
     else:
       $panel.session.provider & " · " & panel.session.id
   let status = panel.sessionStatus()
-  panel.statusLabel.text =
-    (if panel.sending: "Working" else: status.activity.activityTitle())
+  let title =
+    if panel.sending:
+      "Working"
+    else:
+      status.activity.activityTitle()
+  if panel.statusLabel.text != title:
+    panel.statusLabel.text = title
+    panel.needsLayout = true
   panel.statusLabel.toolTip = status.detail
-  panel.needsLayout = true
 
 proc revealAction(view: MarkdownView, link: string) =
   # Keep the header and the first few lines of its details together.
@@ -385,6 +399,12 @@ proc newSessionItem(
       panel.chooseChat(selected)
 
 proc rebuildSessionMenu(panel: KosmoAgentPanel) =
+  if not panel.menuDirty and panel.menuSelection == panel.query.selected.key and
+      panel.menuComposingNew == panel.composingNew:
+    return
+  panel.menuSelection = panel.query.selected.key
+  panel.menuComposingNew = panel.composingNew
+  panel.menuDirty = false
   let menu = panel.sessionButton.menu()
   menu.clear()
   let latest = newSessionItem(panel, "Follow latest chat", AgentSessionSummary())
@@ -410,10 +430,20 @@ proc updateListing(
     sessions: seq[AgentSessionSummary],
     stamps: seq[AgentFileStamp],
 ) =
+  let hasOlder = sessions.len > panel.query.limit
+  if panel.hasOlder != hasOlder:
+    panel.hasOlder = hasOlder
+    panel.olderButton.hidden = not hasOlder
+    panel.historyPane.needsLayout = true
+    panel.menuDirty = true
+  if panel.sessions.len != min(sessions.len, panel.query.limit):
+    panel.menuDirty = true
+  elif not panel.menuDirty:
+    for i, previous in panel.sessions:
+      if not previous.sameChatRow(sessions[i]):
+        panel.menuDirty = true
+        break
   panel.sessions = sessions
-  panel.hasOlder = sessions.len > panel.query.limit
-  panel.olderButton.hidden = not panel.hasOlder
-  panel.historyPane.needsLayout = true
   if panel.hasOlder:
     panel.sessions.setLen(panel.query.limit)
   panel.transcriptStamps = stamps
@@ -501,6 +531,7 @@ proc sessionsFinished(
 ) {.slot.} =
   if not panel.closed and panel.client.isCurrent(generation):
     panel.loading = false
+    panel.switchingChat = false
     panel.query.project = project
     panel.projectPath = project
     # Keep the live reply until the client's transcript catches up. A new
@@ -532,7 +563,9 @@ proc refresh*(panel: KosmoAgentPanel) =
   panel.checking = false
   panel.loading = true
   panel.nextPoll = getMonoTime() + AgentPollInterval
-  panel.syncControls()
+  # Passive reads leave the displayed chat and its controls interactive.
+  if panel.switchingChat:
+    panel.syncControls()
   panel.client.requestSessions(panel.query)
 
 proc scheduleRefresh*(panel: KosmoAgentPanel) =
@@ -875,6 +908,7 @@ proc selectProvider*(panel: KosmoAgentPanel, filter: AgentFilter) =
   panel.query.limit = AgentSessionListLimit
   panel.query.selected = AgentSessionSummary()
   panel.filterButton.title = $filter
+  panel.switchingChat = panel.client.isOpen()
   panel.applySessions(@[], AgentSession())
   panel.refresh()
 
@@ -887,7 +921,7 @@ proc composerFocused(panel: KosmoAgentPanel): bool =
       focused == Responder(panel.composer.textView())
 
 proc startNewChat*(panel: KosmoAgentPanel, provider: AgentProvider) =
-  if panel.closed or panel.sending or panel.loading or not panel.client.isOpen():
+  if panel.closed or panel.sending or panel.switchingChat or not panel.client.isOpen():
     return
   panel.composingNew = true
   panel.awaitingTranscript = false
@@ -896,6 +930,7 @@ proc startNewChat*(panel: KosmoAgentPanel, provider: AgentProvider) =
   panel.refreshPending = false
   panel.checking = false
   panel.client.cancelReads()
+  panel.loading = false
   panel.query.selected = AgentSessionSummary()
   if not panel.query.filter.includes(provider):
     panel.query.filter = afAll
@@ -923,6 +958,7 @@ proc sendMessage*(panel: KosmoAgentPanel): bool =
   panel.checking = false
   panel.refreshPending = false
   panel.sendFailed = false
+  panel.loading = false
   panel.sending = true
   panel.pumping = true
   panel.composingNew = false
@@ -1030,6 +1066,8 @@ proc newKosmoAgentPanel*(
     statusLabel: newLabel(),
     projectPath: projectPath,
     loading: reads,
+    switchingChat: reads,
+    menuDirty: true,
     query: SessionQuery(
       project: projectPath,
       limit: AgentSessionListLimit,
@@ -1062,6 +1100,8 @@ proc newKosmoAgentPanel*(
   result.composer.connect(textDidChange, result, composerChanged)
   result.chatFilter.placeholder = "Search chats"
   result.chatFilter.accessibilityIdentifier = "kosmo.agent.chatSearch"
+  result.olderButton.hidden = true
+  result.olderButton.accessibilityIdentifier = "kosmo.agent.older"
   result.latestButton.accessibilityIdentifier = "kosmo.agent.latest"
   result.latestButton.toolTip = "Jump to the latest message in this chat"
   result.chatFilter.connect(textDidChange, result, filterChanged)
