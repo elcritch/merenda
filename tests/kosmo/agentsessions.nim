@@ -1,5 +1,6 @@
 ## Synthetic rollouts keep the viewer independent of installed agents and user history.
 import std/[json, os, strutils, tempfiles, times, unittest]
+from std/unicode import runeLen
 import merenda/kosmo/kosmo
 import merenda/nimkit
 
@@ -72,6 +73,35 @@ suite "Agent sessions":
     panel.frame = original
     panel.layoutSubtreeIfNeeded()
     check abs(panel.chatList.frame().size.width - historyWidth - 80) < 1
+
+  test "an open transcript follows interface changes independently of the preview palette":
+    var preview = initMarkdownStyle()
+    preview.bodyFontSize = 17
+    preview.backgroundColor = color(0, 1, 0, 1)
+    let panel = newKosmoAgentPanel("/work", preview, reads = false)
+    defer:
+      panel.close()
+    panel.frame = rect(0, 0, 900, 600)
+    for theme in [initPeachyTheme(), initAquaTheme(), initPeachyTheme()]:
+      panel.appearance = initAppearance(theme)
+      panel.layoutSubtreeIfNeeded()
+      var expected = preview
+      expected.applyAppearanceColors(panel.effectiveAppearance())
+      let chat = panel.markdownView.markdownStyle()
+      check chat.backgroundColor == expected.backgroundColor
+      check chat.textColor == expected.textColor
+      if theme.generation() == initPeachyTheme().generation():
+        check chat.backgroundColor == color(0x33 / 255, 0x36 / 255, 0x45 / 255, 1)
+        check chat.linkColor == theme.colorToken("reader.link.color", color(0, 0, 0, 0))
+        check chat.codeColor == theme.colorToken("reader.code.color", color(0, 0, 0, 0))
+      check chat.bodyFontSize == 17
+      check chat.quoteColor == chat.textColor
+      check chat.quoteBackgroundColor.r == expected.linkColor.r
+      check chat.quoteBackgroundColor.a > 0
+      check chat.mutedColor == expected.mutedColor
+      check chat.syntaxTokenColors == expected.syntaxTokenColors
+      panel.markdownStyle = preview
+      check panel.markdownView.markdownStyle() == chat
 
   test "typed prompts and the caret use the current Kosmo field colors":
     let dir = createTempDir("chat-composer-", "")
@@ -299,7 +329,7 @@ suite "Agent sessions":
     let folder = dir / "sessions" / "2026" / "01" / "02"
     createDir(folder)
     let path = folder / "test.jsonl"
-    let output = "test output\n```\n" & repeat("a", 30_000) & "hidden tail"
+    let output = "# test output\n```\n" & repeat("a", 30_000) & "hidden tail"
     writeFile(
       path,
       header(dir) & message("t", "Run tests") &
@@ -316,7 +346,7 @@ suite "Agent sessions":
           %*{
             "type": "CommandExecution",
             "id": "test",
-            "command": ["/bin/zsh", "-lc", "nim c -r tests.nim"],
+            "command": ["/bin/zsh", "-lc", "nim c -r tests.nim # build tests"],
             "exit_code": 1,
             "aggregated_output": output,
           },
@@ -347,6 +377,17 @@ suite "Agent sessions":
     require panel.openLink(link)
     require panel.waitForAgentSessions()
     check "test output" in panel.markdownView.markdown()
+    let
+      storage = panel.markdownView.textStorage()
+      rendered = storage.stringValue()
+      comment = rendered.rfind("build tests")
+      logLine = rendered.find("test output")
+      style = panel.markdownView.markdownStyle()
+    require comment >= 0 and logLine > comment
+    check storage.attributesAt(rendered[0 ..< comment].runeLen).foregroundColor ==
+      style.syntaxTokenColors[stcComment]
+    check storage.attributesAt(rendered[0 ..< logLine].runeLen).foregroundColor ==
+      style.codeColor
     check "Output truncated" in panel.markdownView.markdown()
     check "hidden tail" notin panel.markdownView.markdown()
     panel.refresh()

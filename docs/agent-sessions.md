@@ -63,6 +63,8 @@ a transcript or hook event telling Kosmo when the external turn finishes.
   30 in the list and search results.
 - **Follow latest chat** switches to the most recently updated conversation.
   Choosing a chat or starting to type a reply keeps that conversation selected.
+- The transcript follows Kosmo’s interface colors even when Markdown previews
+  use a separate color scheme. Changing the interface theme updates open chats.
 - Tinted **You** blocks mark your prompts. Replies show the agent’s name.
   Messages run from oldest to newest. A chat opens at the latest message.
   At the end of the chat, new text fades in as the conversation scrolls
@@ -70,6 +72,8 @@ a transcript or hook event telling Kosmo when the external turn finishes.
   to return to the end. Find searches the full conversation, including
   expanded command details.
 - Select a command or tool name to see its recorded input and output.
+  Expanded shell commands use syntax highlighting. Copy the command directly
+  from its code block. The output appears separately as plain text.
   Consecutive runs of three or more appear under a summary such as
   **Ran 4 commands**. Select the summary to reveal the individual commands.
   Select an open row again to collapse it.
@@ -98,7 +102,7 @@ formats can change. Unrecognized or incomplete records can leave gaps.
 
 ## Optional live status
 
-The toolbar shows a spinner beside **Working** during a live turn. For Codex
+The composer shows a spinner just left of **Queue** during a live turn. For Codex
 chats running in another client, Kosmo also reads turn starts, completions,
 and interruptions from the transcript. No hook setup is needed for this.
 Hooks can report additional states such as **Needs input**, which pauses

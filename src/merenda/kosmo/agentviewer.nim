@@ -15,7 +15,7 @@ import ./scrolling
 import ./panehost
 import ../foundation/backrefs
 
-import ./[chatdocument, chatlist, github, githubviewer, viewerbuttons, viewersearch]
+import ./[chatdocument, chatlist, github, viewerbuttons, viewersearch]
 
 export agentsessions, chatdocument, chatlist
 
@@ -54,6 +54,7 @@ type
 
   KosmoAgentPanel* = ref object of View
     markdownView*: MarkdownView
+    transcriptTheme: ThemeGeneration
     composer*: TextEditor
     newChatButton*: PopupMenuButton
     sendButton*: Button
@@ -242,7 +243,7 @@ proc syncActivity(panel: KosmoAgentPanel) =
     panel.moveSpinner(panel.window())
   if panel.statusLabel.text != title:
     panel.statusLabel.text = title
-    panel.needsLayout = true
+    panel.composer.superview().needsLayout = true
   panel.statusLabel.toolTip = status.detail
 
 proc syncControls(panel: KosmoAgentPanel) =
@@ -835,20 +836,21 @@ proc waitForAgentSessions*(panel: KosmoAgentPanel, timeoutMilliseconds = 60_000)
     sleep(1)
 
 proc `markdownStyle=`*(panel: KosmoAgentPanel, style: MarkdownStyle) =
-  var chat = style.gitHubReaderStyle()
+  let appearance = panel.effectiveAppearance()
+  panel.transcriptTheme = appearance.theme.generation()
+  var chat = style.compactReaderStyle()
+  chat.applyAppearanceColors(appearance)
   # A reply heading must never fold the following turns or tool rows.
   chat.staticHeadings = true
-  chat.headingColor = style.strongColor
+  chat.headingColor = chat.strongColor
   chat.mutedLinkPrefix = AgentLinkPrefix
-  chat.mutedColor = style.textColor
-  chat.mutedColor.a *= 0.78'f32
   chat.justifiesParagraphs = false
-  chat.quoteColor = style.textColor
-  chat.quoteBackgroundColor = style.linkColor
+  chat.quoteColor = chat.textColor
+  chat.quoteBackgroundColor = chat.linkColor
   chat.quoteBackgroundColor.a *= 0.11'f32
-  chat.ruleColor = style.linkColor
+  chat.ruleColor = chat.linkColor
   chat.ruleColor.a *= 0.6'f32
-  chat.codeBlockStyle.outlineColor = style.textColor
+  chat.codeBlockStyle.outlineColor = chat.textColor
   chat.codeBlockStyle.outlineColor.a *= 0.15'f32
   chat.codeBlockStyle.outlineWidth = 1
   chat.codeBlockStyle.cornerRadius = 8
@@ -930,26 +932,17 @@ protocol AgentLayout of ViewLayoutProtocol:
       inset = min(12.0'f32, bounds.size.width * 0.05'f32)
       gap = min(8.0'f32, bounds.size.width * 0.03'f32)
       availableWidth = max(bounds.size.width - inset * 2, 0)
-      # Reserve one status area so changing activity never moves the controls.
-      statusWidth = min(100.0'f32, availableWidth * 0.24'f32)
-      spinnerWidth = (if panel.workingIndicator.animating: 22.0'f32 else: 0.0'f32)
-      textWidth = min(
-        panel.statusLabel.sizeThatFits().width, max(0.0'f32, statusWidth - spinnerWidth)
-      )
       refreshWidth = min(36.0'f32, availableWidth * 0.1)
       refreshX = bounds.size.width - inset - refreshWidth
       latestWidth = (if bounds.size.width >= 460: 72.0'f32 else: 0.0'f32)
       latestX = refreshX - gap - latestWidth
-      statusX = latestX - gap - statusWidth
+      actionsX = (if latestWidth > 0: latestX else: refreshX)
       filterWidth = min(125.0'f32, availableWidth * 0.26)
       sessionX = inset + filterWidth + gap
-      sessionWidth = max(statusX - gap - sessionX, 0)
+      sessionWidth = max(actionsX - gap - sessionX, 0)
     panel.latestButton.hidden = latestWidth == 0
     panel.filterButton.setFrameFromLayout(rect(inset, 8, filterWidth, 28))
     panel.sessionButton.setFrameFromLayout(rect(sessionX, 8, sessionWidth, 28))
-    let textX = statusX + (statusWidth - textWidth + spinnerWidth) / 2
-    panel.workingIndicator.setFrameFromLayout(rect(textX - spinnerWidth, 13, 18, 18))
-    panel.statusLabel.setFrameFromLayout(rect(textX, 8, textWidth, 28))
     panel.latestButton.setFrameFromLayout(rect(latestX, 8, latestWidth, 28))
     panel.refreshButton.setFrameFromLayout(rect(refreshX, 8, refreshWidth, 28))
     panel.historyPane.hidden = bounds.size.width < ChatSplitMinimumWidth
@@ -966,6 +959,8 @@ protocol AgentLayout of ViewLayoutProtocol:
         0, min(292.0'f32, bounds.size.width * 0.31'f32)
       )
       panel.initialDividerSet = true
+    if panel.transcriptTheme != panel.effectiveAppearance().theme.generation():
+      panel.markdownStyle = panel.markdownView.markdownStyle()
     panel.composer.syncComposerStyle()
 
 protocol ChatHistoryLayout of ViewLayoutProtocol:
@@ -995,16 +990,31 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
       gap = min(8.0'f32, bounds.size.width * 0.03'f32)
       composerWidth = max(0.0'f32, bounds.size.width - 2 * inset)
       sendWidth = min(74.0'f32, composerWidth * 0.25'f32)
-      newWidth = min(114.0'f32, composerWidth * 0.42'f32)
       rowY = bounds.size.height - 38
       height = min(
         74.0'f32, max(32.0'f32, (bounds.size.height + ChatToolbarHeight) * 0.12'f32)
       )
       composerY = rowY - 6 - height
       queueWidth = (if panel.sending: sendWidth + gap else: 0.0'f32)
-      labelWidth =
-        max(0.0'f32, composerWidth - sendWidth - newWidth - queueWidth - 3 * gap)
       right = bounds.size.width - inset
+      actionX = right - sendWidth - queueWidth
+      # Keep the spinner beside Queue (or Send), even when only the icon fits.
+      spinnerSize = (
+        if panel.workingIndicator.animating: min(18.0'f32, composerWidth * 0.15'f32)
+        else: 0.0'f32
+      )
+      spinnerX = actionX - gap - spinnerSize
+      newWidth = min(
+        min(114.0'f32, composerWidth * 0.42'f32), max(0.0'f32, spinnerX - gap - inset)
+      )
+      statusRight = spinnerX - (if spinnerSize > 0: gap else: 0.0'f32)
+      statusWidth = panel.statusLabel.sizeThatFits().width
+      showStatus =
+        panel.statusLabel.text.len > 0 and
+        statusRight - statusWidth >= inset + newWidth + gap
+      statusX = statusRight - (if showStatus: statusWidth else: 0.0'f32)
+      labelX = inset + newWidth + 2 * gap
+      labelWidth = max(0.0'f32, statusX - gap - labelX)
       pendingHeight = (if panel.pending.prompts.len > 0: 34.0'f32 else: 0.0'f32)
     panel.queueButton.setFrameFromLayout(
       rect(right - 2 * sendWidth - gap, rowY, sendWidth, 28)
@@ -1024,8 +1034,11 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
     panel.composer.setFrameFromLayout(rect(inset, composerY, composerWidth, height))
     panel.newChatButton.setFrameFromLayout(rect(inset, rowY, newWidth, 28))
     panel.composerLabel.hidden = labelWidth < 64
-    panel.composerLabel.setFrameFromLayout(
-      rect(inset + newWidth + 2 * gap, rowY, labelWidth, 28)
+    panel.composerLabel.setFrameFromLayout(rect(labelX, rowY, labelWidth, 28))
+    panel.statusLabel.hidden = not showStatus
+    panel.statusLabel.setFrameFromLayout(rect(statusX, rowY, statusWidth, 28))
+    panel.workingIndicator.setFrameFromLayout(
+      rect(spinnerX, rowY + (28 - spinnerSize) / 2, spinnerSize, spinnerSize)
     )
     panel.sendButton.setFrameFromLayout(
       rect(bounds.size.width - inset - sendWidth, rowY, sendWidth, 28)
@@ -1350,12 +1363,13 @@ proc newKosmoAgentPanel*(
   for view in [
     View(result.markdownView), result.composer, result.composerLabel, result.sendButton,
     result.newChatButton, result.pendingButton, result.queueButton, result.editButton,
-    result.removeButton, result.resumeButton,
+    result.removeButton, result.resumeButton, result.statusLabel,
+    result.workingIndicator,
   ]:
     conversation.addSubview(view)
   for view in [
-    View(result.filterButton), result.sessionButton, result.workingIndicator,
-    result.statusLabel, result.refreshButton, result.latestButton, result.chatSplit,
+    View(result.filterButton), result.sessionButton, result.refreshButton,
+    result.latestButton, result.chatSplit,
   ]:
     result.addSubview(view)
   result.pendingButton.accessibilityIdentifier = "kosmo.agent.pending"

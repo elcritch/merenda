@@ -60,7 +60,8 @@ protocol ChatListCells of TableViewDelegate:
   ): View =
     if row notin 0 ..< list.entries.len:
       return
-    let cell = ChatRow(title: newLabel(), detail: newStatusLabel())
+    let cell = ChatRow(title: newLabel(), detail: newLabel())
+    cell.detail.alphaValue = 0.78
     cell.initViewFields()
     discard cell.withProtocol(ChatRowLayout)
     cell.addSubview(cell.title)

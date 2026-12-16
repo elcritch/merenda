@@ -390,7 +390,10 @@ suite "Kosmo Claude sessions tab":
     panel.layoutSubtreeIfNeeded()
     check spinner.progressIndicatorStyle == pisSpinning
     check spinner.animating and not spinner.isHidden
-    check spinner.frame().minX >= picker.maxX
+    check spinner.superview() == panel.sendButton.superview()
+    check spinner.frame().maxX < panel.sendButton.frame().minX
+    check spinner.frame().minY >= panel.sendButton.frame().minY
+    check spinner.frame().maxY <= panel.sendButton.frame().maxY
     check panel.sessionButton.frame() == picker
     clock.tick(initDuration(milliseconds = 250))
     let phase = spinner.animationPhase

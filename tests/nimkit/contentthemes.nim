@@ -47,6 +47,31 @@ suite "NimKit content themes":
       check terminal.palette.background == palette.background.toColor()
       check terminal.palette.colors[5] == palette.keyword.toColor()
 
+  test "interface Markdown keeps text and code readable on themed paper":
+    var style = initMarkdownStyle()
+    style.bodyFontSize = 21
+    for theme in [
+      initAquaTheme(),
+      initPeachyTheme(),
+      initDarkBSDTheme(),
+      initMacOSTheme(),
+      initMacOSDarkTheme(),
+      initSeafoamTheme(),
+      initSeafoamDarkTheme(),
+      initSynthwave83Theme(),
+      initPunchTheme(),
+      initMacOSAdaptiveTheme(initContentPalette()),
+    ]:
+      let appearance = initAppearance(theme)
+      style.applyAppearanceColors(appearance)
+      check style.bodyFontSize == 21
+      let paper = style.backgroundColor
+      check paper.a == 1
+      for ink in [style.textColor, style.linkColor, style.codeColor, style.mutedColor]:
+        check contrast(paper, ink) >= 4.5
+      for ink in style.syntaxTokenColors:
+        check contrast(style.codeBlockStyle.backgroundColor, ink) >= 4.5
+
   test "loads TOML palettes and rejects invalid recognized colors":
     let root = createTempDir("nimkit-contentthemes-", "")
     defer:

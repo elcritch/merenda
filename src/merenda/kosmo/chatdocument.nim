@@ -78,7 +78,7 @@ proc editRow(edit: AgentEdit, root: string): string =
     result = label & " · " & edit.editLabel()
   result.add "  \n"
 
-func fenced(text: string): string =
+func fenced(text: string, language = ""): string =
   # A tool may print arbitrary Markdown, including closing fences and links.
   var width = 3
   var run: int
@@ -89,7 +89,7 @@ func fenced(text: string): string =
     else:
       run = 0
   let fence = "`".repeat(width)
-  fence & "\n" & text & "\n" & fence & "\n\n"
+  fence & language & "\n" & text & "\n" & fence & "\n\n"
 
 func disclosure(expanded: bool): string =
   if expanded: "  ⌄" else: "  ›"
@@ -139,11 +139,15 @@ proc commandRow(command: ChatCommand, key: string, expanded: OpenCommands): stri
     "[" & label & disclosure(key in expanded) & "](" & AgentCommandLinkPrefix & key &
     ")  \n"
   if key in expanded:
+    result.add "\n"
     var body: string
     if command.input.len > 0:
-      body =
-        (if command.shell: "$ " else: "") & command.input.truncated(CommandDetailBytes) &
-        "\n\n"
+      let input = command.input.truncated(CommandDetailBytes)
+      if command.shell:
+        # Keep the source copyable and let Matter classify just the command.
+        result.add fenced(input, "sh")
+      else:
+        body = input & "\n\n"
     if command.output.len == 0:
       body.add (
         if command.status == "Running": "Waiting for a result…"
@@ -153,7 +157,7 @@ proc commandRow(command: ChatCommand, key: string, expanded: OpenCommands): stri
       body.add command.output.truncated(CommandDetailBytes).strip(leading = false)
       if command.output.len > CommandDetailBytes:
         body.add "\n[Output truncated]"
-    result.add "\n" & fenced(body)
+    result.add fenced(body)
 
 proc assistantMarkdown(text: string): string =
   ## Close an unfinished code fence in a live message so it cannot consume

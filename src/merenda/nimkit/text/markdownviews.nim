@@ -5546,31 +5546,86 @@ proc `markdownStyle=`*(view: MarkdownView, style: MarkdownStyle) =
   view.applyMarkdownStyle()
   view.renderCurrentMarkdownDocument()
 
+proc applyReaderColors(
+    style: var MarkdownStyle,
+    paper, text, heading, emphasis, link, code, muted, number: Color,
+) =
+  style.backgroundColor = paper
+  style.textColor = text
+  style.headingColor = heading
+  style.strongColor = text
+  style.emphasisColor = emphasis
+  style.linkColor = link
+  style.codeColor = code
+  style.quoteColor = muted
+  style.mutedColor = muted
+  style.ruleColor = muted
+  style.codeBlockStyle.backgroundColor = codeBlockShade(paper, text)
+  style.codeBlockStyle.outlineColor = muted
+  for token in SyntaxTokenClass:
+    style.syntaxTokenColors[token] = text
+  style.syntaxTokenColors[stcKeyword] = emphasis
+  style.syntaxTokenColors[stcIdentifier] = heading
+  style.syntaxTokenColors[stcString] = code
+  style.syntaxTokenColors[stcNumber] = number
+  style.syntaxTokenColors[stcComment] = muted
+  style.syntaxTokenColors[stcOperator] = link
+  style.syntaxTokenColors[stcPreprocessor] = emphasis
+
 proc applyContentTheme*(style: var MarkdownStyle, theme: ContentTheme) =
   ## Apply colors while preserving the reader's fonts and layout settings.
   let p = theme.palette
-  style.backgroundColor = p.background.toColor()
-  style.textColor = p.foreground.toColor()
-  style.headingColor = p.functionName.toColor()
-  style.strongColor = p.foreground.toColor()
-  style.emphasisColor = p.keyword.toColor()
-  style.linkColor = p.cyan.toColor()
-  style.codeColor = p.stringLiteral.toColor()
-  style.quoteColor = p.comment.toColor()
-  style.mutedColor = p.comment.toColor()
-  style.ruleColor = p.comment.toColor()
-  style.codeBlockStyle.backgroundColor =
-    codeBlockShade(style.backgroundColor, style.textColor)
-  style.codeBlockStyle.outlineColor = p.comment.toColor()
-  for token in SyntaxTokenClass:
-    style.syntaxTokenColors[token] = style.textColor
-  style.syntaxTokenColors[stcKeyword] = p.keyword.toColor()
-  style.syntaxTokenColors[stcIdentifier] = p.functionName.toColor()
-  style.syntaxTokenColors[stcString] = p.stringLiteral.toColor()
-  style.syntaxTokenColors[stcNumber] = p.yellow.toColor()
-  style.syntaxTokenColors[stcComment] = p.comment.toColor()
-  style.syntaxTokenColors[stcOperator] = p.cyan.toColor()
-  style.syntaxTokenColors[stcPreprocessor] = p.keyword.toColor()
+  style.applyReaderColors(
+    p.background.toColor(),
+    p.foreground.toColor(),
+    p.functionName.toColor(),
+    p.keyword.toColor(),
+    p.cyan.toColor(),
+    p.stringLiteral.toColor(),
+    p.comment.toColor(),
+    p.yellow.toColor(),
+  )
+
+func readableOn(ink, paper: Color): Color =
+  # Button accents can be too faint for small text. Move only as far toward
+  # black or white as needed, retaining the theme's hue.
+  result = paper.blended(ink, ink.a)
+  if contrastRatio(result, paper) >= 4.5'f32:
+    return
+  let endpoint = (
+    if paper.relativeLuminance() > 0.179'f32: color(0, 0, 0, 1)
+    else: color(1, 1, 1, 1)
+  )
+  var low = 0.0'f32
+  var high = 1.0'f32
+  for _ in 0 ..< 12:
+    let middle = (low + high) / 2
+    if contrastRatio(result.blended(endpoint, middle), paper) < 4.5'f32:
+      low = middle
+    else:
+      high = middle
+  result = result.blended(endpoint, high)
+
+proc applyAppearanceColors*(style: var MarkdownStyle, appearance: Appearance) =
+  ## Use the interface palette for embedded Markdown, preserving typography.
+  ## Themes may override --reader-text-color, --reader-link-color and
+  ## --reader-code-color independently of text fields and button accents.
+  let
+    view = controlStyle(srView)
+    fallback = appearance.resolveColor(view, StyleBackgroundColor, MarkdownPaperColor)
+    background =
+      appearance.resolveFill(view, fill(fallback), StyleBackgroundFill).centerColor()
+    paper = color(background.r, background.g, background.b, 1)
+    field = appearance.resolveTextFieldStyle(controlStyle(srTextField)).text.color
+    text = appearance.colorToken("reader.text.color", field).readableOn(paper)
+    blockFill = codeBlockShade(paper, text)
+    accent = appearance.colorToken("accent", text)
+    secondary = appearance.colorToken("accent.pressed", accent)
+    link = appearance.colorToken("reader.link.color", accent).readableOn(blockFill)
+    code = appearance.colorToken("reader.code.color", secondary).readableOn(blockFill)
+    muted = paper.blended(text, 0.74'f32).readableOn(blockFill)
+  style.applyReaderColors(paper, text, link, link, link, code, muted, code)
+  style.quoteBackgroundColor = color(0, 0, 0, 0)
 
 proc `contentTheme=`*(view: MarkdownView, theme: ContentTheme) =
   var style = view.markdownStyle()

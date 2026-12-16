@@ -143,6 +143,13 @@ For `box`, `color` styles the group title. Bundled themes default
 `--box-text-color` to `--text-field-text-color`, so captions follow the active
 palette. Override the token or use `box { color: ...; }` to style captions separately.
 
+For embedded Markdown, `style.applyAppearanceColors(appearance)` uses the
+window background, text field foreground, `--accent` for links, and
+`--accent-pressed` for inline code. Set `--reader-text-color`,
+`--reader-link-color`, or `--reader-code-color` in `:root` to tune those
+colors independently. NimKit adjusts low-contrast accents for readability
+and keeps the reader’s fonts and layout. Kosmo uses this for agent chats.
+
 Shadow syntax is `[inset] x y [blur [spread]] [color]`. Offsets, spread and
 focus-ring inset may be negative; ordinary padding, blur, border width, size
 and corner radii may not. Nonfinite lengths are rejected.

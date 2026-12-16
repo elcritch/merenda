@@ -47,6 +47,15 @@ suite "Kosmo live chat":
       check panel.workingIndicator.animating
       check not panel.sendMessage()
       check panel.sendButton.title == "Stop"
+      for width in [340.0'f32, 960.0'f32]:
+        panel.frame = rect(0, 0, width, 560)
+        panel.layoutSubtreeIfNeeded()
+        let spinner = panel.workingIndicator.frame()
+        check not panel.queueButton.isHidden
+        check spinner.size.width > 0
+        check spinner.minX > panel.newChatButton.frame().maxX
+        check spinner.maxX < panel.queueButton.frame().minX
+        check panel.queueButton.frame().maxX < panel.sendButton.frame().minX
       require panel.waitForReply()
       check panel.session.id == "codex-123"
       check panel.session.prompts[^1].text == message
