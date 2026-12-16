@@ -254,7 +254,7 @@ proc parseClaudeSession*(content: string, path = ""): AgentSession =
 proc readClaudeSession*(path: string): AgentSession =
   ## Keep visible content and tool details, discarding the raw JSON records.
   try:
-    if not path.isRegularFile():
+    if not path.fileExists():
       raise newException(IOError, "Not a regular file: " & path)
     var reader = initClaudeReader(path)
     let file = open(path)
@@ -305,9 +305,9 @@ proc listClaudeSessions*(
     if kind notin {pcFile, pcLinkToFile} or not path.endsWith(".jsonl"):
       continue
     try:
-      if not path.isRegularFile():
-        continue
       let info = getFileInfo(path, followSymlink = true)
+      if info.kind != pcFile or info.isSpecial:
+        continue
       result.add AgentSessionSummary(
         id: path.splitFile().name,
         path: path,

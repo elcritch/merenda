@@ -1,7 +1,6 @@
 ## Decode local raster files on a worker. SVG uses Kosmo's editable diagram view.
 import std/[os, strutils]
 from pkg/pixie import Image, decodeImage, decodeImageDimensions
-import ./filesystem/filekinds
 when defined(macosx):
   import ./private/macosimages
 
@@ -25,7 +24,7 @@ func isRasterImagePath*(path: string): bool =
 
 proc readRasterImage*(path: string): DecodedImage =
   try:
-    if not path.isRegularFile():
+    if not path.fileExists():
       result.error = "Image file is unavailable."
       return
     let file = open(path, fmRead)

@@ -1,8 +1,6 @@
 ## Shared values and transcript utilities for local coding agents.
 import std/[json, os, strutils, times]
 import threading/smartptrs
-import ../filesystem/filekinds
-export filekinds
 
 const
   AgentSessionListLimit* = 30

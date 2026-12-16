@@ -46,7 +46,7 @@ proc scan(index: var CodexIndex, dir: string, depth: int) =
   for kind, path in walkDir(dir):
     if kind == pcDir and depth < 3:
       index.scan(path, depth + 1)
-    elif kind == pcFile and path.endsWith(".jsonl") and path.isRegularFile():
+    elif kind == pcFile and path.endsWith(".jsonl") and path.fileExists():
       if path notin index.headers:
         let stamp = fileStamp(path)
         try:
@@ -104,7 +104,7 @@ proc userText(item: JsonNode): string =
 
 proc title(path: string): string =
   try:
-    if not path.isRegularFile():
+    if not path.fileExists():
       return
     for line in lines(path):
       if "UserMessage" in line or "user_message" in line:
@@ -120,7 +120,7 @@ proc listCodexSessions*(
     index: var CodexIndex, limit = AgentSessionListLimit
 ): seq[AgentSessionSummary] =
   for path, id in index.matching:
-    if not path.isRegularFile():
+    if not path.fileExists():
       continue
     let stamp = fileStamp(path)
     result.add AgentSessionSummary(
@@ -293,7 +293,7 @@ proc consume(reader: var CodexReader, line: string) =
 proc readCodexSession*(reader: var CodexReader, path: string): AgentSession =
   ## Retain only complete records across appends. Retry a partial last line.
   try:
-    if not path.isRegularFile():
+    if not path.fileExists():
       raise newException(IOError, "Not a regular file: " & path)
     let stamp = fileStamp(path)
     if reader.session.path != path or
