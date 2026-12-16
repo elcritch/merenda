@@ -37,6 +37,7 @@ type
   ChatScroll = enum
     csKeep
     csEnd
+    csArrival
 
   AgentRequestControl = object
     cancelled: Atomic[bool]
@@ -84,7 +85,11 @@ type
     groups: HashSet[string]
     revealLink: string
     pendingScroll: ChatScroll
-    savedOffset: Point
+    expectedY: float32
+    previousLength: int
+    arrival: Animation
+    arrivalStart: float32
+    arrivalRange: TextRange
     scrollVersion: uint64
     refreshButton*: Button
     statusLabel: Label
@@ -351,28 +356,77 @@ proc revealAction(view: MarkdownView, link: string) =
       discard scroll.scrollRectToVisible(rect(anchor.minX, anchor.minY, 1, height))
       break
 
+proc cancelArrival(panel: KosmoAgentPanel) =
+  if panel.arrival.isRunning():
+    panel.arrival.stop()
+    panel.markdownView.textView().setTextOpacity(panel.arrivalRange, 1)
+
+proc followsLatest(panel: KosmoAgentPanel): bool =
+  let scroll = panel.markdownView.scrollView()
+  let y = scroll.contentOffset().y
+  not panel.search.searchVisible() and (
+    scroll.maximumContentOffset().y - y < 6 or (
+      (panel.arrival.isRunning() or panel.pendingScroll != csKeep) and
+      abs(y - panel.expectedY) < 1
+    )
+  )
+
+proc advanceArrival(panel: KosmoAgentPanel, progress: float32) {.slot.} =
+  let scroll = panel.markdownView.scrollView()
+  if panel.closed or abs(scroll.contentOffset().y - panel.expectedY) >= 1:
+    panel.cancelArrival()
+    return
+  let target = scroll.maximumContentOffset().y
+  let y =
+    panel.arrivalStart +
+    (target - panel.arrivalStart) * easeOutTiming().easedProgress(progress)
+  scroll.scrollTo(initPoint(0, y))
+  # The next chunk may already be parsing while this one is moving.
+  panel.expectedY = scroll.contentOffset().y
+  panel.markdownView.textView().setTextOpacity(panel.arrivalRange, progress)
+
+proc showLatest(panel: KosmoAgentPanel) =
+  let view = panel.markdownView
+  let scroll = view.scrollView()
+  let added = view.textStorage().len - panel.previousLength
+  let owner = panel.window()
+  if panel.pendingScroll == csArrival and added > 0 and owner of Window:
+    panel.arrivalRange = initTextRange(panel.previousLength, added)
+    panel.arrivalStart = scroll.contentOffset().y
+    panel.expectedY = panel.arrivalStart
+    if Window(owner).startAnimation(panel.arrival):
+      view.textView().setTextOpacity(panel.arrivalRange, 0)
+      return
+  scroll.scrollTo(initPoint(0, scroll.maximumContentOffset().y))
+
+proc positionTranscript(panel: KosmoAgentPanel): bool =
+  let view = panel.markdownView
+  view.layoutSubtreeIfNeeded()
+  if view.textView().layoutManager().isBackgroundLayoutPending():
+    return true
+  let scroll = view.scrollView()
+  panel.cancelArrival()
+  # A reader may have scrolled during the asynchronous parse. Never undo that.
+  if abs(scroll.contentOffset().y - panel.expectedY) < 1:
+    case panel.pendingScroll
+    of csKeep:
+      if panel.revealLink.len > 0:
+        view.revealAction(panel.revealLink)
+    of csEnd, csArrival:
+      panel.showLatest()
+  panel.pendingScroll = csKeep
+  panel.revealLink.setLen(0)
+
 proc documentReady(panel: KosmoAgentPanel) {.slot.} =
-  # Wait for the text view to resize to the final attributed layout.
+  # Apply the offset before the first frame of the new document is drawn.
+  if panel.closed or not panel.positionTranscript():
+    return
   let weak = panel.unsafeWeakRef()
   let version = panel.scrollVersion
   scheduleMainThreadWork(
     proc(): bool =
-      if weak.isNil or weak[].closed or weak[].scrollVersion != version:
-        return
-      let view = weak[].markdownView
-      view.layoutSubtreeIfNeeded()
-      if view.isMarkdownLayoutPending():
-        return true
-      let scroll = view.scrollView()
-      case weak[].pendingScroll
-      of csKeep:
-        scroll.scrollTo(weak[].savedOffset)
-        if weak[].revealLink.len > 0:
-          view.revealAction(weak[].revealLink)
-      of csEnd:
-        scroll.scrollTo(initPoint(0, scroll.maximumContentOffset().y))
-      weak[].pendingScroll = csKeep
-      weak[].savedOffset = scroll.contentOffset()
+      if not weak.isNil and not weak[].closed and weak[].scrollVersion == version:
+        return weak[].positionTranscript()
   )
 
 proc render(panel: KosmoAgentPanel, scroll: ChatScroll = csKeep, reveal = "") =
@@ -398,14 +452,19 @@ proc render(panel: KosmoAgentPanel, scroll: ChatScroll = csKeep, reveal = "") =
   if panel.markdownView.markdown() == source:
     return
   inc panel.scrollVersion
+  if scroll != csArrival:
+    panel.cancelArrival()
+  panel.previousLength = panel.markdownView.textStorage().len
   panel.pendingScroll = scroll
   panel.revealLink = reveal
-  panel.savedOffset = panel.markdownView.scrollView().contentOffset()
-  panel.markdownView.updateMarkdown(source)
+  panel.expectedY = panel.markdownView.scrollView().contentOffset().y
+  panel.markdownView.updateMarkdown(source, preserveVisibleLayout = true)
 
 proc jumpToLatest(panel: KosmoAgentPanel) =
+  panel.cancelArrival()
   let scroll = panel.markdownView.scrollView()
   scroll.scrollTo(initPoint(0, scroll.maximumContentOffset().y))
+  panel.expectedY = scroll.contentOffset().y
 
 proc toggleGroup(panel: KosmoAgentPanel, key: string): bool =
   if panel.positions.len == 0:
@@ -513,8 +572,7 @@ proc restoreDraft(editor: TextEditor, draft: string) =
 
 proc displayChat(panel: KosmoAgentPanel, session: AgentSession) =
   let sameSession = panel.hasSnapshot and panel.session.key == session.key
-  let scroll = panel.markdownView.scrollView()
-  let atEnd = scroll.maximumContentOffset().y - scroll.contentOffset().y < 6
+  let follow = panel.followsLatest()
   if not sameSession:
     panel.groups.clear()
     panel.expanded.clear()
@@ -542,8 +600,10 @@ proc displayChat(panel: KosmoAgentPanel, session: AgentSession) =
         if item.kind == ciCommand and item.command.id == panel.expanded[key]:
           retained[key] = item.command.id
     panel.expanded = move retained
-  let follow = not sameSession or (atEnd and not panel.search.searchVisible())
-  panel.render((if follow: csEnd else: csKeep))
+  let mode = (if not sameSession: csEnd
+  elif follow: csArrival
+  else: csKeep)
+  panel.render(mode)
 
 proc applySessions*(
     panel: KosmoAgentPanel,
@@ -713,6 +773,7 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
     return
   if panel.sending and not panel.stopping:
     emit panel.worker.driveChat(ChatRequest(), true)
+  panel.cancelArrival()
   panel.closed = true
   panel.sending = false
   panel.loading = false
@@ -1033,7 +1094,7 @@ proc sendMessage*(panel: KosmoAgentPanel): bool =
     text: prompt, timestamp: now().utc().format("yyyy-MM-dd'T'HH:mm:ss'Z'")
   )
   panel.positions = panel.session.chatPositions()
-  panel.render(csEnd)
+  panel.render(csArrival)
   emit panel.worker.driveChat(request, false)
   true
 
@@ -1058,16 +1119,11 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
     return
   panel.liveStatus = status
   if update.changed:
-    let scroll = panel.markdownView.scrollView()
-    let follow =
-      not panel.search.searchVisible() and (
-        panel.pendingScroll == csEnd or
-        scroll.maximumContentOffset().y - scroll.contentOffset().y < 6
-      )
+    let follow = panel.followsLatest()
     panel.session.prompts[^1].items.setLen(0)
     panel.session.prompts[^1].addReply(update.reply)
     panel.positions = panel.session.chatPositions()
-    panel.render((if follow: csEnd else: csKeep))
+    panel.render((if follow: csArrival else: csKeep))
   if update.done:
     panel.sending = false
     panel.stopping = false
@@ -1168,6 +1224,8 @@ proc newKosmoAgentPanel*(
   result.latestButton.toolTip = "Jump to the latest message in this chat"
   result.chatFilter.connect(textDidChange, result, filterChanged)
   result.chatList.connect(nimkitTables.selectionDidChange, result, chatSelected)
+  result.arrival = newAnimation(initDuration(milliseconds = 200))
+  result.arrival.connect(progressChanged, result, advanceArrival)
   result.markdownView.connect(markdownDidLayoutDocument, result, documentReady)
   result.sessionButton.accessibilityIdentifier = "kosmo.agent.session"
   result.statusLabel.accessibilityIdentifier = "kosmo.agent.status"

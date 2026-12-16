@@ -172,6 +172,8 @@ type
     xSelectionGranularity: TextSelectionGranularity
     xAllowsMultipleSelectedRanges: bool
     xSelectedRanges: seq[TextRange]
+    xOpacityRange: TextRange
+    xTextOpacity: float32
     xAllowsRectangularSelection: bool
     xRectangularSelection: TextRectSelection
     xTextColor: Color
@@ -498,10 +500,18 @@ proc invalidateTextViewIntrinsicContentSize(textView: TextView) =
   if textView.xPropagatesIntrinsicContentSizeChanges:
     textView.invalidateIntrinsicContentSize()
 
+proc setTextOpacity*(textView: TextView, range: TextRange, opacity: float32) =
+  ## Temporarily dim a range of glyphs without editing storage or invalidating layout.
+  ## Setting full opacity clears the effect, as does replacing the storage.
+  textView.xOpacityRange = (if opacity >= 1: TextRange() else: range)
+  textView.xTextOpacity = clamp(opacity, 0.0'f32, 1.0'f32)
+  textView.setNeedsDisplayInRenderSlot(TextViewportRenderSlot)
+
 proc `textStorage=`*(textView: TextView, storage: TextStorage) =
   let
     previousValue = textView.textViewStringValue()
     previousSelection = textView.textViewSelectedRange()
+  textView.xOpacityRange = TextRange()
   textView.xOwnsUndoStorage = false
   textView.xTextStorage =
     if storage.isNil:
@@ -2863,7 +2873,10 @@ proc nonzeroRevision(value: Hash): uint64 =
     result = 1
 
 proc glyphLineRevision(
-    layout: GlyphArrangement, glyphRange: Slice[int], storage: TextStorage
+    layout: GlyphArrangement,
+    glyphRange: Slice[int],
+    storage: TextStorage,
+    textView: TextView,
 ): uint64 =
   var value: Hash
   value = value !& hash(glyphRange.b - glyphRange.a + 1)
@@ -2915,7 +2928,10 @@ proc glyphLineRevision(
       let sourceIndex = layout.sourceRuneRange(glyphIndex).a
       if sourceIndex < int(run.range.location) or sourceIndex >= run.range.maxIndex:
         run = storage.attributeRunAt(sourceIndex)
-      let tint = run.attributes.foregroundColor
+      var tint = run.attributes.foregroundColor
+      if sourceIndex in
+          int(textView.xOpacityRange.location) ..< textView.xOpacityRange.maxIndex:
+        tint.a *= textView.xTextOpacity
       value = value !& hash((tint.r, tint.g, tint.b, tint.a))
   nonzeroRevision(!$value)
 
@@ -2924,9 +2940,12 @@ proc glyphLineArrangement(
     glyphRange: Slice[int],
     storage: TextStorage,
     revision: uint64,
+    textView: TextView,
 ): GlyphArrangement =
   result = owner.glyphArrangementView(glyphRange)
-  result.applyTextColors(storage, sourceOffset = glyphRange.a)
+  result.applyTextColors(
+    storage, glyphRange.a, textView.xOpacityRange, textView.xTextOpacity
+  )
   result.contentHash = cast[Hash](revision)
 
 func verticallyBuffered(source: Rect, screens: float32): Rect =
@@ -3045,10 +3064,11 @@ proc drawTextViewText*(textView: TextView, context: DrawContext) =
     for lineIndex, glyphRange in lineRanges:
       let
         slot = textLineRenderSlotId(lineIndex)
-        revision = layout.glyphLineRevision(glyphRange, displayStorage)
+        revision = layout.glyphLineRevision(glyphRange, displayStorage, textView)
       if context.beginRenderSlot(slot, revision):
         discard context.addText(
-          textRect, owner.glyphLineArrangement(glyphRange, displayStorage, revision)
+          textRect,
+          owner.glyphLineArrangement(glyphRange, displayStorage, revision, textView),
         )
 
 func firstFragmentEndingAfter(
@@ -3112,12 +3132,13 @@ proc drawTextViewTextInViewport*(
               0
           revision =
             if cachedRevision == 0:
-              layout.glyphLineRevision(glyphRange, displayStorage)
+              layout.glyphLineRevision(glyphRange, displayStorage, textView)
             else:
               cachedRevision
         if context.beginRenderSlot(slot, revision):
           discard context.addText(
-            textRect, owner.glyphLineArrangement(glyphRange, displayStorage, revision)
+            textRect,
+            owner.glyphLineArrangement(glyphRange, displayStorage, revision, textView),
           )
     inc index
 

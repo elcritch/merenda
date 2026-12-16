@@ -1948,6 +1948,34 @@ echo "fenced"
     scroll.contentOffset = initPoint(0, 24)
     check firstLineFill() == updatedFill
 
+  test "display opacity affects only the incoming runes and reuses layout":
+    let view = newMarkdownView("üser reply", frame = rect(0, 0, 360, 180))
+    require view.waitForMarkdownParsing()
+    discard view.buildRenderScene()
+    require view.waitForMarkdownLayout()
+    let text = view.textView()
+    let manager = text.layoutManager()
+    let layout = manager.glyphArrangementResource()
+    proc lineAlpha(): seq[uint8] =
+      for node in view.buildRenders()[DefaultDrawLevel].nodes:
+        if node.kind == nkText:
+          for span in node.textLayout.spanColors:
+            result.add span.color.a
+          break
+
+    let original = lineAlpha()
+    require original == @[255'u8]
+    let reply = initTextRange(5, 5)
+    text.setTextOpacity(reply, 0)
+    check lineAlpha() == @[255'u8, 0]
+    text.setTextOpacity(reply, 0.5)
+    let middle = lineAlpha()
+    require middle.len == 2
+    check middle[0] == 255 and middle[1] in 127'u8 .. 128'u8
+    text.setTextOpacity(reply, 1)
+    check lineAlpha() == original
+    check addr(manager.glyphArrangementResource()[]) == addr(layout[])
+
   test "fitting code blocks do not allocate embedded text views":
     let view =
       newMarkdownView("```nim\nlet count = 42\n```", frame = rect(0, 0, 600, 240))

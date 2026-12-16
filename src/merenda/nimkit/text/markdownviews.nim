@@ -378,6 +378,8 @@ type
     blocks: seq[DocBlock]
     nextBlock: int
     builder: MarkdownBuilder
+    replacement: MarkdownDocument
+    preparedLayout: TextLayoutManager
     attributes: TextAttributes
     wroteBlock: bool
     blockIndex: int
@@ -460,6 +462,7 @@ type
     xMarkdownViewportSnapshot: TextLayoutSnapshot
     xMarkdownLaidOutStorage: WeakRef[TextStorage]
     xSynchronousLayoutGeneration: uint64
+    xPreserveLayoutGeneration: uint64
     xMarkdownParseWorker: AgentProxy[MarkdownParseWorker]
     xMarkdownGeneration: uint64
     xActiveMarkdownGeneration, xActiveParseBytes, xActiveHighlightBytes: uint64
@@ -3838,7 +3841,10 @@ proc pruneMarkdownImageCache(view: MarkdownView, imageUrls: openArray[string]) =
     view.xPendingUrlAssets.del(url)
 
 proc applyMarkdownDocument(
-    view: MarkdownView, document: sink MarkdownDocument, synchronousLayout = false
+    view: MarkdownView,
+    document: sink MarkdownDocument,
+    synchronousLayout = false,
+    preparedLayout: TextLayoutManager = nil,
 ) =
   let textView = MarkdownTextView(view.textView())
   textView.codeBlockStyle = view.xMarkdownStyle.codeBlockStyle
@@ -3875,9 +3881,10 @@ proc applyMarkdownDocument(
       else:
         0.0'f32
     textView.textStorage = document.storage
-    textView.layoutManager().requestBackgroundLayout(
-      allowUncachedLayout = true, firstViewportHeight = viewportHeight
-    )
+    if not textView.layoutManager().adoptPreparedLayout(preparedLayout):
+      textView.layoutManager().requestBackgroundLayout(
+        allowUncachedLayout = true, firstViewportHeight = viewportHeight
+      )
     view.setNeedsLayout()
   else:
     view.textStorage = document.storage
@@ -4264,6 +4271,9 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
       generation != view.xMarkdownRenderJob.generation:
     return
 
+  if not view.xMarkdownRenderJob.preparedLayout.isNil and
+      view.xMarkdownRenderJob.preparedLayout.isBackgroundLayoutPending():
+    return true
   var job = move view.xMarkdownRenderJob
   let chunkStarted = getMonoTime()
   view.configureMarkdownImageLoaders(job.builder)
@@ -4323,14 +4333,37 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
 
   let
     rootGeneration = job.rootGeneration
-    document = toMarkdownDocument(move job.builder)
     ownerId = view.xDocumentOwner.markdownOwnerId()
     synchronousLayout =
       rootGeneration != 0 and rootGeneration == view.xSynchronousLayoutGeneration
+  if job.preparedLayout.isNil:
+    job.replacement = toMarkdownDocument(move job.builder)
+    let manager = view.textView().layoutManager()
+    # Keep drawing the previous storage, including its embedded blocks, while
+    # the shared worker pool shapes the replacement at the current width.
+    if rootGeneration != 0 and rootGeneration == view.xPreserveLayoutGeneration and
+        not synchronousLayout and view.xMarkdownCommittedGeneration != rootGeneration and
+        view.textStorage().len > 0 and job.replacement.storage.len > 0 and
+        manager.usesBackgroundLayout() and manager.hasLayoutForCurrentStorage() and
+        manager.delegate().isNil and manager.textLayoutBackend() of FigDrawTextTypesetter:
+      job.preparedLayout = newTextLayoutManager(
+        job.replacement.storage,
+        manager.textContainer(),
+        manager.alignment(),
+        manager.textStyle(),
+      )
+      job.preparedLayout.usesBackgroundLayout = true
+      job.preparedLayout.requestBackgroundLayout(allowUncachedLayout = true)
+      job.maximumChunkDuration =
+        max(job.maximumChunkDuration, getMonoTime() - chunkStarted)
+      view.xMarkdownRenderJob = move job
+      return true
   if synchronousLayout:
     view.xSynchronousLayoutGeneration = 0
   view.xActiveMarkdownRenderGeneration = 0
-  view.applyMarkdownDocument(document, synchronousLayout)
+  view.applyMarkdownDocument(
+    move job.replacement, synchronousLayout, job.preparedLayout
+  )
   if generation != view.xMarkdownRenderGeneration or view.xSuspended or
       rootGeneration != view.xMarkdownGeneration or
       view.xDocumentOwner.markdownOwnerId() != ownerId:
@@ -5126,6 +5159,7 @@ proc startMarkdownRetirement(view: MarkdownView): MarkdownRetirement =
           result.xItems.add MarkdownRetirementItem(manager: manager, ticket: ticket)
 
   capture(textView.layoutManager())
+  capture(view.xMarkdownRenderJob.preparedLayout)
   for presentation in textView.markdownCodeBlocks:
     if not presentation.textView.isNil:
       capture(presentation.textView.layoutManager())
@@ -5318,6 +5352,7 @@ proc updateMarkdown*(
     headingIdentifiers: openArray[string] = [],
     preserveHeadingState = false,
     initiallyCollapsedHeadings: openArray[string] = [],
+    preserveVisibleLayout = false,
 ) =
   ## Schedules a parse and atomically replaces the document when it completes.
   ## Supply unique, nonempty identifiers in top-level heading order to retain
@@ -5326,6 +5361,8 @@ proc updateMarkdown*(
   ## Identical source and identifiers leave the current document unchanged.
   ## `initiallyCollapsedHeadings` supplies defaults for previously unseen explicit
   ## heading identifiers. Preserved state includes headings temporarily filtered out.
+  ## With `preserveVisibleLayout`, keep the previous document visible while
+  ## preparing replacement glyphs on the background pool for live updates.
   let identifiers = @headingIdentifiers
   if not view.xSuspended and view.markdownSource() == source and
       view.xMarkdownHeadingIdentifiers == identifiers:
@@ -5350,6 +5387,8 @@ proc updateMarkdown*(
   view.xMarkdownHeadingIdentifiers = identifiers
   view.xMarkdown = source
   view.scheduleMarkdownParse()
+  if preserveVisibleLayout:
+    view.xPreserveLayoutGeneration = view.xMarkdownGeneration
 
 proc resumeMarkdown*(
     view: MarkdownView,

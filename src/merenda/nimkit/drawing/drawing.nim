@@ -649,7 +649,11 @@ proc fontStyleForAttributes(attributes: TextAttributes, style: TextStyle): FontS
   fs(font, fill(attributes.foregroundColor.rgba), paragraph)
 
 proc applyTextColors*(
-    layout: var GlyphArrangement, storage: TextStorage, sourceOffset = 0
+    layout: var GlyphArrangement,
+    storage: TextStorage,
+    sourceOffset = 0,
+    opacityRange = TextRange(),
+    opacity = 1.0'f32,
 ) =
   ## Refresh foreground fills without shaping text or copying glyph geometry.
   ## Shared layouts stay immutable: only this arrangement's span metadata changes.
@@ -673,7 +677,9 @@ proc applyTextColors*(
           layout.sourceRuneRange(glyphIndex).a
       if sourceIndex < int(run.range.location) or sourceIndex >= run.range.maxIndex:
         run = storage.attributeRunAt(sourceIndex)
-      let tint = run.attributes.foregroundColor
+      var tint = run.attributes.foregroundColor
+      if sourceIndex in int(opacityRange.location) ..< opacityRange.maxIndex:
+        tint.a *= opacity
       if glyphIndex > span.a and tint == previousColor:
         spans[^1].b = glyphIndex
       else:

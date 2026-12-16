@@ -371,6 +371,73 @@ suite "Kosmo Claude sessions tab":
     check "Turn 1 text" in visible()
     check "Newest prompt" in visible()
 
+  test "incoming turns keep a drawable transcript and follow it over 200 ms":
+    let
+      window = newWindow("Chat arrivals", frame = rect(0, 0, 980, 590))
+      panel = newKosmoClaudePanel("/work", reads = false)
+      view = panel.markdownView
+      scroll = view.scrollView()
+      manager = view.textView().layoutManager()
+      clock = window.animationScheduler()
+    defer:
+      panel.close()
+      window.close()
+    window.setContentView(panel)
+    panel.layoutSubtreeIfNeeded()
+    var session = ClaudeSession(id: "s", path: "/x/s.jsonl", title: "Live")
+    for index in 1 .. 18:
+      session.prompts.add ClaudePrompt(id: $index, text: "Turn " & $index)
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    panel.layoutSubtreeIfNeeded()
+    let start = scroll.contentOffset().y
+    require start > 0
+    require start == scroll.maximumContentOffset().y
+
+    session.prompts.add ClaudePrompt(id: "19", text: "A new turn")
+    panel.applySessions(@[], session)
+    var lostLayout = false
+    require waitFor(
+      proc(): bool =
+        panel.layoutSubtreeIfNeeded()
+        if not manager.hasLayoutForCurrentStorage():
+          lostLayout = true
+        not view.isMarkdownParsing() and not view.isMarkdownRendering() and
+          not manager.isBackgroundLayoutPending() and
+          "A new turn" in view.textStorage().stringValue()
+    )
+    check not lostLayout
+    check manager.snapshotBuildThreadId() != getThreadId()
+    check scroll.contentOffset().y == start
+    let finish = scroll.maximumContentOffset().y
+    require finish > start
+    clock.tick(initDuration(milliseconds = 100))
+    check scroll.contentOffset().y > start
+    check scroll.contentOffset().y < finish
+    clock.tick(initDuration(milliseconds = 100))
+    check scroll.contentOffset().y == finish
+
+    session.prompts[^1].addReply("Another reply")
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    clock.tick(initDuration(milliseconds = 50))
+    let halfway = scroll.contentOffset().y
+    require halfway > finish
+    session.prompts.add ClaudePrompt(id: "20", text: "Arriving during the animation")
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    check scroll.contentOffset().y == halfway
+    clock.tick(initDuration(milliseconds = 50))
+    check scroll.contentOffset().y > halfway
+    scroll.scrollTo(initPoint(0, 32))
+    clock.tick(initDuration(milliseconds = 150))
+    check scroll.contentOffset().y == 32
+    session.prompts.add ClaudePrompt(id: "21", text: "Stay here")
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    clock.tick(initDuration(milliseconds = 200))
+    check scroll.contentOffset().y == 32
+
   test "the tab lists prompts, opens edit diffs, and follows hook events":
     let
       config = createTempDir("kosmo-claude-tab-", "")
