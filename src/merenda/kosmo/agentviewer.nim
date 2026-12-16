@@ -27,6 +27,11 @@ const
   AgentRefreshDebounceInterval = initDuration(milliseconds = 150)
   ChatSplitMinimumWidth = 740.0'f32
   ChatToolbarHeight = 44.0'f32
+  ComposerDividerThickness = 6.0'f32
+  MinimumComposerHeight = 32.0'f32
+  MinimumTranscriptHeight = 100.0'f32
+  ComposerFooterHeight = 44.0'f32
+  ComposerExtraRowHeight = 34.0'f32
 
 type
   ChatScroll = enum
@@ -79,7 +84,8 @@ type
     pendingButton*: PopupMenuButton
     queueButton*, editButton*, removeButton*, resumeButton*: Button
     sessionButton*: PopupMenuButton
-    chatSplit*: SplitView
+    chatSplit*, composerSplit*: SplitView
+    initialComposerDividerSet: bool
     historyPane: ChatPane
     initialDividerSet: bool
     chatList*: ChatList
@@ -702,6 +708,7 @@ proc syncPending(panel: KosmoAgentPanel) =
   panel.editButton.title = (if editing: "Cancel" else: "Edit")
   panel.removeButton.hidden = count == 0
   panel.resumeButton.hidden = not panel.pending.paused
+  panel.composerSplit.superview().needsLayout = true
   panel.composer.superview().needsLayout = true
   panel.syncControls()
 
@@ -1082,10 +1089,10 @@ proc toggleToolbarFocus*(panel: KosmoAgentPanel, focused: Responder): bool =
   let window = Window(owner)
   var first: Control
   for control in [
-    Control(panel.filterButton), panel.chatFilter, panel.chatList, panel.olderButton,
-    panel.sessionButton, panel.latestButton, panel.refreshButton, panel.newChatButton,
-    panel.modelButton, panel.effortButton, panel.queueButton, panel.steerButton,
-    panel.sendButton,
+    Control(panel.filterButton), panel.sessionButton, panel.newChatButton,
+    panel.latestButton, panel.refreshButton, panel.chatFilter, panel.chatList,
+    panel.olderButton, panel.modelButton, panel.effortButton, panel.queueButton,
+    panel.steerButton, panel.sendButton,
   ]:
     if not control.isNil and not control.isHiddenOrHasHiddenAncestor():
       if focused == Responder(control):
@@ -1139,10 +1146,19 @@ protocol AgentLayout of ViewLayoutProtocol:
       actionsX = (if latestWidth > 0: latestX else: refreshX)
       filterWidth = min(125.0'f32, availableWidth * 0.26)
       sessionX = inset + filterWidth + gap
-      sessionWidth = max(actionsX - gap - sessionX, 0)
+      spaceForChatControls = max(actionsX - 2 * gap - sessionX, 0)
+      compactNewChat = spaceForChatControls < 300
+      newChatWidth = (
+        if compactNewChat: min(58.0'f32, spaceForChatControls * 0.45'f32)
+        else: 124.0'f32
+      )
+      sessionWidth = spaceForChatControls - newChatWidth
+      newChatX = sessionX + sessionWidth + gap
     panel.latestButton.hidden = latestWidth == 0
+    panel.newChatButton.title = (if compactNewChat: "+" else: "+ New chat")
     panel.filterButton.setFrameFromLayout(rect(inset, 8, filterWidth, 28))
     panel.sessionButton.setFrameFromLayout(rect(sessionX, 8, sessionWidth, 28))
+    panel.newChatButton.setFrameFromLayout(rect(newChatX, 8, newChatWidth, 28))
     panel.latestButton.setFrameFromLayout(rect(latestX, 8, latestWidth, 28))
     panel.refreshButton.setFrameFromLayout(rect(refreshX, 8, refreshWidth, 28))
     let hideHistory = bounds.size.width < ChatSplitMinimumWidth
@@ -1182,7 +1198,40 @@ protocol ChatHistoryLayout of ViewLayoutProtocol:
       rect(0, 42, size.width, max(0.0'f32, size.height - 42 - footer))
     )
 
+func compactComposer(width: float32): bool =
+  width - 2 * min(12.0'f32, width * 0.05'f32) < 420
+
+func pendingPromptRowHeight(panel: KosmoAgentPanel): float32 =
+  (if panel.pending.prompts.len > 0: ComposerExtraRowHeight else: 0.0'f32)
+
 protocol ChatConversationLayout of ViewLayoutProtocol:
+  method layoutSubviews(pane: ChatPane) =
+    if pane.panel.isNil:
+      return
+    let
+      panel = pane.panel{}
+      split = panel.composerSplit
+      bounds = pane.bounds()
+      available = max(0.0'f32, bounds.size.height - ComposerDividerThickness)
+      footer =
+        ComposerFooterHeight + panel.pendingPromptRowHeight() +
+        (if bounds.size.width.compactComposer(): ComposerExtraRowHeight else: 0.0'f32)
+      minComposer = footer + MinimumComposerHeight
+    split.setPaneSizeLimits(
+      0, min(MinimumTranscriptHeight, max(0.0'f32, available - minComposer))
+    )
+    split.setPaneSizeLimits(1, min(minComposer, available))
+    split.setFrameFromLayout(bounds)
+    if not panel.initialComposerDividerSet and available >= minComposer:
+      let initialHeight = clamp(
+        (bounds.size.height + ChatToolbarHeight) * 0.12'f32,
+        MinimumComposerHeight,
+        74.0'f32,
+      )
+      split.setPositionOfDivider(0, available - footer - initialHeight)
+      panel.initialComposerDividerSet = true
+
+protocol ChatComposerLayout of ViewLayoutProtocol:
   method layoutSubviews(pane: ChatPane) =
     if pane.panel.isNil:
       return
@@ -1203,47 +1252,36 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
       )
       actionX = right - sendWidth - (if followWidth > 0: followWidth + gap
       else: 0)
-      compact = composerWidth < 540
-      newWidth = min(114.0'f32, max(0.0'f32, actionX - inset - gap))
-      settingsX = (if compact: inset else: inset + newWidth + gap)
-      settingsY = (if compact: rowY - 34 else: rowY)
-      settingsWidth = (if compact: composerWidth else: actionX - gap - settingsX)
+      compact = bounds.size.width.compactComposer()
+      settingsY = (if compact: rowY - ComposerExtraRowHeight else: rowY)
+      settingsWidth = (if compact: composerWidth else: actionX - gap - inset)
       effortWidth = min(120.0'f32, settingsWidth * 0.43'f32)
       modelWidth = min(178.0'f32, max(0.0'f32, settingsWidth - effortWidth - gap))
-      effortX = settingsX + modelWidth + gap
-      labelX = (if compact: inset + newWidth + gap
-      else: effortX + effortWidth + gap)
+      effortX = inset + modelWidth + gap
+      labelX = (if compact: inset else: effortX + effortWidth + gap)
       labelWidth = max(0.0'f32, actionX - gap - labelX)
-      height = min(
-        74.0'f32, max(32.0'f32, (bounds.size.height + ChatToolbarHeight) * 0.12'f32)
-      )
-      composerY = settingsY - 6 - height
-      pendingHeight = (if panel.pending.prompts.len > 0: 34.0'f32 else: 0.0'f32)
+      pendingHeight = panel.pendingPromptRowHeight()
+      height = max(0.0'f32, settingsY - 6 - pendingHeight)
     panel.queueButton.setFrameFromLayout(rect(actionX, rowY, followWidth, 28))
     panel.steerButton.setFrameFromLayout(rect(actionX, rowY, followWidth, 28))
-    panel.modelButton.setFrameFromLayout(rect(settingsX, settingsY, modelWidth, 28))
+    panel.modelButton.setFrameFromLayout(rect(inset, settingsY, modelWidth, 28))
     panel.effortButton.setFrameFromLayout(rect(effortX, settingsY, effortWidth, 28))
     if pendingHeight > 0:
-      let y = composerY - pendingHeight
       var x = right
       for button in [panel.removeButton, panel.editButton, panel.resumeButton]:
         if not button.isHidden:
           let width = min(74.0'f32, composerWidth * 0.20'f32)
           x -= width
-          button.setFrameFromLayout(rect(x, y, width, 28))
+          button.setFrameFromLayout(rect(x, 0, width, 28))
           x -= gap
       panel.pendingButton.setFrameFromLayout(
-        rect(inset, y, max(0.0'f32, x - inset), 28)
+        rect(inset, 0, max(0.0'f32, x - inset), 28)
       )
-    panel.composer.setFrameFromLayout(rect(inset, composerY, composerWidth, height))
-    panel.newChatButton.setFrameFromLayout(rect(inset, rowY, newWidth, 28))
+    panel.composer.setFrameFromLayout(rect(inset, pendingHeight, composerWidth, height))
     panel.composerLabel.hidden = labelWidth < 64
     panel.composerLabel.setFrameFromLayout(rect(labelX, rowY, labelWidth, 28))
     panel.sendButton.setFrameFromLayout(rect(right - sendWidth, rowY, sendWidth, 28))
     panel.workingIndicator.setFrameFromLayout(rect(6, 6, 16, 16))
-    panel.markdownView.setFrameFromLayout(
-      rect(0, 0, bounds.size.width, max(composerY - pendingHeight - 6, 0))
-    )
 
 protocol StopIndicatorHitTesting of ViewProtocol:
   method pointInside(indicator: ProgressIndicator, point: Point): bool =
@@ -1543,7 +1581,7 @@ proc newKosmoAgentPanel*(
         nil,
     ),
     composer: newTextEditor(richText = false),
-    newChatButton: newPopupMenuButton("New chat", newMenu("New chat")),
+    newChatButton: newPopupMenuButton("+ New chat", newMenu("New chat")),
     sendButton: newButton("Send"),
     steerButton: newPopupMenuButton("Steer", newMenu("Send follow-up")),
     modelButton: newPopupMenuButton("Model", newMenu("Model")),
@@ -1555,6 +1593,7 @@ proc newKosmoAgentPanel*(
     removeButton: newButton("Remove"),
     resumeButton: newButton("Resume"),
     chatSplit: newHorizontalSplitView(),
+    composerSplit: newVerticalSplitView(),
     chatList: newChatList(),
     chatFilter: newTextField(),
     latestButton: newButton("Latest"),
@@ -1594,6 +1633,8 @@ proc newKosmoAgentPanel*(
   result.composer.textView().accessibilityIdentifier = "kosmo.agent.message"
   result.composerLabel.accessibilityIdentifier = "kosmo.agent.progress"
   result.newChatButton.accessibilityIdentifier = "kosmo.agent.new"
+  result.newChatButton.accessibilityLabel = "New chat"
+  result.newChatButton.toolTip = "New chat"
   result.sendButton.accessibilityIdentifier = "kosmo.agent.send"
   result.composer.connect(textDidChange, result, composerChanged)
   result.chatFilter.placeholder = "Search chats"
@@ -1616,27 +1657,34 @@ proc newKosmoAgentPanel*(
   var weakPanel: BackRef[KosmoAgentPanel]
   weakPanel.target = result
   result.historyPane = ChatPane(panel: weakPanel)
-  let conversation = ChatPane(panel: weakPanel)
-  for pane in [result.historyPane, conversation]:
+  let
+    conversation = ChatPane(panel: weakPanel)
+    composerPane = ChatPane(panel: weakPanel)
+  for pane in [result.historyPane, conversation, composerPane]:
     pane.initViewFields()
     pane.clipsToBounds = true
   discard result.historyPane.withProtocol(ChatHistoryLayout)
   discard conversation.withProtocol(ChatConversationLayout)
+  discard composerPane.withProtocol(ChatComposerLayout)
+  result.composerSplit.accessibilityIdentifier = "kosmo.agent.composerSplit"
+  result.composerSplit.dividerThickness = ComposerDividerThickness
+  result.composerSplit.addPane(result.markdownView)
+  result.composerSplit.addPane(composerPane)
+  conversation.addSubview(result.composerSplit)
   result.chatSplit.accessibilityIdentifier = "kosmo.agent.split"
   result.chatSplit.addPane(result.historyPane, minSize = 170)
   result.chatSplit.addPane(conversation, minSize = 360)
   for view in [View(result.chatFilter), result.chatList, result.olderButton]:
     result.historyPane.addSubview(view)
   for view in [
-    View(result.markdownView), result.composer, result.composerLabel, result.sendButton,
-    result.newChatButton, result.pendingButton, result.queueButton, result.steerButton,
-    result.editButton, result.removeButton, result.resumeButton, result.modelButton,
-    result.effortButton,
+    View(result.composer), result.composerLabel, result.sendButton,
+    result.pendingButton, result.queueButton, result.steerButton, result.editButton,
+    result.removeButton, result.resumeButton, result.modelButton, result.effortButton,
   ]:
-    conversation.addSubview(view)
+    composerPane.addSubview(view)
   for view in [
-    View(result.filterButton), result.sessionButton, result.refreshButton,
-    result.latestButton, result.chatSplit,
+    View(result.filterButton), result.sessionButton, result.newChatButton,
+    result.latestButton, result.refreshButton, result.chatSplit,
   ]:
     result.addSubview(view)
   discard result.workingIndicator.withProtocol(StopIndicatorHitTesting)

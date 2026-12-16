@@ -7,14 +7,17 @@ history without signing in or running either client.
 ## Sending a message
 
 The message box receives keyboard focus when you open the tab.
-Choose **New chat** and pick **Claude Code** or **Codex**, or select an
-existing chat to continue it. Check the agent name in the chat selector.
+Choose **+ New chat** in the top toolbar and pick **Claude Code** or **Codex**,
+or select an existing chat to continue it. In narrow windows, the toolbar
+shows **+**. Check the agent name in the chat selector.
 If the project has no chats, the composer starts with Codex unless you
 filtered to Claude Code.
 
 - Type in the box below the conversation. Return inserts a line break.
   Click **Send** or press `⌘Return` on macOS or `Ctrl+Enter` elsewhere.
   Drafts stay with their chat while the tab is open.
+- Drag the handle between the conversation and the message box to resize
+  the box. In a long draft, the box scrolls as you move the caret.
 - Kosmo starts the installed [Codex app server](https://developers.openai.com/codex/app-server/)
   or [Claude Code](https://code.claude.com/docs/en/headless) in the project
   directory. Sign in to the client first. Sending a message uses that

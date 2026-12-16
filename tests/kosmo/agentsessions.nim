@@ -77,6 +77,30 @@ suite "Agent sessions":
     check "+new" in shown
     check not panel.openLink(AgentPromptLinkPrefix & "2")
 
+  test "New chat stays in the toolbar when the history is hidden":
+    let panel = newKosmoAgentPanel("/work", reads = false)
+    defer:
+      panel.close()
+    let button = panel.newChatButton
+    for (width, title) in [
+      (1000.0'f32, "+ New chat"), (340.0'f32, "+"), (1000.0'f32, "+ New chat")
+    ]:
+      panel.frame = rect(0, 0, width, 560)
+      panel.layoutSubtreeIfNeeded()
+      let frame = button.frame()
+      check button.title == title
+      check button.accessibilityLabel() == "New chat"
+      check button.toolTip == "New chat"
+      check button.superview() == panel
+      check panel.sessionButton.frame().maxX < frame.minX
+      check frame.maxX < panel.refreshButton.frame().minX
+      check frame.maxY < panel.chatSplit.frame().minY
+      if not panel.latestButton.isHidden:
+        check frame.maxX < panel.latestButton.frame().minX
+      require button.menu().len == 2
+      check button.menu()[ord(apClaude)].title() == $apClaude
+      check button.menu()[ord(apCodex)].title() == $apCodex
+
   test "dragging the history split resizes the transcript and composer together":
     let
       window = newWindow("Chat split", frame = rect(0, 0, 1000, 600))
@@ -110,6 +134,43 @@ suite "Agent sessions":
     panel.frame = original
     panel.layoutSubtreeIfNeeded()
     check abs(panel.chatList.frame().size.width - historyWidth - 80) < 1
+
+  test "dragging the composer divider resizes the input and keeps its draft":
+    let
+      window = newWindow("Chat composer split", frame = rect(0, 0, 620, 560))
+      panel = newKosmoAgentPanel("/work", reads = false)
+      split = panel.composerSplit
+    defer:
+      panel.close()
+      window.close()
+    window.setContentView(panel)
+    panel.layoutSubtreeIfNeeded()
+    panel.composer.stringValue = "An unfinished message"
+    let
+      initialHeight = panel.composer.frame().size.height
+      transcriptHeight = panel.markdownView.frame().size.height
+      sendOrigin = panel.sendButton.pointToWindow(initPoint(0, 0))
+
+    proc dragDivider(delta: float32) =
+      let
+        divider = split.dividerRect(0)
+        start = split.pointToWindow(
+          initPoint(divider.size.width / 2, divider.minY + divider.size.height / 2)
+        )
+        finish = initPoint(start.x, start.y + delta)
+      require window.mouseDownAt(start)
+      require window.mouseDraggedAt(finish)
+      require window.mouseUpAt(finish)
+      panel.layoutSubtreeIfNeeded()
+
+    dragDivider(-95)
+    check abs(panel.composer.frame().size.height - initialHeight - 95) < 1
+    check abs(panel.markdownView.frame().size.height - transcriptHeight + 95) < 1
+    check panel.sendButton.pointToWindow(initPoint(0, 0)) == sendOrigin
+    dragDivider(160)
+    check panel.composer.frame().size.height < initialHeight
+    check panel.composer.frame().size.height >= 31
+    check panel.composer.stringValue() == "An unfinished message"
 
   test "an open transcript follows interface changes independently of the preview palette":
     var preview = initMarkdownStyle()

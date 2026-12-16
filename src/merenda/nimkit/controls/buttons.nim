@@ -1,3 +1,4 @@
+import ./buttondrawing
 import ./controls
 from ./cells import nil
 import ../app/animations
@@ -28,7 +29,6 @@ type
 
 const CheckboxCheckmark = "✓"
 const ButtonHoverAnimationMs = 120
-const DefaultAquaButtonCornerRadius = 14.0'f32
 
 proc updateButtonLayoutPriorities(cell: ButtonCell) =
   let view = cell.controlView()
@@ -462,9 +462,6 @@ proc mixedMarkRect(rect: Rect): Rect =
     height,
   )
 
-func offsetRect(rect: Rect, dx, dy: float32): Rect =
-  rect(rect.origin.x + dx, rect.origin.y + dy, rect.size.width, rect.size.height)
-
 func mixFloat(a, b, progress: float32): float32 =
   a + (b - a) * progress.clampUnit()
 
@@ -563,72 +560,6 @@ proc pushButtonStyle(
 
 proc checkmarkTextRect(rect: Rect): Rect =
   rect.offsetRect(0.0'f32, -1.0'f32).inset(insets(-1.0'f32))
-
-func usesAquaChrome(style: ButtonStyle): bool =
-  style.chrome in [AquaChromeName, RubyAquaChromeName]
-
-func buttonFaceRadius(style: ButtonStyle, absoluteFrame: Rect): float32 =
-  result = style.box.cornerRadius
-  let halfHeight = absoluteFrame.size.height / 2.0'f32
-  let hasUniformRadius =
-    style.box.cornerRadii.topLeft == style.box.cornerRadius and
-    style.box.cornerRadii.topRight == style.box.cornerRadius and
-    style.box.cornerRadii.bottomLeft == style.box.cornerRadius and
-    style.box.cornerRadii.bottomRight == style.box.cornerRadius
-  if style.usesAquaChrome() and hasUniformRadius and (
-    abs(style.box.cornerRadius - DefaultAquaButtonCornerRadius) <= 0.001'f32 or
-    style.box.cornerRadius >= halfHeight
-  ):
-    result = halfHeight
-
-func buttonFaceCornerRadii(style: ButtonStyle, radius: float32): CornerRadii =
-  if radius != style.box.cornerRadius:
-    initCornerRadii(radius)
-  else:
-    style.box.cornerRadii
-
-func buttonFaceBox(style: ButtonStyle, absoluteFrame: Rect): ControlBoxStyle =
-  result = style.box
-  result.cornerRadius = style.buttonFaceRadius(absoluteFrame)
-  result.cornerRadii = style.buttonFaceCornerRadii(result.cornerRadius)
-
-proc drawPushButtonFace(
-    context: DrawContext,
-    absoluteFrame: Rect,
-    style: ButtonStyle,
-    states: set[WidgetState],
-) =
-  let chrome = chromeContext(style.chrome, crButton, cpFace, style.box.fill, states)
-  let
-    isAqua = style.usesAquaChrome()
-    radius = style.buttonFaceRadius(absoluteFrame)
-    cornerRadii = style.buttonFaceCornerRadii(radius)
-  context.drawChromeBacking(
-    chrome,
-    initChromeExtras(
-      context.renderParent(),
-      absoluteFrame,
-      cornerRadius = radius,
-      cornerRadii = cornerRadii,
-    ),
-  )
-  let buttonRoot = context.addRenderRectangle(
-    absoluteFrame,
-    context.appearance.chromeFill(chrome),
-    style.box.borderColor,
-    style.box.borderWidth,
-    radius,
-    style.box.shadows,
-    maskContent = not isAqua,
-    lightMaskContent = isAqua,
-    cornerRadii = cornerRadii,
-  )
-  context.drawChromeExtras(
-    chrome,
-    initChromeExtras(
-      buttonRoot, absoluteFrame, cornerRadius = radius, cornerRadii = cornerRadii
-    ),
-  )
 
 proc drawChoiceButtonCell*(
     context: DrawContext,
@@ -755,21 +686,7 @@ proc drawPushButtonCell*(
   if cell.xIcon.len > 0:
     context.drawButtonIcon(cell.xIcon, textRect, style.text.color)
     return
-  let title =
-    style.buttonCaption(cell.title()).clippedText(textRect.size.width, style.text)
-  if style.textHighlightColor.a > 0.0:
-    var highlightStyle = style.text
-    highlightStyle.color = style.textHighlightColor
-    context.addText(
-      textRect.offsetRect(0.0, 1.0), title, highlightStyle, alignment = taCenter
-    )
-  if style.textShadowColor.a > 0.0:
-    var shadowStyle = style.text
-    shadowStyle.color = style.textShadowColor
-    context.addText(
-      textRect.offsetRect(0.0, -0.6'f32), title, shadowStyle, alignment = taCenter
-    )
-  context.addText(textRect, title, style.text, alignment = taCenter)
+  context.drawPushButtonCaption(cell.title(), textRect, style)
 
 proc drawButtonCell*(
     context: DrawContext,
@@ -880,21 +797,7 @@ protocol DefaultButtonDrawing of ViewDrawingProtocol:
       if button.icon.len > 0:
         context.drawButtonIcon(button.icon, textRect, style.text.color)
         return
-      let title =
-        style.buttonCaption(button.title).clippedText(textRect.size.width, style.text)
-      if style.textHighlightColor.a > 0.0:
-        var highlightStyle = style.text
-        highlightStyle.color = style.textHighlightColor
-        context.addText(
-          textRect.offsetRect(0.0, 1.0), title, highlightStyle, alignment = taCenter
-        )
-      if style.textShadowColor.a > 0.0:
-        var shadowStyle = style.text
-        shadowStyle.color = style.textShadowColor
-        context.addText(
-          textRect.offsetRect(0.0, -0.6'f32), title, shadowStyle, alignment = taCenter
-        )
-      context.addText(textRect, title, style.text, alignment = taCenter)
+      context.drawPushButtonCaption(button.title, textRect, style)
 
 protocol DefaultButtonEvents of ResponderEventProtocol:
   method mouseEntered(button: Button, event: MouseEvent): bool =
