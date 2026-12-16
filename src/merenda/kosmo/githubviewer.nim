@@ -3,6 +3,7 @@
 import std/[atomics, monotimes, options, os, strutils, tables, times]
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
+import ../foundation/backrefs
 import ../foundation/urls
 import merenda/nimkit/core as nimkitCore
 import
@@ -11,6 +12,7 @@ import
 import ./dialogs
 import ./readerpresentation
 import ./themetargets
+import ./panehost
 import ./scrolling
 
 import ./[github, hintsmode, projecttabs, viewerbuttons, viewersearch, vscodegrammars]
@@ -35,7 +37,7 @@ type
   GitHubWorker = ref object of AgentActor
 
   GitHubLinkDelegate = ref object of DynamicAgent
-    panel: WeakRef[KosmoGitHubPanel]
+    panel: BackRef[KosmoGitHubPanel]
 
   GitHubLinkHandler* = proc(link: string): bool {.closure.}
 
@@ -385,6 +387,9 @@ proc close*(panel: KosmoGitHubPanel) {.slot.} =
   if panel.isNil or panel.closed:
     return
   panel.closed = true
+  panel.keyEquivalentHandler = nil
+  panel.linkHandler = nil
+  panel.diffHandler = nil
   panel.loading = false
   panel.refreshPending = false
   inc panel.generation
@@ -503,8 +508,9 @@ proc confirmMerge(
       style = asWarning,
       buttons = ["Cancel", title],
     )
-    weakPanel = panel.unsafeWeakRef()
     mergeResponse = alert.buttonResponse(1)
+  var weakPanel: BackRef[KosmoGitHubPanel]
+  weakPanel.target = panel
   alert.window.followDialogOwner(parent)
   var session: ModalSession
   alert.prepareForModal(
@@ -512,7 +518,7 @@ proc confirmMerge(
       app.endModalSession(session)
       alert.window.close()
       if response == mergeResponse and not weakPanel.isNil:
-        weakPanel[].startMerge(root, item, mergeMethod)
+        weakPanel{}.startMerge(root, item, mergeMethod)
   )
   session = app.beginModalSheet(parent, alert.window)
 
@@ -522,13 +528,14 @@ proc newMergeButton(
   result = newButton(mergeMethod.mergeTitle())
   result.accessibilityIdentifier = "kosmo.github.merge." & $number & "." & $mergeMethod
   result.enabled = not panel.loading and not panel.merging
-  let
-    action = actionSelector("kosmo.mergeGitHubPullRequest")
-    weakPanel = panel.unsafeWeakRef()
+  let action = actionSelector("kosmo.mergeGitHubPullRequest")
   result.action = action
-  result.target = newActionTarget(action) do(sender: DynamicAgent):
-    if not weakPanel.isNil:
-      weakPanel[].confirmMerge(number, mergeMethod)
+  result.target = newActionTarget(action, panel, (number, mergeMethod)) do(
+    panel: KosmoGitHubPanel,
+    context: tuple[number: int, mergeMethod: GitHubMergeMethod],
+    sender: DynamicAgent
+  ):
+    panel.confirmMerge(context.number, context.mergeMethod)
 
 proc layoutMergeButtons(panel: KosmoGitHubPanel, snapshot: TextLayoutSnapshot) =
   if not panel.repositoryBacked:
@@ -592,7 +599,7 @@ protocol GitHubLinks of TextViewDelegateProtocol:
       delegate: GitHubLinkDelegate, textView: TextView, link: string, range: TextRange
   ): bool =
     if not delegate.panel.isNil:
-      let panel = delegate.panel[]
+      let panel = delegate.panel{}
       if not panel.closed and link.startsWith(GitHubDiffLinkPrefix):
         for item in panel.snapshot.items:
           if item.kind == ghikPullRequest and item.number > 0 and
@@ -659,21 +666,23 @@ protocol GitHubLayout of ViewLayoutProtocol:
     )
 
 proc newGitHubFilterItem(
-    panel: WeakRef[KosmoGitHubPanel],
+    panel: KosmoGitHubPanel,
     title: string,
     kinds: set[GitHubItemKind] = {},
     state = ghsOpen,
 ): MenuItem =
-  # A separate call owns each captured selection; loop closures share locals.
   let action = actionSelector(sig"kosmo.selectGitHubFilter")
   result = newMenuItem(title, action)
   result.validates = false
-  result.target = newActionTarget(action) do(sender: DynamicAgent):
-    if not panel.isNil:
-      if kinds == {}:
-        panel[].selectFilter(state, panel[].kinds)
-      else:
-        panel[].selectFilter(panel[].state, kinds)
+  result.target = newActionTarget(action, panel, (state, kinds)) do(
+    panel: KosmoGitHubPanel,
+    filter: tuple[state: GitHubState, kinds: set[GitHubItemKind]],
+    sender: DynamicAgent
+  ):
+    if filter.kinds == {}:
+      panel.selectFilter(filter.state, panel.kinds)
+    else:
+      panel.selectFilter(panel.state, filter.kinds)
 
 protocol GitHubReaderPresentation of KosmoReaderPresentationProtocol:
   method readerThemeTarget(panel: KosmoGitHubPanel): Option[KosmoThemeTarget] =
@@ -766,7 +775,8 @@ proc newKosmoGitHubPanel(
     result.markdownView,
   ]:
     result.addSubview(view)
-  let weakPanel = result.unsafeWeakRef()
+  var weakPanel: BackRef[KosmoGitHubPanel]
+  weakPanel.target = result
   result.autoRefreshSwitch.accessibilityLabel = "Automatically refresh GitHub"
   result.autoRefreshSwitch.accessibilityIdentifier = "kosmo.github.autoRefresh"
   let intervalSeconds =
@@ -787,35 +797,32 @@ proc newKosmoGitHubPanel(
   )
   let keyHandler: DynamicMethod = proc(self: DynamicAgent, invocation: var Invocation) =
     let event = invocation.argsAs(KeyEvent)
-    if not weakPanel.isNil and not weakPanel[].closed:
-      if weakPanel[].search.handleSearchKey(event):
+    let panel = weakPanel{}
+    if not panel.isNil and not panel.closed:
+      if panel.search.handleSearchKey(event) or
+          panel.routeReaderPaneKey(event, panel.keyEquivalentHandler):
         invocation.setResult(true)
-      elif not weakPanel[].keyEquivalentHandler.isNil and
-          weakPanel[].keyEquivalentHandler(event):
-        invocation.setResult(true)
-      elif self == weakPanel[].markdownView:
-        invocation.setResult(
-          weakPanel[].markdownView.handleMarkdownNavigationKey(event)
-        )
+      elif self == panel.markdownView:
+        invocation.setResult(panel.markdownView.handleMarkdownNavigationKey(event))
   discard
     result.markdownView.replaceMethod(nimkitCore.performKeyEquivalent(), keyHandler)
   discard result.replaceMethod(nimkitCore.performKeyEquivalent(), keyHandler)
   let refreshAction = actionSelector(sig"kosmo.refreshGitHub")
   result.refreshButton.action = refreshAction
-  result.refreshButton.target = newActionTarget(refreshAction) do(sender: DynamicAgent):
-    if not weakPanel.isNil:
-      weakPanel[].refresh()
+  result.refreshButton.target = newActionTarget(refreshAction, result) do(
+    panel: KosmoGitHubPanel, sender: DynamicAgent
+  ):
+    panel.refresh()
   let autoRefreshAction = actionSelector(sig"kosmo.toggleGitHubAutoRefresh")
   result.autoRefreshSwitch.action = autoRefreshAction
-  result.autoRefreshSwitch.target = newActionTarget(autoRefreshAction) do(
-    sender: DynamicAgent
+  result.autoRefreshSwitch.target = newActionTarget(autoRefreshAction, result) do(
+    panel: KosmoGitHubPanel, sender: DynamicAgent
   ):
-    if not weakPanel.isNil:
-      if weakPanel[].autoRefreshSwitch.on:
-        weakPanel[].nextWorkspaceRefresh = MonoTime()
-        weakPanel[].scheduleRepositoryRefresh()
-      else:
-        weakPanel[].refreshPending = false
+    if panel.autoRefreshSwitch.on:
+      panel.nextWorkspaceRefresh = MonoTime()
+      panel.scheduleRepositoryRefresh()
+    else:
+      panel.refreshPending = false
   for kinds in [{ghikIssue, ghikPullRequest}, {ghikIssue}, {ghikPullRequest}]:
     let title =
       if kinds == {ghikIssue}:
@@ -824,16 +831,15 @@ proc newKosmoGitHubPanel(
         "Pull Requests"
       else:
         "Issues & PRs"
-    discard result.kindButton.menu().add(newGitHubFilterItem(weakPanel, title, kinds))
+    discard result.kindButton.menu().add(newGitHubFilterItem(result, title, kinds))
   for state in GitHubState:
     let title =
       case state
       of ghsOpen: "Open"
       of ghsClosed: "Closed"
       of ghsAll: "All States"
-    discard result.stateButton.menu().add(
-        newGitHubFilterItem(weakPanel, title, state = state)
-      )
+    discard
+      result.stateButton.menu().add(newGitHubFilterItem(result, title, state = state))
   result.applySnapshot(snapshot)
   if repositoryBacked:
     result.pool = newSigilThreadPool(workers = 1)

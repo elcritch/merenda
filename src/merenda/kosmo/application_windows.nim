@@ -1,7 +1,8 @@
 # Kosmo content views, window management, and application lifecycle.
 
 var
-  convenienceSessions {.threadvar.}: seq[KosmoWindowManager]
+  activeConvenienceSessions {.threadvar.}: seq[KosmoWindowManager]
+  sessionAppearanceObserver {.threadvar.}: nimkit.NotificationObserverToken
   knownSessions {.threadvar.}: seq[backrefs.BackRef[KosmoWindowManager]]
   adaptiveSession {.threadvar.}: backrefs.BackRef[KosmoWindowManager]
   sessionTerminationObserver {.threadvar.}: nimkit.NotificationObserverToken
@@ -12,12 +13,29 @@ proc openProject*(
   manager: KosmoWindowManager, path: string
 ): KosmoApplication {.discardable.}
 
+proc application*(manager: KosmoWindowManager): nimkit.Application =
+  if not manager.ownedApplication.isNil:
+    return manager.ownedApplication
+  manager.sessionApplication{}
+
+proc sessionAppearanceChanged(notification: nimkit.Notification)
+proc releaseTerminatingSessions(notification: nimkit.Notification)
+
 proc registerKnownSession(manager: KosmoWindowManager): bool =
   for index in countdown(knownSessions.high, 0):
     if knownSessions[index].isNil:
       knownSessions.delete(index)
     elif knownSessions[index]{} == manager:
       return
+  if sessionAppearanceObserver.id == 0:
+    let center = nimkit.sharedNotificationCenter()
+    sessionAppearanceObserver =
+      center.observe(nimkit.nkApplicationAppearanceDidChange, sessionAppearanceChanged)
+    sessionTerminationObserver =
+      center.observe(nimkit.nkApplicationWillTerminate, releaseTerminatingSessions)
+    sessionStoppedObserver = center.observe(
+      nimkit.nkApplicationDidStopWithoutWindows, releaseTerminatingSessions
+    )
   var reference: backrefs.BackRef[KosmoWindowManager]
   reference.target = manager
   knownSessions.add reference
@@ -43,73 +61,66 @@ proc forgetKnownSession(manager: KosmoWindowManager) =
     if knownSessions[index].isNil or knownSessions[index]{} == manager:
       knownSessions.delete(index)
 
-proc releaseConvenienceSession(manager: KosmoWindowManager) =
-  for index in countdown(convenienceSessions.high, 0):
-    if convenienceSessions[index] == manager:
-      convenienceSessions.delete(index)
-  if convenienceSessions.len == 0 and sessionTerminationObserver.id != 0:
-    discard sessionTerminationObserver.unregister()
+  if knownSessions.len == 0:
+    for token in [
+      sessionAppearanceObserver, sessionTerminationObserver, sessionStoppedObserver
+    ]:
+      discard token.unregister()
+    sessionAppearanceObserver = default(nimkit.NotificationObserverToken)
     sessionTerminationObserver = default(nimkit.NotificationObserverToken)
-    discard sessionStoppedObserver.unregister()
     sessionStoppedObserver = default(nimkit.NotificationObserverToken)
 
-proc releaseTerminatingSessions(notification: nimkit.Notification) =
-  var sessions: seq[KosmoWindowManager]
-  for manager in convenienceSessions:
-    if nimkit.DynamicAgent(manager.application) == notification.sender:
-      sessions.add manager
-  for manager in sessions:
-    manager.close()
+proc sessionsFor(sender: nimkit.DynamicAgent): seq[KosmoWindowManager] =
+  # Notification routes retain sender filters. Match through the weak registry
+  # instead, taking a snapshot because callbacks may close sessions.
+  for reference in knownSessions:
+    let manager = reference{}
+    if not manager.isNil and nimkit.DynamicAgent(manager.application) == sender:
+      result.add manager
 
-proc retainConvenienceSession(manager: KosmoWindowManager) =
-  if sessionTerminationObserver.id == 0:
-    sessionTerminationObserver = nimkit.sharedNotificationCenter().observe(
-        nimkit.nkApplicationWillTerminate, releaseTerminatingSessions
-      )
-    sessionStoppedObserver = nimkit.sharedNotificationCenter().observe(
-        nimkit.nkApplicationDidStopWithoutWindows, releaseTerminatingSessions
-      )
-  convenienceSessions.add manager
+proc releaseTerminatingSessions(notification: nimkit.Notification) =
+  for manager in sessionsFor(notification.sender):
+    if not manager.sessionApplication.isNil:
+      manager.close()
+
+proc activateConvenienceSession(manager: KosmoWindowManager) =
+  # Live frontends own their application, so it cannot own their manager too.
+  manager.application.releaseActionTarget(manager)
+  activeConvenienceSessions.add manager
+
+proc releaseActiveSession(manager: KosmoWindowManager) =
+  let index = activeConvenienceSessions.find(manager)
+  if index >= 0:
+    activeConvenienceSessions.delete(index)
 
 protocol KosmoContentCommandDispatch of nimkit.ResponderCommandDispatchProtocol:
   method dispatchCommand(
       content: KosmoContentView, args: nimkit.TryToPerformArgs
   ): bool =
+    let frontend = content.frontend{}
+    if frontend.isNil or frontend.xClosed:
+      return false
     let panelNumber = args.selector.focusPanelNumber()
     if panelNumber > 0:
-      if content.onFocusPanel.isNil:
-        return false
-      content.onFocusPanel(panelNumber)
+      discard frontend.dockController.focusPanel(panelNumber)
       return true
     case $args.selector.name
     of KosmoNewTerminalAction:
-      if content.onNewTerminal.isNil:
-        return false
-      content.onNewTerminal()
+      discard frontend.newTerminal()
     of KosmoShowTerminalAction:
-      if content.onShowTerminal.isNil:
-        return false
-      content.onShowTerminal()
+      discard frontend.showTerminal()
     of KosmoShowFileExplorerAction:
-      if content.onShowFileExplorer.isNil:
-        return false
-      content.onShowFileExplorer()
+      discard frontend.showFileExplorer()
     of KosmoRevealActiveFileAction:
-      if content.onRevealActiveFile.isNil:
-        return false
-      content.onRevealActiveFile()
+      discard frontend.revealActiveFile()
     of KosmoFindInFilesAction, KosmoReplaceInFilesAction:
-      if content.onFindInFiles.isNil:
-        return false
-      content.onFindInFiles($args.selector.name == KosmoReplaceInFilesAction)
+      discard frontend.showFindInFiles(
+        replacing = $args.selector.name == KosmoReplaceInFilesAction
+      )
     of KosmoQuickOpenAction:
-      if content.onQuickOpen.isNil:
-        return false
-      content.onQuickOpen()
+      discard frontend.showQuickOpen()
     of KosmoFocusToolbarAction:
-      if content.onFocusToolbar.isNil:
-        return false
-      return content.onFocusToolbar()
+      return frontend.dockController.focusToolToolbar()
     else:
       return false
     true
@@ -203,18 +214,16 @@ proc showQuickOpen*(frontend: KosmoApplication): bool {.discardable.} =
   ## Search project files or type `>` to run a Kosmo command.
   if frontend.isNil or frontend.quickOpenPanel.isNil or frontend.fileTree.isNil:
     return
-  let weakFrontend = frontend.unsafeWeakRef()
-  result = frontend.quickOpenPanel.present(
-    frontend.window,
-    frontend.fileTree.rootPaths,
-    proc(path: string) =
-      if weakFrontend.isNil:
-        return
-      let activeView = weakFrontend[].dockController.editorDestinationView()
+  result =
+    frontend.quickOpenPanel.present(frontend.window, frontend.fileTree.rootPaths, nil)
+
+protocol KosmoQuickOpenFiles of QuickOpenFileProtocol:
+  method openQuickFile(lifecycle: KosmoWindowLifecycle, path: string) =
+    let frontend = lifecycle.frontend{}
+    if not frontend.isNil and not frontend.xClosed:
+      let activeView = frontend.dockController.editorDestinationView()
       if not activeView.isNil:
         discard activeView.openFile(path)
-    ,
-  )
 
 func preferEditorPanes*(frontend: KosmoApplication): bool =
   ## Return whether new editor tabs prefer panes not displaying terminals.
@@ -824,7 +833,7 @@ proc showSettings*(frontend: KosmoApplication): bool {.discardable.} =
   if frontend.xSettingsWindow.isNil or frontend.xSettingsWindow.window.isClosed():
     if not frontend.xSettingsWindow.isNil:
       frontend.xSettingsWindow.close()
-    let weakFrontend = frontend.unsafeWeakRef()
+    let weakFrontend = frontend.xWindowLifecycle.frontend
     var previousInterfaceSettings: nimkit.MerendaSettings
     let nimdexTarget = KosmoNimdexSettingsTarget()
     nimkit.initResponder(nimdexTarget)
@@ -847,17 +856,17 @@ proc showSettings*(frontend: KosmoApplication): bool {.discardable.} =
       preferEditorPanes = frontend.xPreferEditorPanes,
       preferEditorPanesHandler = proc(enabled: bool) =
         if not weakFrontend.isNil:
-          weakFrontend[].preferEditorPanes = enabled
+          weakFrontend{}.preferEditorPanes = enabled
       ,
       optionAsMeta = frontend.xTerminalOptionAsMeta,
       optionAsMetaHandler = proc(enabled: bool) =
         if not weakFrontend.isNil:
-          weakFrontend[].terminalOptionAsMeta = enabled
+          weakFrontend{}.terminalOptionAsMeta = enabled
       ,
       terminalLinksEnabled = frontend.xTerminalLinksEnabled,
       terminalLinksHandler = proc(enabled: bool) =
         if not weakFrontend.isNil:
-          weakFrontend[].terminalLinksEnabled = enabled
+          weakFrontend{}.terminalLinksEnabled = enabled
       ,
       justifyMarkdown = frontend.xJustifyMarkdown,
       justifyMarkdownTarget = nimkit.newActionTarget(
@@ -868,22 +877,22 @@ proc showSettings*(frontend: KosmoApplication): bool {.discardable.} =
       terminalInputPolicy = frontend.xTerminalInputPolicy,
       terminalInputPolicyHandler = proc(policy: KosmoTerminalInputPolicy) =
         if not weakFrontend.isNil:
-          weakFrontend[].terminalInputPolicy = policy
+          weakFrontend{}.terminalInputPolicy = policy
       ,
       shortcutProfile = frontend.dockController.shortcutProfile,
       shortcutProfileHandler = proc(profile: KosmoShortcutProfile) =
         if not weakFrontend.isNil:
-          weakFrontend[].setShortcutProfile(profile)
+          weakFrontend{}.setShortcutProfile(profile)
       ,
       editorInputPolicy = frontend.dockController.editorInputPolicy,
       editorInputPolicyHandler = proc(policy: KosmoEditorInputPolicy) =
         if not weakFrontend.isNil:
-          weakFrontend[].setEditorInputPolicy(policy)
+          weakFrontend{}.setEditorInputPolicy(policy)
       ,
       forceInputMode = frontend.dockController.editor.forceInputMode(),
       forceInputModeHandler = proc(enabled: bool) =
         if not weakFrontend.isNil:
-          weakFrontend[].setForceInputMode(enabled)
+          weakFrontend{}.setForceInputMode(enabled)
       ,
       shortcuts = shortcuts,
       moeThemes = moeThemeSettings,
@@ -897,7 +906,7 @@ proc showSettings*(frontend: KosmoApplication): bool {.discardable.} =
         frontend.xRichTextThemes[KosmoThemeTarget.GitHub].identifier,
       moeThemeHandler = proc(identifier: string, target: KosmoThemeTarget): bool =
         if not weakFrontend.isNil:
-          return weakFrontend[].setTheme(identifier, target)
+          return weakFrontend{}.setTheme(identifier, target)
       ,
       textMateGrammars = textMateGrammars,
       interfaceAppearance = frontend.window.effectiveAppearance(),
@@ -906,11 +915,11 @@ proc showSettings*(frontend: KosmoApplication): bool {.discardable.} =
         if weakFrontend.isNil:
           nimkit.initAppearance()
         else:
-          weakFrontend[].application.effectiveAppearance(),
+          weakFrontend{}.application.effectiveAppearance(),
       interfaceStyleHandler = proc(settings: nimkit.MerendaSettings): bool =
         if not weakFrontend.isNil:
           result =
-            weakFrontend[].commitInterfaceSettings(settings, previousInterfaceSettings)
+            weakFrontend{}.commitInterfaceSettings(settings, previousInterfaceSettings)
           previousInterfaceSettings = settings
       ,
       supplementalFonts = frontend.application.supplementalFonts(),
@@ -922,16 +931,16 @@ proc showSettings*(frontend: KosmoApplication): bool {.discardable.} =
           frontend.xWindowManager{}.config.textThemes,
       textThemeHandler = proc(prefs: KosmoTextThemePreferences): bool =
         if not weakFrontend.isNil:
-          return weakFrontend[].storeTextThemePreferences(prefs)
+          return weakFrontend{}.storeTextThemePreferences(prefs)
       ,
     )
     previousInterfaceSettings =
       frontend.xSettingsWindow.interfaceSettings().currentSettings()
     frontend.applyInterfaceAppearance(frontend.xSettingsWindow.window)
     frontend.xSettingsWindow.vscodeGrammarInstalledHandler = proc() =
-      if weakFrontend.isNil or weakFrontend[].dockController.isNil:
+      if weakFrontend.isNil or weakFrontend{}.dockController.isNil:
         return
-      weakFrontend[].reloadInstalledVscodeGrammars()
+      weakFrontend{}.reloadInstalledVscodeGrammars()
   else:
     frontend.xSettingsWindow.preferEditorPanes = frontend.xPreferEditorPanes
     frontend.xSettingsWindow.optionAsMeta = frontend.xTerminalOptionAsMeta
@@ -956,10 +965,10 @@ proc showSettings*(frontend: KosmoApplication): bool {.discardable.} =
 proc gitDiffOpenFileHandler(
     frontend: KosmoApplication
 ): proc(path: string) {.closure.} =
-  let weakFrontend = frontend.unsafeWeakRef()
+  let weakFrontend = frontend.xWindowLifecycle.frontend
   result = proc(path: string) =
     if not weakFrontend.isNil:
-      discard weakFrontend[].openPath(path)
+      discard weakFrontend{}.openPath(path)
 
 proc showGitDiffSnapshot(
     frontend: KosmoApplication,
@@ -1048,8 +1057,7 @@ proc showGitDiffSnapshot(
             KosmoThemeTarget.GitDiff
           ),
         )
-    weakFrontend = frontend.unsafeWeakRef()
-    weakPanel = panel.unsafeWeakRef()
+    weakFrontend = frontend.xWindowLifecycle.frontend
     document = newKosmoPaneDocument(
       identifier = identifier,
       title = title,
@@ -1059,24 +1067,16 @@ proc showGitDiffSnapshot(
       onClose = proc(document: KosmoPaneDocument): bool =
         let panel = KosmoGitDiffPanel(document.contentView)
         panel.close()
-        if not weakFrontend.isNil and weakFrontend[].gitDiffPanel == panel:
-          weakFrontend[].gitDiffPanel = nil
-          for candidate in weakFrontend[].gitDiffPanels():
+        if not weakFrontend.isNil and weakFrontend{}.gitDiffPanel == panel:
+          weakFrontend{}.gitDiffPanel = nil
+          for candidate in weakFrontend{}.gitDiffPanels():
             if candidate != panel:
-              weakFrontend[].gitDiffPanel = candidate
+              weakFrontend{}.gitDiffPanel = candidate
         true,
     )
   panel.onOpenFile = frontend.gitDiffOpenFileHandler()
   if command.len > 0:
     panel.displayCommandDiff(command, snapshot.rootPath)
-  panel.keyEquivalentHandler = proc(event: nimkit.KeyEvent): bool =
-    if weakFrontend.isNil or weakPanel.isNil or weakFrontend[].dockController.isNil:
-      return
-    for candidate in weakFrontend[].dockController.groups:
-      let candidateDocument = candidate.documentForIdentifier(identifier)
-      if not candidateDocument.isNil and
-          candidateDocument.contentView == nimkit.View(weakPanel[]):
-        return candidate.editorView.handlePaneKey(event)
   if controller.openPaneDocument(group, document):
     frontend.gitDiffPanel = panel
     return true
@@ -1436,8 +1436,7 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   let panel = newKosmoGitHubPanel(
     root, group.pane.markdownControls.markdownPresentationStyle(KosmoThemeTarget.GitHub)
   )
-  let weakFrontend = frontend.unsafeWeakRef()
-  let weakPanel = panel.unsafeWeakRef()
+  let weakFrontend = frontend.xWindowLifecycle.frontend
   let document = newKosmoPaneDocument(
     identifier,
     title,
@@ -1447,26 +1446,19 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
     onClose = proc(document: KosmoPaneDocument): bool =
       let panel = KosmoGitHubPanel(document.contentView)
       panel.close()
-      if not weakFrontend.isNil and weakFrontend[].gitHubPanel == panel:
-        weakFrontend[].gitHubPanel = nil
-        for candidate in weakFrontend[].gitHubPanels():
+      if not weakFrontend.isNil and weakFrontend{}.gitHubPanel == panel:
+        weakFrontend{}.gitHubPanel = nil
+        for candidate in weakFrontend{}.gitHubPanels():
           if candidate != panel:
-            weakFrontend[].gitHubPanel = candidate
+            weakFrontend{}.gitHubPanel = candidate
       true,
   )
-  panel.keyEquivalentHandler = proc(event: nimkit.KeyEvent): bool =
-    if weakFrontend.isNil or weakPanel.isNil or weakFrontend[].dockController.isNil:
-      return
-    for candidate in weakFrontend[].dockController.groups:
-      let document = candidate.documentForIdentifier(identifier)
-      if not document.isNil and document.contentView == nimkit.View(weakPanel[]):
-        return candidate.editorView.handlePaneKey(event)
   panel.linkHandler = proc(link: string): bool =
     if not weakFrontend.isNil:
-      return weakFrontend[].application.workspace().openUrl(link).succeeded
+      return weakFrontend{}.application.workspace().openUrl(link).succeeded
   panel.diffHandler = proc(rootPath: string, item: GitHubItem): bool =
     if not weakFrontend.isNil:
-      return weakFrontend[].showPullRequestDiff(rootPath, item)
+      return weakFrontend{}.showPullRequestDiff(rootPath, item)
   if controller.openPaneDocument(group, document):
     frontend.gitHubPanel = panel
     return true
@@ -1536,8 +1528,7 @@ proc showClaudeSessions*(frontend: KosmoApplication, path = ""): bool {.discarda
     root,
     group.pane.markdownControls.markdownPresentationStyle(KosmoThemeTarget.Markdown),
   )
-  let weakFrontend = frontend.unsafeWeakRef()
-  let weakPanel = panel.unsafeWeakRef()
+  let weakFrontend = frontend.xWindowLifecycle.frontend
   let document = newKosmoPaneDocument(
     identifier,
     panel.tabTitle(),
@@ -1548,19 +1539,12 @@ proc showClaudeSessions*(frontend: KosmoApplication, path = ""): bool {.discarda
       KosmoClaudePanel(document.contentView).close()
       true,
   )
-  panel.keyEquivalentHandler = proc(event: nimkit.KeyEvent): bool =
-    if weakFrontend.isNil or weakPanel.isNil or weakFrontend[].dockController.isNil:
-      return
-    for candidate in weakFrontend[].dockController.groups:
-      let document = candidate.documentForIdentifier(identifier)
-      if not document.isNil and document.contentView == nimkit.View(weakPanel[]):
-        return candidate.editorView.handlePaneKey(event)
   panel.diffHandler = proc(title, rootPath, patch: string): bool =
     if not weakFrontend.isNil:
-      return weakFrontend[].showClaudeEditDiff(title, rootPath, patch)
+      return weakFrontend{}.showClaudeEditDiff(title, rootPath, patch)
   panel.openFileHandler = proc(path: string): bool =
     if not weakFrontend.isNil:
-      return weakFrontend[].openPath(path)
+      return weakFrontend{}.openPath(path)
   if controller.openPaneDocument(group, document):
     return true
   panel.close()
@@ -2049,6 +2033,10 @@ proc unregister(manager: KosmoWindowManager, frontend: KosmoApplication) =
     manager.frontends.delete(index)
     if manager.frontends.len == 0:
       manager.closeAbout()
+      if not manager.sessionApplication.isNil:
+        # Keep menu commands available only as long as the application lives.
+        manager.application.retainActionTarget(manager)
+        manager.releaseActiveSession()
 
 protocol KosmoQuickOpenCommands of nimkit.ResponderCommandDispatchProtocol:
   method dispatchCommand(
@@ -2149,6 +2137,12 @@ proc retargetManagerMenu(
     if not item.submenu().isNil:
       retargetManagerMenu(item.submenu(), oldManager, replacement)
 
+proc sessionAppearanceChanged(notification: nimkit.Notification) =
+  for manager in sessionsFor(notification.sender):
+    manager.syncTextThemeAppearance()
+    if not manager.interfaceStyle.isEmpty:
+      manager.refreshInterfaceAppearance()
+
 proc newKosmoWindowManager*(
     app = nimkit.sharedApplication(),
     keyBindingsPath = "",
@@ -2158,28 +2152,13 @@ proc newKosmoWindowManager*(
   ## Create the owner for all project and file windows in a Kosmo session.
   let config = loadKosmoConfig(configPath)
   result = KosmoWindowManager(
-    application: app,
+    ownedApplication: app,
     keyBindingsPath: keyBindingsPath,
     configPath: configPath,
     config: config,
     interfaceStyle: config.kosmoInterfaceStyle(),
   )
   nimkit.initResponder(result)
-  if not app.isNil:
-    var managerRef: backrefs.BackRef[KosmoWindowManager]
-    managerRef.target = result
-    result.appearanceObserver = nimkit.sharedNotificationCenter().observe(
-        nimkit.nkApplicationAppearanceDidChange,
-        proc(notification: nimkit.Notification) =
-          discard notification
-          let manager = managerRef{}
-          if not manager.isNil:
-            manager.syncTextThemeAppearance()
-            if not manager.interfaceStyle.isEmpty:
-              manager.refreshInterfaceAppearance()
-        ,
-        sender = nimkit.DynamicAgent(app),
-      )
   result.installKosmoMenuActions()
   discard result.registerKnownSession()
   if not app.isNil:
@@ -2566,8 +2545,12 @@ proc newKosmoApplication*(
   nimkit.initResponder(result.xWindowLifecycle)
   discard result.xWindowLifecycle.withProtocol(KosmoWindowLifecycleDelegate)
   discard result.xWindowLifecycle.withProtocol(KosmoQuickOpenCommands)
+  discard result.xWindowLifecycle.withProtocol(KosmoQuickOpenFiles)
+  documentView.frontend = frontendRef
   result.window.delegate = result.xWindowLifecycle
   quickOpenPanel.commandTarget = result.xWindowLifecycle
+  if manager.frontends.len == 0 and not manager.sessionApplication.isNil:
+    manager.activateConvenienceSession()
   manager.frontends.add result
   controller.frontend = result.unsafeWeakRef()
   sidebarPane.dockController = controller.unsafeWeakRef()
@@ -2576,53 +2559,22 @@ proc newKosmoApplication*(
   documentView.statusBar.configureKeyModeChoice(controller)
   documentView.statusBar.configureNimdexButton(controller)
   if hasFileBrowser:
-    documentView.statusBar.fileButton.target = nimkit.newActionTarget(
-      nimkit.actionSelector(sig"kosmo.toggleFilesSidebar"),
-      proc(sender: nimkit.DynamicAgent) =
-        discard sender
-        if not frontendRef.isNil:
-          frontendRef{}.toggleSidebarTab(0)
-      ,
-    )
-    documentView.statusBar.fileButton.action =
-      nimkit.actionSelector(sig"kosmo.toggleFilesSidebar")
-    documentView.statusBar.findButton.target = nimkit.newActionTarget(
-      nimkit.actionSelector(sig"kosmo.toggleFindSidebar"),
-      proc(sender: nimkit.DynamicAgent) =
-        discard sender
-        if not frontendRef.isNil:
-          frontendRef{}.toggleSidebarTab(1)
-      ,
-    )
-    documentView.statusBar.findButton.action =
-      nimkit.actionSelector(sig"kosmo.toggleFindSidebar")
+    for index, button in [
+      documentView.statusBar.fileButton, documentView.statusBar.findButton
+    ]:
+      button.action = (
+        if index == 0: nimkit.actionSelector(sig"kosmo.toggleFilesSidebar")
+        else: nimkit.actionSelector(sig"kosmo.toggleFindSidebar")
+      )
+      button.target = nimkit.newActionTarget(button.action, documentView, int(index)) do(
+        content: KosmoContentView, tab: int, sender: nimkit.DynamicAgent
+      ):
+        let frontend = content.frontend{}
+        if not frontend.isNil and not frontend.xClosed:
+          frontend.toggleSidebarTab(tab)
   result.syncSidebarButtons()
   quickOpenPanel.observeWindow(result.window)
   result.syncStickyFolder()
-  documentView.onShowFileExplorer = proc() =
-    if not frontendRef.isNil:
-      discard frontendRef{}.showFileExplorer()
-  documentView.onRevealActiveFile = proc() =
-    if not frontendRef.isNil:
-      discard frontendRef{}.revealActiveFile()
-  documentView.onFindInFiles = proc(replacing: bool) =
-    if not frontendRef.isNil:
-      discard frontendRef{}.showFindInFiles(replacing = replacing)
-  documentView.onQuickOpen = proc() =
-    if not frontendRef.isNil:
-      discard frontendRef{}.showQuickOpen()
-  documentView.onNewTerminal = proc() =
-    if not frontendRef.isNil:
-      discard frontendRef{}.newTerminal()
-  documentView.onShowTerminal = proc() =
-    if not frontendRef.isNil:
-      discard frontendRef{}.showTerminal()
-  documentView.onFocusPanel = proc(panelNumber: int) =
-    if not frontendRef.isNil:
-      discard frontendRef{}.dockController.focusPanel(panelNumber)
-  documentView.onFocusToolbar = proc(): bool =
-    if not frontendRef.isNil:
-      result = frontendRef{}.dockController.focusToolToolbar()
   controller.hosts.add mainHost
   controller.installShortcutBindings(result.window)
   discard controller.newEditorGroup(
@@ -2847,8 +2799,9 @@ proc newKosmoApplication*(
   let manager = newKosmoWindowManager(
     app, keyBindingsPath = keyBindingsPath, configPath = configPath
   )
+  manager.sessionApplication.target = app
+  manager.ownedApplication = nil
   result = newKosmoApplication(manager, filePath, hasFileBrowser, monitorsGitStatus)
-  retainConvenienceSession(manager)
 
 proc openProject*(
     manager: KosmoWindowManager, path: string
@@ -3194,7 +3147,8 @@ proc show*(frontend: KosmoApplication) =
     )
 
 proc close*(frontend: KosmoApplication) =
-  ## Release the editor resources held by the frontend.
+  ## Tear down the frontend and its windows. For an interactive close with
+  ## unsaved-change review, call frontend.window.close() instead.
   if frontend.isNil or frontend.xClosed:
     return
   frontend.xClosed = true
@@ -3232,6 +3186,8 @@ proc close*(frontend: KosmoApplication) =
   if not frontend.fileTree.isNil:
     frontend.fileTree.stopGitStatusMonitoring()
     frontend.fileTree.workspaceFiles.close()
+  if not frontend.window.isNil and not frontend.window.isClosed():
+    frontend.window.close()
   let manager = frontend.xWindowManager{}
   frontend.xWindowManager.clear()
   if not manager.isNil:
@@ -3246,7 +3202,9 @@ proc close*(manager: KosmoWindowManager) =
     restoresSaveHandler = not app.isNil and lastKnownSession(app) == manager
     restoresPalette = adaptiveSession{} == manager
   manager.forgetKnownSession()
-  discard manager.appearanceObserver.unregister()
+  if not manager.sessionApplication.isNil:
+    app.releaseActionTarget(manager)
+    manager.releaseActiveSession()
   var replacement = lastKnownSession(app, requireFrontend = true)
   if replacement.isNil:
     replacement = lastKnownSession(app)
@@ -3264,7 +3222,6 @@ proc close*(manager: KosmoWindowManager) =
   if not manager.cliServer.isNil:
     manager.cliServer.close()
     manager.cliServer = nil
-  releaseConvenienceSession(manager)
 
 proc runKosmoRequest*(initialRequest: Option[KosmoCliOpenRequest]) =
   logTextBackend()

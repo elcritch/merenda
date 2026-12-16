@@ -8,6 +8,7 @@ when defined(windows):
 import merenda/nimkit except performKeyEquivalent
 from merenda/nimkit/core import MenuDelegateProtocol, performKeyEquivalent
 import merenda/nimkit/viewgeometry
+import ../foundation/backrefs
 import ./config
 import ../services/filesystem/[listings, workspacefiles]
 import ../services/git/status as gitstatus
@@ -111,10 +112,10 @@ type
     branchMenuInputs: Option[BranchMenuInputs]
 
   BranchMenuDelegate = ref object of nimkit.DynamicAgent
-    panel: WeakRef[FileBrowserPanel]
+    panel: BackRef[FileBrowserPanel]
 
   FileFilterFieldEditor = ref object of nimkit.FieldEditor
-    panel: WeakRef[FileBrowserPanel]
+    panel: BackRef[FileBrowserPanel]
 
   FileFilterFieldCell = ref object of nimkit.TextFieldCell
     editor: FileFilterFieldEditor
@@ -586,20 +587,17 @@ proc itemContextMenu*(tree: FileTree, path: string): nimkit.Menu =
         of ftiaCopyRelativePath: "Copy Relative Path"
       selector = nimkit.actionSelector("kosmo.fileTree." & $action)
       item = nimkit.newMenuItem(title, selector)
-      weakTree = tree.unsafeWeakRef()
     item.validates = false
     item.enabled =
       not tree.onItemAction.isNil and
       (action notin {ftiaRename, ftiaDelete} or path notin tree.xRootPaths)
-    proc makeTarget(
-        action: FileTreeItemAction, selector: nimkit.ActionSelector
-    ): nimkit.ClosureTarget =
-      nimkit.newActionTarget(selector) do(sender: nimkit.DynamicAgent):
-        discard sender
-        if not weakTree.isNil and not weakTree[].onItemAction.isNil:
-          weakTree[].onItemAction(path, action)
-
-    item.target = makeTarget(action, selector)
+    item.target = nimkit.newActionTarget(selector, tree, (path, action)) do(
+      tree: FileTree,
+      context: tuple[path: string, action: FileTreeItemAction],
+      sender: nimkit.DynamicAgent
+    ):
+      if not tree.onItemAction.isNil:
+        tree.onItemAction(context.path, context.action)
     discard result.add(item)
 
 protocol FileTreeEvents of nimkit.ResponderEventProtocol:
@@ -1006,7 +1004,7 @@ proc syncScopeControl(panel: FileBrowserPanel) =
     item.state = if index == mode.ord: nimkit.bsOn else: nimkit.bsOff
 
 proc branchActionItem(
-    panel: WeakRef[FileBrowserPanel],
+    panel: FileBrowserPanel,
     root, branch, label: string,
     branchAction: BranchMenuAction,
     enabled = true,
@@ -1015,33 +1013,36 @@ proc branchActionItem(
   result = nimkit.newMenuItem(label, action)
   result.enabled = enabled
   result.validates = false
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
-    discard sender
-    if not panel.isNil:
-      case branchAction
-      of BranchMenuAction.Switch:
-        if not panel[].onSelectBranch.isNil:
-          panel[].onSelectBranch(root, branch)
-      of BranchMenuAction.Compare:
-        if not panel[].onCompareBranch.isNil:
-          panel[].onCompareBranch(root, branch)
-      of BranchMenuAction.CopyName:
-        discard nimkit.generalPasteboard().replaceWithPlainText(branch)
-      of BranchMenuAction.CheckOutRemote:
-        if not panel[].onCheckOutRemoteBranch.isNil:
-          panel[].onCheckOutRemoteBranch(root, branch)
-      of BranchMenuAction.PullCurrent, BranchMenuAction.UpdateBranch:
-        if not panel[].onUpdateRepository.isNil:
-          let action =
-            case branchAction
-            of BranchMenuAction.PullCurrent:
-              gitstatus.GitRepositoryAction.PullCurrentBranch
-            else:
-              gitstatus.GitRepositoryAction.UpdateBranch
-          panel[].onUpdateRepository(root, branch, action)
+  result.target = nimkit.newActionTarget(action, panel, (root, branch, branchAction)) do(
+    panel: FileBrowserPanel,
+    context: tuple[root, branch: string, action: BranchMenuAction],
+    sender: nimkit.DynamicAgent
+  ):
+    let (root, branch, branchAction) = context
+    case branchAction
+    of BranchMenuAction.Switch:
+      if not panel.onSelectBranch.isNil:
+        panel.onSelectBranch(root, branch)
+    of BranchMenuAction.Compare:
+      if not panel.onCompareBranch.isNil:
+        panel.onCompareBranch(root, branch)
+    of BranchMenuAction.CopyName:
+      discard nimkit.generalPasteboard().replaceWithPlainText(branch)
+    of BranchMenuAction.CheckOutRemote:
+      if not panel.onCheckOutRemoteBranch.isNil:
+        panel.onCheckOutRemoteBranch(root, branch)
+    of BranchMenuAction.PullCurrent, BranchMenuAction.UpdateBranch:
+      if not panel.onUpdateRepository.isNil:
+        let action =
+          case branchAction
+          of BranchMenuAction.PullCurrent:
+            gitstatus.GitRepositoryAction.PullCurrentBranch
+          else:
+            gitstatus.GitRepositoryAction.UpdateBranch
+        panel.onUpdateRepository(root, branch, action)
 
 proc branchRemovalItem(
-    panel: WeakRef[FileBrowserPanel],
+    panel: FileBrowserPanel,
     root, base, title: string,
     branches: seq[gitstatus.GitBranchInfo],
     cleanup, bulk: bool,
@@ -1050,12 +1051,22 @@ proc branchRemovalItem(
   result = nimkit.newMenuItem(title, action)
   result.enabled = branches.len > 0
   result.validates = false
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
-    if not panel.isNil and not panel[].onRemoveBranches.isNil:
-      panel[].onRemoveBranches(root, base, branches, cleanup, bulk)
+  result.target = nimkit.newActionTarget(
+    action, panel, (root, base, branches, cleanup, bulk)
+  ) do(
+    panel: FileBrowserPanel,
+    context:
+      tuple[
+        root, base: string, branches: seq[gitstatus.GitBranchInfo], cleanup, bulk: bool
+      ],
+    sender: nimkit.DynamicAgent
+  ):
+    let (root, base, branches, cleanup, bulk) = context
+    if not panel.onRemoveBranches.isNil:
+      panel.onRemoveBranches(root, base, branches, cleanup, bulk)
 
 proc worktreeCreationItem(
-    panel: WeakRef[FileBrowserPanel],
+    panel: FileBrowserPanel,
     root, title: string,
     request: gitstatus.GitWorktreeRequest,
     enabled = true,
@@ -1064,12 +1075,17 @@ proc worktreeCreationItem(
   result = nimkit.newMenuItem(title, action)
   result.enabled = enabled
   result.validates = false
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
-    if not panel.isNil and not panel[].onCreateWorktree.isNil:
-      panel[].onCreateWorktree(root, request)
+  result.target = nimkit.newActionTarget(action, panel, (root, request)) do(
+    panel: FileBrowserPanel,
+    context: tuple[root: string, request: gitstatus.GitWorktreeRequest],
+    sender: nimkit.DynamicAgent
+  ):
+    let (root, request) = context
+    if not panel.onCreateWorktree.isNil:
+      panel.onCreateWorktree(root, request)
 
 proc worktreeRemovalItem(
-    panel: WeakRef[FileBrowserPanel],
+    panel: FileBrowserPanel,
     root: string,
     worktree: gitstatus.GitWorktreeInfo,
     enabled: bool,
@@ -1080,20 +1096,27 @@ proc worktreeRemovalItem(
   )
   result.enabled = enabled
   result.validates = false
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
-    if not panel.isNil and not panel[].onRemoveWorktree.isNil:
-      panel[].onRemoveWorktree(root, worktree)
+  result.target = nimkit.newActionTarget(action, panel, (root, worktree)) do(
+    panel: FileBrowserPanel,
+    context: tuple[root: string, worktree: gitstatus.GitWorktreeInfo],
+    sender: nimkit.DynamicAgent
+  ):
+    let (root, worktree) = context
+    if not panel.onRemoveWorktree.isNil:
+      panel.onRemoveWorktree(root, worktree)
 
 proc worktreeTerminalItem(
-    panel: WeakRef[FileBrowserPanel], worktree: gitstatus.GitWorktreeInfo
+    panel: FileBrowserPanel, worktree: gitstatus.GitWorktreeInfo
 ): nimkit.MenuItem =
   let action = nimkit.actionSelector("kosmo.worktree.openTerminal")
   result = nimkit.newMenuItem("Open Terminal Here", action)
   result.enabled = not worktree.prunable
   result.validates = false
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
-    if not panel.isNil and not panel[].onOpenTerminal.isNil:
-      panel[].onOpenTerminal(worktree.path)
+  result.target = nimkit.newActionTarget(action, panel, worktree.path) do(
+    panel: FileBrowserPanel, path: string, sender: nimkit.DynamicAgent
+  ):
+    if not panel.onOpenTerminal.isNil:
+      panel.onOpenTerminal(path)
 
 proc branchMenuInputs(tree: FileTree): BranchMenuInputs =
   result.rootPaths = tree.rootPaths
@@ -1124,7 +1147,6 @@ proc updateBranches(panel: FileBrowserPanel) =
   if panel.branchMenuInputs == some(inputs):
     return
   panel.branchMenuInputs = some(inputs)
-  let weakPanel = panel.unsafeWeakRef()
   menu.clear()
   var repositories = 0
   var current = ""
@@ -1172,7 +1194,7 @@ proc updateBranches(panel: FileBrowserPanel) =
     for branch in snapshot.branches:
       let
         item = branchActionItem(
-          weakPanel, root, branch, prefix & branch, BranchMenuAction.Switch
+          panel, root, branch, prefix & branch, BranchMenuAction.Switch
         )
         isCurrent = branch == snapshot.branch
         actions = nimkit.newMenu(branch)
@@ -1181,7 +1203,7 @@ proc updateBranches(panel: FileBrowserPanel) =
         item.textColor = some(GitWorktreeBranchColor)
       discard actions.add(
         branchActionItem(
-          weakPanel,
+          panel,
           root,
           branch,
           "Switch to Branch",
@@ -1191,7 +1213,7 @@ proc updateBranches(panel: FileBrowserPanel) =
       )
       discard actions.add(
         branchActionItem(
-          weakPanel,
+          panel,
           root,
           branch,
           "Compare with Current Branch",
@@ -1201,12 +1223,12 @@ proc updateBranches(panel: FileBrowserPanel) =
       )
       discard actions.add(
         branchActionItem(
-          weakPanel, root, branch, "Copy Branch Name", BranchMenuAction.CopyName
+          panel, root, branch, "Copy Branch Name", BranchMenuAction.CopyName
         )
       )
       discard actions.add(
         worktreeCreationItem(
-          weakPanel,
+          panel,
           root,
           "Check Out in New Worktree…",
           gitstatus.GitWorktreeRequest(
@@ -1221,12 +1243,12 @@ proc updateBranches(panel: FileBrowserPanel) =
         )
       )
       if branch in otherWorktrees:
-        discard actions.add(worktreeTerminalItem(weakPanel, otherWorktrees[branch]))
+        discard actions.add(worktreeTerminalItem(panel, otherWorktrees[branch]))
       actions.addSeparator()
       # Git refuses to fetch into a branch checked out in any worktree.
       discard actions.add(
         branchActionItem(
-          weakPanel,
+          panel,
           root,
           branch,
           "Update from origin/" & branch,
@@ -1237,16 +1259,14 @@ proc updateBranches(panel: FileBrowserPanel) =
       if branch in linkedWorktrees:
         let worktree = linkedWorktrees[branch]
         discard actions.add(
-          worktreeRemovalItem(
-            weakPanel, root, worktree, worktree.path notin openWorktrees
-          )
+          worktreeRemovalItem(panel, root, worktree, worktree.path notin openWorktrees)
         )
       let info = branchInfo.getOrDefault(branch)
       if info.head.len > 0:
         let title = if info.merged: "Clean Up Branch…" else: "Delete Branch…"
         discard actions.add(
           branchRemovalItem(
-            weakPanel, root, snapshot.cleanupBase, title, @[info], info.merged, false
+            panel, root, snapshot.cleanupBase, title, @[info], info.merged, false
           )
         )
       item.optionSubmenu = actions
@@ -1263,7 +1283,7 @@ proc updateBranches(panel: FileBrowserPanel) =
           "Fetch origin main:main"
     discard actions.add(
       branchActionItem(
-        weakPanel,
+        panel,
         root,
         base,
         fetchTitle,
@@ -1273,7 +1293,7 @@ proc updateBranches(panel: FileBrowserPanel) =
     )
     discard actions.add(
       branchActionItem(
-        weakPanel,
+        panel,
         root,
         snapshot.branch,
         "Pull Current Branch (Fast-forward Only)",
@@ -1291,7 +1311,7 @@ proc updateBranches(panel: FileBrowserPanel) =
       if separator > 0 and remoteBranch[separator + 1 .. ^1] notin snapshot.branches:
         discard remoteActions.add(
           branchActionItem(
-            weakPanel, root, remoteBranch, remoteBranch, BranchMenuAction.CheckOutRemote
+            panel, root, remoteBranch, remoteBranch, BranchMenuAction.CheckOutRemote
           )
         )
     remoteItem.enabled = remoteActions.items().len > 0
@@ -1300,7 +1320,7 @@ proc updateBranches(panel: FileBrowserPanel) =
     actions.addSeparator()
     discard actions.add(
       worktreeCreationItem(
-        weakPanel,
+        panel,
         root,
         "New Worktree…",
         gitstatus.GitWorktreeRequest(
@@ -1311,7 +1331,7 @@ proc updateBranches(panel: FileBrowserPanel) =
     actions.addSeparator()
     discard actions.add(
       branchRemovalItem(
-        weakPanel, root, snapshot.cleanupBase, "Clean Up All…", merged, true, true
+        panel, root, snapshot.cleanupBase, "Clean Up All…", merged, true, true
       )
     )
     update.submenu = actions
@@ -1329,7 +1349,7 @@ proc updateBranches(panel: FileBrowserPanel) =
 protocol FileBrowserBranchMenuDelegate of MenuDelegateProtocol:
   method menuDidClose(delegate: BranchMenuDelegate, menu: nimkit.DynamicAgent) =
     if not delegate.panel.isNil:
-      delegate.panel[].updateBranches()
+      delegate.panel{}.updateBranches()
 
 proc selectScope(panel: FileBrowserPanel, mode: FileTreeDisplayMode) =
   panel.fileTree.displayMode = mode
@@ -1362,15 +1382,14 @@ proc toggleTreeExpansion(tree: FileTree) =
       @[]
 
 proc newScopeMenuItem(
-    panel: WeakRef[FileBrowserPanel], mode: FileTreeDisplayMode
+    panel: FileBrowserPanel, mode: FileTreeDisplayMode
 ): nimkit.MenuItem =
-  # A separate call gives each callback its own captured mode.
   let action = nimkit.actionSelector(FileTreeScopeAction)
   result = nimkit.newMenuItem(mode.title(), action)
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
-    discard sender
-    if not panel.isNil:
-      panel[].selectScope(mode)
+  result.target = nimkit.newActionTarget(action, panel, mode) do(
+    panel: FileBrowserPanel, mode: FileTreeDisplayMode, sender: nimkit.DynamicAgent
+  ):
+    panel.selectScope(mode)
   result.validates = false
 
 proc filterTextDidChange(
@@ -1468,7 +1487,7 @@ protocol FileFilterEditorCancellation of nimkit.MenuCommandProtocol:
   method cancelOperation(editor: FileFilterFieldEditor, args: nimkit.ActionArgs) =
     discard args
     if not editor.panel.isNil:
-      editor.panel[].dismissFilter()
+      editor.panel{}.dismissFilter()
 
 protocol FileFilterEditorKeyEquivalents of nimkit.ResponderCommandDispatchProtocol:
   method performKeyEquivalent(
@@ -1476,7 +1495,7 @@ protocol FileFilterEditorKeyEquivalents of nimkit.ResponderCommandDispatchProtoc
   ): bool =
     if event.key == nimkit.keyF and event.modifiers == nimkit.shortcutModifiers() and
         not editor.panel.isNil:
-      return editor.panel[].showFilter()
+      return editor.panel{}.showFilter()
 
 protocol FileBrowserPanelCommands of nimkit.ResponderCommandDispatchProtocol:
   method performKeyEquivalent(panel: FileBrowserPanel, event: nimkit.KeyEvent): bool =
@@ -1658,9 +1677,9 @@ proc newFileBrowserPanel*(tree: FileTree): FileBrowserPanel =
   result.initViewFields()
   result.clipsToBounds = true
 
-  let
-    panel = result.unsafeWeakRef()
-    editor = FileFilterFieldEditor(panel: panel)
+  var panel: BackRef[FileBrowserPanel]
+  panel.target = result
+  let editor = FileFilterFieldEditor(panel: panel)
   editor.initFieldEditorFields()
   discard editor.withProtocol(FileFilterEditorCancellation)
   discard editor.withProtocol(FileFilterEditorKeyEquivalents)
@@ -1691,7 +1710,7 @@ proc newFileBrowserPanel*(tree: FileTree): FileBrowserPanel =
   tree.onGitStatus = proc(snapshot: gitstatus.GitStatusSnapshot) =
     discard snapshot
     if not panel.isNil:
-      panel[].updateBranches()
+      panel{}.updateBranches()
   discard result.withProtocol(FileBrowserPanelCommands)
   discard result.withProtocol(FileBrowserPanelMenuCommands)
   discard result.withProtocol(FileBrowserPanelLayout)
@@ -1699,24 +1718,20 @@ proc newFileBrowserPanel*(tree: FileTree): FileBrowserPanel =
 
   let closeAction = nimkit.actionSelector(FileTreeCloseFilterAction)
   for mode in FileTreeDisplayMode:
-    discard scopeMenu.add(newScopeMenuItem(panel, mode))
-  closeFilterButton.target = nimkit.newActionTarget(closeAction) do(
-    sender: nimkit.DynamicAgent
-  ):
-    if not panel.isNil:
-      panel[].closeFileFilter(sender)
+    discard scopeMenu.add(newScopeMenuItem(result, mode))
+  closeFilterButton.target =
+    nimkit.newActionTarget(closeAction, result, closeFileFilter)
   closeFilterButton.action = closeAction
   result.expressionButton.state =
     if tree.regularExpression: nimkit.bsOn else: nimkit.bsOff
   result.expressionButton.action =
     nimkit.actionSelector(sig"kosmo.fileFilterExpressions")
   result.expressionButton.target = nimkit.newActionTarget(
-    result.expressionButton.action
-  ) do(sender: nimkit.DynamicAgent):
-    if not panel.isNil:
-      panel[].fileTree.regularExpression = panel[].expressionButton.state == nimkit.bsOn
-      panel[].filterTextDidChange(sender)
-      discard panel[].showFilter()
+    result.expressionButton.action, result
+  ) do(panel: FileBrowserPanel, sender: nimkit.DynamicAgent):
+    panel.fileTree.regularExpression = panel.expressionButton.state == nimkit.bsOn
+    panel.filterTextDidChange(sender)
+    discard panel.showFilter()
   closeFilterButton.accessibilityLabel = "Close file filter"
   closeFilterButton.toolTip = "Close file filter"
   filterField.accessibilityLabel = "Filter files"

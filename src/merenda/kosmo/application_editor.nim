@@ -2678,16 +2678,16 @@ proc closeTabBatch(handler: KosmoEditorTabsHandler, pending: seq[string]) =
         if not group.isNil and not view.syncingTabs and tabs.canClose(item) and
             not controller[].bufferIsVisibleOutside(group, id) and
             controller[].bufferHasUnsavedData(id):
-          let
-            remaining = pending[index + 1 .. ^1]
-            weakHandler = handler.unsafeWeakRef()
+          let remaining = pending[index + 1 .. ^1]
+          var weakHandler: BackRef[KosmoEditorTabsHandler]
+          weakHandler.target = handler
           discard controller[].closeTabWithConfirmation(
             view,
             group,
             id,
             proc() =
               if not weakHandler.isNil:
-                closeTabBatch(weakHandler[], remaining)
+                closeTabBatch(weakHandler{}, remaining)
             ,
           )
           return
@@ -2749,9 +2749,7 @@ proc tabContextMenu(
   let view = handler.targetView()
   if view.isNil:
     return
-  let
-    weakHandler = handler.unsafeWeakRef()
-    identifier = item.identifier()
+  let identifier = item.identifier()
   result = nimkit.newMenu("Tab Actions")
   block:
     let
@@ -2759,14 +2757,13 @@ proc tabContextMenu(
       closeItem = nimkit.newMenuItem("Close", closeSelector)
     closeItem.validates = false
     closeItem.enabled = view.documentTabs.canClose(item)
-    closeItem.target = nimkit.newActionTarget(closeSelector) do(
-      sender: nimkit.DynamicAgent
+    closeItem.target = nimkit.newActionTarget(closeSelector, handler, identifier) do(
+      handler: KosmoEditorTabsHandler, identifier: string, sender: nimkit.DynamicAgent
     ):
       dismissActionPopup(sender)
-      if not weakHandler.isNil:
-        let view = weakHandler[].targetView()
-        if not view.isNil:
-          discard view.documentTabs.closeTab(identifier)
+      let view = handler.targetView()
+      if not view.isNil:
+        discard view.documentTabs.closeTab(identifier)
     discard result.add(closeItem)
   block:
     let
@@ -2774,14 +2771,15 @@ proc tabContextMenu(
       closeOthersItem = nimkit.newMenuItem("Close others", closeOthersSelector)
     closeOthersItem.validates = false
     closeOthersItem.enabled = view.documentTabs.identifiers().len > 1
-    closeOthersItem.target = nimkit.newActionTarget(closeOthersSelector) do(
-      sender: nimkit.DynamicAgent
+    closeOthersItem.target = nimkit.newActionTarget(
+      closeOthersSelector, handler, identifier
+    ) do(
+      handler: KosmoEditorTabsHandler, identifier: string, sender: nimkit.DynamicAgent
     ):
       dismissActionPopup(sender)
-      if not weakHandler.isNil:
-        let view = weakHandler[].targetView()
-        if not view.isNil:
-          closeTabsExcept(weakHandler[], view, identifier)
+      let view = handler.targetView()
+      if not view.isNil:
+        closeTabsExcept(handler, view, identifier)
     discard result.add(closeOthersItem)
   let duplicatesEnabled = not handler.dockController.isNil and not view.dockGroup.isNil
   discard result.addSeparator()
@@ -2791,14 +2789,12 @@ proc tabContextMenu(
       rightItem = nimkit.newMenuItem("Duplicate right", rightSelector)
     rightItem.validates = false
     rightItem.enabled = duplicatesEnabled
-    rightItem.target = nimkit.newActionTarget(rightSelector) do(
-      sender: nimkit.DynamicAgent
+    rightItem.target = nimkit.newActionTarget(rightSelector, handler, identifier) do(
+      handler: KosmoEditorTabsHandler, identifier: string, sender: nimkit.DynamicAgent
     ):
-      discard sender
-      if not weakHandler.isNil:
-        let view = weakHandler[].targetView()
-        if not view.isNil:
-          duplicateTabTo(weakHandler[], view, identifier, nimkit.dpRight)
+      let view = handler.targetView()
+      if not view.isNil:
+        duplicateTabTo(handler, view, identifier, nimkit.dpRight)
     discard result.add(rightItem)
   block:
     let
@@ -2806,14 +2802,12 @@ proc tabContextMenu(
       belowItem = nimkit.newMenuItem("Duplicate below", belowSelector)
     belowItem.validates = false
     belowItem.enabled = duplicatesEnabled
-    belowItem.target = nimkit.newActionTarget(belowSelector) do(
-      sender: nimkit.DynamicAgent
+    belowItem.target = nimkit.newActionTarget(belowSelector, handler, identifier) do(
+      handler: KosmoEditorTabsHandler, identifier: string, sender: nimkit.DynamicAgent
     ):
-      discard sender
-      if not weakHandler.isNil:
-        let view = weakHandler[].targetView()
-        if not view.isNil:
-          duplicateTabTo(weakHandler[], view, identifier, nimkit.dpBottom)
+      let view = handler.targetView()
+      if not view.isNil:
+        duplicateTabTo(handler, view, identifier, nimkit.dpBottom)
     discard result.add(belowItem)
   if not view.dockGroup.isNil:
     let document = view.dockGroup[].documentForIdentifier(identifier)
@@ -2832,12 +2826,15 @@ proc tabContextMenu(
       colorItem = nimkit.newMenuItem(title, selector)
     discard result.addSeparator()
     colorItem.validates = false
-    colorItem.target = nimkit.newActionTarget(selector) do(sender: nimkit.DynamicAgent):
+    colorItem.target = nimkit.newActionTarget(selector, handler, target.get) do(
+      handler: KosmoEditorTabsHandler,
+      theme: KosmoThemeTarget,
+      sender: nimkit.DynamicAgent
+    ):
       dismissActionPopup(sender)
-      if not weakHandler.isNil:
-        let view = weakHandler[].targetView()
-        if not view.isNil and not view.dockGroup.isNil:
-          view.dockGroup[].pane.markdownControls.toggleReaderColorMode(target.get)
+      let view = handler.targetView()
+      if not view.isNil and not view.dockGroup.isNil:
+        view.dockGroup[].pane.markdownControls.toggleReaderColorMode(theme)
     discard result.add(colorItem)
 
 protocol KosmoEditorTabsDelegate of nimkit.DocumentTabsDelegate:
@@ -3536,10 +3533,11 @@ proc handleSidebarPaneKey(pane: KosmoSidebarPane, event: nimkit.KeyEvent): bool 
 proc sidebarKeyMethod(
     pane: KosmoSidebarPane, selector: nimkit.KeyEventSelector
 ): nimkit.DynamicMethod =
-  let weakPane = pane.unsafeWeakRef()
+  var weakPane: BackRef[KosmoSidebarPane]
+  weakPane.target = pane
   result = proc(self: nimkit.DynamicAgent, invocation: var nimkit.Invocation) =
     let event = invocation.argsAs(nimkit.KeyEvent)
-    if not weakPane.isNil and weakPane[].handleSidebarPaneKey(event):
+    if not weakPane.isNil and weakPane{}.handleSidebarPaneKey(event):
       invocation.setResult(true)
     else:
       invocation.setResult(self.performNext(selector, event).get(false))
@@ -3998,16 +3996,14 @@ proc configureKeyModeChoice(bar: KosmoStatusBar, controller: KosmoDockController
   controller.syncKeyModeChoices()
 
 proc configureNimdexButton(bar: KosmoStatusBar, controller: KosmoDockController) =
-  let weakController = controller.unsafeWeakRef()
-  let weakBar = bar.unsafeWeakRef()
   bar.syncNimdexButton(controller.editor.nimdexRequested())
-  bar.nimdexButton.target = nimkit.newActionTarget(
-    nimkit.actionSelector(sig"kosmo.toggleNimdex")
-  ) do(sender: nimkit.DynamicAgent):
-    discard sender
-    if weakController.isNil or weakBar.isNil:
+  bar.nimdexButton.action = nimkit.actionSelector(sig"kosmo.toggleNimdex")
+  bar.nimdexButton.target = nimkit.newActionTarget(bar.nimdexButton.action, bar) do(
+    bar: KosmoStatusBar, sender: nimkit.DynamicAgent
+  ):
+    let controller = bar.dockController{}
+    if controller.isNil:
       return
-    let controller = weakController[]
     let editor = controller.editor
     if controller.frontend.isNil:
       return
@@ -4033,16 +4029,15 @@ proc configureNimdexButton(bar: KosmoStatusBar, controller: KosmoDockController)
         return
       let error = editor.connectNimdex(command)
       if error.len > 0:
-        weakBar[].label.text = error
-        weakBar[].label.toolTip = error
+        bar.label.text = error
+        bar.label.toolTip = error
         return
-    weakBar[].syncNimdexButton(editor.nimdexRequested())
+    bar.syncNimdexButton(editor.nimdexRequested())
     for host in controller.hosts:
       if not host.statusLabel.isNil and host.statusLabel.superview() of KosmoStatusBar:
         KosmoStatusBar(host.statusLabel.superview()).syncNimdexButton(
           editor.nimdexRequested()
         )
-  bar.nimdexButton.action = nimkit.actionSelector(sig"kosmo.toggleNimdex")
 
 proc syncSidebarButtons(frontend: KosmoApplication) =
   if frontend.isNil or frontend.documentView.isNil:
@@ -4179,6 +4174,18 @@ protocol KosmoEditorPaneEvents of nimkit.ResponderEventProtocol:
     if handler.isNil or handler.dockController.isNil:
       return
     handler.dockController[].focusGroup(pane.dockGroup[])
+
+protocol KosmoPaneHost of KosmoPaneHostProtocol:
+  method handleReaderPaneKey(pane: KosmoEditorPane, event: nimkit.KeyEvent): bool =
+    pane.editorView.handlePaneKey(event)
+
+  method handleTerminalPaneCommand(
+      pane: KosmoEditorPane, command: KosmoPaneCommand
+  ): bool =
+    let handler = pane.editorView.tabsDelegate
+    if not pane.dockGroup.isNil and not handler.isNil and
+        not handler.dockController.isNil:
+      return handler.dockController[].performPaneCommand(pane.dockGroup[], command)
 
 protocol KosmoEditorPaneCommandDispatch of nimkit.ResponderCommandDispatchProtocol:
   method dispatchCommand(pane: KosmoEditorPane, args: nimkit.TryToPerformArgs): bool =
@@ -4611,15 +4618,16 @@ proc openRecoveryDocument(view: KosmoEditorView): bool =
       return true
   let editor = view.editor
   let recoveryView = newKosmoRecoveryView(editor)
-  let host = controller.unsafeWeakRef()
+  var host: BackRef[KosmoDockController]
+  host.set(controller, controller.backRefs)
   recoveryView.onRestore = proc(copyPath: string): FileOpenResult =
     result = editor.restoreRecoveryCopy(copyPath)
-    if result.loaded and not host.isNil and not host[].activeGroup.isNil:
-      let active = host[].activeGroup.editorView
+    if result.loaded and not host.isNil and not host{}.activeGroup.isNil:
+      let active = host{}.activeGroup.editorView
       discard active.adoptActiveBuffer()
-      let group = host[].activeGroup
+      let group = host{}.activeGroup
       if not group.isNil and group.editorView.selectedBufferId.isSome:
-        host[].activatePaneTab(
+        host{}.activatePaneTab(
           group, group.editorView.selectedBufferId.get.tabIdentifier
         )
       active.refresh()
@@ -4845,6 +4853,7 @@ proc newKosmoEditorPane(editorView: KosmoEditorView): KosmoEditorPane =
   discard result.withProtocol(KosmoEditorPaneLayout)
   discard result.withProtocol(KosmoEditorPaneEvents)
   discard result.withProtocol(KosmoEditorPaneCommandDispatch)
+  discard result.withProtocol(KosmoPaneHost)
   discard result.withProtocol(EditorPaneToolbarFocus)
   result.markdownView.attachMarkdownLinkHandler(result)
 

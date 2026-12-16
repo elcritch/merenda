@@ -69,7 +69,7 @@ type
     xSearchError: string
 
   QuickOpenFieldEditor = ref object of nimkit.FieldEditor
-    panel: WeakRef[QuickOpenPanel]
+    panel: BackRef[QuickOpenPanel]
 
   QuickOpenFieldCell = ref object of nimkit.TextFieldCell
     editor: QuickOpenFieldEditor
@@ -77,6 +77,9 @@ type
   RankedFile = object
     path: string
     score: int
+
+protocol QuickOpenFileProtocol:
+  method openQuickFile*(path: string)
 
 protocol QuickOpenPresentationProtocol {.selectorScope: protocol, setterStyle: nim.}:
   property presentationOffset -> float32
@@ -267,6 +270,7 @@ proc stopPresentationAnimation(panel: QuickOpenPanel, finished = true) =
 proc finishDismiss(panel: QuickOpenPanel) =
   if panel.isNil:
     return
+  panel.xOnOpen = nil
   panel.stopPresentationAnimation()
   panel.presentationOffset = 0.0'f32
   panel.hidden = true
@@ -285,7 +289,7 @@ proc dismiss*(panel: QuickOpenPanel, reason = nimkit.tdrProgrammatic) =
   panel.finishDismiss()
 
 proc commandTarget*(panel: QuickOpenPanel): nimkit.Responder =
-  ## The fallback for commands the restored responder chain did not handle.
+  ## Fallback for commands and, when no file handler was supplied, QuickOpenFileProtocol.
   panel.xCommandTarget{}
 
 proc `commandTarget=`*(panel: QuickOpenPanel, target: nimkit.Responder) =
@@ -314,6 +318,10 @@ proc activateIndex(panel: QuickOpenPanel, index: int) =
   panel.dismiss()
   if not handler.isNil:
     handler(path)
+  else:
+    let target = panel.commandTarget()
+    if not target.isNil and target.respondsTo(openQuickFile()):
+      target.openQuickFile(path)
 
 proc activateHighlighted(panel: QuickOpenPanel) =
   if not panel.isNil:
@@ -384,24 +392,24 @@ protocol QuickOpenEditorMovement of nimkit.TextEditingCommandProtocol:
   method moveUp(editor: QuickOpenFieldEditor, args: nimkit.ActionArgs) =
     discard args
     if not editor.panel.isNil:
-      editor.panel[].moveHighlight(-1)
+      editor.panel{}.moveHighlight(-1)
 
   method moveDown(editor: QuickOpenFieldEditor, args: nimkit.ActionArgs) =
     discard args
     if not editor.panel.isNil:
-      editor.panel[].moveHighlight(1)
+      editor.panel{}.moveHighlight(1)
 
 protocol QuickOpenEditorActivation of nimkit.KeyViewCommandProtocol:
   method insertNewline(editor: QuickOpenFieldEditor, args: nimkit.ActionArgs) =
     discard args
     if not editor.panel.isNil:
-      editor.panel[].activateHighlighted()
+      editor.panel{}.activateHighlighted()
 
 protocol QuickOpenEditorCancellation of nimkit.MenuCommandProtocol:
   method cancelOperation(editor: QuickOpenFieldEditor, args: nimkit.ActionArgs) =
     discard args
     if not editor.panel.isNil:
-      editor.panel[].dismiss(nimkit.tdrEscape)
+      editor.panel{}.dismiss(nimkit.tdrEscape)
 
 protocol QuickOpenLayout of nimkit.ViewLayoutProtocol:
   method layoutSubviews(panel: QuickOpenPanel) =
@@ -713,9 +721,8 @@ proc newQuickOpenPanel*(rootPath = "", files: WorkspaceFiles = nil): QuickOpenPa
   result.styleId = QuickOpenPanelStyleId
   discard result.withProtocol(DefaultQuickOpenPresentation)
   discard result.withProtocol(QuickOpenPanelDrawing)
-  let
-    panel = result.unsafeWeakRef()
-    editor = QuickOpenFieldEditor(panel: panel)
+  let editor = QuickOpenFieldEditor()
+  editor.panel.target = result
   editor.initFieldEditorFields()
   discard editor.withProtocol(QuickOpenEditorMovement)
   discard editor.withProtocol(QuickOpenEditorActivation)
@@ -736,13 +743,12 @@ proc newQuickOpenPanel*(rootPath = "", files: WorkspaceFiles = nil): QuickOpenPa
   result.expressionButton.action =
     nimkit.actionSelector(sig"kosmo.quickOpenExpressions")
   result.expressionButton.target = nimkit.newActionTarget(
-    result.expressionButton.action
-  ) do(sender: nimkit.DynamicAgent):
-    if not panel.isNil:
-      panel[].regularExpression = panel[].expressionButton.state == nimkit.bsOn
-      let owner = panel[].window()
-      if owner of nimkit.Window:
-        discard nimkit.Window(owner).makeFirstResponder(panel[].queryField)
+    result.expressionButton.action, result
+  ) do(panel: QuickOpenPanel, sender: nimkit.DynamicAgent):
+    panel.regularExpression = panel.expressionButton.state == nimkit.bsOn
+    let owner = panel.window()
+    if owner of nimkit.Window:
+      discard nimkit.Window(owner).makeFirstResponder(panel.queryField)
 
   discard result.withProtocol(QuickOpenPopupDataSource)
   discard result.withProtocol(QuickOpenPopupDelegate)
@@ -881,13 +887,14 @@ proc present*(
   let parent = panel.superview()
   if not parent.isNil:
     parent.layoutSubtreeIfNeeded()
-  let weakPanel = panel.unsafeWeakRef()
+  var weakPanel: BackRef[QuickOpenPanel]
+  weakPanel.target = panel
   window.beginTransientSession(
     owner = nimkit.Responder(panel),
     onDismiss = proc(reason: nimkit.DismissReason) =
       discard reason
       if not weakPanel.isNil:
-        weakPanel[].finishDismiss()
+        weakPanel{}.finishDismiss()
     ,
   )
   result = window.makeFirstResponder(panel.queryField)

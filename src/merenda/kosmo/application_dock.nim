@@ -180,19 +180,10 @@ proc activatePaneTab(
   group.editorView.editor.dismissCommandLine()
   group.pane.setContentView(document.contentView)
   if document.contentView of KosmoTerminalView:
-    let
-      terminal = KosmoTerminalView(document.contentView)
-      weakTerminal = terminal.unsafeWeakRef()
-      weakController = controller.unsafeWeakRef()
+    let terminal = KosmoTerminalView(document.contentView)
     terminal.observeShortcutWindow(group.window)
     if not controller.frontend.isNil:
       terminal.terminalInputPolicy = controller.frontend[].xTerminalInputPolicy
-    terminal.paneCommandHandler = proc(command: KosmoPaneCommand): bool =
-      if not weakController.isNil and not weakTerminal.isNil:
-        for source in weakController[].groups:
-          for current in source.documents:
-            if current.contentView == nimkit.View(weakTerminal[]):
-              return weakController[].performPaneCommand(source, command)
   group.editorView.syncTabs(group.editorView.editor.tabs())
   if not group.editorView.statusLabel.isNil:
     group.editorView.statusLabel.text = document.title
@@ -1534,7 +1525,8 @@ proc newTerminalDocument(
     raise
 
   inc controller.nextDocumentIdentifier
-  let weakController = controller.unsafeWeakRef()
+  var weakController: BackRef[KosmoDockController]
+  weakController.set(controller, controller.backRefs)
   result = newKosmoPaneDocument(
     identifier = KosmoTerminalIdentifierPrefix & $controller.nextDocumentIdentifier,
     title = "Terminal " & $controller.nextDocumentIdentifier,
@@ -1544,7 +1536,7 @@ proc newTerminalDocument(
     onDuplicate = proc(document: KosmoPaneDocument): KosmoPaneDocument =
       discard document
       if not weakController.isNil:
-        result = weakController[].newTerminalDocument(resolvedOptions)
+        result = weakController{}.newTerminalDocument(resolvedOptions)
     ,
   )
 
@@ -1594,16 +1586,12 @@ proc presentTerminalError(
   group.window.attachDialog(alert.window)
   discard alert.contentView()
   discard app.beginModalSession(alert.window)
-  var weakWindow: backrefs.BackRef[nimkit.Window]
-  weakWindow.target = alert.window
-  # The application owns the modal window. Button callbacks must not retain the
-  # Alert/content tree or the application through a reference cycle.
   for view in alert.buttonViews:
     let button = nimkit.Button(view)
-    button.target = nimkit.newActionTarget(button.action) do(sender: DynamicAgent):
-      discard sender
-      if not weakWindow.isNil:
-        weakWindow.target.close()
+    button.target = nimkit.newActionTarget(button.action, alert.window) do(
+      window: nimkit.Window, sender: DynamicAgent
+    ):
+      window.close()
 
 proc openTerminal(
     controller: KosmoDockController,

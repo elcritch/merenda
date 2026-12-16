@@ -1,6 +1,6 @@
 ## The collapsible context area above Kosmo's Files and Find tabs.
 
-import sigils/core
+import ../foundation/backrefs
 
 import
   merenda/nimkit/[
@@ -20,7 +20,7 @@ type
     xExpandedHeight: float32
 
   KosmoContextHeaderButton = ref object of Button
-    panel: WeakRef[KosmoContextPanel]
+    panel: BackRef[KosmoContextPanel]
     closedTriangle, openTriangle: SvgMtsdfResource
 
 func expanded*(panel: KosmoContextPanel): bool =
@@ -70,7 +70,7 @@ proc toggleExpanded*(panel: KosmoContextPanel): bool {.discardable.} =
 proc activateHeader(button: KosmoContextHeaderButton): bool =
   if button.isNil or button.panel.isNil:
     return
-  button.panel[].toggleExpanded()
+  button.panel{}.toggleExpanded()
 
 protocol KosmoContextHeaderDrawing of ViewDrawingProtocol:
   method draw(button: KosmoContextHeaderButton, context: DrawContext) =
@@ -102,7 +102,7 @@ protocol KosmoContextHeaderDrawing of ViewDrawingProtocol:
       context.addRectangle(bounds, fill(color(0, 0, 0, 0.08)))
     context.addSvgMtsdf(
       arrowRect,
-      (if button.panel[].expanded(): button.openTriangle else: button.closedTriangle),
+      (if button.panel{}.expanded(): button.openTriangle else: button.closedTriangle),
       fill(textStyle.color),
     )
     context.addText(titleRect, "Context", textStyle)
@@ -122,11 +122,11 @@ protocol KosmoContextHeaderAccessibility of AccessibilityProtocol:
     "Context"
 
   method accessibilityValue(button: KosmoContextHeaderButton): string =
-    if not button.panel.isNil and button.panel[].expanded(): "expanded" else: "collapsed"
+    if not button.panel.isNil and button.panel{}.expanded(): "expanded" else: "collapsed"
 
   method accessibilityActionNames(button: KosmoContextHeaderButton): seq[string] =
     result = @[AccessibilityActionPress]
-    if not button.panel.isNil and button.panel[].expanded():
+    if not button.panel.isNil and button.panel{}.expanded():
       result.add AccessibilityActionCollapse
     else:
       result.add AccessibilityActionExpand
@@ -138,7 +138,7 @@ protocol KosmoContextHeaderAccessibility of AccessibilityProtocol:
       return button.activateHeader()
     if button.panel.isNil:
       return
-    let expanded = button.panel[].expanded()
+    let expanded = button.panel{}.expanded()
     if action == AccessibilityActionExpand and not expanded or
         action == AccessibilityActionCollapse and expanded:
       return button.activateHeader()
@@ -157,7 +157,8 @@ proc newKosmoContextPanel*(): KosmoContextPanel =
   result.accessibilityLabel = "Context"
   result.clipsToBounds = true
 
-  let header = KosmoContextHeaderButton(panel: result.unsafeWeakRef())
+  let header = KosmoContextHeaderButton()
+  header.panel.target = result
   header.closedTriangle = newSvgMtsdfResource(
     """<svg width="9" height="9" viewBox="0 0 9 9"><path d="M2 0 L8 4.5 L2 9 Z"/></svg>""",
     "kosmo-context-closed",
@@ -169,13 +170,11 @@ proc newKosmoContextPanel*(): KosmoContextPanel =
   header.initButtonFields("Context")
   discard header.withProtocol(KosmoContextHeaderDrawing)
   discard header.withProtocol(KosmoContextHeaderAccessibility)
-  let weakHeader = header.unsafeWeakRef()
-  let toggleAction = actionSelector(sig"kosmo.toggleContext")
-  header.action = toggleAction
-  header.target = newActionTarget(toggleAction) do(sender: DynamicAgent):
-    discard sender
-    if not weakHeader.isNil:
-      discard weakHeader[].activateHeader()
+  header.action = actionSelector(sig"kosmo.toggleContext")
+  header.target = newActionTarget(header.action, result) do(
+    panel: KosmoContextPanel, sender: DynamicAgent
+  ):
+    discard panel.toggleExpanded()
   header.accessibilityIdentifier = "kosmo.context.header"
   result.headerButton = header
   result.syncHeader()

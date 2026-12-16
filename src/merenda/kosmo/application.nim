@@ -25,8 +25,8 @@ import
   ./[
     about, applicationassets, claudeviewer, cliopen, config, contextpanel, dialogs,
     filesearchpanel, filetree, gitdiff, githubviewer, hintsmode, inputtranslation,
-    matterworkers, moe, moehighlighting, panedocuments, panekeys, quickopen, recovery,
-    scrolling, searchbar, settings, shortcutpresentation, shortcuts, stickies,
+    matterworkers, moe, moehighlighting, panedocuments, panehost, panekeys, quickopen,
+    recovery, scrolling, searchbar, settings, shortcutpresentation, shortcuts, stickies,
     terminalsearch, textbackendlogging, viewersearch, updater, tmuxcontrol,
   ]
 

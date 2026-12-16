@@ -2,6 +2,12 @@
 
 ## 0.37.2
 
+- After the last Kosmo window closes, menu commands remain available until
+  the application is released. Idle sessions no longer keep the application
+  and its closed windows alive.
+- Kosmo releases file handlers when Quick Open is dismissed and custom callbacks
+  when Git diff and GitHub tabs close. Saved menu items and buttons can safely
+  outlive the views that handle their actions.
 - The release builds of Kosmo, Fixpoint and Yoggy now use the same NimKit
   shared library. Keep it beside the executables on Linux, FreeBSD and Windows.
   Each Mac app includes its own copy. Linux amd64 now has one release archive.

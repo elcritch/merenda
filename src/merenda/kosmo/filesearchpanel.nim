@@ -770,41 +770,36 @@ proc newKosmoFileSearchPanel*(rootPath = ""): KosmoFileSearchPanel =
   result.addSubview(resultsView)
   discard result.withProtocol(KosmoFileSearchPanelLayout)
   discard result.withProtocol(FileSearchToolbarFocus)
-  let panel = result.unsafeWeakRef()
   result.expressionButton.buttonType = btToggle
   result.expressionButton.accessibilityLabel = "Use Reni regular expressions"
   result.expressionButton.toolTip = "Use Reni expressions and replacement captures"
   result.expressionButton.action = actionSelector(sig"kosmo.fileSearchExpressions")
-  result.expressionButton.target = newActionTarget(result.expressionButton.action) do(
-    sender: DynamicAgent
-  ):
-    if not panel.isNil:
-      panel[].regularExpression = panel[].expressionButton.state == bsOn
-      discard panel[].focusQuery()
+  result.expressionButton.target = newActionTarget(
+    result.expressionButton.action, result
+  ) do(panel: KosmoFileSearchPanel, sender: DynamicAgent):
+    panel.regularExpression = panel.expressionButton.state == bsOn
+    discard panel.focusQuery()
   result.disclosureButton.action = actionSelector(sig"kosmo.toggleFileReplacement")
-  result.disclosureButton.target = newActionTarget(result.disclosureButton.action) do(
-    sender: DynamicAgent
-  ):
-    if not panel.isNil:
-      panel[].replacementVisible = not panel[].replacementVisible
-      discard panel[].focusQuery()
+  result.disclosureButton.target = newActionTarget(
+    result.disclosureButton.action, result
+  ) do(panel: KosmoFileSearchPanel, sender: DynamicAgent):
+    panel.replacementVisible = not panel.replacementVisible
+    discard panel.focusQuery()
   result.replacementField.accessibilityLabel = "Replace with (literal text)"
   result.replacementField.toolTip = "Replacement text (literal; empty deletes matches)"
   result.replaceButton.accessibilityLabel = "Replace selected match"
   result.replaceButton.toolTip = "Replace the selected match"
   result.replaceAllButton.toolTip = "Replace all displayed matches in files"
   result.replaceButton.action = actionSelector(sig"kosmo.replaceFileMatch")
-  result.replaceButton.target = newActionTarget(result.replaceButton.action) do(
-    sender: DynamicAgent
+  result.replaceButton.target = newActionTarget(result.replaceButton.action, result) do(
+    panel: KosmoFileSearchPanel, sender: DynamicAgent
   ):
-    if not panel.isNil:
-      discard panel[].replaceMatches()
+    discard panel.replaceMatches()
   result.replaceAllButton.action = actionSelector(sig"kosmo.replaceAllFileMatches")
-  result.replaceAllButton.target = newActionTarget(result.replaceAllButton.action) do(
-    sender: DynamicAgent
-  ):
-    if not panel.isNil:
-      discard panel[].replaceMatches(all = true)
+  result.replaceAllButton.target = newActionTarget(
+    result.replaceAllButton.action, result
+  ) do(panel: KosmoFileSearchPanel, sender: DynamicAgent):
+    discard panel.replaceMatches(all = true)
   progressIndicator.indeterminate = true
   progressIndicator.displayedWhenStopped = false
   progressIndicator.progressIndicatorStyle = pisSpinning
@@ -812,21 +807,9 @@ proc newKosmoFileSearchPanel*(rootPath = ""): KosmoFileSearchPanel =
   cancelButton.accessibilityLabel = "Cancel search"
   cancelButton.toolTip = "Cancel search"
   cancelButton.styleId = KosmoCancelSearchButtonStyleId
-  queryField.target = newActionTarget(
-    searchAction,
-    proc(sender: DynamicAgent) =
-      if not panel.isNil:
-        panel[].submitFileSearch(sender)
-    ,
-  )
+  queryField.target = newActionTarget(searchAction, result, submitFileSearch)
   queryField.action = searchAction
-  cancelButton.target = newActionTarget(
-    cancelAction,
-    proc(sender: DynamicAgent) =
-      if not panel.isNil:
-        panel[].cancelFileSearch(sender)
-    ,
-  )
+  cancelButton.target = newActionTarget(cancelAction, result, cancelFileSearch)
   cancelButton.action = cancelAction
   result.updateSearchControls(false)
   result.replacementVisible = false

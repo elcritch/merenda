@@ -3,14 +3,102 @@ import std/[importutils, monotimes, options, os, tempfiles, times, unittest]
 from moepkg/buffer/core import SearchMatch
 import sigils/threads
 import merenda/foundation/backrefs
+import merenda/services/filesystem/workspacefiles
 import merenda/nimkit/mainthread
 import merenda/nimkit
 import merenda/kosmo/kosmo
 
+privateAccess(KosmoApplication)
 privateAccess(KosmoEditor)
 privateAccess(KosmoMarkdownView)
 
 suite "Kosmo view lifetimes":
+  test "an idle convenience session releases its windows with the application":
+    var
+      applicationRef: BackRef[Application]
+      managerRef: BackRef[KosmoWindowManager]
+      windowRef: BackRef[Window]
+      contentRef: BackRef[View]
+
+    proc openAndClose() =
+      let app = newApplication("Idle session lifetime")
+      applicationRef.target = app
+      block:
+        let frontend = newKosmoApplication(app, monitorsGitStatus = false)
+        app.addWindow(frontend.window)
+        frontend.window.setContentView(frontend.contentView)
+        windowRef.target = frontend.window
+        contentRef.target = frontend.contentView
+        managerRef.target = frontend.xWindowManager{}
+        frontend.close()
+        check frontend.window.isClosed()
+      # No further application frame will remove the closed window.
+      require not managerRef.isNil
+      let reopened = newKosmoApplication(managerRef{}, monitorsGitStatus = false)
+      reopened.window.close()
+
+    openAndClose()
+    check applicationRef.isNil
+    check managerRef.isNil
+    check windowRef.isNil
+    check contentRef.isNil
+
+  test "dismissing Quick Open releases the pending file handler":
+    proc presentPicker(panel: QuickOpenPanel, window: Window): BackRef[View] =
+      let witness = newView()
+      result.target = witness
+      require panel.present(
+        window,
+        panel.rootPath(),
+        proc(path: string) =
+          witness.identifier = path,
+      )
+
+    let
+      root = createTempDir("kosmo-picker-lifetime-", "")
+      panel = newQuickOpenPanel(root)
+      window = newWindow("Picker lifetime")
+    defer:
+      window.close()
+      panel.workspaceFiles.close()
+      removeDir(root)
+    window.setContentView(panel)
+    let witness = panel.presentPicker(window)
+    require not witness.isNil
+    require window.dispatchKeyDown(KeyEvent(key: keyEscape))
+    check not panel.isOpen()
+    check witness.isNil
+
+  test "closing readers breaks cycles through custom host callbacks":
+    var
+      diffRef: BackRef[KosmoGitDiffPanel]
+      githubRef: BackRef[KosmoGitHubPanel]
+      savedButton: Button
+
+    proc closeReaders() =
+      let
+        diff = newKosmoGitDiffPanel(parseGitDiff(""))
+        github = newKosmoGitHubPanel(GitHubSnapshot())
+      diffRef.target = diff
+      githubRef.target = github
+      savedButton = diff.expandButton
+      diff.onOpenFile = proc(path: string) =
+        diff.toolTip = path
+      github.linkHandler = proc(link: string): bool =
+        github.toolTip == link
+      diff.close()
+      github.close()
+
+    closeReaders()
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    while (not diffRef.isNil or not githubRef.isNil) and getMonoTime() < deadline:
+      discard getCurrentSigilThread().pollAll(NonBlocking)
+      discard drainMainThreadWork()
+      sleep(1)
+    check diffRef.isNil
+    check githubRef.isNil
+    discard savedButton.sendAction()
+
   test "closing a terminal tab releases its view even with a saved input handler":
     let frontend = newKosmoApplication(
       newApplication("Terminal tab lifetime"), monitorsGitStatus = false
@@ -115,6 +203,9 @@ suite "Kosmo view lifetimes":
       tabs: BackRef[DocumentTabs]
       preview: BackRef[KosmoMarkdownView]
       files: BackRef[FileTree]
+      picker: BackRef[QuickOpenPanel]
+      browser: BackRef[FileBrowserPanel]
+      search: BackRef[KosmoFileSearchPanel]
       savedTabs: DocumentTabs
       savedButton: Button
       savedSearch: TextSearchController
@@ -129,6 +220,9 @@ suite "Kosmo view lifetimes":
       tabs.target = frontend.documentTabs
       preview.target = frontend.editorPane.markdownView
       files.target = frontend.fileTree
+      picker.target = frontend.quickOpenPanel
+      browser.target = frontend.fileBrowserPanel
+      search.target = frontend.searchPanel
       savedTabs = frontend.documentTabs
       savedButton = frontend.editorPane.markdownControls.modeButton
       savedSearch = frontend.editorPane.markdownView.search
@@ -156,3 +250,6 @@ suite "Kosmo view lifetimes":
     savedSearch.dismissSearch()
     savedSearch.close()
     check files.isNil
+    check picker.isNil
+    check browser.isNil
+    check search.isNil

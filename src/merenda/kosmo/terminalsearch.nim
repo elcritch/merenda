@@ -8,7 +8,7 @@ import ../foundation/backrefs
 import merenda/nimkit/app except performKeyEquivalent
 import merenda/nimkit/controls except performKeyEquivalent
 import merenda/nimkit/[core as nimkitCore, responder, terminal, text, view]
-import ./[hintsmode, terminalinput]
+import ./[hintsmode, panehost, terminalinput]
 import ./scrolling
 
 export terminalinput
@@ -82,8 +82,12 @@ proc `paneCommandHandler=`*(
 
 proc interceptTerminalKey(view: KosmoTerminalView, event: KeyEvent): bool =
   let owner = view.window()
+  let pane = view.superview()
+  let panesEnabled =
+    not view.xPaneCommandHandler.isNil or
+    (not pane.isNil and pane.respondsTo(handleTerminalPaneCommand()))
   let route = view.xShortcutState.routeTerminalKey(
-    event, view.xInputPolicy, panesEnabled = not view.xPaneCommandHandler.isNil
+    event, view.xInputPolicy, panesEnabled = panesEnabled
   )
   case route.kind
   of tkrPass:
@@ -91,7 +95,10 @@ proc interceptTerminalKey(view: KosmoTerminalView, event: KeyEvent): bool =
   of tkrConsume:
     result = true
   of tkrPane:
-    discard view.xPaneCommandHandler(route.command)
+    if not view.xPaneCommandHandler.isNil:
+      discard view.xPaneCommandHandler(route.command)
+    elif panesEnabled:
+      discard pane.handleTerminalPaneCommand(route.command)
     result = true
   of tkrCopy, tkrPaste:
     let selector =
