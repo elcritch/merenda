@@ -755,6 +755,25 @@ suite "nimkit controls":
     check indicator.intrinsicContentSize().width ==
       indicator.intrinsicContentSize().height
 
+  test "the brightest spinner dot advances clockwise":
+    let indicator = newProgressIndicator(frame = rect(0, 0, 24, 24))
+    indicator.progressIndicatorStyle = pisSpinning
+    indicator.startAnimation()
+
+    proc brightestDot(): Point =
+      var alpha = 0'u8
+      for node in buildRenders(indicator)[DefaultDrawLevel].resolvedNodes():
+        if node.kind == nkDrawable and node.fill.color.a > alpha:
+          alpha = node.fill.color.a
+          let box = node.screenBox
+          result = initPoint(box.x + box.w / 2 - 12, box.y + box.h / 2 - 12)
+
+    let before = brightestDot()
+    indicator.stepAnimation(0.25)
+    let after = brightestDot()
+    # Screen coordinates grow downward, so a clockwise turn has positive cross product.
+    check before.x * after.y - before.y * after.x > 0
+
   test "control action signal can be used without a target":
     let
       slider = newSlider(0.0, 1.0, 0.0)

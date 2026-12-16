@@ -329,7 +329,7 @@ proc drawSpinner(
     phaseOffset = int(floor(indicator.animationPhase * 12.0'f32)) mod 12
   for index in 0 ..< 12:
     let
-      dotIndex = (index + phaseOffset) mod 12
+      dotIndex = (index + 12 - phaseOffset) mod 12
       angle = (float32(index) / 12.0'f32) * 2.0'f32 * PI.float32
       alpha = 0.18'f32 + 0.82'f32 * (float32(dotIndex + 1) / 12.0'f32)
       point = initPoint(center.x + cos(angle) * orbit, center.y + sin(angle) * orbit)
