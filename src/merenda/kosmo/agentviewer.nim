@@ -738,10 +738,18 @@ proc pollTranscripts*(panel: KosmoAgentPanel): bool {.discardable.} =
 proc handleHookEvent*(panel: KosmoAgentPanel, event: AgentHookEvent): bool =
   ## Record a hook event for this project's sessions. Returns whether the
   ## event belongs to this panel's project.
-  if panel.isNil or panel.closed or not panel.query.matches(event):
+  if panel.isNil or panel.closed:
+    return
+  let key: AgentKey = (event.provider, event.sessionId)
+  # A Codex hook still reports the launch directory after a cross-project cd.
+  # Use the worker's existing match, without resolving paths on the UI thread.
+  if not panel.query.matches(event) and
+      not (
+        event.provider == apCodex and panel.query.filter.includes(apCodex) and
+        event.sessionId.len > 0 and key == panel.session.key
+      ):
     return
   result = true
-  let key: AgentKey = (event.provider, event.sessionId)
   if event.sessionId.len > 0:
     var status = panel.statuses.getOrDefault(key)
     status.applyHookEvent(event)

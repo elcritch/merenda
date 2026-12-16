@@ -231,6 +231,94 @@ suite "Agent sessions":
     require panel.waitForAgentSessions()
     check panel.sessions.len == 1 and panel.session.provider == apCodex
 
+  test "an appended shell cd makes a Codex chat visible in both projects":
+    let dir = createTempDir("codex-projects-", "")
+    defer:
+      removeDir(dir)
+    let
+      origin = dir / "chronos"
+      project = dir / "sigils work"
+      sessions = dir / "sessions"
+      path = sessions / "chat.jsonl"
+    for folder in [origin, project, sessions]:
+      createDir(folder)
+    let alias = (when defined(posix): dir / "project link" else: project)
+    when defined(posix):
+      createSymlink(project, alias)
+    proc command(script: string): string =
+      item(
+        "t",
+        %*{
+          "type": "CommandExecution",
+          "cwd": "file://" & origin,
+          "command": ["/bin/zsh", "-lc", script],
+          "aggregated_output": "cd " & project,
+        },
+      )
+
+    let switch = command("cd '" & alias & "' || exit; git status")
+    writeFile(
+      path,
+      header(origin) & message("t", "Work in " & project) &
+        command("echo cd '" & project & "'") & command("cd '" & project & "-other'"),
+    )
+    writeFile(sessions / "child.jsonl", header(origin, %*{"subagent": {}}) & switch)
+    let panel = newKosmoAgentPanel(project, codexDirectory = dir, filter = afCodex)
+    defer:
+      panel.close()
+    require panel.waitForAgentSessions()
+    check panel.sessions.len == 0
+    let file = open(path, fmAppend)
+    file.write(switch)
+    file.close()
+    panel.refresh()
+    require panel.waitForAgentSessions()
+    require panel.sessions.len == 1
+    check panel.session.path == path
+    check panel.session.cwd == origin
+    check panel.handleHookEvent(
+      AgentHookEvent(
+        provider: apCodex, name: "PreToolUse", sessionId: panel.session.id, cwd: origin
+      )
+    )
+    var index: CodexIndex
+    check index.codexStamps(dir, origin).len == 1
+    check index.codexStamps(dir, alias).len == 1
+
+  test "Codex workspace roots and command directories are project evidence":
+    let dir = createTempDir("codex-roots-", "")
+    defer:
+      removeDir(dir)
+    let
+      sessions = dir / "sessions"
+      project = dir / "other"
+    createDir(sessions)
+    createDir(project)
+    writeFile(
+      sessions / "multi.jsonl",
+      $(
+        %*{
+          "type": "session_meta",
+          "payload":
+            {"id": "multi", "cwd": dir, "runtime_workspace_roots": [dir, project]},
+        }
+      ) & "\n",
+    )
+    writeFile(
+      sessions / "workdir.jsonl",
+      header(dir) &
+        item(
+          "t",
+          %*{
+            "type": "CommandExecution",
+            "cwd": "file:///" & project.strip(chars = {'/'}).replace('\\', '/'),
+            "command": "pwd",
+          },
+        ),
+    )
+    var index: CodexIndex
+    check index.codexStamps(dir, project).len == 2
+
   test "an external Codex turn drives the spinner without hooks":
     let dir = createTempDir("codex-activity-", "")
     defer:

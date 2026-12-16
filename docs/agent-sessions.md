@@ -92,8 +92,14 @@ a transcript or hook event telling Kosmo when the external turn finishes.
 - Claude Code stores project transcripts in `$CLAUDE_CONFIG_DIR/projects`
   (default `~/.claude/projects`).
 - Codex stores dated rollouts under `$CODEX_HOME/sessions` (default
-  `~/.codex/sessions`). Kosmo matches the recorded working directory to the
-  project root and skips archived sessions and separate subagent transcripts.
+  `~/.codex/sessions`). Kosmo matches the starting directory and workspace
+  roots, including paths reached through symlinks. A chat can also show up
+  in another project when a command runs there or starts with a literal
+  `cd` to that project. Kosmo checks the last 64 KiB of each rollout for
+  these commands and remembers matches while the tab stays open. Older
+  commands alone may not be enough to rediscover a chat after reopening.
+  Mentions in messages or command output don’t count. Archived sessions
+  and separate subagent transcripts are excluded.
   For several messages in one turn, each file change appears under the latest
   preceding message in that turn.
 

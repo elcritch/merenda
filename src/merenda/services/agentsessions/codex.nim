@@ -1,6 +1,7 @@
 ## Read user-visible Codex events. Raw model input also contains injected context.
 import std/[algorithm, json, options, os, strutils, tables, times]
 import ./[types, patches, commands]
+import ../../foundation/urls
 
 const CodexHomeEnvironment* = "CODEX_HOME"
 
@@ -12,11 +13,15 @@ type
     offset: int64
     stamp: AgentFileStamp
 
+  CodexRollout = object
+    id, cwd: string
+    matches: bool
+    stamp: AgentFileStamp
+
   CodexIndex* = object
     root, project: string
     directories: seq[AgentFileStamp]
-    matching: Table[string, string]
-    headers: Table[string, tuple[id, cwd: string]]
+    files: Table[string, CodexRollout]
     titles: Table[string, string]
 
 proc codexHome*(): string =
@@ -34,47 +39,119 @@ proc payload(line: string, kind: string): JsonNode =
   except CatchableError:
     discard
 
-proc metadata(line: string): tuple[id, cwd: string] =
+proc localDirectory(value: string): string =
+  if value.len == 0 or '\0' in value:
+    return
+  var path = value
+  if path.startsWith("file:"):
+    let url = initUrl(path)
+    if url.host() notin ["", "localhost"]:
+      return
+    path = url.localFilePath()
+  elif path.startsWith("~/"):
+    path = expandTilde(path)
+  if not path.isAbsolute() or '\0' in path:
+    return
+  try:
+    result = expandFilename(path)
+  except OSError:
+    result = normalizedPath(path)
+
+proc metadata(line, project: string): CodexRollout =
   let data = line.payload("session_meta")
   if data.isNil or data{"source", "subagent"} != nil or
       data{"thread_source"}.getStr() == "subagent":
     return
-  result = (data{"id"}.getStr(), data{"cwd"}.getStr())
+  result.id = data{"id"}.getStr()
+  result.cwd = localDirectory(data{"cwd"}.getStr())
+  result.matches = project.len > 0 and result.cwd == project
+  for root in data{"runtime_workspace_roots"}.arrayItems():
+    if project.len > 0 and localDirectory(root.getStr()) == project:
+      result.matches = true
 
-proc scan(index: var CodexIndex, dir: string, depth: int) =
+proc worksIn(line, project, origin: string): bool =
+  if "CommandExecution" notin line and "command_execution" notin line and
+      "exec_command_" notin line:
+    return
+  let
+    data = line.payload("event_msg")
+    item = (
+      if data{"type"}.getStr() in ["item_started", "item_completed"]: data{"item"}
+      else: data
+    )
+  if item{"type"}.getStr() notin [
+    "CommandExecution", "command_execution", "exec_command_begin", "exec_command_end"
+  ]:
+    return
+  let cwd = localDirectory(item{"cwd"}.getStr())
+  if cwd == project:
+    return true
+  let dest = item.leadingDirectoryChange()
+  if dest.len == 0:
+    return
+  if dest.isAbsolute() or dest.startsWith("~/"):
+    return localDirectory(dest) == project
+  let base = (if cwd.len > 0: cwd else: origin)
+  base.len > 0 and localDirectory(base / dest) == project
+
+proc recentWork(stamp: AgentFileStamp, project, origin: string): bool =
+  # The session header never changes when a shell enters another checkout.
+  # Bound discovery even for multi-megabyte rollouts and ignore partial records.
+  const TailBytes = 64 * 1024
+  if project.len == 0 or stamp.size <= 0 or not stamp.path.fileExists():
+    return
+  try:
+    let file = open(stamp.path)
+    defer:
+      file.close()
+    var line: string
+    if stamp.size > TailBytes:
+      file.setFilePos(stamp.size - TailBytes - 1)
+      discard file.readLine(line)
+    while file.getFilePos() < stamp.size and file.readLine(line):
+      if line.worksIn(project, origin):
+        return true
+  except CatchableError:
+    discard
+
+proc scan(
+    index: var CodexIndex,
+    dir: string,
+    depth: int,
+    previous: var Table[string, CodexRollout],
+) =
   index.directories.add fileStamp(dir)
   for kind, path in walkDir(dir):
     if kind == pcDir and depth < 3:
-      index.scan(path, depth + 1)
+      index.scan(path, depth + 1, previous)
     elif kind == pcFile and path.endsWith(".jsonl") and path.fileExists():
-      if path notin index.headers:
-        let stamp = fileStamp(path)
-        try:
-          let file = open(path)
-          defer:
-            file.close()
-          var line: string
-          if not file.readLine(line):
-            index.directories.add stamp
-            continue
-          let header = line.metadata()
-          if header.id.len == 0:
-            # Retry a newly created file once the header has been written.
-            if not line.strip().endsWith("}"):
-              index.directories.add stamp
-            continue
-          index.headers[path] = header
-        except CatchableError:
+      if path in previous:
+        index.files[path] = previous[path]
+        continue
+      let stamp = fileStamp(path)
+      try:
+        let file = open(path)
+        defer:
+          file.close()
+        var line: string
+        if not file.readLine(line):
+          index.directories.add stamp
           continue
-      let header = index.headers[path]
-      if header.cwd.len > 0 and normalizedPath(header.cwd) == index.project:
-        index.matching[path] = header.id
+        let header = line.metadata(index.project)
+        if header.id.len > 0:
+          index.files[path] = header
+        elif not line.strip().endsWith("}"):
+          # Retry a newly created file once the header has been written.
+          index.directories.add stamp
+      except CatchableError:
+        discard
 
 proc codexStamps*(index: var CodexIndex, home, project: string): seq[AgentFileStamp] =
-  ## Watch date directories for arrivals and every matching file for resumes.
+  ## Watch date directories for arrivals and existing files for cross-project work.
   let root = home / "sessions"
-  if index.root != root or index.project != project:
-    index = CodexIndex(root: root, project: project)
+  let resolved = localDirectory(project)
+  if index.root != root or index.project != resolved:
+    index = CodexIndex(root: root, project: resolved)
   var changed = index.directories.len == 0
   for stamp in index.directories:
     if fileStamp(stamp.path) != stamp:
@@ -82,10 +159,15 @@ proc codexStamps*(index: var CodexIndex, home, project: string): seq[AgentFileSt
       break
   if changed:
     index.directories.setLen(0)
-    index.matching.clear()
-    index.scan(root, 0)
-  for path in index.matching.keys:
-    result.add fileStamp(path)
+    var previous = move index.files
+    index.scan(root, 0, previous)
+  for path, rollout in index.files.mpairs:
+    let stamp = fileStamp(path)
+    if not rollout.matches and stamp != rollout.stamp:
+      rollout.matches = stamp.recentWork(index.project, rollout.cwd)
+    rollout.stamp = stamp
+    if rollout.matches:
+      result.add stamp
   result.sort(
     proc(a, b: AgentFileStamp): int =
       cmp(a.path, b.path)
@@ -119,12 +201,16 @@ proc title(path: string): string =
 proc listCodexSessions*(
     index: var CodexIndex, limit = AgentSessionListLimit
 ): seq[AgentSessionSummary] =
-  for path, id in index.matching:
-    if not path.fileExists():
+  for path, rollout in index.files:
+    if not rollout.matches or not path.fileExists():
       continue
-    let stamp = fileStamp(path)
+    let stamp = rollout.stamp
     result.add AgentSessionSummary(
-      provider: apCodex, path: path, id: id, modified: stamp.modified, size: stamp.size
+      provider: apCodex,
+      path: path,
+      id: rollout.id,
+      modified: stamp.modified,
+      size: stamp.size,
     )
   result.sort(
     proc(a, b: AgentSessionSummary): int =
