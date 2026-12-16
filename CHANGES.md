@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.38.0
 
 - Kosmo opens [individual images](docs/kosmo-workspace.md#image-tabs) in
   read-only tabs with zoom, fit, scroll, and reload controls. Click a local
@@ -11,6 +11,9 @@
   diffs. Prompts are highlighted and the scrollbar keeps a fixed gutter. Add
   `kosmo --codex-hook` for live Codex activity. Existing Claude hooks and
   shortcut overrides continue to work.
+- Kosmo [sticky notes](docs/kosmo-workspace.md#sticky-notes) support undo,
+  redo, bold, italic, underline, and strikethrough. Formatting survives
+  reopening a project. Type `>new sticky` in Quick Open to create a note.
 - NimKit’s `TextView.setTextTint(range, tint)` temporarily multiplies the
   foreground colors in one rune range without changing text storage or layout.
   Use `color(1, 1, 1, 0.5)` to halve the opacity and `clearTextTint()` to
