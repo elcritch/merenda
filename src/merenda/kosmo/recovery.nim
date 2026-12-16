@@ -134,23 +134,19 @@ proc newKosmoRecoveryView*(editor: KosmoEditor): KosmoRecoveryView =
     result.statusLabel,
   ]:
     result.addSubview(child)
-  let view = result.unsafeWeakRef()
   result.restoreButton.action = actionSelector(sig"kosmo.restoreRecovery")
-  result.restoreButton.target = newActionTarget(result.restoreButton.action) do(
-    sender: DynamicAgent
+  result.restoreButton.target = newActionTarget(result.restoreButton.action, result) do(
+    view: KosmoRecoveryView, sender: DynamicAgent
   ):
-    if not view.isNil:
-      discard view[].restoreSelected()
+    discard view.restoreSelected()
   result.discardButton.action = actionSelector(sig"kosmo.discardRecovery")
-  result.discardButton.target = newActionTarget(result.discardButton.action) do(
-    sender: DynamicAgent
+  result.discardButton.target = newActionTarget(result.discardButton.action, result) do(
+    view: KosmoRecoveryView, sender: DynamicAgent
   ):
-    if not view.isNil:
-      view[].discardSelected()
+    view.discardSelected()
   result.refreshButton.action = actionSelector(sig"kosmo.refreshRecovery")
-  result.refreshButton.target = newActionTarget(result.refreshButton.action) do(
-    sender: DynamicAgent
+  result.refreshButton.target = newActionTarget(result.refreshButton.action, result) do(
+    view: KosmoRecoveryView, sender: DynamicAgent
   ):
-    if not view.isNil:
-      view[].refresh()
+    view.refresh()
   result.refresh()

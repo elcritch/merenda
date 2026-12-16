@@ -6,11 +6,12 @@ import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import merenda/nimkit
 import merenda/nimkit/[core as nimkitSelectors, mainthread, viewgeometry]
-import ../foundation/backgroundworkers
+import ../foundation/[backgroundworkers, backrefs]
 import ../services/git/processes
 import ../services/backgroundprocesses
 import ./[projecttabs, readerpresentation]
 import ./themetargets
+import ./panehost
 import ./scrolling
 
 import ./[hintsmode, viewerbuttons, viewersearch, vscodegrammars]
@@ -206,7 +207,7 @@ type
     threadId: int
 
   GitDiffDisclosureButton = ref object of nimkit.Button
-    panel: WeakRef[KosmoGitDiffPanel]
+    panel: BackRef[KosmoGitDiffPanel]
     fileIndex: int
     filePath: string
     expanded: bool
@@ -216,7 +217,7 @@ type
   GitDiffTextView = ref object of nimkit.TextView
 
   GitDiffDocumentView = ref object of nimkit.View
-    panel: WeakRef[KosmoGitDiffPanel]
+    panel: BackRef[KosmoGitDiffPanel]
 
   GitDiffSection = object
     textView: GitDiffTextView
@@ -1431,26 +1432,26 @@ proc selectedHistorySuffix(
   revision.splitHistoryRevision().suffix
 
 proc newGitDiffRevisionMenuItem(
-    panel: WeakRef[KosmoGitDiffPanel],
-    side: GitDiffRevisionSide,
-    choice: GitDiffRevisionChoice,
+    panel: KosmoGitDiffPanel, side: GitDiffRevisionSide, choice: GitDiffRevisionChoice
 ): nimkit.MenuItem =
   let isFrom = side == gdrsFrom
   let action = nimkit.actionSelector(sig"kosmo.selectGitDiffRevision")
   result = nimkit.newMenuItem(choice.title, action)
   result.identifier = gitDiffRevisionIdentifier(isFrom, choice.revision)
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
-    discard sender
-    if not panel.isNil:
-      if side == gdrsTo and panel[].comparison.selectedToRevision().workingTree and
-          choice.revision in ["HEAD", panel[].snapshot.checkedOutRevision()]:
-        return
-      let revision = choice.revision & panel[].selectedHistorySuffix(side)
-      panel[].selectRevision(side, revision)
+  result.target = nimkit.newActionTarget(action, panel, (side, choice.revision)) do(
+    panel: KosmoGitDiffPanel,
+    choice: tuple[side: GitDiffRevisionSide, revision: string],
+    sender: nimkit.DynamicAgent
+  ):
+    if choice.side == gdrsTo and panel.comparison.selectedToRevision().workingTree and
+        choice.revision in ["HEAD", panel.snapshot.checkedOutRevision()]:
+      return
+    let revision = choice.revision & panel.selectedHistorySuffix(choice.side)
+    panel.selectRevision(choice.side, revision)
   result.validates = false
 
 proc newGitDiffHistoryMenuItem(
-    panel: WeakRef[KosmoGitDiffPanel],
+    panel: KosmoGitDiffPanel,
     side: GitDiffRevisionSide,
     title, suffix: string,
     workingTree = false,
@@ -1463,21 +1464,24 @@ proc newGitDiffHistoryMenuItem(
       if side == gdrsFrom: GitDiffFromRevisionIdentifierPrefix
       else: GitDiffToRevisionIdentifierPrefix
     ) & "history." & (if workingTree: GitDiffWorkingTreeSymbol else: title)
-  result.target = nimkit.newActionTarget(action) do(sender: nimkit.DynamicAgent):
-    discard sender
-    if not panel.isNil:
-      if workingTree:
-        if panel[].comparison.selectedToRevision().workingTree:
-          return
-        panel[].selectRevision(side, "", workingTree = true)
-      else:
-        let current =
-          if side == gdrsFrom:
-            panel[].comparison.selectedFromRevision()
-          else:
-            let selection = panel[].comparison.selectedToRevision()
-            if selection.workingTree: "HEAD" else: selection.revision
-        panel[].selectRevision(side, current.splitHistoryRevision().base & suffix)
+  result.target = nimkit.newActionTarget(action, panel, (side, suffix, workingTree)) do(
+    panel: KosmoGitDiffPanel,
+    choice: tuple[side: GitDiffRevisionSide, suffix: string, workingTree: bool],
+    sender: nimkit.DynamicAgent
+  ):
+    let (side, suffix, workingTree) = choice
+    if workingTree:
+      if panel.comparison.selectedToRevision().workingTree:
+        return
+      panel.selectRevision(side, "", workingTree = true)
+    else:
+      let current =
+        if side == gdrsFrom:
+          panel.comparison.selectedFromRevision()
+        else:
+          let selection = panel.comparison.selectedToRevision()
+          if selection.workingTree: "HEAD" else: selection.revision
+      panel.selectRevision(side, current.splitHistoryRevision().base & suffix)
   result.validates = false
 
 proc syncHistoryControl(
@@ -1492,9 +1496,7 @@ proc syncHistoryControl(
     workingTree = side == gdrsTo and panel.comparison.selectedToRevision().workingTree
   menu.clear()
   for choice in GitDiffHistoryChoices:
-    let item = newGitDiffHistoryMenuItem(
-      panel.unsafeWeakRef(), side, choice.title, choice.suffix
-    )
+    let item = newGitDiffHistoryMenuItem(panel, side, choice.title, choice.suffix)
     item.enabled = enabled
     if not workingTree and choice.suffix == selectedSuffix:
       item.state = nimkit.bsOn
@@ -1502,11 +1504,7 @@ proc syncHistoryControl(
     discard menu.add(item)
   if side == gdrsTo and panel.snapshot.source == gdsRepository:
     let item = newGitDiffHistoryMenuItem(
-      panel.unsafeWeakRef(),
-      side,
-      GitDiffWorkingTreeSymbol & " Working Tree",
-      "",
-      workingTree = true,
+      panel, side, GitDiffWorkingTreeSymbol & " Working Tree", "", workingTree = true
     )
     if workingTree:
       item.state = nimkit.bsOn
@@ -1548,11 +1546,8 @@ proc syncComparisonControls(panel: KosmoGitDiffPanel) =
   if panel.snapshot.source == gdsRepository:
     for choice in panel.snapshot.revisions:
       if choice.revision.splitHistoryRevision().suffix.len == 0:
-        discard fromMenu.add(
-          newGitDiffRevisionMenuItem(panel.unsafeWeakRef(), gdrsFrom, choice)
-        )
-        discard
-          toMenu.add(newGitDiffRevisionMenuItem(panel.unsafeWeakRef(), gdrsTo, choice))
+        discard fromMenu.add(newGitDiffRevisionMenuItem(panel, gdrsFrom, choice))
+        discard toMenu.add(newGitDiffRevisionMenuItem(panel, gdrsTo, choice))
   let
     fromRevision = panel.comparison.selectedFromRevision()
     toSelection = panel.comparison.selectedToRevision()
@@ -1764,9 +1759,9 @@ proc isFileCollapsed*(panel: KosmoGitDiffPanel, index: int): bool =
 proc activateDisclosure(button: GitDiffDisclosureButton): bool =
   if button.isNil or button.panel.isNil:
     return
-  for fileIndex, file in button.panel[].snapshot.files:
+  for fileIndex, file in button.panel{}.snapshot.files:
     if file.path == button.filePath:
-      button.panel[].toggleFile(fileIndex)
+      button.panel{}.toggleFile(fileIndex)
       return true
 
 protocol GitDiffDisclosureDrawing of nimkit.ViewDrawingProtocol:
@@ -1782,7 +1777,7 @@ protocol GitDiffDisclosureDrawing of nimkit.ViewDrawingProtocol:
     let frame = context.renderRectFor(button.bounds())
     if button.panel.isNil:
       return
-    let palette = button.panel[].markdownView.markdownStyle()
+    let palette = button.panel{}.markdownView.markdownStyle()
     discard context.addRenderRectangle(frame, palette.codeBlockStyle.backgroundColor)
     let disclosure = nimkit.rect(0, (button.bounds().size.height - 16) / 2, 16, 16)
     context.drawDisclosureAffordance(disclosure, button.expanded, button.highlighted())
@@ -1803,7 +1798,7 @@ protocol GitDiffDisclosureDrawing of nimkit.ViewDrawingProtocol:
 protocol GitDiffDisclosureFocus of nimkit.ResponderProtocol:
   method didBecomeFirstResponder(button: GitDiffDisclosureButton) =
     if not button.panel.isNil:
-      let scrollView = button.panel[].scrollView
+      let scrollView = button.panel{}.scrollView
       if not scrollView.isNil:
         discard
           scrollView.scrollRectToVisible(button.frame().inset(nimkit.insets(-8.0'f32)))
@@ -1816,7 +1811,7 @@ protocol GitDiffDisclosureAccessibility of nimkit.AccessibilityProtocol:
     if button.filePath.len > 0: button.filePath else: "Git diff file"
 
   method accessibilityValue(button: GitDiffDisclosureButton): string =
-    if not button.panel.isNil and button.panel[].isFileCollapsed(button.fileIndex):
+    if not button.panel.isNil and button.panel{}.isFileCollapsed(button.fileIndex):
       "collapsed"
     else:
       "expanded"
@@ -1833,7 +1828,7 @@ protocol GitDiffDisclosureAccessibility of nimkit.AccessibilityProtocol:
 
   method accessibilityActionNames(button: GitDiffDisclosureButton): seq[string] =
     result = @[nimkit.AccessibilityActionPress]
-    if not button.panel.isNil and button.panel[].isFileCollapsed(button.fileIndex):
+    if not button.panel.isNil and button.panel{}.isFileCollapsed(button.fileIndex):
       result.add nimkit.AccessibilityActionExpand
     else:
       result.add nimkit.AccessibilityActionCollapse
@@ -1845,7 +1840,7 @@ protocol GitDiffDisclosureAccessibility of nimkit.AccessibilityProtocol:
       return button.activateDisclosure()
     if button.panel.isNil:
       return
-    let collapsed = button.panel[].isFileCollapsed(button.fileIndex)
+    let collapsed = button.panel{}.isFileCollapsed(button.fileIndex)
     if action == nimkit.AccessibilityActionExpand and collapsed or
         action == nimkit.AccessibilityActionCollapse and not collapsed:
       return button.activateDisclosure()
@@ -1855,7 +1850,7 @@ proc focusAdjacentDisclosure(button: GitDiffDisclosureButton, backwards: bool): 
   if owner of nimkit.Window and not button.panel.isNil:
     let
       window = nimkit.Window(owner)
-      panel = button.panel[]
+      panel = button.panel{}
       next = button.fileIndex + (if backwards: -1 else: 1)
     var target: nimkit.Responder
     if next < 0:
@@ -1882,20 +1877,18 @@ proc focusAdjacentDisclosure(button: GitDiffDisclosureButton, backwards: bool): 
 proc newDisclosureButton(
     panel: KosmoGitDiffPanel, fileIndex: int, filePath: string, frame: nimkit.Rect
 ): GitDiffDisclosureButton =
-  result = GitDiffDisclosureButton(
-    panel: panel.unsafeWeakRef(), fileIndex: fileIndex, filePath: filePath
-  )
+  result = GitDiffDisclosureButton(fileIndex: fileIndex, filePath: filePath)
+  result.panel.target = panel
   result.initButtonFields("", frame)
   discard result.withProtocol(GitDiffDisclosureDrawing)
   discard result.withProtocol(GitDiffDisclosureFocus)
   discard result.withProtocol(GitDiffDisclosureAccessibility)
-  let weakButton = result.unsafeWeakRef()
   let toggleAction = nimkit.actionSelector(sig"kosmo.toggleGitDiffFile")
   result.action = toggleAction
-  result.target = nimkit.newActionTarget(toggleAction) do(sender: nimkit.DynamicAgent):
-    discard sender
-    if not weakButton.isNil:
-      discard weakButton[].activateDisclosure()
+  result.target = nimkit.newActionTarget(toggleAction, result) do(
+    button: GitDiffDisclosureButton, sender: nimkit.DynamicAgent
+  ):
+    discard button.activateDisclosure()
   let keyEquivalentMethod: nimkit.DynamicMethod = proc(
       self: nimkit.DynamicAgent, invocation: var nimkit.Invocation
   ) =
@@ -1917,7 +1910,7 @@ proc newDisclosureButton(
         )
     else:
       invocation.setResult(
-        not button.panel.isNil and button.panel[].handleReaderKeys(event)
+        not button.panel.isNil and button.panel{}.handleReaderKeys(event)
       )
   discard
     result.replaceMethod(nimkitSelectors.performKeyEquivalent(), keyEquivalentMethod)
@@ -1925,24 +1918,23 @@ proc newDisclosureButton(
   result.openButton.addStyleClass(nimkit.ToolbarButtonStyleClass)
   let openAction = nimkit.actionSelector(sig"kosmo.openGitDiffFile")
   result.openButton.action = openAction
-  result.openButton.target = nimkit.newActionTarget(openAction) do(
-    sender: nimkit.DynamicAgent
+  result.openButton.target = nimkit.newActionTarget(openAction, result) do(
+    button: GitDiffDisclosureButton, sender: nimkit.DynamicAgent
   ):
-    discard sender
-    if not weakButton.isNil and not weakButton[].panel.isNil:
-      let
-        button = weakButton[]
-        panel = button.panel[]
-        path = panel.snapshot.workingFilePath(button.filePath)
-      if not panel.closed and not panel.onOpenFile.isNil and fileExists(path):
+    let panel = button.panel{}
+    if not panel.isNil and not panel.closed and not panel.onOpenFile.isNil:
+      let path = panel.snapshot.workingFilePath(button.filePath)
+      if fileExists(path):
         panel.onOpenFile(path)
+  var weakButton: BackRef[GitDiffDisclosureButton]
+  weakButton.target = result
   let openKeyMethod: nimkit.DynamicMethod = proc(
       self: nimkit.DynamicAgent, invocation: var nimkit.Invocation
   ) =
     let event = invocation.argsAs(nimkit.KeyEvent)
     if not weakButton.isNil and event.key == nimkit.keyTab and
         event.modifiers in [{}, {nimkit.kmShift}]:
-      let button = weakButton[]
+      let button = weakButton{}
       if nimkit.kmShift in event.modifiers:
         let owner = button.window()
         invocation.setResult(
@@ -1954,8 +1946,8 @@ proc newDisclosureButton(
       invocation.setResult(nimkit.Button(self).sendAction())
     else:
       invocation.setResult(
-        not weakButton.isNil and not weakButton[].panel.isNil and
-          weakButton[].panel[].handleReaderKeys(event)
+        not weakButton.isNil and not weakButton{}.panel.isNil and
+          weakButton{}.panel{}.handleReaderKeys(event)
       )
   discard result.openButton.replaceMethod(
     nimkitSelectors.performKeyEquivalent(), openKeyMethod
@@ -1971,7 +1963,7 @@ proc bindDisclosureButton(
     fileIndex: int,
     filePath: string,
 ) =
-  button.panel = panel.unsafeWeakRef()
+  button.panel.target = panel
   button.fileIndex = fileIndex
   button.filePath = filePath
   button.accessibilityIdentifier = "kosmo.gitDiff.file." & $fileIndex
@@ -1998,13 +1990,14 @@ proc newGitDiffTextView(panel: KosmoGitDiffPanel): GitDiffTextView =
     wraps = false, widthTracksTextView = true, lineFragmentPadding = GitDiffCardPadding
   )
   result.layoutManager().usesBackgroundLayout = true
-  let weakPanel = panel.unsafeWeakRef()
+  var weakPanel: BackRef[KosmoGitDiffPanel]
+  weakPanel.target = panel
   let keys: nimkit.DynamicMethod = proc(
       self: nimkit.DynamicAgent, invocation: var nimkit.Invocation
   ) =
     invocation.setResult(
       not weakPanel.isNil and
-        weakPanel[].handleReaderKeys(invocation.argsAs(nimkit.KeyEvent))
+        weakPanel{}.handleReaderKeys(invocation.argsAs(nimkit.KeyEvent))
     )
   discard result.withProtocol(GitDiffTextDrawing)
   discard result.replaceMethod(nimkitSelectors.performKeyEquivalent(), keys)
@@ -2301,12 +2294,16 @@ proc scheduleSectionLayout(panel: KosmoGitDiffPanel) =
   if panel.closed or panel.relayoutPending:
     return
   panel.relayoutPending = true
-  let retainedPanel = panel
+  var weakPanel: BackRef[KosmoGitDiffPanel]
+  weakPanel.target = panel
   scheduleMainThreadWork(
     proc(): bool =
-      if not retainedPanel.closed:
-        retainedPanel.relayoutPending = false
-        retainedPanel.syncDisclosureButtons()
+      let panel = weakPanel{}
+      if panel.isNil:
+        return
+      if not panel.closed:
+        panel.relayoutPending = false
+        panel.syncDisclosureButtons()
   )
 
 proc syncVisibleSections(panel: KosmoGitDiffPanel) =
@@ -2383,12 +2380,16 @@ proc diffScrollGeometryChanged(panel: KosmoGitDiffPanel) {.slot.} =
   if panel.viewportUpdatePending:
     return
   panel.viewportUpdatePending = true
-  let retainedPanel = panel
+  var weakPanel: BackRef[KosmoGitDiffPanel]
+  weakPanel.target = panel
   scheduleMainThreadWork(
     proc(): bool =
-      retainedPanel.viewportUpdatePending = false
-      if not retainedPanel.closed and not retainedPanel.relayoutPending:
-        retainedPanel.syncVisibleSections()
+      let panel = weakPanel{}
+      if panel.isNil:
+        return
+      panel.viewportUpdatePending = false
+      if not panel.closed and not panel.relayoutPending:
+        panel.syncVisibleSections()
   )
 
 func fileCard(geometry: GitDiffSectionGeometry): nimkit.Rect =
@@ -2410,7 +2411,7 @@ protocol GitDiffDocumentDrawing of nimkit.ViewDrawingProtocol:
   method draw(view: GitDiffDocumentView, context: nimkit.DrawContext) =
     if view.panel.isNil:
       return
-    let panel = view.panel[]
+    let panel = view.panel{}
     let visible = context.visibleRect()
     discard context.addRenderRectangle(
       context.renderRectFor(view.bounds()),
@@ -2499,8 +2500,7 @@ proc handleSharedKeys(panel: KosmoGitDiffPanel, event: nimkit.KeyEvent): bool =
     return panel.showSearch()
   if not panel.search.isNil and panel.search.handleSearchKey(event):
     return true
-  if not panel.keyEquivalentHandler.isNil and panel.keyEquivalentHandler(event):
-    return true
+  panel.routeReaderPaneKey(event, panel.keyEquivalentHandler)
 
 proc handleReaderKeys(panel: KosmoGitDiffPanel, event: nimkit.KeyEvent): bool =
   if panel.handleSharedKeys(event):
@@ -3339,6 +3339,8 @@ proc waitForDiff*(panel: KosmoGitDiffPanel, timeoutMilliseconds = 10000): bool =
 proc close*(panel: KosmoGitDiffPanel) {.slot.} =
   if not panel.closed:
     panel.closed = true
+    panel.keyEquivalentHandler = nil
+    panel.onOpenFile = nil
     inc panel.generation
     panel.loading = false
     panel.refreshPending = false
@@ -3725,7 +3727,9 @@ proc newKosmoGitDiffPanel(
   discard result.withProtocol(KosmoGitDiffHintSurface)
   discard result.withProtocol(GitDiffToolbarFocus)
   discard result.withProtocol(GitDiffSearchHost)
-  let document = GitDiffDocumentView(panel: result.unsafeWeakRef())
+  var weakPanel: BackRef[KosmoGitDiffPanel]
+  weakPanel.target = result
+  let document = GitDiffDocumentView(panel: weakPanel)
   document.initViewFields()
   discard document.withProtocol(GitDiffDocumentDrawing)
   result.documentView = document
@@ -3765,7 +3769,6 @@ proc newKosmoGitDiffPanel(
   result.autoRefreshSwitch.accessibilityLabel = "Automatically refresh Git diff"
   result.autoRefreshSwitch.toolTip = GitDiffRepositoryAutoRefreshToolTip
   result.autoRefreshSwitch.accessibilityIdentifier = "kosmo.gitDiff.autoRefresh"
-  let weakPanel = result.unsafeWeakRef()
   result.search = newKosmoViewerSearch(result, "Git diff")
 
   let keyEquivalentMethod: nimkit.DynamicMethod = proc(
@@ -3775,18 +3778,15 @@ proc newKosmoGitDiffPanel(
       event = invocation.argsAs(nimkit.KeyEvent)
       markdownView = nimkit.MarkdownView(self)
     if event.key == nimkit.keyTab and event.modifiers == {} and not weakPanel.isNil and
-        weakPanel[].focusFirstDisclosure():
+        weakPanel{}.focusFirstDisclosure():
       invocation.setResult(true)
     elif event.key == nimkit.keyTab and event.modifiers == {nimkit.kmShift} and
         markdownView.window() of nimkit.Window:
       invocation.setResult(
         nimkit.Window(markdownView.window()).selectKeyViewPrecedingView(markdownView)
       )
-    elif not weakPanel.isNil and not weakPanel[].keyEquivalentHandler.isNil and
-        weakPanel[].keyEquivalentHandler(event):
-      invocation.setResult(true)
     else:
-      invocation.setResult(not weakPanel.isNil and weakPanel[].handleReaderKeys(event))
+      invocation.setResult(not weakPanel.isNil and weakPanel{}.handleReaderKeys(event))
   discard result.markdownView.replaceMethod(
     nimkitSelectors.performKeyEquivalent(), keyEquivalentMethod
   )
@@ -3807,54 +3807,46 @@ proc newKosmoGitDiffPanel(
   result.addSubview(result.search.bar)
   result.focusable = true
   result.syncComparisonControls()
-  let panel = result.unsafeWeakRef()
   let refreshAction = nimkit.actionSelector(sig"kosmo.refreshGitDiff")
   result.refreshButton.action = refreshAction
-  result.refreshButton.target = nimkit.newActionTarget(refreshAction) do(
-    sender: nimkit.DynamicAgent
+  result.refreshButton.target = nimkit.newActionTarget(refreshAction, result) do(
+    panel: KosmoGitDiffPanel, sender: nimkit.DynamicAgent
   ):
-    discard sender
-    if not panel.isNil:
-      panel[].refresh()
+    panel.refresh()
   let autoRefreshAction = nimkit.actionSelector(sig"kosmo.toggleGitDiffAutoRefresh")
   result.autoRefreshSwitch.action = autoRefreshAction
-  result.autoRefreshSwitch.target = nimkit.newActionTarget(autoRefreshAction) do(
-    sender: nimkit.DynamicAgent
+  result.autoRefreshSwitch.target = nimkit.newActionTarget(autoRefreshAction, result) do(
+    panel: KosmoGitDiffPanel, sender: nimkit.DynamicAgent
   ):
-    discard sender
-    if not panel.isNil and not panel[].autoRefreshSwitch.on:
-      panel[].refreshPending = false
+    if not panel.autoRefreshSwitch.on:
+      panel.refreshPending = false
   let expandAction = nimkit.actionSelector(sig"kosmo.expandGitDiff")
   result.expandButton.action = expandAction
-  result.expandButton.target = nimkit.newActionTarget(expandAction) do(
-    sender: nimkit.DynamicAgent
+  result.expandButton.target = nimkit.newActionTarget(expandAction, result) do(
+    panel: KosmoGitDiffPanel, sender: nimkit.DynamicAgent
   ):
-    discard sender
-    if not panel.isNil:
-      panel[].expandAllFiles()
+    panel.expandAllFiles()
   let collapseAction = nimkit.actionSelector(sig"kosmo.collapseGitDiff")
   result.collapseButton.action = collapseAction
-  result.collapseButton.target = nimkit.newActionTarget(collapseAction) do(
-    sender: nimkit.DynamicAgent
+  result.collapseButton.target = nimkit.newActionTarget(collapseAction, result) do(
+    panel: KosmoGitDiffPanel, sender: nimkit.DynamicAgent
   ):
-    discard sender
-    if not panel.isNil:
-      panel[].forcedDisclosurePaths.clear()
-      panel[].forcedTextPaths.clear()
-      for index, file in panel[].snapshot.files:
-        panel[].collapsed.incl file.path
-        panel[].manuallyExpanded.excl file.path
-        panel[].manuallyCollapsed.incl file.path
-        let owner = panel[].window()
-        if owner of nimkit.Window and not panel[].sections[file.path].textView.isNil and
-            nimkit.Window(owner).firstResponder == panel[].sections[file.path].textView:
-          panel[].forcedDisclosurePaths.clear()
-          panel[].forcedDisclosurePaths.incl file.path
-          panel[].ensureFileMaterialized(index)
-          discard nimkit.Window(owner).makeFirstResponder(
-              panel[].sections[file.path].disclosureButton
-            )
-      panel[].scheduleSectionLayout()
+    panel.forcedDisclosurePaths.clear()
+    panel.forcedTextPaths.clear()
+    for index, file in panel.snapshot.files:
+      panel.collapsed.incl file.path
+      panel.manuallyExpanded.excl file.path
+      panel.manuallyCollapsed.incl file.path
+      let owner = panel.window()
+      if owner of nimkit.Window and not panel.sections[file.path].textView.isNil and
+          nimkit.Window(owner).firstResponder == panel.sections[file.path].textView:
+        panel.forcedDisclosurePaths.clear()
+        panel.forcedDisclosurePaths.incl file.path
+        panel.ensureFileMaterialized(index)
+        discard nimkit.Window(owner).makeFirstResponder(
+            panel.sections[file.path].disclosureButton
+          )
+    panel.scheduleSectionLayout()
   result.pool.start()
   var worker = GitDiffWorker()
   result.worker = worker.moveToThread(result.pool)

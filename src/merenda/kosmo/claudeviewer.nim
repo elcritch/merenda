@@ -7,6 +7,7 @@
 import std/[atomics, monotimes, options, os, strutils, tables, times]
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
+import ../foundation/backrefs
 import merenda/nimkit/core as nimkitCore
 import
   merenda/nimkit/
@@ -15,6 +16,7 @@ import ../foundation/backgroundworkers
 import ../services/claudecode
 import ./readerpresentation
 import ./themetargets
+import ./panehost
 import ./scrolling
 
 import ./[github, githubviewer, viewerbuttons, viewersearch, vscodegrammars]
@@ -40,7 +42,7 @@ type
   ClaudeWorker = ref object of AgentActor
 
   ClaudeLinkDelegate = ref object of DynamicAgent
-    panel: WeakRef[KosmoClaudePanel]
+    panel: BackRef[KosmoClaudePanel]
 
   ClaudeDiffHandler* = proc(title, rootPath, patch: string): bool {.closure.}
     ## Show a unified diff produced by Claude Code edits.
@@ -293,26 +295,26 @@ proc render(panel: KosmoClaudePanel, preserveHeadingState: bool) =
   )
   panel.syncControls()
 
-proc newSessionItem(panel: WeakRef[KosmoClaudePanel], title, path: string): MenuItem =
-  # A separate call owns each captured path; loop closures share locals.
+proc newSessionItem(panel: KosmoClaudePanel, title, path: string): MenuItem =
   let action = actionSelector(sig"kosmo.selectClaudeSession")
   result = newMenuItem(title, action)
   result.validates = false
-  result.target = newActionTarget(action) do(sender: DynamicAgent):
-    if not panel.isNil and not panel[].closed:
-      panel[].selectedPath = path
-      panel[].refresh()
+  result.target = newActionTarget(action, panel, path) do(
+    panel: KosmoClaudePanel, path: string, sender: DynamicAgent
+  ):
+    if not panel.closed:
+      panel.selectedPath = path
+      panel.refresh()
 
 proc rebuildSessionMenu(panel: KosmoClaudePanel) =
   let menu = panel.sessionButton.menu()
   menu.clear()
-  let weakPanel = panel.unsafeWeakRef()
-  discard menu.add(newSessionItem(weakPanel, "Latest session", ""))
+  discard menu.add(newSessionItem(panel, "Latest session", ""))
   for summary in panel.sessions:
     let title =
       (if summary.title.len > 0: summary.title else: summary.id) & " — " &
       summary.modified.local().format("MMM d, HH:mm")
-    discard menu.add(newSessionItem(weakPanel, title, summary.path))
+    discard menu.add(newSessionItem(panel, title, summary.path))
 
 proc applySessions*(
     panel: KosmoClaudePanel,
@@ -557,7 +559,7 @@ protocol ClaudeLinks of TextViewDelegateProtocol:
       delegate: ClaudeLinkDelegate, textView: TextView, link: string, range: TextRange
   ): bool =
     if not delegate.panel.isNil and link.startsWith(ClaudeLinkPrefix):
-      return delegate.panel[].openLink(link)
+      return delegate.panel{}.openLink(link)
 
 proc parsingFinished(panel: KosmoClaudePanel, workerThreadId: int) {.slot.} =
   discard workerThreadId
@@ -657,7 +659,8 @@ proc newKosmoClaudePanel*(
     result.markdownView,
   ]:
     result.addSubview(view)
-  let weakPanel = result.unsafeWeakRef()
+  var weakPanel: BackRef[KosmoClaudePanel]
+  weakPanel.target = result
   let linkDelegate = ClaudeLinkDelegate(panel: weakPanel)
   discard linkDelegate.withProtocol(ClaudeLinks)
   result.markdownView.textView().delegate = linkDelegate
@@ -668,24 +671,22 @@ proc newKosmoClaudePanel*(
   )
   let keyHandler: DynamicMethod = proc(self: DynamicAgent, invocation: var Invocation) =
     let event = invocation.argsAs(KeyEvent)
-    if not weakPanel.isNil and not weakPanel[].closed:
-      if weakPanel[].search.handleSearchKey(event):
+    let panel = weakPanel{}
+    if not panel.isNil and not panel.closed:
+      if panel.search.handleSearchKey(event) or
+          panel.routeReaderPaneKey(event, panel.keyEquivalentHandler):
         invocation.setResult(true)
-      elif not weakPanel[].keyEquivalentHandler.isNil and
-          weakPanel[].keyEquivalentHandler(event):
-        invocation.setResult(true)
-      elif self == weakPanel[].markdownView:
-        invocation.setResult(
-          weakPanel[].markdownView.handleMarkdownNavigationKey(event)
-        )
+      elif self == panel.markdownView:
+        invocation.setResult(panel.markdownView.handleMarkdownNavigationKey(event))
   discard
     result.markdownView.replaceMethod(nimkitCore.performKeyEquivalent(), keyHandler)
   discard result.replaceMethod(nimkitCore.performKeyEquivalent(), keyHandler)
   let refreshAction = actionSelector(sig"kosmo.refreshClaudeSessions")
   result.refreshButton.action = refreshAction
-  result.refreshButton.target = newActionTarget(refreshAction) do(sender: DynamicAgent):
-    if not weakPanel.isNil:
-      weakPanel[].refresh()
+  result.refreshButton.target = newActionTarget(refreshAction, result) do(
+    panel: KosmoClaudePanel, sender: DynamicAgent
+  ):
+    panel.refresh()
   result.applySessions(@[], ClaudeSession())
   if reads:
     var worker = ClaudeWorker()

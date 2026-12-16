@@ -217,14 +217,7 @@ type
     setInitialDivider: bool
     lastSplitWidth: float32
     fileTreeWidth: float32
-    onShowFileExplorer: proc() {.closure.}
-    onRevealActiveFile: proc() {.closure.}
-    onFindInFiles: proc(replacing: bool) {.closure.}
-    onQuickOpen: proc() {.closure.}
-    onNewTerminal: proc() {.closure.}
-    onShowTerminal: proc() {.closure.}
-    onFocusPanel: proc(panelNumber: int) {.closure.}
-    onFocusToolbar: proc(): bool {.closure.}
+    frontend: backrefs.BackRef[KosmoApplication]
     quickOpenPanel: QuickOpenPanel
     stickyBoard: KosmoStickyBoard
 
@@ -234,13 +227,13 @@ type
     statusLabel: nimkit.Label
 
   KosmoWindowManager* = ref object of nimkit.Responder
-    application*: nimkit.Application
+    ownedApplication: nimkit.Application
+    sessionApplication: backrefs.BackRef[nimkit.Application]
     keyBindingsPath: string
     configPath: string
     config: KosmoConfig
     interfaceStyle: KosmoInterfaceStyle
     textThemeAppearance: nimkit.SettingsTheme
-    appearanceObserver: nimkit.NotificationObserverToken
     frontends: seq[KosmoApplication]
     aboutWindow: nimkit.Window
     cliServer: KosmoCliOpenServer

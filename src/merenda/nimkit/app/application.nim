@@ -82,6 +82,7 @@ type
     xWindows: seq[Window]
     xOrderedWindows: seq[Window]
     xDelegate: DynamicAgent
+    xActionTargets: seq[Responder]
     xAppearance: Appearance
     xHasAppearance: bool
     xInvertScrolling: bool
@@ -523,6 +524,17 @@ proc effectiveAppearance*(app: Application): Appearance =
       app.xAppearance = initAppearance()
     return app.xAppearance
   app.xAppearance
+
+proc retainActionTarget*(app: Application, target: Responder) =
+  ## Keep a responder alive for application commands between windows. The
+  ## target must not own the application while retained here.
+  if not target.isNil and target notin app.xActionTargets:
+    app.xActionTargets.add target
+
+proc releaseActionTarget*(app: Application, target: Responder) =
+  let index = app.xActionTargets.find(target)
+  if index >= 0:
+    app.xActionTargets.delete(index)
 
 proc delegate*(app: Application): DynamicAgent =
   app.xDelegate
