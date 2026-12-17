@@ -1462,11 +1462,14 @@ proc runApplicationFrame(app: Application): int =
     discard getCurrentSigilThread().pollAll(NonBlocking)
   if not pollClientSigilThread.isNil:
     pollClientSigilThread()
+  recordTerminalTrace("application-signals-end")
   discard drainMainThreadWork()
+  recordTerminalTrace("application-work-end")
   when defined(merenda.devControl):
     app.xDevController.poll()
   let now = getMonoTime()
   discard app.drainAnimationsAt(now)
+  recordTerminalTrace("application-animations-end")
   var
     removedWindow = false
     hostWindowCreated = false

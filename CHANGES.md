@@ -1,5 +1,13 @@
 # Changes
 
+## 0.38.2
+
+- On macOS and iOS, NimKit's renderer thread runs at user-interactive priority.
+  This reduces missed frames during scrolling and shortens hover latency under
+  CPU contention. [Kosmo input latency measurements](docs/input-latency.md)
+- Pin FigDraw to 0.54.1 for Metal texture upload and screenshot
+  readback fixes on Intel Macs and support for caller-supplied drawables.
+
 ## 0.38.1
 
 - Idle text editors stop requesting redraws after layout settles. Kosmo's
