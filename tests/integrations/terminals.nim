@@ -2065,6 +2065,9 @@ suite "nimkit terminal views":
       check window.makeFirstResponder(view)
       check view.cursorVisible
 
+      # A delayed heartbeat spanning two toggles leaves the cursor visible.
+      discard window.animationScheduler().tick(initDuration(seconds = 1))
+      check view.cursorVisible
       discard window.animationScheduler().tick(initDuration(milliseconds = 500))
       check not view.cursorVisible
       window.setKeyWindow(false)

@@ -1162,7 +1162,7 @@ suite "nimkit text fields":
     let nodes = window.buildRenders()[DefaultDrawLevel].resolvedNodes()
     check nodes.renderedSelectionRingInView(field, ringStyle)
 
-    check window.animationScheduler().tick(initDuration(milliseconds = 999)) == 1
+    check window.animationScheduler().tick(initDuration(milliseconds = 916)) == 1
     check editor.insertionPointVisible
     check window.animationScheduler().tick(initDuration(milliseconds = 1)) == 1
     check not editor.insertionPointVisible
@@ -1191,7 +1191,7 @@ suite "nimkit text fields":
     check editor.insertionPointVisible
     check window.animationScheduler().animationCount == 1
 
-    check window.animationScheduler().tick(initDuration(milliseconds = 999)) == 1
+    check window.animationScheduler().tick(initDuration(milliseconds = 916)) == 1
     check editor.insertionPointVisible
     check window.animationScheduler().tick(initDuration(milliseconds = 1)) == 1
     check not editor.insertionPointVisible

@@ -125,6 +125,48 @@ protocol KosmoContentCommandDispatch of nimkit.ResponderCommandDispatchProtocol:
       return false
     true
 
+const
+  SidebarMinWidth = 128.0'f32
+  SidebarMaxWidth = 420.0'f32
+
+proc animateSidebar(content: KosmoContentView, progress: float32) {.slot.} =
+  let
+    target = (if content.sidebarOpening: content.fileTreeWidth else: 0.0'f32)
+    fraction = nimkit.easeInOutTiming().easedProgress(progress)
+    width = content.sidebarStartWidth + (target - content.sidebarStartWidth) * fraction
+  content.splitView.setPaneSizeLimits(0, width, width)
+
+proc finishSidebarAnimation(content: KosmoContentView) {.slot.} =
+  let split = content.splitView
+  split.setPaneCollapsed(0, not content.sidebarOpening)
+  split.setPaneSizeLimits(0, SidebarMinWidth, SidebarMaxWidth)
+  if content.sidebarOpening:
+    split.setPositionOfDivider(0, content.fileTreeWidth)
+  if not content.frontend.isNil:
+    let pane = content.frontend{}.sidebarPane
+    pane.slideWidth = 0
+    pane.needsLayout = true
+
+proc setSidebarVisible(frontend: KosmoApplication, visible: bool) =
+  let
+    content = frontend.documentView
+    split = frontend.splitView
+  if frontend.sidebarVisible() != visible:
+    if content.window().isNil or not content.setInitialDivider:
+      split.setPaneCollapsed(0, not visible)
+    else:
+      content.sidebarStartWidth = split.positionOfDivider(0)
+      if content.sidebarSliding():
+        discard frontend.window.stopAnimation(content.sidebarAnimation)
+      elif not visible:
+        content.fileTreeWidth = content.sidebarStartWidth
+      split.setPaneCollapsed(0, false)
+      content.sidebarOpening = visible
+      frontend.sidebarPane.slideWidth = content.fileTreeWidth
+      content.animateSidebar(0)
+      discard frontend.window.startAnimation(content.sidebarAnimation)
+  frontend.syncSidebarButtons()
+
 proc newKosmoContentView(
     splitView: nimkit.SplitView,
     statusLabel: nimkit.Label,
@@ -138,6 +180,10 @@ proc newKosmoContentView(
     quickOpenPanel: quickOpenPanel,
   )
   result.initViewFields()
+  if hasFileBrowser:
+    result.sidebarAnimation = nimkit.newAnimation(initDuration(milliseconds = 200))
+    result.sidebarAnimation.connect(progressChanged, result, animateSidebar)
+    result.sidebarAnimation.connect(finished, result, finishSidebarAnimation)
   result.addSubview(splitView)
   result.addSubview(result.statusBar)
   result.addSubview(quickOpenPanel)
@@ -151,8 +197,7 @@ proc showFileExplorer*(frontend: KosmoApplication): bool {.discardable.} =
     return
   if not frontend.sidebarTabs.trySelect(0):
     return
-  frontend.splitView.setPaneCollapsed(0, false)
-  frontend.syncSidebarButtons()
+  frontend.setSidebarVisible(true)
   result = frontend.window.makeFirstResponder(frontend.fileTree)
   if result:
     frontend.dockController.activatePanelWindow(frontend.window)
@@ -188,8 +233,7 @@ proc showFindInFiles*(
   frontend.searchPanel.rootPaths = frontend.fileTree.rootPaths
   if not frontend.sidebarTabs.trySelect(1):
     return
-  frontend.splitView.setPaneCollapsed(0, false)
-  frontend.syncSidebarButtons()
+  frontend.setSidebarVisible(true)
   frontend.searchPanel.replacementVisible = replacing
   result = frontend.searchPanel.focusQuery()
   if result:
@@ -198,10 +242,8 @@ proc showFindInFiles*(
 proc toggleSidebarTab(frontend: KosmoApplication, index: int) =
   if frontend.isNil or not frontend.hasFileBrowser():
     return
-  if not frontend.splitView.isPaneCollapsed(0) and
-      frontend.sidebarTabs.selectedIndex == index:
-    frontend.splitView.setPaneCollapsed(0, true)
-    frontend.syncSidebarButtons()
+  if frontend.sidebarVisible() and frontend.sidebarTabs.selectedIndex == index:
+    frontend.setSidebarVisible(false)
     let group = frontend.dockController.activePaneGroup()
     if not group.isNil and group.window == frontend.window:
       discard frontend.window.makeFirstResponder(group.preferredPaneResponder())
@@ -2493,7 +2535,10 @@ proc newKosmoApplication*(
 
   if hasFileBrowser:
     splitView.addPane(
-      sidebarPane, minSize = 128.0'f32, maxSize = 420.0'f32, collapsible = true
+      sidebarPane,
+      minSize = SidebarMinWidth,
+      maxSize = SidebarMaxWidth,
+      collapsible = true,
     )
   splitView.addPane(dockView, minSize = 320.0'f32)
 
@@ -3193,6 +3238,8 @@ proc close*(frontend: KosmoApplication) =
   if not frontend.sidebarPane.isNil:
     frontend.sidebarPane.stopObservingWindow()
   if not frontend.documentView.isNil:
+    if frontend.documentView.sidebarSliding():
+      discard frontend.window.stopAnimation(frontend.documentView.sidebarAnimation)
     frontend.documentView.statusBar.stopObservingWindow()
   if not frontend.quickOpenPanel.isNil:
     frontend.quickOpenPanel.stopObservingWindow()

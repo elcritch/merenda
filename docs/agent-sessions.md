@@ -97,10 +97,13 @@ transcript or hook reports completion.
 - Pick a chat from the sidebar or the toolbar menu. Use **Search chats** to
   filter titles or provider names. Use the sidebar button at the left of the
   toolbar to show or hide chat history. Drag the divider to resize it.
-  Narrow panes start with the sidebar hidden. **All**, **Claude Code**, and
-  **Codex** start with the 30 most
-  recent chats for that filter. Use **Show older chats** to include the next
-  30 in the list and search results.
+  When the chat pane shrinks below 740 points, the sidebar closes to give
+  the conversation more room. You can reopen it even in a narrow pane.
+  When you widen the pane again, the sidebar returns unless you hid it
+  with the button.
+- **All**, **Claude Code**, and **Codex** start with the 30 most recent chats
+  for that filter. Use **Show older chats** to include the next 30 in the
+  list and search results.
 - **Follow latest chat** switches to the most recently updated conversation.
   Choosing a chat or starting to type a reply keeps that conversation selected.
 - The transcript follows Kosmo’s interface colors even when Markdown previews

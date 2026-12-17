@@ -10,6 +10,14 @@ import ./controls
 
 export controls
 
+const SpinnerSteps = 12
+
+func spinnerCadence*(): AnimationCadence =
+  ## A one-second looping spinner changes only when the leading dot moves.
+  static:
+    doAssert SharedAnimationRate mod SpinnerSteps == 0
+  sharedFrameCadence(every = SharedAnimationRate div SpinnerSteps)
+
 type
   ProgressIndicatorStyle* = enum
     pisBar
@@ -215,7 +223,7 @@ protocol ProgressProtocol {.selectorScope: protocol, setterStyle: nim.} from
     indicator.needsDisplay = true
 
   method stepAnimation*(indicator: ProgressIndicator) =
-    indicator.animationPhase = indicator.animationPhase + 1.0'f32 / 12.0'f32
+    indicator.animationPhase = indicator.animationPhase + 1.0'f32 / SpinnerSteps.float32
 
   method incrementBy*(indicator: ProgressIndicator, amount: float32) =
     indicator.value = indicator.value + amount
@@ -326,12 +334,13 @@ proc drawSpinner(
     )
     orbit = rect.size.width * 0.34'f32
     dotRadius = max(rect.size.width * 0.055'f32, 1.0'f32)
-    phaseOffset = int(floor(indicator.animationPhase * 12.0'f32)) mod 12
-  for index in 0 ..< 12:
+    phaseOffset =
+      int(floor(indicator.animationPhase * SpinnerSteps.float32)) mod SpinnerSteps
+  for index in 0 ..< SpinnerSteps:
     let
-      dotIndex = (index + 12 - phaseOffset) mod 12
-      angle = (float32(index) / 12.0'f32) * 2.0'f32 * PI.float32
-      alpha = 0.18'f32 + 0.82'f32 * (float32(dotIndex + 1) / 12.0'f32)
+      dotIndex = (index + SpinnerSteps - phaseOffset) mod SpinnerSteps
+      angle = (float32(index) / SpinnerSteps.float32) * 2.0'f32 * PI.float32
+      alpha = 0.18'f32 + 0.82'f32 * (float32(dotIndex + 1) / SpinnerSteps.float32)
       point = initPoint(center.x + cos(angle) * orbit, center.y + sin(angle) * orbit)
     discard context.addRenderCircle(point, fill(spinnerColor(style, alpha)), dotRadius)
 

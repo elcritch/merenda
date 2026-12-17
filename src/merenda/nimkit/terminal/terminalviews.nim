@@ -63,7 +63,7 @@ type
     xHoverRow, xHoverColumn: int
     xHoveredLink: TerminalLink
     xLastInputError: string
-    xBlinkElapsed, xMaintenanceElapsed: Duration
+    xHeartbeatStep: int64
     xTextBlinkVisible, xCursorBlinkVisible, xBlinkActive, xHasBlinkingText: bool
     xOutputWatch: TerminalOutputWatch
     xHeartbeat: Animation
@@ -1213,39 +1213,38 @@ proc terminalOutputAvailable(view: TerminalView, token: uint64) {.slot.} =
 proc terminalWatchStarted(view: TerminalView, token: uint64) {.slot.} =
   if view.xOutputWatch.isNil or view.xOutputWatch.token != token:
     return
-  view.xHeartbeat.cadence = intervalCadence(initDuration(milliseconds = 500))
+  view.xHeartbeat.cadence = sharedFrameCadence(every = SharedAnimationRate div 2)
 
-proc terminalTicked(view: TerminalView, delta: Duration) {.slot.} =
-  if view.isNil:
+proc terminalTicked(view: TerminalView, phase: float32) {.slot.} =
+  if view.isNil or view.xHeartbeat.isNil:
     return
-  view.xMaintenanceElapsed = view.xMaintenanceElapsed + delta
-  let maintenanceDue = view.xMaintenanceElapsed >= initDuration(milliseconds = 500)
-  if maintenanceDue and (
-    view.xOutputClosed or view.xSession.pendingWriteBytes() > 0 or
-    (not view.xSession.running() and view.xInputWriter.isNil)
-  ):
+  # Count half-seconds on this terminal's own timeline. Other animations and
+  # incoming output should neither advance the cursor nor reset its deadline.
+  let
+    step = view.xHeartbeat.currentTime{}.inMilliseconds div 500
+    elapsed = step - view.xHeartbeatStep
+  if elapsed <= 0:
+    return
+  view.xHeartbeatStep = step
+  if view.xOutputClosed or view.xSession.pendingWriteBytes() > 0 or
+      (not view.xSession.running() and view.xInputWriter.isNil):
     # Only consume worker snapshots here; transport maintenance stays on the
     # dispatcher. Direct close must still detach the view subscription.
     view.scheduleTerminalRead()
-  if maintenanceDue:
-    view.xMaintenanceElapsed = initDuration()
-    if view.xHasBlinkingText:
-      view.xTextBlinkVisible = not view.xTextBlinkVisible
-      view.xLastGeneration = high(uint64)
+  if elapsed mod 2 == 0:
+    return
+  if view.xHasBlinkingText:
+    view.xTextBlinkVisible = not view.xTextBlinkVisible
+    view.xLastGeneration = high(uint64)
   if view.xBlinkActive:
-    view.xBlinkElapsed = view.xBlinkElapsed + delta
-  if view.xBlinkActive and view.xBlinkElapsed >= initDuration(milliseconds = 500):
-    view.xBlinkElapsed = initDuration()
     view.xCursorBlinkVisible = not view.xCursorBlinkVisible
-    view.syncTerminalScreen()
-  elif maintenanceDue and view.xHasBlinkingText:
+  if view.xBlinkActive or view.xHasBlinkingText:
     view.syncTerminalScreen()
 
 proc setTerminalBlinkActive(view: TerminalView, active: bool) =
   if view.xBlinkActive == active:
     return
   view.xBlinkActive = active
-  view.xBlinkElapsed = initDuration()
   if not view.xCursorBlinkVisible:
     view.xCursorBlinkVisible = true
     view.syncTerminalScreen()
@@ -1270,8 +1269,8 @@ proc stopTerminalPolling(view: TerminalView) =
   if not owner.isNil:
     owner.disconnect(didBecomeKeyWindow, view, terminalWindowFocusChanged)
     owner.disconnect(didResignKeyWindow, view, terminalWindowFocusChanged)
-    owner.animationScheduler().disconnect(schedulerTicked, view, terminalTicked)
     if not view.xHeartbeat.isNil:
+      view.xHeartbeat.disconnect(progressChanged, view, terminalTicked)
       discard owner.stopAnimation(view.xHeartbeat)
     if not view.xOutputFrame.isNil:
       discard owner.stopAnimation(view.xOutputFrame)
@@ -1294,14 +1293,13 @@ proc startTerminalPolling(view: TerminalView) =
   let owner = Window(responder)
   view.syncTerminalScreen()
   view.xPollingWindow.target = owner
-  view.xBlinkElapsed = initDuration()
-  view.xMaintenanceElapsed = initDuration()
+  view.xHeartbeatStep = 0
   owner.connect(didBecomeKeyWindow, view, terminalWindowFocusChanged)
   owner.connect(didResignKeyWindow, view, terminalWindowFocusChanged)
   view.refreshTerminalBlinkFocus()
-  owner.animationScheduler().connect(schedulerTicked, view, terminalTicked)
   view.xHeartbeat = newAnimation(duration = initDuration(seconds = 1))
   view.xHeartbeat.loopCount = -1
+  view.xHeartbeat.connect(progressChanged, view, terminalTicked)
   discard owner.startAnimation(view.xHeartbeat)
   view.xOutputWatch = newTerminalOutputWatch(view.xSession)
   if not view.xOutputWatch.isNil:

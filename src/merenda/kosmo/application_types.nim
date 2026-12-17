@@ -134,6 +134,7 @@ type
 
   KosmoSidebarPane* = ref object of nimkit.View
     contextPanel*: KosmoContextPanel
+    slideWidth: float32
     splitView*: nimkit.SplitView
     setInitialDivider: bool
     tabs*: nimkit.CompactTabView
@@ -216,7 +217,9 @@ type
     statusLabel: nimkit.Label
     setInitialDivider: bool
     lastSplitWidth: float32
-    fileTreeWidth: float32
+    fileTreeWidth, sidebarStartWidth: float32
+    sidebarAnimation: nimkit.Animation
+    sidebarOpening: bool
     frontend: backrefs.BackRef[KosmoApplication]
     quickOpenPanel: QuickOpenPanel
     stickyBoard: KosmoStickyBoard

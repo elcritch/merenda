@@ -10,6 +10,7 @@ import threading/smartptrs
 import sigils/core
 
 import ../accessibility/accessibility
+from ../app/animationtime import SharedAnimationRate
 import ../app/dragging
 import ../drawing
 import ../core/events
@@ -3832,7 +3833,9 @@ proc initTextViewFields*(
   textView.xTypingAttributes = defaultTextAttributes()
   textView.xSelectedTextAttributes = defaultTextAttributes(color(1.0, 1.0, 1.0, 1.0))
   textView.xInsertionPointVisible = true
-  textView.xInsertionPointBlinkPeriod = 1.0'f32
+  # Eleven frames keeps the caret close to one second and out of lockstep
+  # with the terminal's six-frame blink.
+  textView.xInsertionPointBlinkPeriod = 11.0'f32 / SharedAnimationRate.float32
   textView.xMarkedTextAttributes = defaultTextAttributes()
   textView.xMarkedTextAttributes.underline = true
   textView.xMarkedTextAttributes.underlineStyle = tldsSingle

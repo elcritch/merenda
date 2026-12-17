@@ -938,8 +938,7 @@ proc focusSpatialGroup(
     return controller.focusGroup(target)
   if direction == kpcFocusLeft and not controller.frontend.isNil:
     let frontend = controller.frontend[]
-    if source.window == frontend.window and frontend.hasFileBrowser() and
-        not frontend.splitView.isPaneCollapsed(0):
+    if source.window == frontend.window and frontend.sidebarVisible():
       result =
         if frontend.sidebarTabs.selectedIndex == 1:
           frontend.searchPanel.focusQuery()
@@ -1714,6 +1713,10 @@ protocol KosmoContentLayout of nimkit.ViewLayoutProtocol:
         )
       )
     content.stickyBoard.layoutStickies()
+    # Temporary divider positions must never replace the user's open width.
+    if content.sidebarSliding():
+      content.lastSplitWidth = bounds.size.width
+      return
     if not content.setInitialDivider and bounds.size.width > 0.0'f32:
       content.splitView.setPositionOfDivider(0, min(bounds.size.width * 0.2125, 221.0))
       content.setInitialDivider = true
