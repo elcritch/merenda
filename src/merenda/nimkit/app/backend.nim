@@ -475,7 +475,24 @@ proc newThreadRenderer*(): tuple[renderer: ThreadRenderer, client: ThreadRendere
   result.client.running.store(false, moRelaxed)
   result.client.finished.store(true, moRelaxed)
 
+when defined(macosx) or defined(ios):
+  type QosClass {.importc: "qos_class_t", header: "<pthread/qos.h>".} = cuint
+
+  let qosClassUserInteractive {.
+    importc: "QOS_CLASS_USER_INTERACTIVE", header: "<pthread/qos.h>"
+  .}: QosClass
+
+  proc pthreadSetQosClassSelf(
+    qos: QosClass, relativePriority: cint
+  ): cint {.importc: "pthread_set_qos_class_self_np", header: "<pthread/qos.h>".}
+
+proc useInteractiveThreadPriority() =
+  ## Keep interactive frames responsive when builds compete for CPU time.
+  when defined(macosx) or defined(ios):
+    discard pthreadSetQosClassSelf(qosClassUserInteractive, 0)
+
 proc runThreadRenderer(start: ThreadRendererStart) {.thread.} =
+  useInteractiveThreadPriority()
   {.cast(gcsafe).}:
     start.threadId[].store(getThreadId(), moRelease)
     try:
@@ -1965,6 +1982,9 @@ proc attachThreadRenderer*(
     return nil
 
   result = newThreadHostClient(renderer)
+  recordTerminalTrace(
+    "render-host-attached", cast[uint64](host.xNativeWindow), result.id
+  )
   host.updatePresentationTarget()
   host.xRenderer.useDedicatedRenderThread()
   let renderHost = ThreadRendererHost(
@@ -2066,6 +2086,9 @@ proc dispatchMouseMove(host: HostWindow, event: siwinshim.MouseMoveEvent) =
     if not dragging:
       # Touch input has no hover phase.
       return
+  recordTerminalTrace(
+    "input-move-start", cast[uint64](nativeWindow), uint64(max(event.pos.x, 0) * 1000)
+  )
   host.xCallbacks.onMouseMove(
     events.MouseEvent(
       location: host.nativeMousePoint(nativeWindow, event.pos),
@@ -2076,11 +2099,13 @@ proc dispatchMouseMove(host: HostWindow, event: siwinshim.MouseMoveEvent) =
     ),
     dragging,
   )
+  recordTerminalTrace("input-move-end", cast[uint64](nativeWindow))
 
 proc dispatchScroll(host: HostWindow, event: SiwinScrollEvent) =
   let nativeWindow = if event.window.isNil: host.xNativeWindow else: event.window
   if nativeWindow.isNil or host.xCallbacks.onScroll.isNil:
     return
+  recordTerminalTrace("input-scroll-start", cast[uint64](nativeWindow))
   host.xCallbacks.onScroll(
     events.ScrollEvent(
       location: host.nativeMousePoint(nativeWindow),
@@ -2091,6 +2116,7 @@ proc dispatchScroll(host: HostWindow, event: SiwinScrollEvent) =
       timestamp: epochTime(),
     )
   )
+  recordTerminalTrace("input-scroll-end", cast[uint64](nativeWindow))
 
 proc dispatchKey(host: HostWindow, event: SiwinKeyEvent) =
   if host.xCallbacks.onKey.isNil:
