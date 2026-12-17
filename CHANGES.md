@@ -1,5 +1,28 @@
 # Changes
 
+## 0.38.0
+
+- Kosmo opens [individual images](docs/kosmo-workspace.md#image-tabs) in
+  read-only tabs with zoom, fit, scroll, and reload controls. Click a local
+  image in a Markdown preview to open it at full resolution.
+- Kosmo’s [Agent Sessions](docs/agent-sessions.md) tab (`primary-Shift-K`)
+  lets you start or resume Claude Code and Codex chats, steer live tasks
+  (`primary-Return`), queue editable follow-ups (`primary-Shift-Return`),
+  and stop live replies. Spinners mark active chats in the list. Search local
+  history, expand commands as they run, and review changes by turn, including
+  shell edits observed in a Git workspace. Transcripts follow
+  Kosmo’s interface theme and highlight shell commands, JSON tool arguments,
+  and code snippets in prompts and replies. The scrollbar keeps a fixed gutter. Add
+  `kosmo --codex-hook` for live Codex activity. Existing Claude hooks and
+  shortcut overrides continue to work.
+- Kosmo [sticky notes](docs/kosmo-workspace.md#sticky-notes) support undo,
+  redo, bold, italic, underline, and strikethrough. Formatting survives
+  reopening a project. Type `>new sticky` in Quick Open to create a note.
+- NimKit’s `TextView.setTextTint(range, tint)` temporarily multiplies the
+  foreground colors in one rune range without changing text storage or layout.
+  Use `color(1, 1, 1, 0.5)` to halve the opacity and `clearTextTint()` to
+  reveal the current colors, including syntax highlighting that arrived later.
+
 ## 0.37.2
 
 - After the last Kosmo window closes, menu commands remain available until

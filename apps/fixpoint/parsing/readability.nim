@@ -367,9 +367,14 @@ proc restoreLazyImage(node: XmlNode) =
   let source = node.attr("src")
   var src, srcset: string
   for name, value in node.attrs:
-    if name notin ["src", "srcset", "alt"]:
+    if name == "data-src":
+      # Image CDNs often negotiate the format at an extensionless URL.
+      src = value.strip()
+    elif name == "data-srcset":
+      srcset = value.strip()
+    elif name notin ["src", "srcset", "alt"]:
       let lower = value.strip().toLowerAscii()
-      for suffix in [".jpg", ".jpeg", ".png", ".webp"]:
+      for suffix in [".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".heif"]:
         let pos = lower.find(suffix)
         if pos >= 0:
           let endOfPath = pos + suffix.len

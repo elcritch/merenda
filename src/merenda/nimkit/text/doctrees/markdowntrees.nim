@@ -19,7 +19,12 @@ import ./[docbuilder, htmlentities]
 export docbuilder
 
 type
+  InlineCodeLanguage* = proc(source, link: string): string {.nimcall, gcsafe.}
+    ## Optional language hint for a code span and its enclosing link, if any.
+    ## Runs on the parser's thread. Return an empty string for ordinary code.
+
   MarkdownOptions* = object
+    inlineCodeLanguage*: InlineCodeLanguage
     gfm*: bool ## GitHub's tables, strikethrough and task list items.
 
   BlockKind = enum
@@ -1802,6 +1807,7 @@ proc addPlainText(p: MarkdownParser, first, last: int, output: var string) =
 
 proc emitInlines(p: MarkdownParser, builder: var DocBuilder) =
   var index = 0
+  var link = ""
   while index < p.items.len:
     let item = p.items[index]
     case item.kind
@@ -1815,8 +1821,13 @@ proc emitInlines(p: MarkdownParser, builder: var DocBuilder) =
     of ikHardBreak:
       builder.leaf(dkHardBreak)
     of ikCode, ikHtml:
-      builder.open(if item.kind == ikCode: dkCode else: dkHtml)
-      builder.addText(p.itemText(item))
+      let node = builder.open(if item.kind == ikCode: dkCode else: dkHtml)
+      let text = p.itemText(item)
+      if item.kind == ikCode and not p.options.inlineCodeLanguage.isNil:
+        let language = p.options.inlineCodeLanguage(text, link)
+        if language.len > 0:
+          builder.addAttr(node, dakLanguage, language)
+      builder.addText(text)
       builder.close()
     of ikDelim:
       var mark = item.closes
@@ -1830,6 +1841,8 @@ proc emitInlines(p: MarkdownParser, builder: var DocBuilder) =
         builder.open(p.marks[mark].kind)
         mark = p.marks[mark].next
     of ikLinkOpen:
+      if not p.options.inlineCodeLanguage.isNil:
+        link = p.extra[item.destFirst ..< item.destLast]
       let node = builder.open(dkLink)
       builder.addAttr(
         node, dakHref, p.extra.toOpenArray(item.destFirst, item.destLast - 1)
@@ -1852,6 +1865,7 @@ proc emitInlines(p: MarkdownParser, builder: var DocBuilder) =
         )
       index = item.pair
     of ikClose:
+      link.setLen(0)
       builder.close()
     inc index
 

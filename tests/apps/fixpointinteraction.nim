@@ -127,6 +127,31 @@ suite "Fixpoint reader interaction":
     check "Could not load the article" in browser.viewer.html()
     check browser.articleStates.getOrDefault(invalid.id) == asFailed
 
+  test "a redirected image story reuses the original download":
+    let
+      root = createTempDir("merenda-hn-image-", "")
+      loader = newUrlAssetLoader("hn-image-test", cacheDirectory = root)
+      browser = newFixpointApp(loader)
+      story = Story(id: "101", url: "https://example.test/image")
+      path = loader.cachedAssetPath(story.url)
+      destination = "https://cdn.example.test/photo.heic"
+    defer:
+      browser.stopArticleLoading()
+      browser.account.close()
+      loader.close()
+      removeDir(root)
+    browser.storyData[story.id] = story
+    copyFile(
+      currentSourcePath().parentDir.parentDir.parentDir / "data" / "img1.png", path
+    )
+    writeFile(path & ".media-type", "application/octet-stream")
+    writeFile(path & ".response-url", destination)
+    browser.showArticle(story)
+    require browser.viewer.waitForReader()
+    check browser.viewer.baseUrl == destination
+    check "<img src=\"" & story.url & "\">" in browser.viewer.html()
+    check loader.pendingCount() == 0
+
   test "article readiness updates the card without rebuilding the list":
     let
       root = createTempDir("merenda-hn-article-card-", "")

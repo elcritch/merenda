@@ -21,6 +21,7 @@ type
     ## change after the worker hands it over, so views can share it.
     document*: DocTree
     codeIndices*: Table[DocPos, int] ## Each code block's highlight index.
+    inlineHighlights*: Table[DocPos, seq[SyntaxTokenSpan]]
     mermaidSvgs*: Table[DocPos, string] ## Each rendered Mermaid block's SVG.
 
   MarkdownParseResult* = object
@@ -44,6 +45,7 @@ type
     codeStarted: bool
     highlightJob: MatterHighlightJob
     grammars: MatterGrammarCache
+    inlineCache: Table[MarkdownCodeSource, seq[SyntaxTokenSpan]]
 
 const PreformattedTabWidth = 8 ## Browsers' default `tab-size`.
 
@@ -87,22 +89,52 @@ proc codeBlockSource*(chunk: DocChunk, index: int): string =
     else: result.strip(chars = {'\n'})
   )
 
-proc collectCodeBlocks(tree: MarkdownTree, codes: var seq[MarkdownCodeSource]) =
+proc inlineLanguage*(chunk: DocChunk, index: int): string =
+  ## Only flatten a single text run. HTML code elements can have nested links.
+  if chunk[index].kind == dkCode and dfHasAttrs in chunk[index].flags and
+      chunk.subtreeEnd(index) == index + 2 and chunk[index + 1].kind == dkText:
+    result = chunk.attr(index, dakLanguage)
+
+proc collectInlineCode(
+    worker: MarkdownParseWorker, tree: MarkdownTree, chunk: DocChunk, index: int
+) =
+  # Inline tokens belong to the surrounding paragraph. Prepare them together
+  # so each snippet doesn't need its own worker round trip and re-render.
+  let language = chunk.inlineLanguage(index)
+  if language.len == 0:
+    return
+  let key = (source: chunk.text(chunk[index + 1]), language: language)
+  if key.source.len > NimkitMatterMaximumLineBytes or '\n' in key.source:
+    return
+  if key notin worker.inlineCache:
+    if worker.inlineCache.len >= 1024:
+      worker.inlineCache.clear()
+    try:
+      var job = worker.grammars.initMatterHighlightJob(key.source, language)
+      worker.inlineCache[key] = job.nextMatterHighlightBatch().spans
+    except CatchableError:
+      worker.inlineCache[key] = @[]
+  let pos = DocPos(chunk: chunk.id, node: uint32(index))
+  tree.inlineHighlights[pos] = worker.inlineCache[key]
+
+proc collectCode(tree: MarkdownTree, worker: MarkdownParseWorker) =
   ## Number the code blocks for highlighting, sharing one number between
   ## blocks with the same source and language.
   var seen: Table[MarkdownCodeSource, int]
   for chunkIndex in 0 ..< tree.document.len:
     let chunk = tree.document[chunkIndex]
     for index in 0 ..< chunk.len:
+      if chunk[index].kind == dkCode:
+        worker.collectInlineCode(tree, chunk, index)
       if chunk[index].kind != dkCodeBlock:
         continue
       let key =
         (source: chunk.codeBlockSource(index), language: chunk.attr(index, dakLanguage))
       var codeIndex = seen.getOrDefault(key, -1)
       if codeIndex < 0:
-        codeIndex = codes.len
+        codeIndex = worker.codes.len
         seen[key] = codeIndex
-        codes.add key
+        worker.codes.add key
       tree.codeIndices[DocPos(chunk: chunk.id, node: uint32(index))] = codeIndex
 
 proc markdownTreePayload*(tree: MarkdownTree): uint64 =
@@ -122,6 +154,9 @@ proc markdownTreePayload*(tree: MarkdownTree): uint64 =
     for label in data.linkLabels:
       result += uint64(sizeof(ImmStr) + label.len)
   result += uint64(tree.codeIndices.len * (sizeof(DocPos) + sizeof(int)))
+  for spans in tree.inlineHighlights.values:
+    result +=
+      uint64(sizeof(DocPos) + sizeof(spans) + spans.len * sizeof(SyntaxTokenSpan))
   for svg in tree.mermaidSvgs.values:
     result += uint64(sizeof(DocPos) + sizeof(string) + svg.len)
 
@@ -205,7 +240,8 @@ proc requestMarkdownParse(
     grammarSources: seq[MatterGrammarSource],
 ) {.slot.} =
   worker.cancelMarkdownHighlight(worker.generation)
-  worker.grammars.setGrammarSources(grammarSources)
+  if worker.grammars.setGrammarSources(grammarSources):
+    worker.inlineCache.clear()
   worker.generation = generation
   worker.codeIndex = 0
   var parseResult =
@@ -222,7 +258,7 @@ proc requestMarkdownParse(
       if prepareMermaid:
         tree.mermaidSvgs = tree.document.renderMermaidDiagrams()
     if highlightMatter:
-      tree.collectCodeBlocks(worker.codes)
+      tree.collectCode(worker)
       parseResult.codeCount = worker.codes.len
     parseResult.tree = tree
   except CatchableError as error:

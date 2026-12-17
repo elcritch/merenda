@@ -1,0 +1,275 @@
+# Agent sessions in Kosmo
+
+Choose **File › Show Agent Sessions** or press `primary-Shift-K` to open
+Claude Code and Codex chats for the current project. You can read local
+history without signing in or running either client.
+
+## Sending a message
+
+The message box receives keyboard focus when you open the tab.
+Choose **+ New chat** in the top toolbar and pick **Claude Code** or **Codex**,
+or select an existing chat to continue it. In narrow windows, the toolbar
+shows **+**. Check the agent name in the chat selector.
+If the project has no chats, the composer starts with Codex unless you
+filtered to Claude Code.
+
+- Type in the box below the conversation. Return inserts a line break.
+  Click **Send** or press `⌘Return` on macOS or `Ctrl+Enter` elsewhere.
+  Drafts stay with their chat while the tab is open.
+- Drag the handle between the conversation and the message box to resize
+  the box. In a long draft, the box scrolls as you move the caret.
+- Kosmo starts the installed [Codex app server](https://developers.openai.com/codex/app-server/)
+  or [Claude Code](https://code.claude.com/docs/en/headless) in the project
+  directory. Sign in to the client first. Sending a message uses that
+  client's account and permissions. The agent can run tools or edit files
+  if its configuration allows it. Interactive approvals still require the
+  client.
+- Kosmo sends each prompt through standard input and resumes by session ID.
+  The tab shows progress and displays text as the client emits it. Claude
+  can stream partial text. Codex reports completed messages. Expand a command
+  while it runs to see the input. Its output appears in the same row when
+  the client reports the result. Kosmo checks the saved transcript for
+  commands and diffs after each turn.
+- On macOS and Linux, if Codex refuses to resume a chat because another
+  client owns it, Kosmo tries the shared local Codex server once. It only
+  retries when the refusal happens before the thread starts.
+
+## Model and effort
+
+Choose **Model** and **Effort** below the message box to override the
+provider's settings for new turns in this chat. **Provider default** leaves
+that option up to the client. Kosmo remembers your choices per chat while
+the tab stays open.
+
+The Codex picker reads the local model catalog and lists each model's
+supported effort levels. The Claude Code picker uses model aliases.
+Availability depends on your client and account.
+
+Queued prompts keep their own model and effort. **Edit** lets you change
+both settings along with the text. Steering uses the running turn's settings.
+
+## While a task is running
+
+Click **Steer** to send immediately, or open its arrow menu and choose
+**Queue**. Hover over the button to see both shortcuts. When the client
+only allows queuing, the button shows **Queue**.
+
+- **Steer** (⌘Return) sends the message immediately. Codex targets the active
+  turn by ID. [Claude Code streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode)
+  lets Claude read follow-ups when it reaches the next opportunity, often
+  after the current tool finishes. A message that crosses the end of a
+  reply may start the next turn.
+- **Queue** (⌘Shift+Return) holds the message in Kosmo. Queued prompts run
+  in order, one per turn, after the current task finishes. Steering leaves
+  the queue in place.
+- **Stop** shows a spinner while the agent works and stays visible while
+  you type or edit a queued message.
+  It interrupts the task and pauses the queue. Changes the agent has
+  already made remain on disk. If the client rejects a message, Kosmo
+  restores it in the composer or puts it at the front of a paused queue
+  to protect a newer draft.
+- You can open another chat while a turn is running. The turn continues in
+  the background. Select its chat again to steer or stop it, or wait for
+  it to finish before sending from another chat in the same tab.
+
+Use Ctrl+Enter and Ctrl+Shift+Enter on other platforms. Return on its own
+inserts a line break.
+
+For chats started elsewhere, Kosmo can steer or stop a Codex turn when
+the shared local server owns it and Kosmo knows its turn ID. If it is
+private to another client, use that client. External Claude Code hooks
+report status only. **Queue** still works for either provider when a
+transcript or hook reports completion.
+
+## Pending prompts
+
+- Choose a prompt in **Pending** above the composer. **Edit** loads it into
+  the message box and holds the queue. **Save** keeps its place in line.
+  **Cancel** discards your changes. Both restore your previous draft.
+- **Remove** drops the selected prompt. If you stop the turn, it fails, or
+  you switch away from a chat with pending prompts, use **Resume** to
+  continue that queue. Review failed prompts before retrying.
+- Kosmo keeps pending prompts and drafts in memory for the lifetime of the
+  Agent Sessions tab. Closing the tab discards unsent text.
+
+## Reading a chat
+
+- Pick a chat from the sidebar or the toolbar menu. Use **Search chats** to
+  filter titles or provider names. Use the sidebar button at the left of the
+  toolbar to show or hide chat history. Drag the divider to resize it.
+  Narrow panes start with the sidebar hidden. **All**, **Claude Code**, and
+  **Codex** start with the 30 most
+  recent chats for that filter. Use **Show older chats** to include the next
+  30 in the list and search results.
+- **Follow latest chat** switches to the most recently updated conversation.
+  Choosing a chat or starting to type a reply keeps that conversation selected.
+- The transcript follows Kosmo’s interface colors even when Markdown previews
+  use a separate color scheme. Changing the interface theme updates open chats.
+- Tinted **You** blocks mark your prompts. Replies show the agent’s name.
+  Messages run from oldest to newest. A chat opens at the latest message.
+  At the end of the chat, new text fades in as the conversation scrolls
+  over 200 ms. Scroll up to pause following new messages. Use **Latest**
+  to return to the end. Find searches the full conversation, including
+  expanded command details.
+- Use backticks for inline code or a fenced block with a language such as
+  `bash`, `nim`, or `python` in a prompt. Kosmo highlights snippets in both
+  prompts and replies. A language tag takes precedence over automatic detection.
+- Shell previews show the highlighted script inside wrappers such as
+  `/bin/zsh -lc` and `/bin/bash -c`. Kosmo keeps the wrapper visible if it
+  passes extra arguments to the script. Select a command or tool row to
+  copy the script from its code block or inspect the tool’s JSON arguments.
+  Output appears separately as plain text.
+  Consecutive runs of three or more appear under a summary such as
+  **Ran 4 commands**. Select the summary to reveal the individual commands.
+  Select an open row again to collapse it.
+- Kosmo keeps the selected chat and its recorded command details in memory.
+  Expanding a command needs no file access and never runs the command.
+  The viewer shows up to 24 KiB each of input and output per command and
+  keeps up to three commands expanded at once.
+- Click an edited filename to see its recorded diff or **Open** to see the file.
+  **View changes this turn** opens an **Agent Diff** tab even for a single
+  file. Codex follow-ups that share a turn share one link. **View all edits**
+  groups changes by file across the conversation. Rejected edits and
+  unavailable patches have no diff.
+
+### Workspace changes
+
+Kosmo can display a live diff from Codex. For Git projects it also compares
+the working tree before and after a turn, including edits made by scripts,
+new files, and changes committed during the turn. The comparison uses the
+shared worker pool and leaves your Git index alone.
+
+The **Workspace** label means that the comparison covers everything that
+changed in the project during that interval, including concurrent edits by
+you or another tool. For a chat running elsewhere, the interval starts
+when Kosmo sees the selected turn running. Keep that chat selected until
+it finishes. Claude Code needs activity hooks for external turns.
+
+Kosmo keeps up to 32 MiB of these diffs in memory per Agent Sessions tab.
+Reopening a tab relies on the provider's recorded patches. Older shell edits
+without a recorded diff cannot be reconstructed. The comparison skips
+ignored untracked files and binary content. Large files or large changes
+can exceed the comparison limits.
+
+## Local history
+
+- Claude Code stores project transcripts in `$CLAUDE_CONFIG_DIR/projects`
+  (default `~/.claude/projects`).
+- Codex stores dated rollouts under `$CODEX_HOME/sessions` (default
+  `~/.codex/sessions`). Kosmo matches the starting directory and workspace
+  roots, including paths reached through symlinks. A chat can also show up
+  in another project when a command runs there or starts with a literal
+  `cd` to that project. Kosmo checks the last 64 KiB of each rollout for
+  these commands and remembers matches while the tab stays open. Older
+  commands alone may not be enough to rediscover a chat after reopening.
+  Mentions in messages or command output don’t count. Archived sessions
+  and separate subagent transcripts are excluded.
+  For several messages in one turn, each file change appears under the latest
+  preceding message in that turn.
+
+Kosmo checks for updates once a second while the tab is open. Both transcript
+formats can change. Unrecognized or incomplete records can leave gaps.
+
+## Optional live status
+
+Each working chat shows a spinner beside its timestamp in the history list.
+The open chat also shows one beside the composer actions. For Codex chats
+running in another client, Kosmo reads turn starts, completions and
+interruptions from the transcript, even when a different chat is open.
+External Claude Code chats report activity through the hooks below.
+A **Needs input** event pauses the spinner until work resumes.
+
+Each relay reads JSON from standard input, sends a compact event
+to running Kosmo, and exits silently with success. Delivery has a one-second
+deadline. The relay never launches Kosmo or approves a tool request. It can
+forward session and transcript identifiers, working directory, event and tool
+names, file path, notification type and a short prompt or message excerpt.
+
+## Codex hooks
+
+Merge the events you want into `~/.codex/hooks.json`. Follow the
+[Codex hooks guide](https://learn.chatgpt.com/docs/hooks) to review and
+enable the commands in Codex.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "PreToolUse": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "PermissionRequest": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "PostToolUse": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}],
+    "Interrupt": [{"hooks": [{"type": "command", "command": "kosmo --codex-hook"}]}]
+  }
+}
+```
+
+## Claude Code hooks
+
+Existing `kosmo --claude-hook` commands continue to work. See the
+[Claude Code hooks guide](https://docs.claude.com/en/docs/claude-code/hooks).
+
+Add this to `~/.claude/settings.json`, or to a project's
+`.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "kosmo --claude-hook", "timeout": 5 }] }]
+  }
+}
+```
+
+## Using the session service in another Nim app
+
+Import `merenda/services/agentsessions` to parse transcripts or run local
+chats without Kosmo or NimKit. This command-line example reads a local
+Codex transcript. Reuse the reader across calls to pick up later appends.
+
+```nim
+import std/os
+import merenda/services/agentsessions
+
+var reader: CodexReader
+let session = reader.readCodexSession(paramStr(1))
+if session.errorMessage.len > 0:
+  quit(session.errorMessage)
+echo session.title
+```
+
+`session.prompts` is an `AgentHistory`. Read prompts by index or iterate
+over them. Copies share unchanged prompts, so you can keep a snapshot while
+the reader processes later replies, edits, and command results. To change
+your own copy, use history operations such as `prompts.addReply(index, text)`.
+
+For interactive use, call `var client = initAgentSessionClient()` once per conversation.
+Connect to `sessionsFinished`, `transcriptsChecked`, and `chatProgress` on
+`client.events` with Sigils' `connectThreaded` before sending requests.
+The client runs file and process operations on Merenda’s shared worker pool.
+
+- Call `requestSessions(query)` for the listing and selected transcript.
+  Ignore results when `client.isCurrent(generation)` is false. Save the
+  generation of the last accepted `sessionsFinished` result and pass it
+  to `checkForChanges(query, listingGeneration)`. The worker keeps the
+  corresponding file stamps.
+- Connect to `modelsChanged` to receive Codex picker entries when the
+  local catalog changes. Use `claudeModels()` for Claude Code aliases.
+- Call `sendPrompt(query, session.key, prompt, settings = TurnSettings(...))`
+  to start a turn. Omit `settings` to use provider defaults. An empty
+  session ID starts a new conversation. Append the provisional prompt to
+  your history before applying live replies.
+- For each `chatProgress` update, call `session.prompts.applyChatUpdate(update)`
+  on the provisional history. This preserves the order of text and tool
+  events, replaces partial paragraphs and matches results to earlier calls.
+  Use `update.hasChanges()` to skip unnecessary rendering. Call `pollChat()`
+  from the event loop after each update until `update.done`, including
+  updates that only report activity.
+- Use `stopChat()` to interrupt a running turn. Disconnect the receiver
+  and call `client.close()` when leaving the conversation.

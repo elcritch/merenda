@@ -101,3 +101,24 @@ suite "nimkit scroll views":
     fixture.scrollView.autohidesScrollers = true
     check fixture.scrollView.autohidePolicy() == sapWhenNeeded
     check fixture.scrollView.autohidesScrollers()
+
+  test "a reserved vertical gutter keeps the viewport stable as the document grows":
+    let document = newView(frame = rect(0, 0, 100, 60))
+    let scroll = newScrollView(frame = rect(0, 0, 120, 80), documentView = document)
+    scroll.hasVerticalScroller = true
+    scroll.hasHorizontalScroller = true
+    scroll.scrollerThickness = 14
+    check scroll.viewportSize() == initSize(120, 80)
+    scroll.reservesVerticalScrollerSpace = true
+    check scroll.verticalScroller.hidden
+    check scroll.clipView.frame.size == initSize(106, 80)
+    document.frame = rect(0, 0, 106, 81)
+    scroll.tile()
+    check not scroll.verticalScroller.hidden
+    check scroll.clipView.frame.size == initSize(106, 80)
+    check scroll.verticalScroller.frame == rect(106, 0, 14, 80)
+    # A horizontal scrollbar in the reserved width can trigger vertical overflow.
+    check scroll.viewportSizeForDocumentSize(initSize(120, 80), initSize(110, 75)) ==
+      initSize(106, 66)
+    scroll.hasVerticalScroller = false
+    check scroll.viewportSize() == initSize(120, 80)

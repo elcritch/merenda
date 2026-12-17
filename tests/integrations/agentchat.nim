@@ -1,0 +1,599 @@
+import std/[json, monotimes, os, strutils, tempfiles, times, unittest]
+when defined(posix):
+  from std/posix import kill, Pid, errno, ESRCH
+import sigils/threads
+import merenda/foundation/mainthreadwork
+import merenda/nimkit
+import merenda/kosmo/kosmo
+import merenda/services/git/processes
+
+proc waitForReply(panel: KosmoAgentPanel, text = "First paragraph"): bool =
+  let deadline = getMonoTime() + initDuration(seconds = 60)
+  while getMonoTime() < deadline:
+    panel.pollTranscripts()
+    discard getCurrentSigilThread().pollAll(NonBlocking)
+    discard drainMainThreadWork()
+    if not panel.sending:
+      return
+    if text in panel.markdownView.markdown():
+      return true
+    sleep(5)
+
+template withLocalClients(body: untyped) =
+  block:
+    let project {.inject.} = createTempDir("kosmo live chat ", "")
+    defer:
+      removeDir(project)
+    writeFile(project / "agent-test-project", project)
+    let panel {.inject.} = newKosmoAgentPanel(
+      project,
+      configDirectory = project / "claude",
+      codexDirectory = project / "codex",
+      programs = [getAppFilename(), getAppFilename()],
+    )
+    defer:
+      panel.close()
+    require panel.waitForAgentSessions()
+    body
+
+suite "Kosmo live chat":
+  test "a cumulative Codex diff replaces the earlier preview and survives a transcript refresh":
+    withLocalClients:
+      var shown: string
+      panel.diffHandler = proc(title, root, patch: string): bool =
+        shown = patch
+        true
+      panel.startNewChat(apCodex)
+      panel.composer.stringValue = "live diff"
+      require panel.sendMessage()
+      require panel.waitForReply()
+      check "View changes this turn" in panel.markdownView.markdown()
+      require panel.openLink(AgentPromptLinkPrefix & "0")
+      check "+replacement" in shown and "+first" notin shown
+      writeFile(project / "agent-finish", "")
+      require panel.waitForAgentSessions()
+      require panel.openLink(AgentPromptLinkPrefix & "0")
+      check "+replacement" in shown
+
+  test "shell edits compare against dirty content and leave the real index alone":
+    for provider in AgentProvider:
+      withLocalClients:
+        require runGitCommand(project, ["init", "-q"]).exitCode == 0
+        writeFile(project / ".gitignore", "codex/\nclaude/\nrequest.json\nagent-*\n")
+        writeFile(project / "source.txt", "staged\n")
+        writeFile(project / "deleted.txt", "old file\n")
+        require runGitCommand(project, ["add", "."]).exitCode == 0
+        let index = runGitCommand(project, ["ls-files", "-s"]).output
+        writeFile(project / "source.txt", "draft\n")
+        writeFile(project / "unrelated.txt", "unrelated\n")
+        writeFile(project / "agent-finish", "")
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "shell edits"
+        require panel.sendMessage()
+        require panel.waitForAgentSessions()
+        var shown: string
+        panel.diffHandler = proc(title, root, patch: string): bool =
+          shown = patch
+          true
+        check "View changes this turn" in panel.markdownView.markdown()
+        require panel.openLink(AgentPromptLinkPrefix & "0")
+        check "+new line" in shown and "-old file" in shown and "+new file" in shown
+        check "+draft" notin shown and "staged" notin shown and "unrelated" notin shown
+        check parseGitDiff(shown, project).files.len == 3
+        check runGitCommand(project, ["ls-files", "-s"]).output == index
+
+  test "external shell changes belong only to the observed Codex turn":
+    withLocalClients:
+      require runGitCommand(project, ["init", "-q"]).exitCode == 0
+      writeFile(project / ".gitignore", "codex/\n")
+      let folder = project / "codex" / "sessions"
+      createDir(folder)
+      let path = folder / "test.jsonl"
+      writeFile(
+        path,
+        $(%*{"type": "session_meta", "payload": {"id": "codex-123", "cwd": project}}) &
+          "\n" &
+          """{"type":"event_msg","payload":{"type":"user_message","message":"old"}}""" &
+          "\n" &
+          """{"type":"event_msg","payload":{"type":"task_started","turn_id":"run"}}""" &
+          "\n" &
+          """{"type":"event_msg","payload":{"type":"user_message","message":"current"}}""" &
+          "\n",
+      )
+      writeFile(project / "outside.txt", "already here\n")
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      writeFile(project / "script.txt", "during\n")
+      let log = open(path, fmAppend)
+      log.writeLine """{"type":"event_msg","payload":{"type":"task_complete","turn_id":"run"}}"""
+      log.close()
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      writeFile(project / "script.txt", "later\n")
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      var shown: string
+      panel.diffHandler = proc(title, root, patch: string): bool =
+        shown = patch
+        true
+      check not panel.openLink(AgentPromptLinkPrefix & "0")
+      require panel.openLink(AgentPromptLinkPrefix & "1")
+      check "+during" in shown and "later" notin shown and "outside.txt" notin shown
+      require panel.openLink(AgentSessionLinkPrefix)
+      check shown.count("+during") == 1
+
+  test "a queued turn retains the chosen model and effort independently of the draft":
+    for provider in AgentProvider:
+      withLocalClients:
+        if provider == apCodex:
+          createDir(project / "codex")
+          writeFile(
+            project / "codex" / "models_cache.json",
+            """
+            {"models":[{"slug":"internal","visibility":"hide"},
+              {"slug":"test-a","display_name":"Alpha","visibility":"list",
+               "supported_reasoning_levels":[{"effort":"high"},{"effort":"max"}]},
+              {"slug":"test-b","display_name":"Beta","visibility":"list",
+               "supported_reasoning_levels":[{"effort":"low"}]}]}""",
+          )
+          panel.refresh()
+          require panel.waitForAgentSessions()
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "initial"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        require panel.modelButton.menu()[1].perform(panel)
+        require panel.effortButton.menu()[1].perform(panel)
+        if provider == apCodex:
+          check panel.modelButton.menu().len == 3
+          check panel.modelButton.title == "Alpha"
+          check panel.effortButton.title == "High"
+        panel.composer.stringValue = "next"
+        require panel.steerButton.menu()[1].perform(panel)
+        require panel.modelButton.menu()[2].perform(panel)
+        if provider == apCodex:
+          check panel.effortButton.menu()[0].state == bsOn
+        require panel.editButton.sendAction()
+        check panel.modelButton.menu()[1].state == bsOn
+        check panel.effortButton.menu()[1].state == bsOn
+        require panel.editButton.sendAction()
+        check panel.modelButton.menu()[2].state == bsOn
+        writeFile(project / "agent-finish", "")
+        require panel.waitForAgentSessions()
+        let request = parseFile(project / "request.json")
+        check request["prompt"].getStr() == "next"
+        if provider == apCodex:
+          check request["turnParams"]["model"].getStr() == "test-a"
+          check request["turnParams"]["effort"].getStr() == "high"
+        else:
+          let args = request["args"]
+          check args[args.len - 6].getStr() == "--model"
+          check args[args.len - 5].getStr() == "sonnet"
+          check args[args.len - 4].getStr() == "--effort"
+          check args[args.len - 3].getStr() == "low"
+
+  test "another chat can be read while a local turn keeps running":
+    for provider in AgentProvider:
+      withLocalClients:
+        let folder = project / "codex" / "sessions"
+        createDir(folder)
+        writeFile(
+          folder / "other.jsonl",
+          $(%*{"type": "session_meta", "payload": {"id": "other", "cwd": project}}) &
+            "\n" &
+            """{"type":"event_msg","payload":{"type":"user_message","message":"Another conversation"}}""" &
+            "\n",
+        )
+        panel.refresh()
+        require panel.waitForAgentSessions()
+        check panel.session.id == "other"
+
+        proc selectRow(id: string) =
+          for index, row in panel.chatList.entries:
+            if row.id == id:
+              TableView(panel.chatList).selectedIndex = index
+              return
+          check false
+
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "initial"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        let liveId = panel.session.id
+        require liveId.len > 0
+        panel.composer.stringValue = "queued for the live chat"
+        require panel.sendMessage(queue = true)
+        panel.composer.stringValue = "draft for the live chat"
+
+        check panel.chatList.enabled
+        selectRow("other")
+        require panel.waitForAgentSessions()
+        check panel.session.id == "other"
+        check "Another conversation" in panel.markdownView.markdown()
+        check "First paragraph" notin panel.markdownView.markdown()
+        check panel.chatList.hasWorkingRows()
+        check not panel.sending
+        check not panel.workingIndicator.animating
+        panel.composer.stringValue = "draft for the other chat"
+        check not panel.sendMessage()
+
+        selectRow(liveId)
+        let returned = getMonoTime() + initDuration(seconds = 60)
+        while panel.session.id != liveId and getMonoTime() < returned:
+          discard panel.pollTranscripts()
+          discard getCurrentSigilThread().pollAll(NonBlocking)
+          discard drainMainThreadWork()
+          sleep(1)
+        require panel.session.id == liveId
+        require panel.waitForReply()
+        check panel.sending
+        check panel.sendButton.title == "Stop"
+        check panel.sendButton.enabled
+        check panel.composer.stringValue() == "draft for the live chat"
+        check "Paused" in panel.pendingButton.title
+        check "queued for the live chat" in panel.pendingButton.title
+
+        selectRow("other")
+        require panel.waitForAgentSessions()
+        writeFile(project / "agent-finish", "")
+        let deadline = getMonoTime() + initDuration(seconds = 60)
+        while not panel.sendButton.enabled and getMonoTime() < deadline:
+          discard panel.pollTranscripts()
+          discard getCurrentSigilThread().pollAll(NonBlocking)
+          discard drainMainThreadWork()
+          sleep(1)
+        require panel.sendButton.enabled
+        check panel.session.id == "other"
+        check panel.composer.stringValue() == "draft for the other chat"
+        check "First paragraph" notin panel.markdownView.markdown()
+
+        selectRow(liveId)
+        require panel.waitForAgentSessions()
+        check panel.session.id == liveId
+        check "First paragraph" in panel.markdownView.markdown()
+        check panel.composer.stringValue() == "draft for the live chat"
+        check "Paused" in panel.pendingButton.title
+
+  test "a live Codex turn becomes recorded history and resumes the same thread":
+    withLocalClients:
+      panel.startNewChat(apCodex)
+      check not panel.sendMessage()
+      let message = "One 'quoted' question\n--with a second line"
+      panel.composer.stringValue = message
+      require panel.sendMessage()
+      check panel.sending
+      check panel.workingIndicator.animating
+      check not panel.sendMessage()
+      check panel.sendButton.title == "Stop"
+      for width in [340.0'f32, 960.0'f32]:
+        panel.frame = rect(0, 0, width, 560)
+        panel.layoutSubtreeIfNeeded()
+        let spinner = panel.workingIndicator.frame()
+        check panel.queueButton.isHidden and not panel.steerButton.isHidden
+        check spinner.size.width > 0
+        check panel.workingIndicator.superview() == panel.sendButton
+        check panel.sendButton.hitTest(spinner.origin) == panel.sendButton
+        check spinner.maxX < panel.sendButton.bounds().size.width / 2
+        check panel.modelButton.frame().maxX < panel.effortButton.frame().minX
+        check panel.effortButton.frame().maxY < panel.steerButton.frame().minY or
+          panel.effortButton.frame().maxX < panel.steerButton.frame().minX
+        check panel.steerButton.frame().maxX < panel.sendButton.frame().minX
+      require panel.waitForReply()
+      check panel.session.id == "codex-123"
+      check panel.session.prompts[^1].text == message
+      check "Running `pwd`" in panel.markdownView.markdown()
+      check panel.openLink(AgentCommandLinkPrefix & "0-0")
+      check "Waiting for a result" in panel.markdownView.markdown()
+      let request = parseFile(project / "request.json")
+      check request["args"] == %["app-server"]
+      check not request["turnParams"].hasKey("model")
+      check not request["turnParams"].hasKey("effort")
+      check request["prompt"].getStr() == message
+      check request["directory"].getStr() == project / "codex"
+      writeFile(project / "agent-finish", "")
+      require panel.waitForAgentSessions()
+      check not panel.workingIndicator.animating
+      require panel.session.prompts.len == 1
+      require panel.session.prompts[0].items.len == 2
+      check panel.session.prompts[0].items[0].kind == ciCommand
+      check panel.openLink(AgentCommandLinkPrefix & "0-0")
+      require panel.waitForAgentSessions()
+      check "folder" in panel.markdownView.markdown()
+      panel.composer.stringValue = "Follow up"
+      require panel.sendMessage()
+      require panel.waitForAgentSessions()
+      check parseFile(project / "request.json")["resume"].getStr() == "codex-123"
+      check panel.session.prompts.len == 2
+
+  test "Claude streams before exit and reconciles partial text without a duplicate":
+    withLocalClients:
+      require panel.newChatButton.menu()[ord(apClaude)].perform(panel)
+      panel.composer.stringValue = "Hello"
+      require panel.sendMessage()
+      require panel.waitForReply()
+      check panel.session.provider == apClaude
+      let partial = panel.session.prompts
+      let request = parseFile(project / "request.json")
+      check request["directory"].getStr() == project / "claude"
+      check request["args"] ==
+        %[
+          "-p", "--verbose", "--input-format", "stream-json", "--output-format",
+          "stream-json", "--include-partial-messages", "--replay-user-messages",
+        ]
+      writeFile(project / "agent-finish", "")
+      require panel.waitForAgentSessions()
+      check panel.markdownView.markdown().count("First paragraph") == 1
+      check "First paragraph, complete." in panel.markdownView.markdown()
+      check partial[^1].items[0].markdown == "Résumé ✓\n\nFirst paragraph"
+      check panel.session.prompts[^1].items[0].markdown ==
+        "Résumé ✓\n\nFirst paragraph, complete."
+      panel.composer.stringValue = "Next"
+      require panel.sendMessage()
+      require panel.waitForAgentSessions()
+      let args = parseFile(project / "request.json")["args"]
+      check args[args.len - 2].getStr() == "--resume"
+      check args[args.len - 1].getStr() == "claude-456"
+      check panel.session.prompts.len == 2
+
+  test "Claude shows a live tool and updates its expanded result in place":
+    withLocalClients:
+      panel.startNewChat(apClaude)
+      panel.composer.stringValue = "use tool"
+      require panel.sendMessage()
+      require panel.waitForReply()
+      require panel.openLink(AgentCommandLinkPrefix & "0-0")
+      check "Running `pwd`" in panel.markdownView.markdown()
+      writeFile(project / "agent-finish", "")
+      require panel.waitForAgentSessions()
+      let text = panel.markdownView.markdown()
+      check "Ran `pwd`" in text
+      check "folder" in text
+      check "After the command" in text
+      check text.count("First paragraph") == 1
+      check "First paragraph, complete." in text
+      check panel.session.prompts[^1].items.len == 2
+
+  test "Return shortcuts steer the running client or keep a separate editable queue":
+    for provider in AgentProvider:
+      withLocalClients:
+        let window = newWindow("Chat", frame = rect(0, 0, 940, 530))
+        defer:
+          window.close()
+        window.setContentView(panel)
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "steer this"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        require window.makeFirstResponder(panel.composer.textView())
+        const primary =
+          (when defined(macosx): {nimkit.kmCommand}
+          else: {nimkit.kmControl})
+        panel.composer.stringValue = "later"
+        require window.dispatchKeyDown(
+          KeyEvent(
+            key: keyEnter, keyCode: keyEnter.ord, modifiers: primary + {nimkit.kmShift}
+          )
+        )
+        check "later" in panel.pendingButton.title
+        let followUp = "change direction ✓\nsecond line"
+        panel.composer.stringValue = followUp
+        require window.dispatchKeyDown(
+          KeyEvent(key: keyEnter, keyCode: keyEnter.ord, modifiers: primary)
+        )
+        require panel.waitForReply("Adjusted")
+        check panel.session.prompts.len == 2
+        check panel.session.prompts[^1].text == followUp
+        check panel.session.prompts[^1].items[0].markdown == "Adjusted"
+        check "later" in panel.pendingButton.title
+        let control = parseFile(project / "control.json")
+        if provider == apCodex:
+          check control["method"].getStr() == "turn/steer"
+          check control["params"]["expectedTurnId"].getStr() == "begin"
+          check control["params"]["input"][0]["text"].getStr() == followUp
+          check panel.session.prompts[0].items[0].command.output == "folder"
+        else:
+          check control["message"]["content"].getStr() == followUp
+        require panel.editButton.sendAction()
+        check panel.sendButton.title == "Stop"
+        require panel.sendButton.sendAction()
+        require panel.waitForAgentSessions()
+        check panel.liveStatus == "Stopped"
+        check not panel.resumeButton.isHidden
+        if provider == apCodex:
+          let stop = parseFile(project / "interrupt.json")
+          check stop["method"].getStr() == "turn/interrupt"
+          check stop["params"]["turnId"].getStr() == "begin"
+
+  test "a refused steer preserves a newer draft and still allows Stop":
+    withLocalClients:
+      panel.startNewChat(apCodex)
+      panel.composer.stringValue = "reject steer"
+      require panel.sendMessage()
+      require panel.waitForReply()
+      panel.composer.stringValue = "follow-up"
+      require panel.steerButton.sendAction()
+      panel.composer.stringValue = "newer draft"
+      require panel.waitForReply("turn changed")
+      check panel.composer.stringValue == "newer draft"
+      check "follow-up" in panel.pendingButton.title
+      check not panel.resumeButton.isHidden
+      require panel.sendButton.sendAction()
+      require panel.waitForAgentSessions()
+      check panel.liveStatus == "Stopped"
+
+  test "pending prompts wait for edits and resume the same chat in order":
+    for provider in AgentProvider:
+      withLocalClients:
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "initial"
+        require panel.sendMessage()
+        check panel.composer.editable
+        panel.composer.stringValue = "original"
+        require panel.steerButton.menu()[1].perform(panel)
+        require panel.waitForReply()
+        panel.composer.stringValue = "remove me"
+        require panel.sendMessage(queue = true)
+        panel.composer.stringValue = "last"
+        require panel.sendMessage(queue = true)
+        require panel.pendingButton.menu()[1].perform(panel)
+        require panel.removeButton.sendAction()
+        require panel.pendingButton.menu()[0].perform(panel)
+        panel.composer.stringValue = "unfinished draft"
+        require panel.editButton.sendAction()
+        check panel.composer.stringValue == "original"
+        panel.composer.stringValue = "edited ✓\nsecond line"
+        writeFile(project / "agent-finish", "")
+        require panel.waitForAgentSessions()
+        check panel.session.prompts.len == 1
+        check panel.sendButton.title == "Save"
+        require panel.sendMessage()
+        require panel.waitForAgentSessions()
+        check panel.composer.stringValue == "unfinished draft"
+        require panel.session.prompts.len == 3
+        check panel.session.prompts[1].text == "edited ✓\nsecond line"
+        check panel.session.prompts[2].text == "last"
+        check panel.pendingButton.isHidden
+        let args = parseFile(project / "request.json")["args"]
+        if provider == apClaude:
+          check args[args.len - 1].getStr() == "claude-456"
+        else:
+          check parseFile(project / "request.json")["resume"].getStr() == "codex-123"
+          check panel.session.prompts[0].items[0].command.output == "folder"
+
+  test "external Codex activity delays submission until that turn completes":
+    withLocalClients:
+      let folder = project / "codex" / "sessions"
+      createDir(folder)
+      let path = folder / "test.jsonl"
+      writeFile(
+        path,
+        $(%*{"type": "session_meta", "payload": {"id": "codex-123", "cwd": project}}) &
+          "\n" &
+          """{"type":"event_msg","payload":{"type":"task_started","turn_id":"begin"}}""" &
+          "\n" &
+          """{"type":"event_msg","payload":{"type":"user_message","message":"external"}}""" &
+          "\n",
+      )
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      require panel.workingIndicator.animating
+      check panel.sendButton.title == "Stop"
+      panel.composer.stringValue = "while external"
+      require panel.steerButton.sendAction()
+      require panel.waitForAgentSessions()
+      let steer = parseFile(project / "control.json")
+      check steer["method"].getStr() == "turn/steer"
+      check steer["params"]["expectedTurnId"].getStr() == "begin"
+      require panel.sendButton.sendAction()
+      require panel.waitForAgentSessions()
+      let stop = parseFile(project / "control.json")
+      check stop["method"].getStr() == "turn/interrupt"
+      check stop["params"]["turnId"].getStr() == "begin"
+      check panel.sendButton.title == "Stop"
+      panel.composer.stringValue = "after external"
+      require panel.sendMessage(queue = true)
+      check not panel.sending
+      check not fileExists(project / "request.json")
+      writeFile(project / "agent-finish", "")
+      let file = open(path, fmAppend)
+      file.writeLine """{"type":"event_msg","payload":{"type":"task_complete","turn_id":"begin"}}"""
+      file.close()
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      let request = parseFile(project / "request.json")
+      check request["resume"].getStr() == "codex-123"
+      check request["prompt"].getStr() == "after external"
+      check panel.pendingButton.isHidden
+
+  test "a failed turn pauses pending prompts without overwriting a newer draft":
+    withLocalClients:
+      panel.startNewChat(apClaude)
+      panel.composer.stringValue = "fail"
+      require panel.sendMessage()
+      panel.composer.stringValue = "later"
+      require panel.sendMessage(queue = true)
+      panel.composer.stringValue = "unsent"
+      require panel.waitForAgentSessions()
+      check panel.composer.stringValue == "unsent"
+      check not panel.resumeButton.isHidden
+      require panel.removeButton.sendAction()
+      writeFile(project / "agent-finish", "")
+      require panel.resumeButton.sendAction()
+      require panel.waitForAgentSessions()
+      check panel.composer.stringValue == "unsent"
+      require panel.session.prompts.len == 1
+      check panel.session.prompts[0].text == "later"
+
+  test "a failed start restores the draft and Stop releases a running client":
+    withLocalClients:
+      panel.startNewChat(apClaude)
+      panel.composer.stringValue = "fail"
+      require panel.sendMessage()
+      require panel.waitForAgentSessions()
+      check panel.composer.stringValue == "fail"
+      check "Please sign in first" in panel.liveStatus
+      check "Please sign in first" in panel.markdownView.markdown()
+      check panel.session.prompts.len == 0
+      panel.composer.stringValue = "retry"
+      require panel.sendMessage()
+      require panel.waitForReply()
+      panel.composer.stringValue = "wait until resumed"
+      require panel.sendMessage(queue = true)
+      panel.stopChat()
+      require panel.waitForAgentSessions()
+      check panel.liveStatus == "Stopped"
+      check not panel.resumeButton.isHidden
+      require panel.editButton.sendAction()
+      check panel.composer.stringValue == "wait until resumed"
+      panel.composer.stringValue = "discard"
+      require panel.editButton.sendAction()
+      require panel.removeButton.sendAction()
+      check not panel.workingIndicator.animating
+      check not panel.sending
+      check panel.sendButton.title == "Send"
+
+  when defined(posix):
+    test "Send retries a refused Codex resume through the local server only before startup":
+      withLocalClients:
+        writeFile(project / "agent-finish", "")
+        panel.startNewChat(apCodex)
+        panel.composer.stringValue = "initial"
+        require panel.sendMessage()
+        require panel.waitForAgentSessions()
+        writeFile(project / "refuse-resume", "")
+        panel.composer.stringValue = "shared"
+        require panel.sendButton.sendAction()
+        require panel.waitForAgentSessions()
+        let request = parseFile(project / "request.json")
+        check request["args"] == %["app-server", "proxy"]
+        check request["prompt"].getStr() == "shared"
+        check panel.session.prompts.len == 2
+        check panel.composer.stringValue.len == 0
+        panel.composer.stringValue = "busy"
+        require panel.sendMessage()
+        require panel.waitForAgentSessions()
+        check panel.composer.stringValue == "busy"
+        check "Codex is still working" in panel.markdownView.markdown()
+        removeFile(project / "refuse-resume")
+        panel.composer.stringValue = "already started"
+        require panel.sendMessage()
+        require panel.waitForAgentSessions()
+        check panel.composer.stringValue == "already started"
+        check "active writer" in panel.markdownView.markdown()
+        check panel.session.prompts.len == 2
+
+    test "closing a tab reaps its child even without another workspace pulse":
+      withLocalClients:
+        panel.startNewChat(apCodex)
+        panel.composer.stringValue = "long running"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        let pid = Pid(parseFile(project / "request.json")["pid"].getInt())
+        require kill(pid, 0) == 0
+        panel.close()
+        let deadline = getMonoTime() + initDuration(seconds = 60)
+        while getMonoTime() < deadline and kill(pid, 0) == 0:
+          discard getCurrentSigilThread().pollAll(NonBlocking)
+          discard drainMainThreadWork()
+          sleep(5)
+        check kill(pid, 0) == -1 and errno == ESRCH

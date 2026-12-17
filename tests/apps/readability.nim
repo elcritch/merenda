@@ -98,11 +98,14 @@ suite "Reader article extraction":
       content
     let lazy = readArticle(
       "<article><p>" & Body.repeat(9) &
-        "</p><img data-src='images/sample.png'></article>",
+        "</p><img data-src='images/sample.png'><img data-src='/media/42?size=large'>" &
+        "<img data-original='images/photo.avif'></article>",
       "https://example.test/blog/post.html",
     )
     require lazy.isSome
     check "src=\"https://example.test/blog/images/sample.png\"" in lazy.get().content
+    check "src=\"https://example.test/media/42?size=large\"" in lazy.get().content
+    check "src=\"https://example.test/blog/images/photo.avif\"" in lazy.get().content
 
   test "links to embedded figures, which the reader cannot run":
     let extracted = readArticle(

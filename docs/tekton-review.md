@@ -59,24 +59,11 @@ construction work and preserved identities independently of machine speed.
 7. Save or Save As, then reopen. Invalid numeric field text must be corrected before
    saving; semantically invalid resource drafts retain the last valid preview.
 
-## Remaining gaps
+## Verification
 
-- Editing controller/menu trees and collection contents: localization strings,
-  key binding entries, and theme rules remain read-only.
-- Attaching Tekton to an existing running application, preserving its state, and
-  synchronizing external mutations. The separate NimKit `showViewInspector` remains
-  available for inspection inside an application.
-- Application logic generation and controller/outlet/action connection authoring.
-- Visual reparenting, multi-selection, anchor dragging, alignment, snapping, and
-  palette coverage for the remaining model-backed controls.
-- Ambiguity analysis and attribution of solver conflicts to generated constraints.
-- Broader performance measurements with complex layouts, assets, and native rendering.
-
-See [PLAN.md](../PLAN.md) for follow-up work. The focused checks live in
+See the [Tekton plan](../PLAN.md#tekton-authoring) for follow-up work. The focused checks live in
 `tests/tekton/regressions.nim` and `tests/tekton/layout_authoring.nim`, imported by
 `tests/ttekton.nim`.
-
-## Verification
 
 All four shared runners passed on macOS arm64 with Nim 2.2.12. The full
 `atlas-run tests` run identified an outdated expected registry-kind list in NimKit;

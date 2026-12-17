@@ -44,6 +44,7 @@ type
     xMinimumWrappedDocumentWidth: float32
     xMinimumDocumentSize: Size
     xMeasurement: TextEditorMeasurement
+    xRevealCaret: bool
 
 const
   DefaultTextEditorWidth = 320.0'f32
@@ -57,8 +58,36 @@ proc updateTextEditorLayout(editor: TextEditor)
 protocol TextEditorEvents:
   proc textDidChange*(editor: TextEditor, sender: DynamicAgent) {.signal.}
 
+proc revealCaret(editor: TextEditor) =
+  if not editor.xRevealCaret:
+    return
+  let textView = editor.xTextView
+  if not textView.editable():
+    editor.xRevealCaret = false
+    return
+  let
+    manager = textView.layoutManager()
+    viewport = editor.xScrollView.viewportSize()
+  if viewport.width <= 0 or viewport.height <= 0 or manager.isBackgroundLayoutPending():
+    return
+  let caret = manager.caretRect(textView.insertionPoint())
+  if not manager.isBackgroundLayoutPending():
+    editor.xRevealCaret = false
+    discard editor.xScrollView.scrollRectToVisible(caret)
+
+proc textEditorSelectionDidChange(editor: TextEditor, ranges: seq[TextRange]) {.slot.} =
+  if not editor.xTextView.editable():
+    return
+  editor.xRevealCaret = true
+  let storage = editor.xTextView.textStorage()
+  # A selection change during an edit can come before the document is resized.
+  if editor.xMeasurement.storage == storage and
+      editor.xMeasurement.revision == storage.revision():
+    editor.revealCaret()
+
 proc textEditorTextDidChange(editor: TextEditor, sender: DynamicAgent) {.slot.} =
   discard sender
+  editor.xRevealCaret = editor.xTextView.editable()
   editor.updateTextEditorLayout()
   emit editor.textDidChange(DynamicAgent(editor))
 
@@ -343,6 +372,7 @@ proc updateTextEditorLayout(editor: TextEditor) =
       break
     documentSize = nextSize
   editor.applyTextEditorLayout(frame, viewport, documentSize)
+  editor.revealCaret()
 
 protocol DefaultTextEditorLayout of ViewLayoutProtocol:
   method layoutIntrinsicContentSize(editor: TextEditor): IntrinsicSize =
@@ -690,6 +720,7 @@ proc initTextEditorFields*(
   editor.xScrollView.drawsBackground = true
   editor.addSubview(editor.xScrollView)
   editor.xTextView.connect(textDidChange, editor, textEditorTextDidChange)
+  editor.xTextView.connect(textSelectionDidChange, editor, textEditorSelectionDidChange)
   editor.xTextView.layoutManager().connect(
     layoutDidComplete, editor, textEditorLayoutDidComplete
   )

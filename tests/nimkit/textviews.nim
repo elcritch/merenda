@@ -448,6 +448,30 @@ suite "nimkit text views":
     check textView.stringValue == "abcd"
     check textView.selectedRange == initTextRange(4, 0)
 
+  test "formatting a mixed selection preserves other styles and undoes as one edit":
+    let view = newTextView("abcd")
+    view.selectedRange = initTextRange(1, 2)
+    require view.toggleTextFormat(tfBold)
+    view.selectedRange = initTextRange(0, 2)
+    require view.toggleTextFormat(tfItalic)
+    let mixed = view.textStorage().attributeRuns()
+    require view.toggleTextFormat(tfBold)
+    check view.selectedRange == initTextRange(0, 2)
+    check view.textStorage().attributesAt(0).textFormats() == {tfBold, tfItalic}
+    check view.textStorage().attributesAt(2).textFormats() == {tfBold}
+    require view.undoText()
+    check view.textStorage().attributeRuns() == mixed
+    require view.redoText()
+    require view.toggleTextFormat(tfBold)
+    check view.textStorage().attributesAt(1).textFormats() == {tfItalic}
+    view.setCursor(4)
+    require view.toggleTextFormat(tfUnderline)
+    view.insertTextValue("!")
+    check view.textStorage().attributesAt(4).hasUnderline
+    check not view.textStorage().attributesAt(3).hasUnderline
+    view.richText = false
+    check not view.toggleTextFormat(tfBold)
+
   test "undo preserves separate recorded states across unrecorded text changes":
     let textView = newTextView("abc")
     textView.insertTextValue("d")

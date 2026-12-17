@@ -72,6 +72,37 @@ proc clickComboItem(demo: TextEditorDemo, index: int): bool =
   result = demo.window.mouseUpAt(windowPoint)
 
 suite "nimkit text editors":
+  test "multiline edits and keyboard movement keep the insertion point in view":
+    let
+      editor = newTextEditor(frame = rect(0, 0, 260, 64))
+      text = editor.textView()
+      scroll = editor.scrollView()
+    editor.minimumDocumentSize = initSize(0, 0)
+    editor.layoutSubtreeIfNeeded()
+
+    proc caretVisible(): bool =
+      let
+        caret = text.layoutManager().caretRect(text.insertionPoint())
+        visible = scroll.clipView().documentVisibleRect()
+      caret.minY >= visible.minY - 1 and caret.maxY <= visible.maxY + 1
+
+    text.insertTextValue("A short line\n".repeat(12) & "Last line")
+    check scroll.contentOffset().y > 0
+    check caretVisible()
+    let bottom = scroll.contentOffset().y
+    for _ in 0 ..< 12:
+      text.moveUpText()
+      check caretVisible()
+    check scroll.contentOffset().y < bottom
+    let top = scroll.contentOffset().y
+    for _ in 0 ..< 12:
+      text.moveDownText()
+      check caretVisible()
+    check scroll.contentOffset().y > top
+    text.moveToEndOfDocumentText()
+    text.insertTextValue("\n")
+    check caretVisible()
+
   test "nowrap editor sizes document to chrome-adjusted viewport":
     let
       editor =

@@ -18,7 +18,7 @@ type CliClientState = object
   sshHost: array[ClientValueCapacity, char]
   showsDiff: bool
   opensStdin: bool
-  sendsClaudeEvent: bool
+  eventKind: KosmoCliRequestKind
   addsPaths: bool
   delivered: Atomic[bool]
   errorCount: Atomic[int]
@@ -43,8 +43,9 @@ proc sendOpenRequest(state: ptr CliClientState) {.thread.} =
           originWindow = state.origin.addr.load(),
           registryDirectory = state.registry.addr.load(),
         )
-      elif state.sendsClaudeEvent:
-        sendClaudeEventToRunningKosmo(
+      elif state.eventKind in {kcrClaudeEvent, kcrCodexEvent}:
+        sendAgentEventToRunningKosmo(
+          state.eventKind,
           state.diffText.addr.load(),
           preferredEndpoint = state.endpoint.addr.load(),
           originWindow = state.origin.addr.load(),
@@ -89,7 +90,7 @@ proc requestWhilePumping(
     workingDirectory = "",
     showsDiff = false,
     opensStdin = false,
-    sendsClaudeEvent = false,
+    eventKind = kcrOpenPaths,
     addsPaths = false,
 ): tuple[delivered: bool, errorCount: int] =
   let state = cast[ptr CliClientState](allocShared0(sizeof(CliClientState)))
@@ -104,7 +105,7 @@ proc requestWhilePumping(
   sshHost.store(state.sshHost)
   state.showsDiff = showsDiff
   state.opensStdin = opensStdin
-  state.sendsClaudeEvent = sendsClaudeEvent
+  state.eventKind = eventKind
   state.addsPaths = addsPaths
   var thread: Thread[ptr CliClientState]
   createThread(thread, sendOpenRequest, state)
@@ -195,7 +196,7 @@ suite "Kosmo CLI open transport":
     check received[0].stdinText == "hello λ\nworld\n"
     check received[0].originWindow == "stdin-window"
 
-  test "Claude Code hook events survive transport":
+  test "Claude and Codex hook events survive transport":
     let registry = createTempDir("kosmo-claude-transport-", "")
     defer:
       removeDir(registry)
@@ -210,13 +211,20 @@ suite "Kosmo CLI open transport":
       server.close()
     let event = """{"hook_event_name":"Stop","session_id":"s"}"""
     let response = requestWhilePumping(
-      "", server.endpointPath(), registry, diffText = event, sendsClaudeEvent = true
+      "", server.endpointPath(), registry, diffText = event, eventKind = kcrClaudeEvent
     )
     check response.delivered
     check response.errorCount == 0
     require received.len == 1
     check received[0].kind == kcrClaudeEvent
     check received[0].claudeEvent == event
+    let codex = requestWhilePumping(
+      "", server.endpointPath(), registry, diffText = event, eventKind = kcrCodexEvent
+    )
+    check codex.delivered and codex.errorCount == 0
+    require received.len == 2
+    check received[1].kind == kcrCodexEvent
+    check received[1].agentEvent == event and received[1].claudeEvent.len == 0
 
   test "Claude Code hook events give up quickly on an unresponsive process":
     let registry = createTempDir("kosmo-claude-timeout-", "")

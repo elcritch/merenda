@@ -118,6 +118,7 @@ type
     mddCommonMark ## CommonMark block and inline syntax.
 
   MarkdownParserConfig* = object ## How a view parses its source.
+    inlineCodeLanguage*: InlineCodeLanguage ## Optional hint for inline snippets.
     dialect*: MarkdownDialect ## The Markdown syntax, when `syntax` is Markdown.
     syntax*: DocumentSyntax ## Markdown or HTML; Markdown is the zero value.
 
@@ -128,8 +129,12 @@ type
     strongColor*: Color ## Strong inline emphasis.
     emphasisColor*: Color ## Regular inline emphasis.
     linkColor*: Color ## Linked text and image descriptions.
+    mutedLinkPrefix*: string
+      ## When set, matching actions use muted text without an underline.
+      ## They retain the same native link metadata and activation behavior.
     codeColor*: Color ## Inline and fenced code text.
     quoteColor*: Color ## Block quote contents.
+    quoteBackgroundColor*: Color ## Optional tint behind a block quote.
     definitionGuides*: bool
       ## Draw the quote bar beside each definition (`<dd>`) while keeping its
       ## text color, as threaded replies are shown.
@@ -154,6 +159,9 @@ type
       ## Largest rendered image size; non-positive axes are unlimited.
     bodyFontSize*: float32 ## Base text size in points.
     headingFontSizes*: array[6, float32] ## Sizes for heading levels one through six.
+    staticHeadings*: bool
+      ## Keep heading typography and navigation without folding sections.
+      ## Useful when independent messages share a single document.
     documentInsets*: EdgeInsets ## Scrollable text padding.
     listIndent*: int ## Spaces added for each nested list level.
     imagePrefix*: string ## Marker prepended to linked image alt text.
@@ -280,7 +288,7 @@ type
     markdownHeadings: seq[MarkdownHeadingControlPresentation]
     markdownHeadingButtons: Table[string, MarkdownHeadingDisclosureButton]
     markdownQuotes: seq[MarkdownQuotePresentation]
-    quoteBarColor: Color
+    quoteBarColor, quoteBackgroundColor: Color
     codeLanguageStyle: TextStyle
     markdownEmbeddedViewport: Rect
     hasMarkdownEmbeddedViewport: bool
@@ -371,6 +379,8 @@ type
     blocks: seq[DocBlock]
     nextBlock: int
     builder: MarkdownBuilder
+    replacement: MarkdownDocument
+    preparedLayout: TextLayoutManager
     attributes: TextAttributes
     wroteBlock: bool
     blockIndex: int
@@ -453,6 +463,7 @@ type
     xMarkdownViewportSnapshot: TextLayoutSnapshot
     xMarkdownLaidOutStorage: WeakRef[TextStorage]
     xSynchronousLayoutGeneration: uint64
+    xPreserveLayoutGeneration: uint64
     xMarkdownParseWorker: AgentProxy[MarkdownParseWorker]
     xMarkdownGeneration: uint64
     xActiveMarkdownGeneration, xActiveParseBytes, xActiveHighlightBytes: uint64
@@ -865,14 +876,20 @@ proc initMarkdownStyle*(): MarkdownStyle =
   result.syntaxTokenColors[stcPreprocessor] = result.emphasisColor
 
 proc initMarkdownParserConfig*(
-    dialect = mddGitHub, syntax = dsMarkdown
+    dialect = mddGitHub,
+    syntax = dsMarkdown,
+    inlineCodeLanguage: InlineCodeLanguage = nil,
 ): MarkdownParserConfig =
   ## Creates a parser configuration for `dialect`, or for HTML when `syntax`
   ## is `dsHtml`.
-  MarkdownParserConfig(dialect: dialect, syntax: syntax)
+  MarkdownParserConfig(
+    dialect: dialect, syntax: syntax, inlineCodeLanguage: inlineCodeLanguage
+  )
 
 func options(config: MarkdownParserConfig): MarkdownOptions =
-  MarkdownOptions(gfm: config.dialect == mddGitHub)
+  MarkdownOptions(
+    gfm: config.dialect == mddGitHub, inlineCodeLanguage: config.inlineCodeLanguage
+  )
 
 proc parseDocumentTree(source: string, config: MarkdownParserConfig): DocTree =
   case config.syntax
@@ -1173,9 +1190,12 @@ func linkAttributes(
     style: MarkdownStyle, attributes: TextAttributes, url: string
 ): TextAttributes =
   result = attributes
-  result.foregroundColor = style.linkColor
   result.link = url
-  result.underlineStyle = tldsSingle
+  if style.mutedLinkPrefix.len > 0 and url.startsWith(style.mutedLinkPrefix):
+    result.foregroundColor = style.mutedColor
+  else:
+    result.foregroundColor = style.linkColor
+    result.underlineStyle = tldsSingle
 
 func childBuilder(builder: MarkdownBuilder): MarkdownBuilder =
   ## An empty builder with the same style, loaders and highlighting.
@@ -2113,6 +2133,7 @@ proc addHighlightedCode(
     source, language: string,
     attributes: TextAttributes,
     codeIndex: int,
+    inlinePos = DocPos(),
 ) =
   if source.len == 0 or language.len == 0 or
       (builder.syntaxHighlighter.isNil and builder.cachedCodeSpans.isNil):
@@ -2122,7 +2143,10 @@ proc addHighlightedCode(
   var spans: seq[SyntaxTokenSpan]
   try:
     if not builder.cachedCodeSpans.isNil:
-      spans = builder.cachedCodeSpans(codeIndex)
+      if codeIndex >= 0:
+        spans = builder.cachedCodeSpans(codeIndex)
+      elif not builder.tree.isNil:
+        spans = builder.tree.inlineHighlights.getOrDefault(inlinePos)
     else:
       spans = builder.syntaxHighlighter(source, language)
   except CatchableError:
@@ -2427,7 +2451,19 @@ proc renderInline(
   of dkHardBreak:
     builder.add("\n", attributes)
   of dkCode, dkKeyboard:
-    builder.renderInlineChildren(chunk, index, builder.style.codeAttributes(attributes))
+    let
+      code = builder.style.codeAttributes(attributes)
+      language = chunk.inlineLanguage(index)
+    if language.len > 0:
+      builder.addHighlightedCode(
+        chunk.text(chunk[index + 1]),
+        language,
+        code,
+        -1,
+        DocPos(chunk: chunk.id, node: uint32(index)),
+      )
+    else:
+      builder.renderInlineChildren(chunk, index, code)
   of dkStrike:
     var strikeAttributes = attributes
     strikeAttributes.strikethroughStyle = tldsSingle
@@ -3730,10 +3766,21 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
             max(style.outlineWidth, 0.0'f32),
             max(style.cornerRadius, 0.0'f32),
           )
-      if textView.quoteBarColor.a > 0.0'f32:
+      if textView.quoteBarColor.a > 0 or textView.quoteBackgroundColor.a > 0:
         for presentation in textView.markdownQuotes.mitems:
           let barRect = presentation.quoteBarRect(snapshot)
           if not barRect.isEmpty and not barRect.intersection(bufferedVisible).isEmpty:
+            if textView.quoteBackgroundColor.a > 0:
+              var tint = textView.quoteBackgroundColor
+              tint.a *= presentation.opacity
+              let
+                left = max(barRect.minX - 6, 0)
+                width = max(textView.bounds().size.width - 2 * left, 0)
+                background =
+                  rect(left, barRect.minY - 5, width, barRect.size.height + 10)
+              discard context.addRenderRectangle(
+                context.renderRectFor(background), fill(tint), cornerRadius = 9
+              )
             var barColor = textView.quoteBarColor
             barColor.a *= presentation.opacity
             discard context.addRenderRectangle(
@@ -3817,7 +3864,10 @@ proc pruneMarkdownImageCache(view: MarkdownView, imageUrls: openArray[string]) =
     view.xPendingUrlAssets.del(url)
 
 proc applyMarkdownDocument(
-    view: MarkdownView, document: sink MarkdownDocument, synchronousLayout = false
+    view: MarkdownView,
+    document: sink MarkdownDocument,
+    synchronousLayout = false,
+    preparedLayout: TextLayoutManager = nil,
 ) =
   let textView = MarkdownTextView(view.textView())
   textView.codeBlockStyle = view.xMarkdownStyle.codeBlockStyle
@@ -3839,6 +3889,7 @@ proc applyMarkdownDocument(
   textView.setNeedsLayout()
   textView.markdownQuotes = move document.quotes
   textView.quoteBarColor = view.xMarkdownStyle.ruleColor
+  textView.quoteBackgroundColor = view.xMarkdownStyle.quoteBackgroundColor
   textView.codeLanguageStyle = view.xMarkdownStyle.codeLanguageTextStyle()
   view.xHasMarkdownTables = document.hasTables
   view.minimumWrappedDocumentWidth = 0.0'f32
@@ -3853,9 +3904,10 @@ proc applyMarkdownDocument(
       else:
         0.0'f32
     textView.textStorage = document.storage
-    textView.layoutManager().requestBackgroundLayout(
-      allowUncachedLayout = true, firstViewportHeight = viewportHeight
-    )
+    if not textView.layoutManager().adoptPreparedLayout(preparedLayout):
+      textView.layoutManager().requestBackgroundLayout(
+        allowUncachedLayout = true, firstViewportHeight = viewportHeight
+      )
     view.setNeedsLayout()
   else:
     view.textStorage = document.storage
@@ -4242,6 +4294,9 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
       generation != view.xMarkdownRenderJob.generation:
     return
 
+  if not view.xMarkdownRenderJob.preparedLayout.isNil and
+      view.xMarkdownRenderJob.preparedLayout.isBackgroundLayoutPending():
+    return true
   var job = move view.xMarkdownRenderJob
   let chunkStarted = getMonoTime()
   view.configureMarkdownImageLoaders(job.builder)
@@ -4258,7 +4313,7 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
         else:
           0
       headingIdentifier =
-        if headingLevel > 0:
+        if headingLevel > 0 and not job.builder.style.staticHeadings:
           if job.headingIndex < job.headingIdentifiers.len:
             job.headingIdentifiers[job.headingIndex]
           else:
@@ -4301,14 +4356,37 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
 
   let
     rootGeneration = job.rootGeneration
-    document = toMarkdownDocument(move job.builder)
     ownerId = view.xDocumentOwner.markdownOwnerId()
     synchronousLayout =
       rootGeneration != 0 and rootGeneration == view.xSynchronousLayoutGeneration
+  if job.preparedLayout.isNil:
+    job.replacement = toMarkdownDocument(move job.builder)
+    let manager = view.textView().layoutManager()
+    # Keep drawing the previous storage, including its embedded blocks, while
+    # the shared worker pool shapes the replacement at the current width.
+    if rootGeneration != 0 and rootGeneration == view.xPreserveLayoutGeneration and
+        not synchronousLayout and view.xMarkdownCommittedGeneration != rootGeneration and
+        view.textStorage().len > 0 and job.replacement.storage.len > 0 and
+        manager.usesBackgroundLayout() and manager.hasLayoutForCurrentStorage() and
+        manager.delegate().isNil and manager.textLayoutBackend() of FigDrawTextTypesetter:
+      job.preparedLayout = newTextLayoutManager(
+        job.replacement.storage,
+        manager.textContainer(),
+        manager.alignment(),
+        manager.textStyle(),
+      )
+      job.preparedLayout.usesBackgroundLayout = true
+      job.preparedLayout.requestBackgroundLayout(allowUncachedLayout = true)
+      job.maximumChunkDuration =
+        max(job.maximumChunkDuration, getMonoTime() - chunkStarted)
+      view.xMarkdownRenderJob = move job
+      return true
   if synchronousLayout:
     view.xSynchronousLayoutGeneration = 0
   view.xActiveMarkdownRenderGeneration = 0
-  view.applyMarkdownDocument(document, synchronousLayout)
+  view.applyMarkdownDocument(
+    move job.replacement, synchronousLayout, job.preparedLayout
+  )
   if generation != view.xMarkdownRenderGeneration or view.xSuspended or
       rootGeneration != view.xMarkdownGeneration or
       view.xDocumentOwner.markdownOwnerId() != ownerId:
@@ -5104,6 +5182,7 @@ proc startMarkdownRetirement(view: MarkdownView): MarkdownRetirement =
           result.xItems.add MarkdownRetirementItem(manager: manager, ticket: ticket)
 
   capture(textView.layoutManager())
+  capture(view.xMarkdownRenderJob.preparedLayout)
   for presentation in textView.markdownCodeBlocks:
     if not presentation.textView.isNil:
       capture(presentation.textView.layoutManager())
@@ -5296,6 +5375,7 @@ proc updateMarkdown*(
     headingIdentifiers: openArray[string] = [],
     preserveHeadingState = false,
     initiallyCollapsedHeadings: openArray[string] = [],
+    preserveVisibleLayout = false,
 ) =
   ## Schedules a parse and atomically replaces the document when it completes.
   ## Supply unique, nonempty identifiers in top-level heading order to retain
@@ -5304,6 +5384,8 @@ proc updateMarkdown*(
   ## Identical source and identifiers leave the current document unchanged.
   ## `initiallyCollapsedHeadings` supplies defaults for previously unseen explicit
   ## heading identifiers. Preserved state includes headings temporarily filtered out.
+  ## With `preserveVisibleLayout`, keep the previous document visible while
+  ## preparing replacement glyphs on the background pool for live updates.
   let identifiers = @headingIdentifiers
   if not view.xSuspended and view.markdownSource() == source and
       view.xMarkdownHeadingIdentifiers == identifiers:
@@ -5328,6 +5410,8 @@ proc updateMarkdown*(
   view.xMarkdownHeadingIdentifiers = identifiers
   view.xMarkdown = source
   view.scheduleMarkdownParse()
+  if preserveVisibleLayout:
+    view.xPreserveLayoutGeneration = view.xMarkdownGeneration
 
 proc resumeMarkdown*(
     view: MarkdownView,
@@ -5485,31 +5569,88 @@ proc `markdownStyle=`*(view: MarkdownView, style: MarkdownStyle) =
   view.applyMarkdownStyle()
   view.renderCurrentMarkdownDocument()
 
+proc applyReaderColors(
+    style: var MarkdownStyle,
+    paper, text, heading, emphasis, link, code, muted, number: Color,
+) =
+  style.backgroundColor = paper
+  style.textColor = text
+  style.headingColor = heading
+  style.strongColor = text
+  style.emphasisColor = emphasis
+  style.linkColor = link
+  style.codeColor = code
+  style.quoteColor = muted
+  style.mutedColor = muted
+  style.ruleColor = muted
+  style.codeBlockStyle.backgroundColor = codeBlockShade(paper, text)
+  style.codeBlockStyle.outlineColor = muted
+  for token in SyntaxTokenClass:
+    style.syntaxTokenColors[token] = text
+  style.syntaxTokenColors[stcKeyword] = emphasis
+  style.syntaxTokenColors[stcIdentifier] = heading
+  style.syntaxTokenColors[stcString] = code
+  style.syntaxTokenColors[stcNumber] = number
+  style.syntaxTokenColors[stcComment] = muted
+  style.syntaxTokenColors[stcOperator] = link
+  style.syntaxTokenColors[stcPreprocessor] = emphasis
+
 proc applyContentTheme*(style: var MarkdownStyle, theme: ContentTheme) =
   ## Apply colors while preserving the reader's fonts and layout settings.
   let p = theme.palette
-  style.backgroundColor = p.background.toColor()
-  style.textColor = p.foreground.toColor()
-  style.headingColor = p.functionName.toColor()
-  style.strongColor = p.foreground.toColor()
-  style.emphasisColor = p.keyword.toColor()
-  style.linkColor = p.cyan.toColor()
-  style.codeColor = p.stringLiteral.toColor()
-  style.quoteColor = p.comment.toColor()
-  style.mutedColor = p.comment.toColor()
-  style.ruleColor = p.comment.toColor()
-  style.codeBlockStyle.backgroundColor =
-    codeBlockShade(style.backgroundColor, style.textColor)
-  style.codeBlockStyle.outlineColor = p.comment.toColor()
-  for token in SyntaxTokenClass:
-    style.syntaxTokenColors[token] = style.textColor
-  style.syntaxTokenColors[stcKeyword] = p.keyword.toColor()
-  style.syntaxTokenColors[stcIdentifier] = p.functionName.toColor()
-  style.syntaxTokenColors[stcString] = p.stringLiteral.toColor()
-  style.syntaxTokenColors[stcNumber] = p.yellow.toColor()
-  style.syntaxTokenColors[stcComment] = p.comment.toColor()
-  style.syntaxTokenColors[stcOperator] = p.cyan.toColor()
-  style.syntaxTokenColors[stcPreprocessor] = p.keyword.toColor()
+  style.applyReaderColors(
+    p.background.toColor(),
+    p.foreground.toColor(),
+    p.functionName.toColor(),
+    p.keyword.toColor(),
+    p.cyan.toColor(),
+    p.stringLiteral.toColor(),
+    p.comment.toColor(),
+    p.yellow.toColor(),
+  )
+
+func readableOn(ink, paper: Color): Color =
+  # Button accents can be too faint for small text. Move only as far toward
+  # black or white as needed, retaining the theme's hue.
+  result = paper.blended(ink, ink.a)
+  if contrastRatio(result, paper) >= 4.5'f32:
+    return
+  let endpoint = (
+    if paper.relativeLuminance() > 0.179'f32: color(0, 0, 0, 1)
+    else: color(1, 1, 1, 1)
+  )
+  var low = 0.0'f32
+  var high = 1.0'f32
+  for _ in 0 ..< 12:
+    let middle = (low + high) / 2
+    if contrastRatio(result.blended(endpoint, middle), paper) < 4.5'f32:
+      low = middle
+    else:
+      high = middle
+  result = result.blended(endpoint, high)
+
+proc applyAppearanceColors*(style: var MarkdownStyle, appearance: Appearance) =
+  ## Use the interface palette for embedded Markdown, preserving typography.
+  ## Themes may override --reader-text-color, --reader-link-color and
+  ## --reader-code-color independently of text fields and button accents.
+  let
+    view = controlStyle(srView)
+    fallback = appearance.resolveColor(view, StyleBackgroundColor, MarkdownPaperColor)
+    background =
+      appearance.resolveFill(view, fill(fallback), StyleBackgroundFill).centerColor()
+    paper = color(background.r, background.g, background.b, 1)
+    field = appearance.resolveTextFieldStyle(controlStyle(srTextField)).text.color
+    text = appearance.colorToken("reader.text.color", field).readableOn(paper)
+    blockFill = codeBlockShade(paper, text)
+    accent = appearance.colorToken("accent", text)
+    secondary = appearance.colorToken("accent.pressed", accent)
+    link = appearance.colorToken("reader.link.color", accent).readableOn(blockFill)
+    code = appearance.colorToken("reader.code.color", secondary).readableOn(blockFill)
+    muted = paper.blended(text, 0.74'f32).readableOn(blockFill)
+  style.applyReaderColors(
+    paper, text, link, link, link, code, muted, accent.readableOn(blockFill)
+  )
+  style.quoteBackgroundColor = color(0, 0, 0, 0)
 
 proc `contentTheme=`*(view: MarkdownView, theme: ContentTheme) =
   var style = view.markdownStyle()

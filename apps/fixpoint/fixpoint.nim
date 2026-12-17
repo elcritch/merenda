@@ -249,11 +249,20 @@ proc articleDidLoad(browser: FixpointApp, handle: UrlAssetHandle) =
   let loaded = handle.result()
   if handle.succeeded():
     browser.viewer.baseUrl = loaded.effectiveUrl
+    let generation = browser.articleGeneration[].load(moRelaxed)
+    let kind = (
+      if loaded.mediaType == "application/octet-stream":
+        initUrl(loaded.effectiveUrl).mediaType()
+      else:
+        loaded.mediaType
+    )
+    if kind.isImageMediaType():
+      # The downloader caches under the original URL even after redirects.
+      # Only the deferred media worker needs to read the image bytes.
+      browser.articleExtracted(generation, articleHtml("", kind, loaded.url), "")
+      return
     emit browser.articleWorker.extractArticle(
-      browser.articleGeneration[].load(moRelaxed),
-      loaded.path,
-      loaded.mediaType,
-      loaded.effectiveUrl,
+      generation, loaded.path, loaded.mediaType, loaded.effectiveUrl
     )
   else:
     browser.presentArticle(errorHtml(loaded.errorMessage, loaded.url), asFailed)
@@ -1242,6 +1251,7 @@ proc newFixpointApp(
   )
   result.user = newSigil(result.account.user)
   result.viewer.defersMedia = true
+  result.comments.defersMedia = true
   initResponder(result)
   result.articlePane = newHnArticlePane(result.viewer)
   result.tabs.add(newTabViewItem("Article", result.articlePane, "article"))

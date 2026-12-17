@@ -80,3 +80,69 @@ suite "Kosmo sticky notes":
       check sticky.superview().isNil
       require frontend.stickyBoard().saveStickies()
       check not fileExists(stickyNotesPath(root / "config" / "stickies", project))
+
+  test "Quick Open creates a focused note with local editing and persistent styles":
+    let
+      root = createTempDir("kosmo-sticky-edit-", "")
+      manager = newKosmoWindowManager(
+        newApplication("Sticky editing"), configPath = root / "config.json"
+      )
+      frontend = manager.openStickyProject(root)
+      window = frontend.window
+      board = frontend.stickyBoard()
+    defer:
+      manager.close()
+      removeDir(root)
+    require frontend.showQuickOpen()
+    require window.dispatchTextInput(">new sticky")
+    check frontend.quickOpenPanel.resultsView.itemText(0) == "New Sticky Note"
+    require window.dispatchKeyDown(KeyEvent(key: keyEnter))
+    require board.stickyViews().len == 1
+    let editor = board.stickyViews()[0].textView
+    require window.firstResponder() == editor
+    template shortcut(code: Key, mods: set[nimkit.KeyModifier] = {}) =
+      require window.dispatchKeyDown(
+        KeyEvent(key: code, modifiers: shortcutModifiers() + mods)
+      )
+
+    require window.dispatchTextInput("café 📝")
+    shortcut(keyZ)
+    check editor.stringValue == ""
+    shortcut(keyZ, {nimkit.kmShift})
+    check editor.stringValue == "café 📝"
+    shortcut(keyA)
+    shortcut(keyB)
+    editor.selectedRange = initTextRange(3, 3)
+    shortcut(keyI)
+    shortcut(keyU)
+    shortcut(keyX, {nimkit.kmShift})
+    shortcut(keyZ)
+    check editor.textStorage().attributesAt(3).textFormats() ==
+      {tfBold, tfItalic, tfUnderline}
+    shortcut(keyZ, {nimkit.kmShift})
+    block:
+      let
+        pasteboard = generalPasteboard()
+        provider = pasteboard.provider
+      pasteboard.provider = nil
+      defer:
+        pasteboard.clearContents()
+        pasteboard.provider = provider
+      shortcut(keyC)
+      editor.setCursor(6)
+      shortcut(keyV)
+      check editor.stringValue == "café 📝é 📝"
+      check editor.textStorage().attributesAt(8).textFormats() ==
+        {tfBold, tfItalic, tfUnderline, tfStrikethrough}
+      shortcut(keyZ)
+      check editor.stringValue == "café 📝"
+    require board.saveStickies()
+    board.showStickyFolder(root / "other")
+    board.showStickyFolder(root)
+    require board.stickyViews().len == 1
+    let restored = board.stickyViews()[0].textView
+    check restored.stringValue == "café 📝"
+    check restored.textStorage().attributesAt(2).textFormats() == {tfBold}
+    check restored.textStorage().attributesAt(5).textFormats() ==
+      {tfBold, tfItalic, tfUnderline, tfStrikethrough}
+    check not restored.undoText()

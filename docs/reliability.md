@@ -19,7 +19,7 @@ The same runner also exercises eight repeated editor, Git diff, and Markdown
 lifetimes, including three Git refreshes per cycle. It checks descriptor and
 child counts after closing the documents. This bounded check passes on macOS;
 the reported 0.24.0 descriptor-exhaustion crash remains under investigation in
-`PLAN.md`.
+the [lifecycle plan](../PLAN.md#lifecycle-and-platform-reliability).
 
 `processResourceUsage()` in `merenda/nimkit/app/diagnostics` reports current and
 peak resident bytes, open descriptor count, child count, and thread count on

@@ -1,0 +1,349 @@
+## Read Claude Code session transcripts and hook events.
+##
+## Claude Code stores each session as JSON Lines under
+## `~/.claude/projects/<project-slug>/<session-id>.jsonl`. The format is not a
+## published API, so parsing skips records it does not recognize instead of
+## failing. Hook events use Claude Code's documented hook input fields.
+
+import std/[algorithm, json, os, strutils, tables, times]
+import ./[types, patches, commands]
+export types, patches
+
+const ClaudeConfigDirectoryEnvironment* = "CLAUDE_CONFIG_DIR"
+
+func claudeProjectSlug*(path: string): string =
+  ## Return Claude Code's directory name for a project path.
+  for ch in path:
+    result.add(if ch in {'a' .. 'z', 'A' .. 'Z', '0' .. '9'}: ch else: '-')
+
+proc claudeConfigDirectory*(): string =
+  ## Return Claude Code's configuration directory.
+  result = getEnv(ClaudeConfigDirectoryEnvironment)
+  if result.len == 0:
+    result = getHomeDir() / ".claude"
+
+proc claudeProjectDirectory*(
+    projectPath: string, configDirectory = claudeConfigDirectory()
+): string =
+  ## Return the directory holding the transcripts for `projectPath`.
+  configDirectory / "projects" / claudeProjectSlug(projectPath)
+
+func taggedValue(text, tag: string): string =
+  let
+    opening = "<" & tag & ">"
+    closing = "</" & tag & ">"
+    first = text.find(opening)
+  if first < 0:
+    return
+  let last = text.find(closing, first + opening.len)
+  if last > first:
+    result = text[first + opening.len ..< last].strip()
+
+func promptText(text: string): string =
+  ## Return the text a person typed, or an empty string for generated messages.
+  let stripped = text.strip()
+  if stripped.len == 0 or stripped.startsWith("<local-command-") or
+      stripped.startsWith("[Request interrupted") or
+      stripped.startsWith("<system-reminder>") or
+      stripped.startsWith("<task-notification>"):
+    return
+  let command = stripped.taggedValue("command-name")
+  if command.len > 0:
+    let arguments = stripped.taggedValue("command-args")
+    return
+      if arguments.len > 0:
+        command & " " & arguments
+      else:
+        command
+  stripped
+
+func userPrompt(record: JsonNode): string =
+  if record{"isMeta"}.getBool() or record{"isSidechain"}.getBool():
+    return
+  let content = record{"message", "content"}
+  if content.isNil:
+    return
+  if content.kind == JString:
+    return content.getStr().promptText()
+  if content.kind != JArray:
+    return
+  var parts: seq[string]
+  for part in content:
+    case part{"type"}.getStr()
+    of "text":
+      let text = part{"text"}.getStr().promptText()
+      if text.len > 0:
+        parts.add text
+    of "tool_result":
+      return
+    else:
+      discard
+  parts.join("\n\n")
+
+proc applyToolResult(edit: var AgentEdit, input, output: JsonNode, root: string) =
+  ## Build the edit's patch from the tool result, falling back to its input.
+  let path = edit.filePath.relativeDiffPath(root)
+  edit.created =
+    edit.tool == "Write" and not output.isNil and output{"type"}.getStr() == "create"
+  edit.addHeader(path, edit.created)
+  let hunks =
+    if output.isNil:
+      nil
+    else:
+      output{"structuredPatch"}
+  var recordedHunks: int
+  for hunk in hunks.arrayItems():
+    let lines = hunk{"lines"}
+    if lines.isNil or lines.kind != JArray or lines.len == 0:
+      continue
+    inc recordedHunks
+    edit.patch.add "@@ -" & $hunk{"oldStart"}.getInt() & "," & $hunk{"oldLines"}.getInt() &
+      " +" & $hunk{"newStart"}.getInt() & "," & $hunk{"newLines"}.getInt() & " @@\n"
+    for line in lines:
+      edit.addPatchLine(line.getStr())
+  if recordedHunks > 0:
+    discard
+  elif edit.tool == "Write":
+    let lines = input{"content"}.getStr().contentLines()
+    if edit.created:
+      edit.patch.add "@@ -0,0 +1," & $lines.len & " @@\n"
+      for line in lines:
+        edit.addPatchLine("+" & line)
+    else:
+      edit.addReplacementHunk("", input{"content"}.getStr())
+  elif edit.tool == "MultiEdit":
+    for change in input{"edits"}.arrayItems():
+      edit.addReplacementHunk(
+        change{"old_string"}.getStr(), change{"new_string"}.getStr()
+      )
+  else:
+    edit.addReplacementHunk(input{"old_string"}.getStr(), input{"new_string"}.getStr())
+  if edit.additions + edit.deletions == 0 and not edit.created:
+    # Neither the result nor the input describes a change to show.
+    edit.patch.setLen(0)
+
+func isEditingTool(name: string): bool =
+  name in ["Edit", "MultiEdit", "Write"]
+
+type ClaudeReader = object
+  session: AgentSession
+  pending: Table[string, (int, int, JsonNode)]
+  tools: Table[string, (int, int)]
+  firstPrompt: string
+
+proc consume(reader: var ClaudeReader, line: string) =
+  if line.len == 0 or line[0] != '{':
+    return
+  let record =
+    try:
+      parseJson(line)
+    except CatchableError:
+      return
+  if record.kind != JObject:
+    return
+  template session(): untyped =
+    reader.session
+
+  if session.id.len == 0:
+    session.id = record{"sessionId"}.getStr()
+  if session.cwd.len == 0:
+    session.cwd = record{"cwd"}.getStr()
+  let branch = record{"gitBranch"}.getStr()
+  if branch.len > 0:
+    session.gitBranch = branch
+  case record{"type"}.getStr()
+  of "ai-title":
+    session.title = record{"aiTitle"}.getStr()
+  of "summary":
+    if session.title.len == 0:
+      session.title = record{"summary"}.getStr()
+  of "user":
+    let text = record.userPrompt()
+    if text.len > 0:
+      if reader.firstPrompt.len == 0:
+        reader.firstPrompt = text.firstLine()
+      session.prompts.add AgentPrompt(
+        id: record{"uuid"}.getStr(),
+        turnId: record{"uuid"}.getStr(),
+        text: text,
+        timestamp: record{"timestamp"}.getStr(),
+      )
+      return
+    let content = record{"message", "content"}
+    if content.isNil or content.kind != JArray:
+      return
+    for part in content:
+      if part{"type"}.getStr() != "tool_result":
+        continue
+      let id = part{"tool_use_id"}.getStr()
+      if id in reader.tools:
+        let (promptIndex, itemIndex) = reader.tools[id]
+        reader.tools.del(id)
+        session.prompts.finishCommand(promptIndex, itemIndex, part.claudeResult())
+        continue
+      if id notin reader.pending:
+        continue
+      let (promptIndex, editIndex, input) = reader.pending[id]
+      reader.pending.del(id)
+      var edit = session.prompts[promptIndex].edits[editIndex]
+
+      if part{"is_error"}.getBool():
+        edit.status = cesFailed
+      else:
+        edit.status = cesApplied
+        let output = record{"toolUseResult"}
+        edit.applyToolResult(
+          input,
+          if output.isNil or output.kind != JObject: nil else: output,
+          session.cwd,
+        )
+      session.prompts.replaceEdit(promptIndex, editIndex, edit)
+  of "assistant":
+    if record{"isSidechain"}.getBool() or record{"isMeta"}.getBool() or
+        session.prompts.len == 0:
+      return
+    let idx = session.prompts.high
+    let content = record{"message", "content"}
+    if not content.isNil and content.kind == JString:
+      session.prompts.addReply(idx, content.getStr())
+    for part in content.arrayItems():
+      if part{"type"}.getStr() == "text":
+        session.prompts.addReply(idx, part{"text"}.getStr())
+        continue
+      let name = part{"name"}.getStr()
+      if part{"type"}.getStr() != "tool_use" or name.len == 0:
+        continue
+      let input = part{"input"}
+      if input.isNil or input.kind != JObject:
+        continue
+      let id = part{"id"}.getStr()
+      if not name.isEditingTool():
+        if id.len > 0:
+          reader.tools[id] = (idx, session.prompts[idx].items.len)
+          session.prompts.addCommand(idx, claudeCommand(id, name, input))
+        continue
+      session.prompts.addEdit(
+        idx,
+        AgentEdit(
+          editId: id,
+          tool: name,
+          filePath: input{"file_path"}.getStr(),
+          timestamp: record{"timestamp"}.getStr(),
+        ),
+      )
+      if id.len > 0:
+        reader.pending[id] = (idx, session.prompts[idx].edits.high, input)
+  else:
+    discard
+
+proc initClaudeReader(path: string): ClaudeReader =
+  result.session = AgentSession(path: path, id: path.splitFile().name)
+
+proc finish(reader: sink ClaudeReader): AgentSession =
+  if reader.session.title.len == 0:
+    reader.session.title = reader.firstPrompt.truncated(80)
+  result = reader.session
+
+proc parseClaudeSession*(content: string, path = ""): AgentSession =
+  ## Parse a transcript without retaining the source in the session.
+  var reader = initClaudeReader(path)
+  for line in content.splitLines():
+    reader.consume(line)
+  reader.finish()
+
+proc readClaudeSession*(path: string): AgentSession =
+  ## Keep visible content and tool details, discarding the raw JSON records.
+  try:
+    if not path.fileExists():
+      raise newException(IOError, "Not a regular file: " & path)
+    var reader = initClaudeReader(path)
+    let file = open(path)
+    defer:
+      file.close()
+    var line: string
+    while file.readLine(line):
+      reader.consume(line)
+    result = reader.finish()
+  except CatchableError as error:
+    result.path = path
+    result.id = path.splitFile().name
+    result.errorMessage = error.msg
+
+proc claudeSessionTitle*(path: string): string =
+  ## Find a session title without parsing every record.
+  var firstPrompt: string
+  try:
+    for line in lines(path):
+      if "\"ai-title\"" in line:
+        try:
+          let title = parseJson(line){"aiTitle"}.getStr()
+          if title.len > 0:
+            result = title
+        except CatchableError:
+          discard
+      elif firstPrompt.len == 0 and "\"user\"" in line and "\"tool_result\"" notin line:
+        try:
+          firstPrompt = parseJson(line).userPrompt().firstLine()
+        except CatchableError:
+          discard
+  except CatchableError:
+    discard
+  if result.len == 0:
+    result = firstPrompt.truncated(80)
+
+proc listClaudeSessions*(
+    projectPath: string,
+    configDirectory = claudeConfigDirectory(),
+    limit = AgentSessionListLimit,
+    readTitles = true,
+): seq[AgentSessionSummary] =
+  ## List a project's sessions, most recently modified first.
+  let directory = claudeProjectDirectory(projectPath, configDirectory)
+  if not dirExists(directory):
+    return
+  for kind, path in walkDir(directory):
+    if kind notin {pcFile, pcLinkToFile} or not path.endsWith(".jsonl"):
+      continue
+    try:
+      let info = getFileInfo(path, followSymlink = true)
+      if info.kind != pcFile or info.isSpecial:
+        continue
+      result.add AgentSessionSummary(
+        id: path.splitFile().name,
+        path: path,
+        modified: info.lastWriteTime,
+        size: info.size,
+      )
+    except OSError:
+      discard
+  result.sort(
+    proc(left, right: AgentSessionSummary): int =
+      cmp(right.modified, left.modified)
+  )
+  if result.len > limit:
+    result.setLen(limit)
+  if readTitles:
+    for summary in result.mitems:
+      summary.title = summary.path.claudeSessionTitle()
+
+proc claudeTranscriptStamps*(
+    projectPath, selectedPath: string, configDirectory = claudeConfigDirectory()
+): seq[AgentFileStamp] =
+  ## File metadata that changes when the displayed sessions change. With no
+  ## `selectedPath`, every transcript is covered so that resuming an older
+  ## session, which only appends to its file, is noticed.
+  let directory = claudeProjectDirectory(projectPath, configDirectory)
+  result.add fileStamp(directory)
+  if selectedPath.len > 0:
+    result.add fileStamp(selectedPath)
+    return
+  var paths: seq[string]
+  try:
+    for kind, path in walkDir(directory):
+      if kind in {pcFile, pcLinkToFile} and path.endsWith(".jsonl"):
+        paths.add path
+  except OSError:
+    discard
+  paths.sort()
+  for path in paths:
+    result.add fileStamp(path)

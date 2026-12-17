@@ -1,0 +1,322 @@
+## Run the test binary as a local coding client, before the suites start.
+import std/[base64, json, monotimes, os, sha1, strutils, times]
+
+proc upgrade() =
+  var key: string
+  while true:
+    let line = stdin.readLine()
+    if line.len == 0:
+      break
+    if line.startsWith("Sec-WebSocket-Key: "):
+      key = line.split(' ')[1]
+  let accept =
+    encode(Sha1Digest(secureHash(key & "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
+  stdout.write "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " &
+    accept & "\r\n\r\n"
+  stdout.flushFile()
+
+proc readMessage(shared: bool): JsonNode =
+  if not shared:
+    return parseJson(stdin.readLine())
+  doAssert stdin.readChar() == char(129)
+  var size = stdin.readChar().ord - 128
+  if size >= 126:
+    let width = (if size == 126: 2 else: 8)
+    size = 0
+    for _ in 0 ..< width:
+      size = size * 256 + stdin.readChar().ord
+  var mask: array[4, char]
+  for c in mask.mitems:
+    c = stdin.readChar()
+  var line = newString(size)
+  for i in 0 ..< size:
+    line[i] = char(stdin.readChar().ord xor mask[i mod 4].ord)
+  parseJson(line)
+
+proc emitMessage(node: JsonNode, shared: bool) =
+  let line = $node
+  if shared:
+    stdout.write char(129)
+    if line.len >= 126:
+      stdout.write char(126), char(line.len shr 8), char(line.len and 255)
+    else:
+      stdout.write char(line.len)
+    stdout.write line
+  else:
+    echo line
+  stdout.flushFile()
+
+if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
+    fileExists("agent-test-project"):
+  let
+    args = commandLineParams()
+    project = readFile("agent-test-project")
+    codex = args[0] == "app-server"
+    shared = "proxy" in args
+    home = getEnv((if codex: "CODEX_HOME" else: "CLAUDE_CONFIG_DIR"))
+    thread = (if codex: "codex-123" else: "claude-456")
+  template send(node: JsonNode) =
+    emitMessage(node, shared)
+
+  template reply(request: JsonNode, data: JsonNode) =
+    send(%*{"id": request["id"], "result": data})
+
+  template notify(name: string, value: JsonNode) =
+    send(
+      %*{
+        "method": name, "params": {"threadId": thread, "turnId": "begin", "item": value}
+      }
+    )
+
+  var prompt, resume: string
+  var turnParams = newJObject()
+  if codex:
+    if shared:
+      upgrade()
+    let init = readMessage(shared)
+    doAssert init["method"].getStr() == "initialize"
+    reply(init, %*{})
+    doAssert readMessage(shared)["method"].getStr() == "initialized"
+    let request = readMessage(shared)
+    if request["method"].getStr() in ["turn/steer", "turn/interrupt"]:
+      writeFile("control.json", $request)
+      if request["method"].getStr() == "turn/steer":
+        reply(request, %*{"turnId": "begin"})
+      else:
+        reply(request, %*{})
+      quit(0)
+    resume = request{"params", "threadId"}.getStr()
+    if resume.len > 0 and not shared and fileExists("refuse-resume"):
+      send(
+        %*{
+          "id": request["id"],
+          "error": {"message": "thread already has an active writer"},
+        }
+      )
+      quit(1)
+    reply(request, %*{"thread": {"id": thread}})
+    let first = readMessage(shared)
+    doAssert first["method"].getStr() == "turn/start"
+    turnParams = first["params"]
+    prompt = first["params"]["input"][0]["text"].getStr()
+    if prompt in ["busy", "already started"]:
+      let reason = (
+        if prompt == "busy": "thread already has an active turn"
+        else: "already has an active writer"
+      )
+      send(%*{"id": first["id"], "error": {"message": reason}})
+      quit(1)
+    reply(first, %*{"turn": {"id": "begin"}})
+  else:
+    prompt = readMessage(false)["message"]["content"].getStr()
+  writeFile(
+    "request.json",
+    $(
+      %*{
+        "args": args,
+        "turnParams": turnParams,
+        "prompt": prompt,
+        "directory": home,
+        "pid": getCurrentProcessId(),
+        "resume": resume,
+      }
+    ),
+  )
+  if prompt == "fail":
+    stderr.write("Please sign in first")
+    quit(1)
+  if prompt == "shell edits":
+    writeFile("source.txt", "draft\nnew line\n")
+    writeFile("created file.txt", "new file\n")
+    removeFile("deleted.txt")
+  if codex:
+    if prompt == "live diff":
+      for text in ["first", "replacement"]:
+        send(
+          %*{
+            "method": "turn/diff/updated",
+            "params": {
+              "threadId": thread,
+              "turnId": "begin",
+              "diff":
+                "diff --git a/lib.nim b/lib.nim\n--- a/lib.nim\n+++ b/lib.nim\n@@ -1 +1 @@\n-old\n+" &
+                text & "\n",
+            },
+          }
+        )
+    notify(
+      "item/started",
+      %*{
+        "type": "commandExecution",
+        "id": "live",
+        "command": "pwd",
+        "status": "inProgress",
+      },
+    )
+    notify("item/completed", %*{"type": "agentMessage", "text": "First paragraph"})
+  else:
+    echo $(%*{"type": "system", "subtype": "init", "session_id": thread})
+    if prompt == "use tool":
+      echo $(
+        %*{
+          "type": "assistant",
+          "message": {
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "bash-1",
+                "name": "Bash",
+                "input": {"command": "pwd"},
+              }
+            ]
+          },
+        }
+      )
+    # The next block must replace only its own deltas, preserving this UTF-8 prefix.
+    echo $(
+      %*{
+        "type": "assistant",
+        "message": {"content": [{"type": "text", "text": "Résumé ✓"}]},
+      }
+    )
+    echo $(
+      %*{
+        "type": "stream_event",
+        "event": {
+          "type": "content_block_delta",
+          "delta": {"type": "text_delta", "text": "First paragraph"},
+        },
+      }
+    )
+  stdout.flushFile()
+  if prompt in ["steer this", "reject steer"]:
+    let next = readMessage(shared)
+    writeFile("control.json", $next)
+    if codex:
+      if prompt == "reject steer":
+        send(%*{"id": next["id"], "error": {"message": "turn changed"}})
+      else:
+        reply(next, %*{"turnId": "begin"})
+        notify(
+          "item/completed",
+          %*{
+            "type": "commandExecution",
+            "id": "live",
+            "command": "pwd",
+            "aggregatedOutput": "folder",
+            "exitCode": 0,
+          },
+        )
+        notify("item/completed", %*{"type": "agentMessage", "text": "Adjusted"})
+      let stop = readMessage(shared)
+      writeFile("interrupt.json", $stop)
+      reply(stop, %*{})
+      send(
+        %*{
+          "method": "turn/completed",
+          "params":
+            {"threadId": thread, "turn": {"id": "begin", "status": "interrupted"}},
+        }
+      )
+      quit(0)
+    else:
+      # An older result races with the next user message.
+      send(
+        %*{"type": "result", "subtype": "success", "user_message_uuids": ["earlier"]}
+      )
+      send(
+        %*{"type": "system", "subtype": "init", "user_message_uuids": [next["uuid"]]}
+      )
+      emitMessage(next, false)
+      send(
+        %*{
+          "type": "assistant",
+          "message": {"content": [{"type": "text", "text": "Adjusted"}]},
+        }
+      )
+  if not fileExists("agent-finish"):
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    while getMonoTime() < deadline and not fileExists("agent-finish"):
+      sleep(5)
+    if not fileExists("agent-finish"):
+      quit(2)
+  if codex:
+    notify(
+      "item/completed",
+      %*{
+        "type": "commandExecution",
+        "id": "live",
+        "command": "pwd",
+        "aggregatedOutput": "folder",
+        "exitCode": 0,
+        "status": "completed",
+      },
+    )
+    # Produce a real local transcript with an extra command, so the test
+    # distinguishes a refreshed transcript from the provisional reply.
+    let folder = home / "sessions"
+    createDir(folder)
+    let path = folder / "test.jsonl"
+    let output = open(path, fmAppend)
+    if resume.len == 0:
+      output.writeLine $(
+        %*{"type": "session_meta", "payload": {"id": thread, "cwd": project}}
+      )
+    let turn =
+      (if prompt in ["shell edits", "live diff"]: "begin"
+      else: $getCurrentProcessId())
+    for item in [
+      %*{"type": "UserMessage", "content": [{"type": "text", "text": prompt}]},
+      %*{
+        "type": "CommandExecution",
+        "id": turn,
+        "command": ["pwd"],
+        "aggregated_output": "folder",
+        "exit_code": 0,
+        "status": "completed",
+      },
+      %*{
+        "type": "AgentMessage", "content": [{"type": "Text", "text": "First paragraph"}]
+      },
+    ]:
+      output.writeLine $(
+        %*{
+          "type": "event_msg",
+          "payload": {"type": "item_completed", "turn_id": turn, "item": item},
+        }
+      )
+    output.close()
+    send(
+      %*{
+        "method": "turn/completed",
+        "params": {"threadId": thread, "turn": {"id": "begin", "status": "completed"}},
+      }
+    )
+  else:
+    echo $(
+      %*{
+        "type": "assistant",
+        "message": {"content": [{"type": "text", "text": "First paragraph, complete."}]},
+      }
+    )
+    if prompt == "use tool":
+      echo $(
+        %*{
+          "type": "user",
+          "message": {
+            "content":
+              [{"type": "tool_result", "tool_use_id": "bash-1", "content": "folder"}]
+          },
+        }
+      )
+      echo $(
+        %*{
+          "type": "assistant",
+          "message": {"content": [{"type": "text", "text": "After the command"}]},
+        }
+      )
+    # Omit the final newline to exercise draining on exit.
+    stdout.write $(
+      %*{"type": "result", "subtype": "success", "result": "First paragraph, complete."}
+    )
+  quit(0)

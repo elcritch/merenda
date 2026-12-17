@@ -320,29 +320,169 @@ suite "Claude Code transcripts":
     expect ValueError:
       discard parseClaudeHookEvent("{}")
 
-proc collapsedHeadings(view: MarkdownView): seq[string] =
-  for child in view.textView().subviews():
-    if child.accessibilityRole() == arDisclosureButton and
-        child.accessibilityValue() == "collapsed":
-      result.add child.accessibilityLabel()
+  test "Claude tool results remain available across user turns without the source file":
+    let dir = createTempDir("claude-tool-", "")
+    defer:
+      removeDir(dir)
+    let path = dir / "session.jsonl"
+    var response = toolResult("cmd", nil, isError = true)
+    response["message"]["content"][0]["content"] =
+      %*[{"type": "text", "text": "build failed"}]
+    writeFile(
+      path,
+      $userRecord("p", dir, %"Build") & "\n" &
+        $toolUse("cmd", "Bash", %*{"command": "/bin/bash -c 'nim c app.nim'"}) & "\n" &
+        $userRecord("q", dir, %"And test") & "\n" & $response & "\n",
+    )
+    let session = readClaudeSession(path)
+    require session.prompts.len == 2
+    let items = session.prompts[0].items
+    require items.len == 2
+    check items[0].markdown == "Editing."
+    require items[1].kind == ciCommand
+    let command = items[1].command
+    check command.status == "Failed"
+    removeFile(path)
+    check command.input == "nim c app.nim"
+    check command.summary == "nim c app.nim"
+    check command.output == "build failed"
 
 suite "Kosmo Claude sessions tab":
-  test "only prompts beyond the newest eight start collapsed":
+  test "long chats keep early and recent messages together across refreshes":
     var session = ClaudeSession(id: "s", path: "/x/s.jsonl", title: "Many prompts")
-    for index in 1 .. 10:
-      session.prompts.add ClaudePrompt(id: "p" & $index, text: "Prompt " & $index)
+    for index in 1 .. 55:
+      var prompt = ClaudePrompt(id: "p" & $index, text: "Turn " & $index & " text")
+      prompt.addReply("**Reply " & $index & "**")
+      session.prompts.add prompt
     let panel = newKosmoClaudePanel("/work/project", reads = false)
     defer:
       panel.close()
-    panel.frame = rect(0, 0, 800, 2000)
+    panel.frame = rect(0, 0, 800, 540)
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    template visible(): string =
+      panel.markdownView.textStorage().stringValue()
+
+    check "Reply 55" in visible()
+    check "Turn 1 text" in visible()
+    check visible().find("Reply 1") > visible().find("Turn 1 text")
+    session.prompts.add ClaudePrompt(id: "p56", text: "Newest prompt")
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    check "Turn 1 text" in visible()
+    check "Newest prompt" in visible()
+
+  test "the working spinner follows hook activity and the chat window":
+    let
+      window = newWindow("Chat activity", frame = rect(0, 0, 860, 560))
+      panel = newKosmoClaudePanel("/work", reads = false)
+      spinner = panel.workingIndicator
+      clock = window.animationScheduler()
+    defer:
+      panel.close()
+      window.close()
+    window.setContentView(panel)
+    panel.applySessions(@[], ClaudeSession(id: SessionId, path: "/work/s.jsonl"))
+    require panel.waitForClaudeSessions()
+    panel.layoutSubtreeIfNeeded()
+    let picker = panel.sessionButton.frame()
+    check spinner.isHidden
+    require panel.handleHookEvent(hookEvent("UserPromptSubmit", "/work"))
+    panel.layoutSubtreeIfNeeded()
+    check spinner.progressIndicatorStyle == pisSpinning
+    check spinner.animating and not spinner.isHidden
+    check spinner.superview() == panel.sendButton
+    check panel.sessionButton.frame() == picker
+    clock.tick(initDuration(milliseconds = 250))
+    let phase = spinner.animationPhase
+    check phase > 0
+    require panel.handleHookEvent(hookEvent("PreToolUse", "/work"))
+    check spinner.animationPhase == phase
+    clock.tick(initDuration(milliseconds = 900))
+    check spinner.animationPhase < phase
+    window.setContentView(nil)
+    check clock.animationCount() == 0
+    window.setContentView(panel)
+    check clock.animationCount() == 1
+    require panel.handleHookEvent(hookEvent("PermissionRequest", "/work"))
+    check panel.sendButton.title == "Stop"
+    check not panel.sendButton.enabled
+    check "Claude" in panel.sendButton.toolTip
+    check not panel.queueButton.isHidden
+    check spinner.isHidden and not spinner.animating
+    check clock.animationCount() == 0
+    require panel.handleHookEvent(hookEvent("PostToolUse", "/work"))
+    check spinner.animating
+    require panel.handleHookEvent(hookEvent("Stop", "/work"))
+    check spinner.isHidden and not spinner.animating
+    check clock.animationCount() == 0
+
+  test "incoming turns keep a drawable transcript and follow it over 200 ms":
+    let
+      window = newWindow("Chat arrivals", frame = rect(0, 0, 980, 590))
+      panel = newKosmoClaudePanel("/work", reads = false)
+      view = panel.markdownView
+      scroll = view.scrollView()
+      manager = view.textView().layoutManager()
+      clock = window.animationScheduler()
+    defer:
+      panel.close()
+      window.close()
+    window.setContentView(panel)
+    panel.layoutSubtreeIfNeeded()
+    var session = ClaudeSession(id: "s", path: "/x/s.jsonl", title: "Live")
+    for index in 1 .. 18:
+      session.prompts.add ClaudePrompt(id: $index, text: "Turn " & $index)
     panel.applySessions(@[], session)
     require panel.waitForClaudeSessions()
     panel.layoutSubtreeIfNeeded()
-    require panel.markdownView.waitForMarkdownLayout()
-    let collapsed = panel.markdownView.collapsedHeadings()
-    check collapsed.len == 2
-    for label in collapsed:
-      check label.endsWith("Prompt 1") or label.endsWith("Prompt 2")
+    let start = scroll.contentOffset().y
+    require start > 0
+    require start == scroll.maximumContentOffset().y
+
+    session.prompts.add ClaudePrompt(id: "19", text: "A new turn")
+    panel.applySessions(@[], session)
+    var lostLayout = false
+    require waitFor(
+      proc(): bool =
+        panel.layoutSubtreeIfNeeded()
+        if not manager.hasLayoutForCurrentStorage():
+          lostLayout = true
+        not view.isMarkdownParsing() and not view.isMarkdownRendering() and
+          not manager.isBackgroundLayoutPending() and
+          "A new turn" in view.textStorage().stringValue()
+    )
+    check not lostLayout
+    check manager.snapshotBuildThreadId() != getThreadId()
+    check scroll.contentOffset().y == start
+    let finish = scroll.maximumContentOffset().y
+    require finish > start
+    clock.tick(initDuration(milliseconds = 100))
+    check scroll.contentOffset().y > start
+    check scroll.contentOffset().y < finish
+    clock.tick(initDuration(milliseconds = 100))
+    check scroll.contentOffset().y == finish
+
+    session.prompts.addReply(session.prompts.high, "Another reply")
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    clock.tick(initDuration(milliseconds = 50))
+    let halfway = scroll.contentOffset().y
+    require halfway > finish
+    session.prompts.add ClaudePrompt(id: "20", text: "Arriving during the animation")
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    check scroll.contentOffset().y == halfway
+    clock.tick(initDuration(milliseconds = 50))
+    check scroll.contentOffset().y > halfway
+    scroll.scrollTo(initPoint(0, 32))
+    clock.tick(initDuration(milliseconds = 150))
+    check scroll.contentOffset().y == 32
+    session.prompts.add ClaudePrompt(id: "21", text: "Stay here")
+    panel.applySessions(@[], session)
+    require panel.waitForClaudeSessions()
+    clock.tick(initDuration(milliseconds = 200))
+    check scroll.contentOffset().y == 32
 
   test "the tab lists prompts, opens edit diffs, and follows hook events":
     let
@@ -365,9 +505,13 @@ suite "Kosmo Claude sessions tab":
     require frontend.editorPane.contentView of KosmoClaudePanel
     let panel = KosmoClaudePanel(frontend.editorPane.contentView)
     require panel.waitForClaudeSessions()
+    check frontend.window.firstResponder() == Responder(panel.composer.textView())
+    check panel.composer.textView().isFocusVisible()
+    check panel.markdownView.textView().focusRingType == frtNone
     check panel.session.prompts.len == 2
     let text = panel.markdownView.textStorage().stringValue()
-    check "Rename value" in text
+    check "Rename value" in panel.sessionButton.title
+    check "Rename `value` to *total*" in text
     check "/review src/app.nim" in text
     check "src/app.nim" in text
 

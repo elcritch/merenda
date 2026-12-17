@@ -6,6 +6,7 @@ import merenda/kosmo/kosmo
 import kosmo/fixtures/ui
 import kosmo/adaptiveappearance
 import kosmo/claudesessions
+import kosmo/agentsessions
 import kosmo/cli
 import kosmo/cliopen
 import kosmo/config
@@ -18,6 +19,7 @@ import kosmo/filetreeinteractions
 import kosmo/gitdiff
 import kosmo/github
 import kosmo/hostcommands
+import kosmo/imageviewer
 import kosmo/frontendwork
 import kosmo/hintsmode
 import kosmo/lifetimes

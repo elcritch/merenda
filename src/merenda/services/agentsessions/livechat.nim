@@ -1,0 +1,678 @@
+## Drive one bidirectional chat at a time. The shared agent worker owns the
+## process and services its pipes in bounded passes between other requests.
+import std/[json, monotimes, os, osproc, strtabs, strutils, sysrand, tables, times]
+when defined(posix):
+  import std/posix
+else:
+  import std/streams
+import ../../packageversion
+import ../backgroundprocesses
+import ./[types, models, claudecode, codex, codexproxy, commands]
+
+type
+  ChatAction* = enum
+    chatPoll
+    chatStart
+    chatSteer
+    chatStop
+    chatClose
+
+  ChatRequest* = object
+    action*: ChatAction
+    settings*: TurnSettings
+    external*: bool
+    turnId*: string
+    provider*: AgentProvider
+    project*, directory*, program*, sessionId*, prompt*: string
+
+  LiveChange = object
+    # Preserve text and command order when several events share a pipe read.
+    position, offset, priorPrompts: int
+    prompt: string
+    precedingText: string
+    command: ChatCommand
+
+  ChatUpdate* = object
+    sessionId*, activity*, error*: string
+    turnId*: string
+    diff*: TurnDiff
+    diffChanged*, toolFinished*: bool
+    replyOffset*: int ## Keep this many UTF-8 bytes of the previous live reply.
+    replyDelta*: string ## Replace the rest with this text, if nonempty.
+    changes: seq[LiveChange]
+    done*, stopped*, steered*: bool
+    controlError*: string
+
+  ChatChild = object
+    process: Process
+
+  LiveTurn* = object
+    child: ChatChild
+    provider: AgentProvider
+    input, line, diagnostic: string
+    pending: string ## Reply text accumulated during one pass through the pipes.
+    committed: int ## Byte length of completed paragraphs, excluding Claude deltas.
+    written: int
+    update: ChatUpdate
+    sharedServer, hasReply, retry, stopping, controlSent: bool
+    proxy: CodexProxy
+    turnId, steer, steerId, lastClaudeId: string
+    deadline: MonoTime
+    promptNumber, steerRequest: int
+    changes: seq[LiveChange]
+    running: Table[string, tuple[owner, position: int]]
+    nextItem: int
+    request: ChatRequest
+
+proc `=destroy`(child: ChatChild) {.raises: [].} =
+  # Also reap if a remote actor is released with a turn in flight.
+  if not child.process.isNil:
+    var process = child.process
+    try:
+      releaseProcess(process)
+    except Exception:
+      discard
+    `=destroy`(child.process)
+
+proc `=wasMoved`(child: var ChatChild) =
+  wasMoved(child.process)
+
+proc `=copy`(dest: var ChatChild, source: ChatChild) {.error.}
+proc `=dup`(source: ChatChild): ChatChild {.error.}
+
+proc arguments(request: ChatRequest, sharedServer: bool): seq[string] =
+  if request.sessionId.startsWith("-") or '\0' in request.sessionId:
+    raise newException(ValueError, "Invalid chat ID")
+  case request.provider
+  of apCodex:
+    result = @["app-server"]
+    if sharedServer:
+      result.add "proxy"
+  of apClaude:
+    result = @[
+      "-p", "--verbose", "--input-format", "stream-json", "--output-format",
+      "stream-json", "--include-partial-messages", "--replay-user-messages",
+    ]
+    if request.settings.model.len > 0:
+      result.add ["--model", request.settings.model]
+    if request.settings.effort.len > 0:
+      result.add ["--effort", request.settings.effort]
+    if request.sessionId.len > 0:
+      result.add ["--resume", request.sessionId]
+
+const
+  Initialize = 1
+  OpenThread = 2
+  StartTurn = 3
+  InterruptTurn = 4
+  ControlTimeout = initDuration(seconds = 12)
+
+proc send(turn: var LiveTurn, message: JsonNode) =
+  let line = $message
+  if turn.sharedServer:
+    turn.input.add frame(line)
+  else:
+    turn.input.add line & "\n"
+
+proc initializeCodex(turn: var LiveTurn) =
+  turn.send %*{
+    "method": "initialize",
+    "id": Initialize,
+    "params":
+      {"clientInfo": {"name": "kosmo", "title": "Kosmo", "version": MerendaVersion}},
+  }
+
+proc messageId(): string =
+  var bytes = urandom(16)
+  bytes[6] = (bytes[6] and 15) or 64
+  bytes[8] = (bytes[8] and 63) or 128
+  for i, b in bytes:
+    if i in [4, 6, 8, 10]:
+      result.add '-'
+    result.add b.toHex(2).toLowerAscii()
+
+proc sendClaude(turn: var LiveTurn, prompt, uuid: string) =
+  turn.send %*{
+    "type": "user",
+    "uuid": uuid,
+    "session_id": turn.update.sessionId,
+    "message": {"role": "user", "content": prompt},
+    "parent_tool_use_id": nil,
+  }
+
+proc start(turn: var LiveTurn, request: ChatRequest, sharedServer = false) =
+  turn =
+    LiveTurn(provider: request.provider, request: request, sharedServer: sharedServer)
+  if request.external:
+    if request.provider != apCodex or request.sessionId.len == 0 or
+        request.turnId.len == 0:
+      raise
+        newException(IOError, "Use the client running this chat to steer or stop it.")
+    turn.stopping = request.action == chatStop
+    turn.steer = request.prompt
+    turn.turnId = request.turnId
+    turn.deadline = getMonoTime() + ControlTimeout
+  turn.update = ChatUpdate(sessionId: request.sessionId, activity: "Working")
+  let name = (if request.provider == apCodex: "codex" else: "claude")
+  var program = request.program
+  var extraPath: string
+  if program.len == 0:
+    program = findExe(name, followSymlinks = false)
+    when defined(posix):
+      if program.len == 0:
+        for directory in [
+          getHomeDir() / ".local/bin", "/opt/homebrew/bin", "/usr/local/bin"
+        ]:
+          if fileExists(directory / name):
+            program = directory / name
+            extraPath = directory
+            break
+  if program.len == 0:
+    raise newException(IOError, "Could not find " & name & " on PATH")
+  let defaultDirectory =
+    (if request.provider == apCodex: codexHome()
+    else: claudeConfigDirectory())
+  var environment: StringTableRef
+  if extraPath.len > 0 or
+      (request.directory.len > 0 and request.directory != defaultDirectory):
+    environment = newStringTable(modeCaseSensitive)
+    for key, value in envPairs():
+      environment[key] = value
+    if extraPath.len > 0:
+      # GUI launches may also need the adjacent Node executable.
+      environment["PATH"] = extraPath & PathSep & getEnv("PATH")
+    if request.directory.len > 0 and request.directory != defaultDirectory:
+      let key = (
+        if request.provider == apCodex: CodexHomeEnvironment
+        else: ClaudeConfigDirectoryEnvironment
+      )
+      environment[key] = request.directory
+  turn.child.process = startBackgroundProcess(
+    program, request.arguments(sharedServer), request.project, environment
+  )
+  when defined(posix):
+    let handle = turn.child.process.inputHandle()
+    let flags = fcntl(handle, F_GETFL)
+    if flags < 0 or fcntl(handle, F_SETFL, flags or O_NONBLOCK) < 0:
+      raiseOSError(osLastError())
+
+  if sharedServer:
+    turn.input = turn.proxy.connect()
+  elif turn.provider == apCodex:
+    turn.initializeCodex()
+  else:
+    turn.turnId = messageId()
+    turn.sendClaude(request.prompt, turn.turnId)
+
+proc writePending(turn: var LiveTurn) =
+  if turn.input.len == 0:
+    return
+  let child = turn.child.process
+  when defined(posix):
+    let count = posix.write(
+      child.inputHandle(), addr turn.input[turn.written], turn.input.len - turn.written
+    )
+    if count < 0:
+      if errno in [EINTR, EAGAIN]:
+        return
+      raiseOSError(osLastError())
+    turn.written += count
+    if turn.written < turn.input.len:
+      return
+  else:
+    child.inputStream().write(turn.input)
+  turn.written = 0
+  turn.input = ""
+
+func replyLen(turn: LiveTurn): int =
+  turn.update.replyOffset + turn.pending.len
+
+proc addReply(turn: var LiveTurn, text: string, partial = false) =
+  if text.len == 0:
+    return
+  if not partial and turn.replyLen > turn.committed:
+    # A complete Claude block supersedes its deltas. Some may already be
+    # displayed and some may still be pending in this pass.
+    turn.update.replyOffset = min(turn.update.replyOffset, turn.committed)
+    turn.pending.setLen(turn.committed - turn.update.replyOffset)
+  if turn.committed > 0 and turn.replyLen == turn.committed:
+    turn.pending.add "\n\n"
+  turn.pending.add text
+  if not partial:
+    turn.committed = turn.replyLen
+  turn.hasReply = true
+  turn.update.activity = "Responding"
+
+proc addCommand(turn: var LiveTurn, command: sink ChatCommand) =
+  if command.status != "Running":
+    turn.update.toolFinished = true
+  if command.id in turn.running:
+    let (owner, position) = turn.running[command.id]
+    if command.status != "Running":
+      turn.running.del(command.id)
+    turn.changes.add LiveChange(
+      position: position, priorPrompts: turn.promptNumber - owner, command: command
+    )
+    return
+  if command.summary.len == 0:
+    return # Unmatched Claude result.
+  if turn.replyLen > 0:
+    inc turn.nextItem
+  if command.id.len > 0 and command.status == "Running":
+    turn.running[command.id] = (turn.promptNumber, turn.nextItem)
+  inc turn.nextItem
+  turn.changes.add LiveChange(
+    position: -1,
+    offset: turn.update.replyOffset,
+    precedingText: move turn.pending,
+    command: command,
+  )
+  turn.committed = 0
+  turn.update.replyOffset = 0
+
+func hasChanges*(update: ChatUpdate): bool =
+  update.diffChanged or update.changes.len > 0 or update.replyDelta.len > 0
+
+proc applyChatUpdate*(history: var AgentHistory, update: ChatUpdate) =
+  ## Apply one worker batch to the provisional turn. A result can arrive
+  ## after another tool or reply, so match by ID rather than by proximity.
+  history.markTurn(history.high, update.turnId)
+  for change in update.changes:
+    if change.precedingText.len > 0:
+      history.updateLiveReply(change.offset, change.precedingText)
+    if change.prompt.len > 0:
+      history.add AgentPrompt(
+        text: change.prompt,
+        turnId: update.turnId,
+        timestamp: now().utc().format("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+      )
+    elif change.position >= 0:
+      history.finishCommand(
+        history.high - change.priorPrompts, change.position, change.command
+      )
+    else:
+      history.addCommand(history.high, change.command)
+  if update.replyDelta.len > 0:
+    history.updateLiveReply(update.replyOffset, update.replyDelta)
+
+proc acceptSteer(turn: var LiveTurn) =
+  turn.update.steered = true
+  if turn.request.external:
+    turn.update.done = true
+  else:
+    # Preserve the order of text, prompts and late tool results in one read.
+    turn.changes.add LiveChange(
+      prompt: move turn.steer,
+      offset: turn.update.replyOffset,
+      precedingText: move turn.pending,
+    )
+    inc turn.promptNumber
+    turn.nextItem = 0
+    turn.committed = 0
+    turn.update.replyOffset = 0
+    turn.hasReply = false
+  turn.steer = ""
+  turn.lastClaudeId = move turn.steerId
+  if not turn.stopping:
+    turn.controlSent = false
+
+proc sendControl(turn: var LiveTurn) =
+  if turn.controlSent or (turn.steer.len == 0 and not turn.stopping):
+    return
+  let thread = turn.update.sessionId
+  if turn.provider == apClaude:
+    turn.steerId = messageId()
+    turn.sendClaude(turn.steer, turn.steerId)
+  elif turn.turnId.len == 0:
+    return # The first turn/start response is still in flight.
+  elif turn.stopping:
+    turn.send %*{
+      "method": "turn/interrupt",
+      "id": InterruptTurn,
+      "params": {"threadId": thread, "turnId": turn.turnId},
+    }
+  else:
+    # A late response after a timeout must not confirm a newer draft.
+    turn.steerRequest = max(InterruptTurn, turn.steerRequest) + 1
+    turn.send %*{
+      "method": "turn/steer",
+      "id": turn.steerRequest,
+      "params": {
+        "threadId": thread,
+        "expectedTurnId": turn.turnId,
+        "input": [{"type": "text", "text": turn.steer}],
+      },
+    }
+  turn.controlSent = true
+
+proc codexResponse(turn: var LiveTurn, event: JsonNode) =
+  let
+    id = event{"id"}.getInt()
+    response = event{"result"}
+    thread = turn.update.sessionId
+  if id > InterruptTurn and (id != turn.steerRequest or turn.steer.len == 0):
+    return
+  if event{"error"} != nil:
+    let message = event{"error", "message"}.getStr("Codex refused the request")
+    when defined(posix):
+      if id == OpenThread and thread.len > 0 and not turn.sharedServer and
+          "already has an active writer" in message:
+        # Only retry a refused resume. No turn/start has been sent yet.
+        turn.retry = true
+        return
+    if id > InterruptTurn and not turn.request.external:
+      turn.steer = ""
+      turn.controlSent = turn.stopping
+      turn.update.controlError = message
+    elif id == InterruptTurn and not turn.sharedServer:
+      # Terminating our own private server is also a local cancellation.
+      turn.update.stopped = true
+      turn.update.done = true
+    else:
+      turn.update.error = (
+        if "already has an active turn" in message:
+          "Codex is still working in this chat. Try Steer or Queue."
+        else: message
+      )
+      turn.update.done = true
+    return
+  case id
+  of Initialize:
+    turn.send %*{"method": "initialized"}
+    if turn.request.external:
+      turn.sendControl()
+    elif thread.len > 0:
+      turn.send %*{
+        "id": OpenThread,
+        "method": "thread/resume",
+        "params": {"threadId": thread, "excludeTurns": true},
+      }
+    else:
+      turn.send %*{
+        "id": OpenThread,
+        "method": "thread/start",
+        "params": {"cwd": turn.request.project},
+      }
+  of OpenThread:
+    let opened = response{"thread", "id"}.getStr()
+    if opened.len == 0 or (thread.len > 0 and thread != opened):
+      raise newException(IOError, "Codex did not open the requested thread")
+    turn.update.sessionId = opened
+    if turn.stopping:
+      turn.update.stopped = true
+      turn.update.done = true
+      return
+    let params =
+      %*{"threadId": opened, "input": [{"type": "text", "text": turn.request.prompt}]}
+    if turn.request.settings.model.len > 0:
+      params["model"] = %turn.request.settings.model
+    if turn.request.settings.effort.len > 0:
+      params["effort"] = %turn.request.settings.effort
+    turn.send %*{"id": StartTurn, "method": "turn/start", "params": params}
+    turn.request.prompt = ""
+  of StartTurn:
+    turn.turnId = response{"turn", "id"}.getStr()
+    if turn.turnId.len == 0:
+      raise newException(IOError, "Codex did not return a turn ID")
+    turn.sendControl()
+  of InterruptTurn + 1 .. high(int):
+    if turn.steer.len > 0 and response{"turnId"}.getStr() == turn.turnId:
+      turn.acceptSteer()
+    else:
+      raise newException(IOError, "Codex did not confirm the requested turn")
+  of InterruptTurn:
+    if turn.request.external:
+      # The transcript remains authoritative until the interruption lands.
+      turn.update.done = true
+      turn.update.stopped = true
+  else:
+    discard
+
+proc codexEvent(turn: var LiveTurn, event: JsonNode) =
+  if event.hasKey("id"):
+    if not event.hasKey("method"):
+      turn.codexResponse(event)
+    elif not turn.sharedServer:
+      # An unattended panel cannot grant interactive approvals.
+      turn.send %*{
+        "id": event["id"],
+        "error": {"code": -32601, "message": "Open Codex for interactive requests"},
+      }
+    return
+  let
+    data = event{"params"}
+    name = event{"method"}.getStr()
+  if turn.request.external or data{"threadId"}.getStr() != turn.update.sessionId or
+      turn.turnId.len == 0 or
+      data{"turnId"}.getStr(data{"turn", "id"}.getStr()) != turn.turnId:
+    return
+  case name
+  of "turn/diff/updated":
+    turn.update.diff = turnDiff(turn.request.project, data{"diff"}.getStr())
+    turn.update.diffChanged = true
+  of "item/started", "item/completed":
+    let
+      item = data{"item"}
+      finished = name == "item/completed"
+    turn.update.activity = "Working"
+    case item{"type"}.getStr()
+    of "commandExecution", "mcpToolCall":
+      var command = item.codexCommand()
+      if not finished:
+        command.status = "Running"
+        turn.update.activity = "Running command"
+      turn.addCommand(command)
+    of "fileChange":
+      if finished:
+        turn.update.toolFinished = true
+      else:
+        turn.update.activity = "Editing files"
+    of "agentMessage":
+      if finished:
+        turn.addReply(item{"text"}.getStr())
+    else:
+      discard
+  of "turn/completed":
+    turn.update.done = true
+    case data{"turn", "status"}.getStr()
+    of "interrupted":
+      turn.update.stopped = true
+    of "completed":
+      discard
+    else:
+      turn.update.error =
+        data{"turn", "error", "message"}.getStr("Codex failed to reply")
+  else:
+    discard
+
+proc claudeEvent(turn: var LiveTurn, event: JsonNode) =
+  turn.update.sessionId = event{"session_id"}.getStr(turn.update.sessionId)
+  # The CLI can acknowledge input in system/init before replaying the
+  # user message. Some versions report the IDs only on a result.
+  let ids = event{"user_message_uuids"}
+  if turn.steerId.len > 0 and (
+    (ids != nil and ids.kind == JArray and ids.contains(%turn.steerId)) or
+    (event{"type"}.getStr() == "user" and event{"uuid"}.getStr() == turn.steerId)
+  ):
+    turn.acceptSteer()
+  case event{"type"}.getStr()
+  of "stream_event":
+    let delta = event{"event", "delta"}
+    if delta{"type"}.getStr() == "text_delta":
+      turn.addReply(delta{"text"}.getStr(), partial = true)
+  of "assistant":
+    for item in event{"message", "content"}.arrayItems():
+      case item{"type"}.getStr()
+      of "text":
+        turn.addReply(item{"text"}.getStr())
+      of "tool_use":
+        let name = item{"name"}.getStr("tool")
+        turn.update.activity = "Using " & name.truncated(32)
+        if item{"input"} != nil:
+          turn.addCommand(claudeCommand(item{"id"}.getStr(), name, item{"input"}))
+      else:
+        discard
+  of "user":
+    for part in event{"message", "content"}.arrayItems():
+      if part{"type"}.getStr() == "tool_result":
+        turn.addCommand(part.claudeResult())
+        turn.update.activity = "Working"
+  of "result":
+    if not event{"is_error"}.getBool() and
+        event{"subtype"}.getStr("success") == "success":
+      # A follow-up can cross the result of the preceding Claude message.
+      if turn.steer.len > 0:
+        return
+      if turn.lastClaudeId.len > 0 and ids != nil and ids.kind == JArray and ids.len > 0 and
+          not ids.contains(%turn.lastClaudeId):
+        return
+    turn.update.done = true
+    if event{"is_error"}.getBool() or event{"subtype"}.getStr("success") != "success":
+      turn.update.error = event{"result"}.getStr("Claude Code failed to reply")
+    elif not turn.hasReply:
+      turn.addReply(event{"result"}.getStr())
+  else:
+    discard
+
+proc consumeLine(turn: var LiveTurn) =
+  try:
+    let event = parseJson(turn.line)
+    case turn.provider
+    of apClaude:
+      turn.claudeEvent(event)
+    of apCodex:
+      turn.codexEvent(event)
+  except ValueError:
+    if turn.line.strip().len > 0:
+      turn.diagnostic = turn.line.truncated(1024)
+  turn.line.setLen(0)
+
+proc drain(turn: var LiveTurn): bool =
+  let child = turn.child.process
+  var buffer: array[16_384, char]
+  for _ in 0 ..< 16:
+    var received = false
+    when defined(posix):
+      let n = readAvailable(child.errorHandle(), buffer)
+      if n > 0:
+        received = true
+        for i in 0 ..< n:
+          turn.diagnostic.add buffer[i]
+        if turn.diagnostic.len > 2048:
+          turn.diagnostic = turn.diagnostic[^2048 .. ^1]
+    let count = readAvailable(child.outputHandle(), buffer)
+    if count == 0 and not received:
+      return true
+    if turn.sharedServer and count > 0:
+      for message in turn.proxy.receive(buffer.toOpenArray(0, count - 1), turn.input):
+        if message.len == 0:
+          turn.initializeCodex()
+        else:
+          turn.codexEvent(parseJson(message))
+        if turn.update.done or turn.retry:
+          return true
+      continue
+    for i in 0 ..< count:
+      if buffer[i] == '\n':
+        turn.consumeLine()
+        if turn.update.done or turn.retry:
+          return true
+      else:
+        if turn.line.len >= MaxChatEvent:
+          raise newException(IOError, "Chat event exceeds 16 MiB")
+        turn.line.add buffer[i]
+
+proc pump(turn: var LiveTurn) =
+  if turn.child.process.isNil:
+    raise newException(IOError, "No active chat")
+  let exited = not turn.child.process.running()
+  if not exited:
+    turn.writePending()
+  let drained = turn.drain()
+  if turn.retry:
+    let
+      request = move turn.request
+      steer = move turn.steer
+      deadline = turn.deadline
+    releaseProcess(turn.child.process)
+    turn.start(request, sharedServer = true)
+    turn.steer = steer
+    turn.deadline = deadline
+    turn.update.activity = "Connecting to local Codex server…"
+    return
+  if drained and exited and turn.line.len > 0:
+    turn.consumeLine()
+  if turn.update.done:
+    return
+  if drained and exited:
+    let code = turn.child.process.waitForExit()
+    turn.update.error = turn.diagnostic.strip()
+    if turn.update.error.len == 0:
+      turn.update.error =
+        $turn.provider & " ended before completing the turn (exit " & $code & ")"
+    turn.update.done = true
+  elif (turn.stopping or turn.steer.len > 0) and getMonoTime() >= turn.deadline:
+    if turn.stopping and not turn.sharedServer:
+      turn.update.stopped = true
+      turn.update.done = true
+    elif turn.request.external or turn.stopping:
+      raise newException(IOError, "The client did not confirm the request in time.")
+    elif turn.provider == apCodex:
+      turn.update.controlError =
+        "Steering was not confirmed. Check the chat before retrying."
+      turn.steer = ""
+      turn.controlSent = false
+
+proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
+  ## Only one pass is in flight. Control requests share the same ordered pipes.
+  try:
+    if request.action == chatClose:
+      if turn.sharedServer and not turn.request.external and turn.turnId.len > 0 and
+          not turn.stopping and turn.child.process.running():
+        # Closing the proxy alone would leave the shared turn running.
+        turn.stopping = true
+        turn.controlSent = false
+        turn.sendControl()
+        turn.writePending()
+      turn.update.done = true
+      turn.update.stopped = true
+    elif request.external:
+      turn.start(request, sharedServer = true)
+    else:
+      case request.action
+      of chatStart:
+        turn.start(request)
+      of chatStop:
+        if turn.provider == apClaude or (turn.turnId.len == 0 and not turn.sharedServer):
+          turn.update.stopped = true
+          turn.update.done = true
+        else:
+          turn.stopping = true
+          turn.controlSent = false
+          turn.deadline = getMonoTime() + ControlTimeout
+          turn.sendControl()
+      of chatSteer:
+        turn.steer = request.prompt
+        turn.deadline = getMonoTime() + ControlTimeout
+        turn.sendControl()
+      else:
+        discard
+    if not turn.update.done:
+      turn.pump()
+  except CatchableError as err:
+    turn.update.error = err.msg
+    turn.update.done = true
+  result = turn.update
+  result.turnId = turn.turnId
+  turn.update.diffChanged = false
+  turn.update.toolFinished = false
+  turn.update.steered = false
+  turn.update.controlError = ""
+  result.changes = move turn.changes
+  result.replyDelta = move turn.pending
+  turn.update.replyOffset += result.replyDelta.len
+  if result.done:
+    if turn.request.external and result.error.len > 0:
+      result.error = "Use the Codex client running this turn. " & result.error
+    result.error = result.error.strip().truncated(1024)
+    turn = LiveTurn()

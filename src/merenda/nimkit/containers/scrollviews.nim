@@ -49,6 +49,7 @@ type
     xScroller: array[LayoutAxis, Scroller]
     xHasScroller: array[LayoutAxis, bool]
     xAutohidePolicy: ScrollerAutohidePolicy
+    xReservesVerticalScrollerSpace: bool
     xScrollerThickness: float32
     xLineScroll: array[LayoutAxis, float32]
     xControlScrollMultiplier: float32
@@ -163,39 +164,6 @@ protocol DefaultScrollViewAccessibility of AccessibilityProtocol:
 proc initRulerPlaceholder*(visible = false, thickness = 0.0'f32): RulerPlaceholder =
   RulerPlaceholder(visible: visible, thickness: normalizedRulerThickness(thickness))
 
-func visibleScrollerAxes(
-    boundsSize, documentSize: Size,
-    hasHorizontal, hasVertical: bool,
-    autohidePolicy: ScrollerAutohidePolicy,
-    thickness: float32,
-): set[LayoutAxis] =
-  var
-    visible: set[LayoutAxis] = {}
-    viewport = boundsSize
-
-  for _ in 0 ..< 3:
-    let
-      nextHorizontal =
-        hasHorizontal and autohidePolicy != sapAlways and
-        (autohidePolicy == sapNever or documentSize.width > viewport.width)
-      nextVertical =
-        hasVertical and autohidePolicy != sapAlways and
-        (autohidePolicy == sapNever or documentSize.height > viewport.height)
-      nextVisible =
-        (if nextHorizontal: {laHorizontal} else: {}) +
-        (if nextVertical: {laVertical} else: {})
-    if nextVisible == visible:
-      return visible
-    visible = nextVisible
-    viewport = initSize(
-      max(boundsSize.width - (if laVertical in visible: thickness else: 0.0'f32), 0.0),
-      max(
-        boundsSize.height - (if laHorizontal in visible: thickness else: 0.0'f32), 0.0
-      ),
-    )
-
-  visible
-
 proc documentSize*(scrollView: ScrollView): Size =
   scrollView.xClipView.documentRect().size
 
@@ -228,39 +196,43 @@ proc chromeContentSize(scrollView: ScrollView, boundsSize: Size): Size =
     ),
   )
 
-proc chromeContentSize(scrollView: ScrollView): Size =
-  scrollView.chromeContentSize(scrollView.bounds().size)
+proc resolveViewport(
+    scrollView: ScrollView, boundsSize, documentSize: Size
+): tuple[visible: set[LayoutAxis], size: Size] =
+  # Measurement and tiling must subtract the same gutter, even before a wrapped
+  # document has been measured. Each scrollbar can make the other necessary.
+  let
+    content = scrollView.chromeContentSize(boundsSize)
+    policy = scrollView.xAutohidePolicy
+    thickness = scrollView.xScrollerThickness
+    reserve =
+      scrollView.xReservesVerticalScrollerSpace and scrollView.xHasScroller[laVertical] and
+      policy != sapAlways
+  for _ in 0 ..< 3:
+    let
+      width = (if reserve or laVertical in result.visible: thickness else: 0.0'f32)
+      height = (if laHorizontal in result.visible: thickness else: 0.0'f32)
+    result.size =
+      initSize(max(content.width - width, 0), max(content.height - height, 0))
+    let previous = result.visible
+    if policy == sapAlways:
+      break
+    if scrollView.xHasScroller[laHorizontal] and
+        (policy == sapNever or documentSize.width > result.size.width):
+      result.visible.incl laHorizontal
+    if scrollView.xHasScroller[laVertical] and
+        (policy == sapNever or documentSize.height > result.size.height):
+      result.visible.incl laVertical
+    if result.visible == previous:
+      break
 
 proc visibleScrollerAxes(scrollView: ScrollView): set[LayoutAxis] =
-  visibleScrollerAxes(
-    scrollView.chromeContentSize(),
-    scrollView.documentSize(),
-    scrollView.xHasScroller[laHorizontal],
-    scrollView.xHasScroller[laVertical],
-    scrollView.xAutohidePolicy,
-    scrollView.xScrollerThickness,
-  )
+  scrollView.resolveViewport(scrollView.bounds().size, scrollView.documentSize()).visible
 
 proc viewportSizeForDocumentSize*(
     scrollView: ScrollView, boundsSize, documentSize: Size
 ): Size =
-  let
-    contentSize = scrollView.chromeContentSize(boundsSize)
-    visible = visibleScrollerAxes(
-      contentSize,
-      documentSize,
-      scrollView.xHasScroller[laHorizontal],
-      scrollView.xHasScroller[laVertical],
-      scrollView.xAutohidePolicy,
-      scrollView.xScrollerThickness,
-    )
-    scrollerWidth =
-      if laVertical in visible: scrollView.xScrollerThickness else: 0.0'f32
-    scrollerHeight =
-      if laHorizontal in visible: scrollView.xScrollerThickness else: 0.0'f32
-    width = max(contentSize.width - scrollerWidth, 0.0'f32)
-    height = max(contentSize.height - scrollerHeight, 0.0'f32)
-  initSize(width, height)
+  scrollView.resolveViewport(boundsSize, documentSize).size
 
 proc viewportSize*(scrollView: ScrollView): Size =
   scrollView.viewportSizeForDocumentSize(
@@ -768,6 +740,16 @@ proc hasVerticalScroller*(scrollView: ScrollView): bool =
 
 proc `hasVerticalScroller=`*(scrollView: ScrollView, value: bool) =
   scrollView.setHasScroller(laVertical, value)
+
+proc reservesVerticalScrollerSpace*(scrollView: ScrollView): bool =
+  scrollView.xReservesVerticalScrollerSpace
+
+proc `reservesVerticalScrollerSpace=`*(scrollView: ScrollView, reserve: bool) =
+  ## Keep the viewport width stable when the vertical scroller auto-hides.
+  if scrollView.xReservesVerticalScrollerSpace == reserve:
+    return
+  scrollView.xReservesVerticalScrollerSpace = reserve
+  scrollView.scrollerMetricsChanged()
 
 proc autohidesScrollers*(scrollView: ScrollView): bool =
   scrollView.xAutohidePolicy == sapWhenNeeded

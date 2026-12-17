@@ -562,8 +562,12 @@ suite "Kosmo":
     check preview.clickMarkdownLink("mail")
     check preview.clickMarkdownLink("other")
     check preview.clickMarkdownLink("directory")
-    check preview.clickMarkdownImage("preview.png")
+    require preview.clickMarkdownImage("preview.png")
+    check frontend.editorPane.contentView of KosmoImageView
+    check frontend.documentTabs.selectedItem().title == "preview.png"
     check frontend.editorView.editor.tabs().len == 1
+    require frontend.openPath(markdownPath)
+    require preview.waitForMarkdownLayout()
     check normalizedPath(frontend.fileTree.rootPath) == normalizedPath(initialRoot)
 
     check preview.clickMarkdownLink("relative")

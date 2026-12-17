@@ -123,10 +123,11 @@ func kosmoShortcutKeys*(bindings: KeyBindingTable, identifier: string): string =
 func kosmoShortcutSettings*(bindings: KeyBindingTable): seq[KosmoShortcutSetting] =
   ## Build display rows for Kosmo's currently resolved shortcut bindings.
   for action in kosmoActions():
+    let keys = bindings.kosmoShortcutKeys(action.identifier)
     result.add KosmoShortcutSetting(
       action: action.identifier,
       description: action.description,
-      keys: bindings.kosmoShortcutKeys(action.identifier),
+      keys: (if keys.len == 0: "Unassigned" else: keys),
     )
 
 func focusPanelNumber*(selector: nimkit.CommandSelector): int =

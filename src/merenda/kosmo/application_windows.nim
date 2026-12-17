@@ -978,6 +978,7 @@ proc showGitDiffSnapshot(
     identifier = "",
     title = "",
     tooltip = "",
+    grammarSources = none(seq[nimkit.MatterGrammarSource]),
 ): bool =
   ## Show a repository diff, a static snapshot, or the output of `command`.
   ## A nonempty `identifier` keeps a static snapshot out of the project's
@@ -1056,6 +1057,7 @@ proc showGitDiffSnapshot(
           group.pane.markdownControls.markdownPresentationStyle(
             KosmoThemeTarget.GitDiff
           ),
+          grammarSources = grammarSources,
         )
     weakFrontend = frontend.xWindowLifecycle.frontend
     document = newKosmoPaneDocument(
@@ -1464,84 +1466,90 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
     return true
   panel.close()
 
-proc claudeProjectRoot(frontend: KosmoApplication, path: string): string =
-  ## Prefer a candidate folder that already has Claude Code transcripts.
-  var candidates: seq[string]
+proc agentProjectRoot(frontend: KosmoApplication, path: string): string =
+  ## Use the selected workspace directly. Discovery runs on the panel worker.
   if path.len > 0:
-    candidates.add(
-      if dirExists(path):
-        path
-      else:
-        absolutePath(path).parentDir()
-    )
+    return normalizedPath(absolutePath(path))
   let tree = frontend.fileTree
   if not tree.isNil:
     let window = frontend.application.keyWindow()
     if not window.isNil and window.firstResponder == tree:
       let selected = tree.selectedItemIdentifier()
       if selected in tree.rootPaths:
-        candidates.add selected
+        return normalizedPath(absolutePath(selected))
     if tree.rootPath.len > 0:
-      candidates.add tree.rootPath
-  candidates.add frontend.gitViewRoot("")
-  candidates.add getCurrentDir()
-  for candidate in candidates:
-    let root = normalizedPath(absolutePath(candidate))
-    if dirExists(claudeProjectDirectory(root)):
-      return root
-  normalizedPath(absolutePath(candidates[0]))
+      return normalizedPath(absolutePath(tree.rootPath))
+  let group = frontend.dockController.activePaneGroup()
+  if not group.isNil:
+    var id: KosmoBufferId
+    if group.selectedTabIdentifier.parseTabIdentifier(id):
+      for tab in group.editorView.editor.tabs():
+        if tab.id == id and tab.filePath.isSome:
+          return absolutePath(tab.filePath.get)
+  getCurrentDir()
 
-proc claudeTabIdentifier(rootPath: string): string =
-  KosmoClaudeTabIdentifier & ":" & rootPath
+proc agentTabIdentifier(rootPath: string): string =
+  KosmoAgentTabIdentifier & ":" & rootPath
 
-proc showClaudeEditDiff(
-    frontend: KosmoApplication, title, rootPath, patch: string
+proc showAgentEditDiff(
+    frontend: KosmoApplication, title, rootPath, patch: string, panel: KosmoAgentPanel
 ): bool =
   let snapshot = parseGitDiff(patch, rootPath)
   frontend.showGitDiffSnapshot(
     snapshot,
     refreshesRepository = false,
-    identifier = KosmoClaudeDiffTabIdentifier,
-    title = "Claude Diff · " & title,
-    tooltip = "Edits recorded by Claude Code in " & rootPath,
+    identifier = KosmoAgentDiffTabIdentifier,
+    grammarSources = some(panel.markdownView.matterGrammarSources()),
+    title = "Agent Diff · " & title,
+    tooltip = "Edits recorded by agents in " & rootPath,
   )
 
-proc showClaudeSessions*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
-  ## Show the prompts and edits of a project's Claude Code sessions.
+proc openAgentSessions(
+    frontend: KosmoApplication, path: string, filter: Option[AgentFilter]
+): bool =
+  ## Show the prompts and edits of a project's agent sessions.
   if frontend.isNil or frontend.dockController.isNil:
     return
   let
     controller = frontend.dockController
-    root = frontend.claudeProjectRoot(path)
-    identifier = claudeTabIdentifier(root)
+    root = frontend.agentProjectRoot(path)
+    identifier = agentTabIdentifier(root)
   for group in controller.groups:
     let document = group.documentForIdentifier(identifier)
     if not document.isNil and not group.window.isNil and not group.window.isClosed():
-      KosmoClaudePanel(document.contentView).refresh()
+      let panel = KosmoAgentPanel(document.contentView)
+      if filter.isSome and panel.providerFilter != filter.get():
+        panel.selectProvider(filter.get())
+      else:
+        panel.refresh()
       controller.activatePanelWindow(group.window)
       controller.activatePaneTab(group, document.identifier)
       return true
   let group = controller.activePaneGroup()
   if group.isNil:
     return
-  let panel = newKosmoClaudePanel(
+  let panel = newKosmoAgentPanel(
     root,
     group.pane.markdownControls.markdownPresentationStyle(KosmoThemeTarget.Markdown),
+    filter = filter.get(afAll),
   )
+  panel.markdownView.matterGrammarSources = controller.editor.viewerGrammarSources()
   let weakFrontend = frontend.xWindowLifecycle.frontend
   let document = newKosmoPaneDocument(
     identifier,
     panel.tabTitle(),
     panel,
-    preferredFirstResponder = panel.markdownView.textView(),
-    tooltip = "Claude Code sessions in " & root,
+    preferredFirstResponder = panel.composer.textView(),
+    tooltip = "Agent sessions in " & root,
     onClose = proc(document: KosmoPaneDocument): bool =
-      KosmoClaudePanel(document.contentView).close()
+      KosmoAgentPanel(document.contentView).close()
       true,
   )
+  var weakPanel: backrefs.BackRef[KosmoAgentPanel]
+  weakPanel.target = panel
   panel.diffHandler = proc(title, rootPath, patch: string): bool =
-    if not weakFrontend.isNil:
-      return weakFrontend{}.showClaudeEditDiff(title, rootPath, patch)
+    if not weakFrontend.isNil and not weakPanel.isNil:
+      return weakFrontend{}.showAgentEditDiff(title, rootPath, patch, weakPanel{})
   panel.openFileHandler = proc(path: string): bool =
     if not weakFrontend.isNil:
       return weakFrontend{}.openPath(path)
@@ -1549,13 +1557,19 @@ proc showClaudeSessions*(frontend: KosmoApplication, path = ""): bool {.discarda
     return true
   panel.close()
 
-proc deliverClaudeHookEvent*(
-    frontend: KosmoApplication, event: ClaudeHookEvent
+proc showAgentSessions*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
+  frontend.openAgentSessions(path, none(AgentFilter))
+
+proc showClaudeSessions*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
+  frontend.openAgentSessions(path, some(afClaude))
+
+proc deliverAgentHookEvent*(
+    frontend: KosmoApplication, event: AgentHookEvent
 ): bool {.discardable.} =
-  ## Update open Claude session tabs for the event's project.
-  for (group, document, panel) in frontend.claudeDocuments():
+  ## Update open Agent session tabs for the event's project.
+  for (group, document, panel) in frontend.agentDocuments():
     if panel.handleHookEvent(event):
-      group.syncClaudeTitle(document, panel)
+      group.syncAgentTitle(document, panel)
       result = true
 
 proc showGitDiff*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
@@ -1973,8 +1987,8 @@ proc performKosmoMenuAction(
     discard active.showGitDiff()
   of KosmoShowGitHubAction:
     discard active.showGitHub()
-  of KosmoShowClaudeAction:
-    discard active.showClaudeSessions()
+  of KosmoShowAgentAction:
+    discard active.showAgentSessions()
   of KosmoNewStickyAction:
     discard active.newStickyNote()
   of KosmoSaveAction:
@@ -2010,7 +2024,7 @@ proc installKosmoMenuActions(manager: KosmoWindowManager) =
     "orderFrontStandardAboutPanel", KosmoQuitAction, KosmoOpenFileAction,
     KosmoOpenProjectAction, KosmoShowSettingsAction, KosmoNewFileAction,
     KosmoQuickOpenAction, KosmoNewTerminalAction, KosmoShowTerminalAction,
-    KosmoShowGitDiffAction, KosmoShowGitHubAction, KosmoShowClaudeAction,
+    KosmoShowGitDiffAction, KosmoShowGitHubAction, KosmoShowAgentAction,
     KosmoNewStickyAction, KosmoSaveAction, KosmoCloseTabAction, KosmoCloseWindowAction,
     KosmoPreviousTabAction, KosmoNextTabAction, KosmoSplitHorizontalAction,
     KosmoSplitVerticalAction, KosmoShowFileExplorerAction, KosmoRevealActiveFileAction,
@@ -2431,8 +2445,8 @@ proc newKosmoApplication*(
     gitHubItem = nimkit.newMenuItem(
       "Show GitHub Issues and PRs", nimkit.actionSelector(KosmoShowGitHubAction)
     )
-    claudeItem = nimkit.newMenuItem(
-      "Show Claude Sessions", nimkit.actionSelector(KosmoShowClaudeAction)
+    agentItem = nimkit.newMenuItem(
+      "Show Agent Sessions", nimkit.actionSelector(KosmoShowAgentAction)
     )
     stickyItem =
       nimkit.newMenuItem("New Sticky Note", nimkit.actionSelector(KosmoNewStickyAction))
@@ -2452,8 +2466,8 @@ proc newKosmoApplication*(
   gitDiffItem.validates = false
   gitHubItem.identifier = KosmoShowGitHubAction
   gitHubItem.validates = false
-  claudeItem.identifier = KosmoShowClaudeAction
-  claudeItem.validates = false
+  agentItem.identifier = KosmoShowAgentAction
+  agentItem.validates = false
   stickyItem.identifier = KosmoNewStickyAction
   stickyItem.validates = false
   saveItem.identifier = KosmoSaveAction
@@ -2469,7 +2483,7 @@ proc newKosmoApplication*(
   discard fileMenu.add(showTerminalItem)
   discard fileMenu.add(gitDiffItem)
   discard fileMenu.add(gitHubItem)
-  discard fileMenu.add(claudeItem)
+  discard fileMenu.add(agentItem)
   discard fileMenu.add(stickyItem)
   fileMenu.addSeparator()
   discard fileMenu.add(saveItem)
@@ -2592,7 +2606,7 @@ proc newKosmoApplication*(
   result.synchronizeKosmoMenuBindings()
   for item in [
     newItem, openItem, openProjectItem, quickOpenItem, terminalItem, showTerminalItem,
-    gitDiffItem, gitHubItem, claudeItem, stickyItem, saveItem, closeTabItem,
+    gitDiffItem, gitHubItem, agentItem, stickyItem, saveItem, closeTabItem,
     closeWindowItem,
   ]:
     item.target = manager
@@ -2982,17 +2996,20 @@ proc openCliRequest(
       result.errors.add error.msg
     result.delivered = true
     return
-  if request.kind == kcrClaudeEvent:
+  if request.kind in {kcrClaudeEvent, kcrCodexEvent}:
     let event =
       try:
-        parseClaudeHookEvent(request.claudeEvent)
+        (
+          if request.kind == kcrClaudeEvent: parseClaudeHookEvent(request.claudeEvent)
+          else: parseAgentHookEvent(request.agentEvent, apCodex)
+        )
       except ValueError as error:
         result.errors.add error.msg
         result.delivered = true
         return
     for frontend in manager.frontends:
       if not frontend.xClosed:
-        frontend.deliverClaudeHookEvent(event)
+        frontend.deliverAgentHookEvent(event)
     result.delivered = true
     return
   if request.kind == kcrOpenStdin:

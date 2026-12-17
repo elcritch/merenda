@@ -1233,7 +1233,7 @@ proc retainedFonts(arrangement: GlyphArrangement): seq[FontRef] =
 
 proc finishLayout(
     manager: TextLayoutManager,
-    arrangement: sink GlyphArrangement,
+    arrangement: sink ConstPtr[GlyphArrangement],
     snapshot: sink TextLayoutSnapshot,
     fontRefs: sink seq[FontRef],
     snapshotThreadId = 0,
@@ -1243,7 +1243,7 @@ proc finishLayout(
     oldUsedRect = manager.xSnapshot.usedRect
     oldContentSize = manager.xSnapshot.contentSize
   manager.xFontRefs = fontRefs
-  manager.xSharedLayout = shareGlyphArrangement(move arrangement)
+  manager.xSharedLayout = move arrangement
   manager.xMutableLayout = GlyphArrangement()
   manager.xSnapshot = snapshot
   manager.xLayoutMatchesStorage = true
@@ -1270,6 +1270,26 @@ proc finishLayout(
   if oldUsedRect != manager.xSnapshot.usedRect or
       oldContentSize != manager.xSnapshot.contentSize:
     emit manager.layoutGeometryDidChange(oldUsedRect, oldContentSize, manager.xSnapshot)
+
+proc adoptPreparedLayout*(manager, prepared: TextLayoutManager): bool =
+  ## Commit a worker-built arrangement only when it still describes this view.
+  ## The immutable glyph data can be shared without copying or reshaping it.
+  if prepared.isNil or not prepared.hasValidLayout() or
+      not prepared.hasLayoutForCurrentStorage() or prepared.xSharedLayout.isNil or
+      manager.xTextStorage != prepared.xTextStorage or
+      manager.effectiveContainers() != prepared.effectiveContainers() or
+      manager.xTextStyle != prepared.xTextStyle or
+      manager.xAlignment != prepared.xAlignment or
+      currentTextHintingRevision() != prepared.xTextHintingRevision or
+      not manager.xDelegate.isNil or not (manager.xBackend of FigDrawTextTypesetter):
+    return
+  manager.xLayoutRect = prepared.xLayoutRect
+  manager.xTextHintingRevision = prepared.xTextHintingRevision
+  manager.finishLayout(
+    prepared.xSharedLayout, prepared.xSnapshot, prepared.xFontRefs,
+    prepared.xSnapshotThreadId,
+  )
+  true
 
 proc startBackgroundTextLayout(manager: TextLayoutManager) =
   if manager.xPendingBackgroundGeneration != 0:
@@ -1373,7 +1393,7 @@ proc completeBackgroundTextLayout(
   var fontRefs = layoutResult.arrangement.retainedFonts()
   if layoutResult.snapshotThreadId != 0 and manager.xDelegate.isNil:
     manager.finishLayout(
-      move layoutResult.arrangement,
+      shareGlyphArrangement(move layoutResult.arrangement),
       move layoutResult.snapshot,
       move fontRefs,
       layoutResult.snapshotThreadId,
@@ -1388,7 +1408,9 @@ proc completeBackgroundTextLayout(
     var
       snapshot = manager.snapshotFromCurrentLayout()
       arrangement = move manager.xMutableLayout
-    manager.finishLayout(move arrangement, move snapshot, move fontRefs)
+    manager.finishLayout(
+      shareGlyphArrangement(move arrangement), move snapshot, move fontRefs
+    )
 
 when defined(merendaTests):
   proc deliverBackgroundLayoutResultForTest*(
@@ -1413,7 +1435,9 @@ proc defaultUpdateLayout(manager: TextLayoutManager) =
     request = manager.layoutRequest()
     layout = manager.xBackend.layoutText(request)
   manager.xLayoutRect = request.effectiveContainers().virtualLayoutRect()
-  manager.finishLayout(layout.arrangement, layout.snapshot, layout.fontRefs)
+  manager.finishLayout(
+    shareGlyphArrangement(layout.arrangement), layout.snapshot, layout.fontRefs
+  )
 
 proc updateLayout*(manager: TextLayoutManager) =
   manager.lmUpdate()

@@ -8,7 +8,7 @@ from sigils/hom import findFirst, get
 import sigils/selectors
 
 import ../accessibility/accessibilityprotocols
-import ./controls
+import ./[buttondrawing, controls]
 import ../drawing
 import ../core/events
 import ../responder/keybindings
@@ -77,6 +77,8 @@ type
     xPresentedNatively: bool
 
   PopupMenuButton* = ref object of Control
+    ## Assign a target and action for a split button. The title performs the
+    ## primary action and the arrow opens the menu.
     xTitle: string
     xMenu: Menu
     xPopupList: PopupListView
@@ -249,13 +251,18 @@ protocol PopupMenuButtonAccessibility of AccessibilityProtocol:
     true
 
   method accessibilityActionNames(button: PopupMenuButton): seq[string] =
-    @[AccessibilityActionShowMenu]
+    if not button.target().isNil:
+      result.add AccessibilityActionPress
+    result.add AccessibilityActionShowMenu
 
   method accessibilityPerformAction(button: PopupMenuButton, action: string): bool =
-    if action != AccessibilityActionShowMenu or not button.enabled():
+    if not button.enabled():
       return false
-    button.openPopup()
-    true
+    if action == AccessibilityActionPress and not button.target().isNil:
+      return button.sendAction()
+    if action == AccessibilityActionShowMenu:
+      button.openPopup()
+      return true
 
 protocol MenuBarAccessibility of AccessibilityProtocol:
   method accessibilityRole(menuBar: MenuBar): AccessibilityRole =
@@ -1810,8 +1817,48 @@ proc drawPopupButtonArrow(
     arrowColor,
   )
 
+func splitMenuArrowRect(bounds: Rect): Rect =
+  let width = min(26.0'f32, bounds.size.width / 2)
+  rect(bounds.maxX - width, bounds.minY, width, bounds.size.height)
+
+proc drawSplitMenuButton(button: PopupMenuButton, context: DrawContext) =
+  let
+    bounds = button.bounds
+    states = button.widgetStateSet()
+    style = context.appearance.resolveButtonStyle(
+      controlStyle(srButton, states, id = button.styleId, classes = button.styleClasses)
+    )
+    face = bounds.offsetRect(style.faceOffset.width, style.faceOffset.height)
+    faceFrame = context.renderRectFor(face)
+    arrow = bounds.splitMenuArrowRect()
+    body = rect(bounds.minX, bounds.minY, arrow.minX - bounds.minX, bounds.size.height)
+  context.drawPushButtonFace(faceFrame, style, states)
+  if button.isFocusVisible:
+    context.addFocusRing(faceFrame, style.buttonFaceBox(faceFrame))
+  context.drawPushButtonCaption(button.title(), style.buttonTextRect(body), style)
+
+  let
+    x = arrow.minX + style.faceOffset.width
+    y = face.minY + face.size.height / 2
+    centerX = x + arrow.size.width / 2
+    ink = style.text.color
+    separator = fill(color(ink.r, ink.g, ink.b, ink.a * 0.30'f32))
+    chevron = fill(ink)
+  context.addRenderLine(
+    initPoint(x, face.minY + 6), initPoint(x, face.maxY - 6), separator, 1
+  )
+  context.addRenderLine(
+    initPoint(centerX - 3.5, y - 1.5), initPoint(centerX, y + 2), chevron, 1.4
+  )
+  context.addRenderLine(
+    initPoint(centerX, y + 2), initPoint(centerX + 3.5, y - 1.5), chevron, 1.4
+  )
+
 protocol PopupMenuButtonDrawing of ViewDrawingProtocol:
   method draw(button: PopupMenuButton, context: DrawContext) =
+    if not button.target().isNil:
+      button.drawSplitMenuButton(context)
+      return
     let states = button.widgetStateSet()
     let isPullDown = button.hasStyleClass("pullDown")
     if not isPullDown:
@@ -1935,6 +1982,9 @@ protocol PopupMenuButtonEvents of ResponderEventProtocol:
         if button.popupOpen():
           button.closePopup()
         else:
+          if not button.target().isNil and
+              not button.bounds.splitMenuArrowRect().contains(event.location):
+            return button.sendAction()
           button.xOptionDown = kmOption in event.modifiers
           button.openPopup()
       return true
@@ -1954,6 +2004,8 @@ protocol PopupMenuButtonEvents of ResponderEventProtocol:
         root.closePopup()
       true
     of keyEnter, keyArrowDown:
+      if event.key == keyEnter and not button.target().isNil:
+        return button.enabled() and button.sendAction()
       button.xOptionDown = kmOption in event.modifiers
       button.openPopup()
       true
@@ -1973,7 +2025,11 @@ protocol PopupMenuButtonEvents of ResponderEventProtocol:
 protocol PopupMenuButtonStyleLayout of ViewLayoutProtocol:
   method layoutStyleContext(button: PopupMenuButton): StyleContext =
     controlStyle(
-      if button.hasStyleClass("pullDown"): srMenuBarItem else: srComboBox,
+      (
+        if not button.target().isNil: srButton
+        elif button.hasStyleClass("pullDown"): srMenuBarItem
+        else: srComboBox
+      ),
       button.widgetStateSet(),
       id = button.styleId,
       classes = button.styleClasses,

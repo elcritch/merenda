@@ -4,6 +4,9 @@
   --compact-button-tint-rgb: 199, 110, 125;
   --accent: rgba(88%, 30%, 52%, 0.92);
   --accent-pressed: rgba(255, 62%, 36%, 0.88);
+  --reader-text-color: #f5e6ef;
+  --reader-link-color: #ff94c7;
+  --reader-code-color: #ffc18a;
   --button-border-color: rgba(255, 58%, 102, 0.78);
   --button-border-color-accent: rgba(92%, 32%, 54%, 0.86);
   --button-border-color-accent-highlighted: rgba(255, 78%, 42%, 0.92);
