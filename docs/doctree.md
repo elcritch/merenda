@@ -122,8 +122,31 @@ flowchart TD
 ```
 
 For example, `nodes[3]` has `textStart = 8` and `textLen = 3`. Reading
-bytes 8 through 10 gives `Nim`. Its parent, the emphasis node at index 2,
-gets its content from that child and stores no text of its own.
+bytes 8 through 10 gives `Nim`.
+
+**Where are `nodes[0]` and `nodes[2]`?** They describe the paragraph and
+the emphasis inside it. Both have `textLen = 0`. Their `span` fields tell
+us which nodes belong to each element. The arrows below follow array order,
+and the nested boxes show the two spans.
+
+```mermaid
+flowchart LR
+  subgraph Para["Paragraph · span 5"]
+    P["nodes[0] · p"] --> H("1 · Hi␣")
+    subgraph Em["Emphasis · span 2"]
+      E["nodes[2] · em"] --> N("3 · Nim")
+    end
+    H --> E
+    N --> X("4 · !")
+  end
+  X --> R["5 · hr"]
+  classDef bytes fill:#d5f5ec,stroke:#167563,color:#104c41
+  class H,N,X bytes
+```
+
+`chunk.innerText(2)` reads just the text at index 3, giving `"Nim"`.
+`chunk.innerText(0)` joins the runs at 1, 3 and 4 to get `"Hi Nim!"`.
+The horizontal rule at index 5 falls outside both spans.
 
 ### How a flat array represents nesting
 
