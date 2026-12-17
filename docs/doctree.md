@@ -42,23 +42,55 @@ flowchart TD
   T --> A["Anchor index"]
   C --> C0["Chunk 0"]
   C --> C1["Chunk 1"]
-  C0 --> B["Text buffer"]
-  C0 --> N["Nodes"]
-  C0 --> D["Attributes"]
-  C0 --> S["Atoms"]
+  A -->|hello| P["DocPos(0, 0)"]
   classDef model fill:#d5f5ec,stroke:#167563,color:#104c41
   class T,C0 model
 ```
 
-The diagram expands the first of two chunks. Each **`DocChunk`** owns a
-flat array of nodes, a text buffer, a table of attributes and a table of
-reusable strings called *atoms*. Once the builder finishes a chunk, its
-contents are immutable. The parse worker and UI can share the same storage.
+Here the anchor `hello` refers to the first node in chunk 0. To read that
+node, we only need the data in that chunk. Each **`DocChunk`** has its own
+node array, attribute table, text buffer and table of reusable strings
+called *atoms*. Once the builder finishes a chunk, its contents are immutable.
+The parse worker and UI can share the same storage.
+
+The four fields that hold a chunk's content look like this in simplified Nim.
+
+```nim
+DocChunkData = object
+  nodes: seq[DocNode]
+  attrs: seq[DocAttr]
+  atoms: seq[ImmStr]
+  text: string
+```
+
+Inside chunk 0, each arrow leads from a record to the data it references.
+The links are integer indexes or byte ranges.
+
+```mermaid
+flowchart TD
+  subgraph Chunk["Chunk 0 · DocChunkData"]
+    D["Attribute table"] -->|node| N["Node array"]
+    N -->|textStart + textLen| B["Text buffer"]
+    D -->|valueStart + valueLen| B
+    D -->|valueStart| S["Atom table"]
+    D -->|name| S
+  end
+  classDef bytes fill:#d5f5ec,stroke:#167563,color:#104c41
+  classDef atom fill:#fff0cd,stroke:#ac671b,color:#693906
+  class B bytes
+  class S atom
+```
 
 A **`DocNode`** represents one element or one run of text. A paragraph can
 have several children, including text and emphasis. The emphasis can in turn
 have a text child of its own. A node with no parent in the chunk is a *root*.
 A chunk can contain several roots.
+
+Each **`DocAttr`** stores the index of its owner in `node`. Its value kind
+determines which arrow to follow from `valueStart`. For `davText`, read
+`valueLen` bytes starting there in the same buffer that holds the text runs.
+For `davAtom`, look up that index in the atom table. A custom attribute
+(`dakOther`) also uses the atom table for its `name`.
 
 ### Inside one chunk
 
