@@ -126,20 +126,21 @@ bytes 8 through 10 gives `Nim`.
 
 **Where are `nodes[0]` and `nodes[2]`?** They describe the paragraph and
 the emphasis inside it. Both have `textLen = 0`. Their `span` fields tell
-us which nodes belong to each element. The arrows below follow array order,
-and the nested boxes show the two spans.
+us which nodes belong to each element. In the diagram, `N[i]` means
+`chunk.data.nodes[i]`. The arrows follow array order, and the nested boxes
+show the two spans.
 
 ```mermaid
 flowchart LR
   subgraph Para["Paragraph · span 5"]
-    P["nodes[0] · p"] --> H("1 · Hi␣")
+    P["N[0]<br/>p"] --> H("N[1]<br/>Hi␣")
     subgraph Em["Emphasis · span 2"]
-      E["nodes[2] · em"] --> N("3 · Nim")
+      E["N[2]<br/>em"] --> N("N[3]<br/>Nim")
     end
     H --> E
-    N --> X("4 · !")
+    N --> X("N[4]<br/>!")
   end
-  X --> R["5 · hr"]
+  X --> R["N[5]<br/>hr"]
   classDef bytes fill:#d5f5ec,stroke:#167563,color:#104c41
   class H,N,X bytes
 ```
