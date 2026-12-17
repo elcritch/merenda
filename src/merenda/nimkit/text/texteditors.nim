@@ -279,7 +279,10 @@ proc measuredText(
     canReuseLayout =
       manager.usesBackgroundLayout() and
       (manager.hasValidLayout() or manager.isBackgroundLayoutPending())
-  editor.xTextView.textContainer = measuringContainer
+  # Synchronous measurement uses measuringRect directly. Installing a temporary
+  # height on the live view would invalidate its layout again after every draw.
+  if manager.usesBackgroundLayout():
+    editor.xTextView.textContainer = measuringContainer
   if canReuseLayout:
     let snapshot = manager.layoutSnapshot()
     result = (snapshot.contentSize, storage.len > 0)

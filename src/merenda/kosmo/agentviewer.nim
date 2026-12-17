@@ -29,6 +29,7 @@ const
   ChatHistoryAnimationDuration = initDuration(milliseconds = 200)
   ChatToolbarHeight = 44.0'f32
   ComposerDividerThickness = 6.0'f32
+  ComposerVerticalGap = 6.0'f32
   MinimumComposerHeight = 32.0'f32
   MinimumTranscriptHeight = 100.0'f32
   ComposerFooterHeight = 44.0'f32
@@ -515,8 +516,15 @@ proc toggleChatHistory(panel: KosmoAgentPanel) =
   panel.needsLayout = true
 
 proc layoutHistory(panel: KosmoAgentPanel, frame: Rect) =
+  let split = panel.chatSplit
+  # Only collapse on crossing the threshold. The button can still open history
+  # while narrow, and an explicitly hidden sidebar stays hidden when widened.
+  if split.frame().size.width >= ChatSplitMinimumWidth and
+      frame.size.width < ChatSplitMinimumWidth:
+    if panel.historyVisibility == chShown:
+      panel.historyVisibility = chAutomatic
+    panel.stopHistoryAnimation()
   let
-    split = panel.chatSplit
     wantsOpen = panel.wantsHistory()
     animating = panel.historyAnimation.isRunning()
     hide = not wantsOpen and not animating
@@ -1406,10 +1414,10 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
       split = panel.composerSplit
       bounds = pane.bounds()
       available = max(0.0'f32, bounds.size.height - ComposerDividerThickness)
-      footer =
-        ComposerFooterHeight + panel.pendingPromptRowHeight() +
+      reservedHeight =
+        ComposerVerticalGap + ComposerFooterHeight + panel.pendingPromptRowHeight() +
         (if bounds.size.width.compactComposer(): ComposerExtraRowHeight else: 0.0'f32)
-      minComposer = footer + MinimumComposerHeight
+      minComposer = reservedHeight + MinimumComposerHeight
     split.setPaneSizeLimits(
       0, min(MinimumTranscriptHeight, max(0.0'f32, available - minComposer))
     )
@@ -1421,7 +1429,7 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
         MinimumComposerHeight,
         74.0'f32,
       )
-      split.setPositionOfDivider(0, available - footer - initialHeight)
+      split.setPositionOfDivider(0, available - reservedHeight - initialHeight)
       panel.initialComposerDividerSet = true
 
 protocol ChatComposerLayout of ViewLayoutProtocol:
@@ -1454,7 +1462,9 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
       labelX = (if compact: inset else: effortX + effortWidth + gap)
       labelWidth = max(0.0'f32, actionX - gap - labelX)
       pendingHeight = panel.pendingPromptRowHeight()
-      height = max(0.0'f32, settingsY - 6 - pendingHeight)
+      # Leave room for the focus ring below the clipped pane's divider.
+      editorY = ComposerVerticalGap + pendingHeight
+      height = max(0.0'f32, settingsY - ComposerVerticalGap - editorY)
     panel.queueButton.setFrameFromLayout(rect(actionX, rowY, followWidth, 28))
     panel.steerButton.setFrameFromLayout(rect(actionX, rowY, followWidth, 28))
     panel.modelButton.setFrameFromLayout(rect(inset, settingsY, modelWidth, 28))
@@ -1465,12 +1475,12 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
         if not button.isHidden:
           let width = min(74.0'f32, composerWidth * 0.20'f32)
           x -= width
-          button.setFrameFromLayout(rect(x, 0, width, 28))
+          button.setFrameFromLayout(rect(x, ComposerVerticalGap, width, 28))
           x -= gap
       panel.pendingButton.setFrameFromLayout(
-        rect(inset, 0, max(0.0'f32, x - inset), 28)
+        rect(inset, ComposerVerticalGap, max(0.0'f32, x - inset), 28)
       )
-    panel.composer.setFrameFromLayout(rect(inset, pendingHeight, composerWidth, height))
+    panel.composer.setFrameFromLayout(rect(inset, editorY, composerWidth, height))
     panel.composerLabel.hidden = labelWidth < 64
     panel.composerLabel.setFrameFromLayout(rect(labelX, rowY, labelWidth, 28))
     panel.sendButton.setFrameFromLayout(rect(right - sendWidth, rowY, sendWidth, 28))
@@ -1916,6 +1926,7 @@ proc newKosmoAgentPanel*(
   result.modelButton.accessibilityIdentifier = "kosmo.agent.model"
   result.effortButton.accessibilityIdentifier = "kosmo.agent.effort"
   result.spinnerAnimation = newAnimation(initDuration(seconds = 1), loopCount = -1)
+  result.spinnerAnimation.cadence = spinnerCadence()
   result.spinnerAnimation.connect(progressChanged, result, advanceSpinners)
   result.connect(viewWillMoveToWindow, result, moveSpinner)
   result.historyButton.accessibilityIdentifier = "kosmo.agent.history"
@@ -1963,6 +1974,7 @@ proc newKosmoAgentPanel*(
   ]:
     result.addSubview(view)
   discard result.workingIndicator.withProtocol(StopIndicatorHitTesting)
+  result.workingIndicator.addStyleClass("button-spinner")
   result.sendButton.addSubview(result.workingIndicator)
   result.pendingButton.accessibilityIdentifier = "kosmo.agent.pending"
   result.pendingButton.toolTip = "Select a pending prompt to edit or remove"

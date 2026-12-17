@@ -123,9 +123,10 @@ suite "Kosmo":
     frontend.window.setContentView(frontend.contentView)
     frontend.contentView.frame = rect(0, 0, 760, 520)
     frontend.contentView.layoutSubtreeIfNeeded()
-    frontend.splitView.setPositionOfDivider(0, 128.0'f32)
+    frontend.splitView.setPositionOfDivider(0, 187.0'f32)
     frontend.contentView.layoutSubtreeIfNeeded()
     let
+      clock = frontend.window.animationScheduler()
       chosenWidth = frontend.sidebarPane.frame().size.width
       bar = frontend.statusLabel.superview()
       accent = frontend.window.effectiveAppearance().resolveColor(
@@ -142,6 +143,23 @@ suite "Kosmo":
     check not findButton.hasAccentIndicator(accent)
     check not frontend.splitView.isPaneCollapsed(0)
     require frontend.window.clickAt(filesPoint)
+    clock.tick(initDuration(milliseconds = 100))
+    frontend.contentView.layoutSubtreeIfNeeded()
+    let halfway = frontend.sidebarPane.frame().size.width
+    check abs(halfway - chosenWidth / 2) < 1
+    check frontend.sidebarPane.splitView.frame().size.width == chosenWidth
+    check not fileButton.hasAccentIndicator(accent)
+
+    # Reversing mid-slide should resume at the current width.
+    require frontend.window.clickAt(filesPoint)
+    frontend.contentView.layoutSubtreeIfNeeded()
+    check abs(frontend.sidebarPane.frame().size.width - halfway) < 1
+    clock.tick(initDuration(milliseconds = 250))
+    frontend.contentView.layoutSubtreeIfNeeded()
+    check abs(frontend.sidebarPane.frame().size.width - chosenWidth) < 0.01'f32
+
+    require frontend.window.clickAt(filesPoint)
+    clock.tick(initDuration(milliseconds = 250))
     frontend.contentView.layoutSubtreeIfNeeded()
     check frontend.splitView.isPaneCollapsed(0)
     check frontend.sidebarPane.frame().size.width == 0.0'f32
@@ -149,15 +167,21 @@ suite "Kosmo":
     check not fileButton.hasAccentIndicator(accent)
     check not findButton.hasAccentIndicator(accent)
     require frontend.window.clickAt(findPoint)
+    clock.tick(initDuration(milliseconds = 250))
     frontend.contentView.layoutSubtreeIfNeeded()
     check not frontend.splitView.isPaneCollapsed(0)
     check frontend.sidebarTabs.selectedIndex == 1
     check abs(frontend.sidebarPane.frame().size.width - chosenWidth) < 0.01'f32
     check findButton.hasAccentIndicator(accent)
     require frontend.window.clickAt(findPoint)
+    clock.tick(initDuration(milliseconds = 250))
     frontend.contentView.layoutSubtreeIfNeeded()
     check frontend.splitView.isPaneCollapsed(0)
     require frontend.showFileExplorer()
+    clock.tick(initDuration(milliseconds = 100))
+    frontend.contentView.layoutSubtreeIfNeeded()
+    check abs(frontend.sidebarPane.frame().size.width - chosenWidth / 2) < 1
+    clock.tick(initDuration(milliseconds = 150))
     frontend.contentView.layoutSubtreeIfNeeded()
     check not frontend.splitView.isPaneCollapsed(0)
     check frontend.sidebarTabs.selectedIndex == 0

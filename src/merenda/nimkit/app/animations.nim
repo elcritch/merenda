@@ -37,6 +37,7 @@ type
 
   AnimationCadence* = object
     kind*: AnimationCadenceKind
+    sharedFrameStride*: uint16
     interval*: Duration
 
   AnimationDeadlineKind* = enum
@@ -157,6 +158,31 @@ func intervalCadence*(interval: Duration): AnimationCadence =
 
 func eventCadence*(): AnimationCadence =
   AnimationCadence(kind: ackEvents)
+
+func sharedEventCadence*(): AnimationCadence =
+  ## Batch marks and loop boundaries of indefinite animations on the shared
+  ## 12 Hz clock. No wakeups are scheduled between events.
+  AnimationCadence(kind: ackEvents, sharedFrameStride: 1)
+
+func sharedFrameCadence*(every: uint16 = 1): AnimationCadence =
+  ## Run a visual loop every N frames of the shared 12 Hz clock. For example,
+  ## every = 6 schedules two updates per second, even with faster animations.
+  doAssert every > 0
+  AnimationCadence(
+    kind: ackInterval,
+    sharedFrameStride: every,
+    interval:
+      initDuration(nanoseconds = every.int64 * 1_000_000_000 div SharedAnimationRate),
+  )
+
+func frameDelay(ticks: int64, stride: uint16 = 1): Duration =
+  # Round up to the next grid boundary. Computing each boundary from the clock
+  # avoids accumulating error from the fractional length of a 12 Hz frame.
+  let
+    cycle = stride.int64 * 1_000_000_000
+    offset = floorMod(ticks, cycle)
+    frame = (offset * SharedAnimationRate + cycle - 1) div cycle
+  initDuration(nanoseconds = frame * cycle div SharedAnimationRate - offset)
 
 func earlierDeadline(
     current: Option[AnimationDeadline], candidate: AnimationDeadline
@@ -649,7 +675,16 @@ proc baseNextDeadline(
       AnimationDeadline(time: nextAlignedTime(after, frameInterval), kind: adkCadence)
     )
   of ackInterval:
-    if animation.xCadence.interval.inNanoseconds > 0:
+    if animation.xCadence.sharedFrameStride > 0:
+      let next = after + initDuration(nanoseconds = 1)
+      result = some(
+        AnimationDeadline(
+          time:
+            next + frameDelay(next.inNanoseconds, animation.xCadence.sharedFrameStride),
+          kind: adkCadence,
+        )
+      )
+    elif animation.xCadence.interval.inNanoseconds > 0:
       result = result.earlierDeadline(
         AnimationDeadline(
           time: nextAlignedTime(after, animation.xCadence.interval), kind: adkCadence
@@ -1255,8 +1290,12 @@ proc syncSchedule(
   schedule.anchorTime = animation.rawCurrentTime()
   schedule.observedState = state
 
-proc scheduleTime(schedule: AnimationSchedule, animationTime: Duration): MonoTime =
-  schedule.anchor + (animationTime - schedule.anchorTime)
+proc scheduleTime(
+    schedule: AnimationSchedule, animation: Animation, animationTime: Duration
+): MonoTime =
+  result = schedule.anchor + (animationTime - schedule.anchorTime)
+  if animation.xCadence.sharedFrameStride > 0 and animation.xLoopCount < 0:
+    result = result + frameDelay(result.ticks)
 
 proc currentScheduleTime(schedule: AnimationSchedule, now: MonoTime): Duration =
   let elapsed = now - schedule.anchor
@@ -1377,7 +1416,8 @@ proc nextDeadline*(scheduler: AnimationScheduler, now: MonoTime): Option[MonoTim
       animation.nextDeadline(animation.rawCurrentTime(), scheduler.frameInterval)
     if deadline.isNone:
       continue
-    let candidate = scheduler.xSchedules[index].scheduleTime(deadline.get().time)
+    let candidate =
+      scheduler.xSchedules[index].scheduleTime(animation, deadline.get().time)
     if result.isNone or candidate < result.get():
       result = some(candidate)
 
@@ -1403,7 +1443,7 @@ proc advance*(scheduler: AnimationScheduler, now: MonoTime): int {.discardable.}
     let deadline =
       animation.nextDeadline(animation.rawCurrentTime(), scheduler.frameInterval)
     if deadline.isNone or
-        scheduler.xSchedules[index].scheduleTime(deadline.get().time) > now:
+        scheduler.xSchedules[index].scheduleTime(animation, deadline.get().time) > now:
       inc index
       continue
 

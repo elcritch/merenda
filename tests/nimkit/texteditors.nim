@@ -72,6 +72,16 @@ proc clickComboItem(demo: TextEditorDemo, index: int): bool =
   result = demo.window.mouseUpAt(windowPoint)
 
 suite "nimkit text editors":
+  test "measuring an idle editor stops requesting frames after layout":
+    let editor = newTextEditor(frame = rect(0, 0, 260, 64), richText = false)
+    editor.minimumDocumentSize = initSize(0, 0)
+    for draft in ["", "A wrapped draft ".repeat(12)]:
+      editor.stringValue = draft
+      # Drawing can finish text layout and request a follow-up measurement.
+      discard editor.buildRenderScene()
+      discard editor.buildRenderScene()
+      check not editor.needsDisplayUpdateInSubtree()
+
   test "multiline edits and keyboard movement keep the insertion point in view":
     let
       editor = newTextEditor(frame = rect(0, 0, 260, 64))

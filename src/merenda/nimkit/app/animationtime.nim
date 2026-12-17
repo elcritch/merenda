@@ -3,6 +3,8 @@
 from std/times import Duration, initDuration
 from sigils/selectors import Selector
 
+const SharedAnimationRate* = 12
+
 type AnimationSetterSelector*[T] = Selector[T, tuple[]]
   ## Selects the property setter a property animation drives.
 

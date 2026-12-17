@@ -8,7 +8,7 @@
 ##
 ## A node's subtree is the `span` nodes starting at it: its first child is the
 ## next node, and each child's next sibling follows that child's subtree.
-## See `docs/document-model.md` for the design.
+## See `docs/doctree.md` for an illustrated walkthrough.
 
 import std/[hashes, options, strutils, unicode]
 

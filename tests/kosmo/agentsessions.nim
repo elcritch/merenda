@@ -182,6 +182,42 @@ suite "Agent sessions":
     check panel.markdownView.frame().size.width >= 360
     check panel.historyButton.toolTip == "Hide chat history"
 
+  test "shrinking the chat collapses manually reopened history even during a slide":
+    let
+      window = newWindow("Resize chat history", frame = rect(0, 0, 1000, 600))
+      panel = newKosmoAgentPanel("/work", reads = false)
+      clock = window.animationScheduler()
+    defer:
+      panel.close()
+      window.close()
+    window.setContentView(panel)
+    panel.layoutSubtreeIfNeeded()
+    panel.chatSplit.setPositionOfDivider(0, 300)
+    panel.layoutSubtreeIfNeeded()
+
+    for elapsed in [250, 90]:
+      require panel.historyButton.sendAction()
+      clock.tick(initDuration(milliseconds = 250))
+      panel.layoutSubtreeIfNeeded()
+      require panel.chatList.isHiddenOrHasHiddenAncestor()
+      require panel.historyButton.sendAction()
+      clock.tick(initDuration(milliseconds = elapsed))
+      panel.frame = rect(0, 0, 740, 600)
+      panel.layoutSubtreeIfNeeded()
+      require not panel.chatList.isHiddenOrHasHiddenAncestor()
+
+      panel.frame = rect(0, 0, 739, 600)
+      panel.layoutSubtreeIfNeeded()
+      check panel.chatList.isHiddenOrHasHiddenAncestor()
+      check panel.historyButton.toolTip == "Show chat history"
+      check panel.markdownView.frame().size.width == 739
+      check clock.animationCount() == 0
+
+      panel.frame = rect(0, 0, 1000, 600)
+      panel.layoutSubtreeIfNeeded()
+      check not panel.chatList.isHiddenOrHasHiddenAncestor()
+      check abs(panel.chatSplit.positionOfDivider(0) - 300) < 1
+
   test "dragging the composer divider resizes the input and keeps its draft":
     let
       window = newWindow("Chat composer split", frame = rect(0, 0, 620, 560))
@@ -217,6 +253,8 @@ suite "Agent sessions":
     dragDivider(160)
     check panel.composer.frame().size.height < initialHeight
     check panel.composer.frame().size.height >= 31
+    # The scroll view draws its focus ring two points outside the editor.
+    check panel.composer.frame().minY >= 2
     check panel.composer.stringValue() == "An unfinished message"
 
   test "an open transcript follows interface changes independently of the preview palette":

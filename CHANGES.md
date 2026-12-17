@@ -1,5 +1,17 @@
 # Changes
 
+## 0.38.1
+
+- Idle text editors stop requesting redraws after layout settles. Kosmo's
+  chat and indexing spinners share a 12 Hz clock with cursor blinks. Text
+  cursors toggle every 11 steps by default and terminal cursors every 6.
+  Short transitions keep their usual frame rate.
+- Kosmo's Files and Find sidebar slides open and closed like chat history.
+  Click again mid-slide to reverse direction.
+- Chat history closes again when the pane shrinks below 740 points. The
+  composer shows its full focus ring, and DarkBSD uses the Stop button's
+  text color for its spinner so the dots stand out against the red background.
+
 ## 0.38.0
 
 - Kosmo opens [individual images](docs/kosmo-workspace.md#image-tabs) in

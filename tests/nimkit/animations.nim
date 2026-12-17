@@ -445,6 +445,56 @@ suite "NimKit animations":
     check animation.currentTime{} == 100.ms
     check scheduler.nextDeadline(startedAt + 100.ms).get() - startedAt == 125.ms
 
+  test "staggered spinners and a blinking caret share wakes without slowing transitions":
+    let
+      scheduler = newAnimationScheduler()
+      start = default(MonoTime)
+      first = newAnimation(1000.ms, loopCount = -1)
+      second = newAnimation(1000.ms, loopCount = -1)
+      terminal = newAnimation(1000.ms, loopCount = -1)
+      caret = newAnimation(sharedFrameCadence(every = 11).interval * 2, loopCount = -1)
+      transition = newAnimation(32.ms)
+    first.cadence = spinnerCadence()
+    second.cadence = spinnerCadence()
+    terminal.cadence = sharedFrameCadence(every = 6)
+    caret.cadence = sharedEventCadence()
+    caret.progressMarks = [0.5'f32]
+    check scheduler.startAnimationAt(first, start + 5.ms)
+    check scheduler.startAnimationAt(second, start + 37.ms)
+    check scheduler.startAnimationAt(terminal, start + 50.ms)
+    check scheduler.startAnimationAt(caret, start + 65.ms)
+    check scheduler.startAnimationAt(transition, start + 70.ms)
+    check scheduler.nextDeadline(start + 70.ms).get() == start + 86.ms
+    check scheduler.advance(start + 86.ms) == 1
+    check scheduler.advance(start + 102.ms) == 1
+    check transition.isStopped
+
+    var now = start + 102.ms
+    for step in 1 .. 66:
+      now = scheduler.nextDeadline(now).get()
+      check now ==
+        start + initDuration(nanoseconds = (step + 1).int64 * 1_000_000_000 div 12)
+      check scheduler.advance(now) == 2 + ord(step mod 6 == 0) + ord(step mod 11 == 0)
+      check int(first.progress{} * 12) == step mod 12
+      check int(second.progress{} * 12) == step mod 12
+    # A late frame skips missed steps instead of replaying them.
+    check scheduler.advance(start + 7555.ms) == 4
+    check scheduler.nextDeadline(start + 7555.ms).get() > start + 7555.ms
+
+  test "a spinner starting on the shared clock visits every dot without drift":
+    let
+      scheduler = newAnimationScheduler()
+      spinner = newAnimation(1000.ms, loopCount = -1)
+      start = default(MonoTime)
+    spinner.cadence = spinnerCadence()
+    require scheduler.startAnimationAt(spinner, start)
+    var now = start
+    for step in 1 .. 36:
+      now = scheduler.nextDeadline(now).get()
+      check scheduler.advance(now) == 1
+      check int(spinner.progress{} * 12) == step mod 12
+    check now == start + 3000.ms
+
   test "pause and sequential group deadlines do not create frame ticks":
     let
       scheduler = newAnimationScheduler(frameInterval = 16.ms)

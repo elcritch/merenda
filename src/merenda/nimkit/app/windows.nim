@@ -1527,14 +1527,23 @@ proc shouldBlinkInsertionPoint(window: Window, textView: TextView): bool =
     textView.insertionPointBlinkPeriod() > 0.0'f32
 
 proc insertionPointBlinkDuration(textView: TextView): Duration =
-  let milliseconds =
-    int64(max(1.0'f32, textView.insertionPointBlinkPeriod() * 2000.0'f32))
-  initDuration(milliseconds = milliseconds)
+  let
+    period = textView.insertionPointBlinkPeriod()
+    frames = period * SharedAnimationRate.float32
+  if frames >= 1 and frames <= high(uint16).float32 and frames == floor(frames):
+    # Avoid truncating fractional frame lengths to whole milliseconds.
+    return sharedFrameCadence(every = frames.uint16).interval * 2
+  initDuration(milliseconds = int64(max(1.0'f32, period * 2000.0'f32)))
 
 proc newCaretBlinkAnimation(textView: TextView): CaretBlinkAnimation =
   result = CaretBlinkAnimation(textView: textView)
   initAnimationFields(result, textView.insertionPointBlinkDuration(), loopCount = -1)
-  result.cadence = eventCadence()
+  # Preserve precise deadlines for periods shorter than one shared frame.
+  let period = result.duration div 2
+  result.cadence = (
+    if period >= sharedFrameCadence().interval: sharedEventCadence()
+    else: eventCadence()
+  )
   result.progressMarks = [0.5'f32]
   discard result.withProtocol(CaretBlinkAnimationProtocol)
 

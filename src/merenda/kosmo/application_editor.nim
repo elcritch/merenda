@@ -1259,6 +1259,7 @@ proc syncIndexProgress(
         duration = initDuration(milliseconds = 1000),
       )
       animation.loopCount = -1
+      animation.cadence = nimkit.spinnerCadence()
       bar.indexSpinnerAnimation = animation
       if bar.window() of nimkit.Window:
         discard nimkit.Window(bar.window()).startAnimation(animation)
@@ -3661,7 +3662,9 @@ protocol KosmoSidebarPaneLayout of nimkit.ViewLayoutProtocol:
           pane.splitView.positionOfDivider(0)
         else:
           pane.contextPanel.preferredHeight()
-    pane.splitView.setFrameFromLayout(bounds)
+    # Clip the full-width browser while the outer divider slides.
+    let width = (if pane.slideWidth > 0: pane.slideWidth else: bounds.size.width)
+    pane.splitView.setFrameFromLayout(nimkit.rect(0, 0, width, bounds.size.height))
     if bounds.size.height > 0 and (
       not pane.setInitialDivider or abs(previousHeight - bounds.size.height) > 0.001'f32
     ):
@@ -4072,13 +4075,23 @@ proc configureNimdexButton(bar: KosmoStatusBar, controller: KosmoDockController)
           editor.nimdexRequested()
         )
 
+proc sidebarSliding(content: KosmoContentView): bool =
+  not content.sidebarAnimation.isNil and content.sidebarAnimation.isRunning()
+
+proc sidebarVisible(frontend: KosmoApplication): bool =
+  if not frontend.hasFileBrowser():
+    return
+  if frontend.documentView.sidebarSliding():
+    return frontend.documentView.sidebarOpening
+  not frontend.splitView.isPaneCollapsed(0)
+
 proc syncSidebarButtons(frontend: KosmoApplication) =
   if frontend.isNil or frontend.documentView.isNil:
     return
   let bar = frontend.documentView.statusBar
   if bar.isNil or bar.fileButton.isNil:
     return
-  let visible = frontend.hasFileBrowser() and not frontend.splitView.isPaneCollapsed(0)
+  let visible = frontend.sidebarVisible()
   bar.fileButton.selected = visible and frontend.sidebarTabs.selectedIndex == 0
   bar.findButton.selected = visible and frontend.sidebarTabs.selectedIndex == 1
   bar.fileButton.toolTip = if bar.fileButton.selected: "Hide Files" else: "Show Files"
