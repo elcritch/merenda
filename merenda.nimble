@@ -1,4 +1,4 @@
-version       = "0.38.1"
+version       = "0.38.2"
 author        = "Jaremy Creechley"
 description   = "Nim-native UI toolkit"
 license       = "BSD-3-Clause"
@@ -12,7 +12,8 @@ requires "parsetoml >= 0.7.2"
 requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
-requires "gh:elcritch/figdraw >= 0.54.0 [siwin]"
+# FigDraw v0.54.1 on main (Metal drawable handoff).
+requires "gh:elcritch/figdraw#24d3da963af9dc02d5f34f177d1f45ba9e17fa8e [siwin]"
 # Release HarfNim's hinting caches when a background layout finishes.
 requires "gh:nimbase/harfnim >= 0.3.6"
 requires "gh:elcritch/harfbuzzy >= 0.8.5 [runtime]"
