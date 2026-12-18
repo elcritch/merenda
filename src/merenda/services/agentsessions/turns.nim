@@ -1,11 +1,14 @@
 ## Turn comparisons belong to the session worker. Never diff an old chat
 ## against the current checkout or use its transcript to choose a Git root.
-import std/[monotimes, options, tables, times]
+import std/[monotimes, options, strutils, tables, times]
 import ../git/workingdiff
 import ./[types, livechat]
 
 type
   DiffKey = tuple[chat: AgentKey, turn: string]
+  PromptAnchor = object
+    text, started, finished: string
+
   TurnTracker* = object
     before: WorkingSnapshot
     project: string
@@ -14,6 +17,8 @@ type
     observed: DiffKey
     nextCheck: MonoTime
     saved: OrderedTable[DiffKey, TurnDiff]
+    acpAnchors: Table[DiffKey, PromptAnchor]
+    current: PromptAnchor
     savedBytes: int
 
 proc remember(tracker: var TurnTracker, key: DiffKey, diff: TurnDiff) =
@@ -22,6 +27,7 @@ proc remember(tracker: var TurnTracker, key: DiffKey, diff: TurnDiff) =
   if key in tracker.saved:
     tracker.savedBytes -= tracker.saved[key].patch.len
     tracker.saved.del(key)
+    tracker.acpAnchors.del(key)
   if diff.patch.len > 0:
     tracker.saved[key] = diff
     tracker.savedBytes += diff.patch.len
@@ -32,11 +38,15 @@ proc remember(tracker: var TurnTracker, key: DiffKey, diff: TurnDiff) =
       break
     tracker.savedBytes -= tracker.saved[oldest].patch.len
     tracker.saved.del(oldest)
+    tracker.acpAnchors.del(oldest)
 
 proc beginTurn*(tracker: var TurnTracker, request: ChatRequest) =
   tracker.observed = (AgentKey.default, "")
   tracker.project = request.project
   tracker.provider = request.provider
+  tracker.current = PromptAnchor(
+    text: request.prompt, started: now().utc().format("yyyy-MM-dd'T'HH:mm:ss")
+  )
   tracker.local = true
   tracker.preview = false
   tracker.before = workingSnapshot(request.project)
@@ -59,7 +69,40 @@ proc progress*(tracker: var TurnTracker, update: var ChatUpdate) =
   if update.done:
     tracker.before = WorkingSnapshot()
     tracker.local = false
-    tracker.remember(((tracker.provider, update.sessionId), update.turnId), update.diff)
+    let key: DiffKey = ((tracker.provider, update.sessionId), update.turnId)
+    tracker.remember(key, update.diff)
+    if key in tracker.saved and key.turn.startsWith("acp-"):
+      tracker.current.finished = now().utc().format("yyyy-MM-dd'T'HH:mm:ss")
+      tracker.acpAnchors[key] = move tracker.current
+    tracker.current = PromptAnchor()
+
+proc reconcileAcpDiffs(tracker: var TurnTracker, session: AgentSession) =
+  ## ACP prompt completions lack native turn IDs. Re-key unambiguous matches
+  ## once the local transcript reports their persisted prompt and timestamp.
+  var matches: seq[tuple[source, target: DiffKey]]
+  for key, anchor in tracker.acpAnchors:
+    if key.chat != session.key:
+      continue
+    var match: string
+    for prompt in session.prompts:
+      if prompt.turnId.len == 0 or prompt.timestamp.len < 19 or
+          prompt.text != anchor.text:
+        continue
+      let written = prompt.timestamp[0 .. 18]
+      if written < anchor.started or written > anchor.finished:
+        continue
+      if match.len > 0 and match != prompt.turnId:
+        match = ""
+        break
+      match = prompt.turnId
+    if match.len > 0:
+      matches.add (key, (key.chat, match))
+  for (source, target) in matches:
+    # Moving a key can evict other old snapshots when the byte cap is tight.
+    if source in tracker.saved:
+      let diff = tracker.saved[source]
+      tracker.remember(source, TurnDiff())
+      tracker.remember(target, diff)
 
 proc observe*(
     tracker: var TurnTracker,
@@ -68,6 +111,7 @@ proc observe*(
     workingClaude: string,
 ) =
   ## Compare only a continuous observation of the selected external turn.
+  tracker.reconcileAcpDiffs(session)
   var active = session.activeTurn.get("")
   if session.provider == apClaude and workingClaude.len > 0 and
       session.id == workingClaude and session.prompts.len > 0:
