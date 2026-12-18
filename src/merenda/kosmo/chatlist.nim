@@ -17,7 +17,69 @@ type
 
   ChatRow = ref object of View
     title, detail: Label
+    badge: ProviderBadge
     spinner: ProgressIndicator
+
+  ProviderBadge* = ref object of View
+    ## Neutral provider mark drawn from lines. Product logos are trademarks,
+    ## and a font may lack symbol glyphs.
+    provider*: AgentProvider
+
+func providerColor*(provider: AgentProvider): Color =
+  case provider
+  of apClaude:
+    color(0.85, 0.47, 0.32, 1.0)
+  of apCodex:
+    color(0.22, 0.62, 0.68, 1.0)
+
+protocol ProviderBadgeDrawing of ViewDrawingProtocol:
+  method draw(badge: ProviderBadge, context: DrawContext) =
+    let
+      bounds = badge.bounds()
+      ink = fill(badge.provider.providerColor())
+      weight = 1.6'f32
+      cx = bounds.minX + bounds.size.width / 2
+      cy = bounds.minY + bounds.size.height / 2
+      r = min(bounds.size.width, bounds.size.height) / 2 - 1.5'f32
+    case badge.provider
+    of apClaude:
+      # An asterisk: three strokes through the center.
+      const offsets = [(0.0'f32, 1.0'f32), (0.866'f32, 0.5'f32), (0.866'f32, -0.5'f32)]
+      for (dx, dy) in offsets:
+        context.addRenderLine(
+          initPoint(cx - dx * r, cy - dy * r),
+          initPoint(cx + dx * r, cy + dy * r),
+          ink,
+          weight,
+        )
+    of apCodex:
+      # A shell prompt: a chevron and an underscore.
+      let left = cx - r
+      context.addRenderLine(
+        initPoint(left, cy - r * 0.8), initPoint(left + r * 0.9, cy), ink, weight
+      )
+      context.addRenderLine(
+        initPoint(left + r * 0.9, cy), initPoint(left, cy + r * 0.8), ink, weight
+      )
+      context.addRenderLine(
+        initPoint(cx + r * 0.1, cy + r * 0.8),
+        initPoint(cx + r, cy + r * 0.8),
+        ink,
+        weight,
+      )
+
+proc newProviderBadge*(provider: AgentProvider): ProviderBadge =
+  result = ProviderBadge(provider: provider)
+  result.initViewFields()
+  discard result.withProtocol(ProviderBadgeDrawing)
+  result.accessibilityIdentifier = "kosmo.agent.chat.provider"
+
+proc showProvider*(badge: ProviderBadge, provider: AgentProvider) =
+  badge.accessibilityLabel = $provider
+  badge.toolTip = $provider
+  if badge.provider != provider:
+    badge.provider = provider
+    badge.needsDisplay = true
 
 protocol ChatMetadataDrawing of ViewDrawingProtocol:
   method draw(label: Label, context: DrawContext) =
@@ -34,8 +96,9 @@ protocol ChatRowLayout of ViewLayoutProtocol:
     let size = cell.bounds().size
     let width = max(size.width - 18, 0)
     cell.title.setFrameFromLayout(rect(9, 2, width, 22))
+    cell.badge.setFrameFromLayout(rect(9, 27, 12, 12))
     # Reserve the trailing slot on the metadata line to keep labels stable.
-    cell.detail.setFrameFromLayout(rect(9, 24, max(0, width - 20), 18))
+    cell.detail.setFrameFromLayout(rect(26, 24, max(0, width - 37), 18))
     if not cell.spinner.isNil:
       cell.spinner.setFrameFromLayout(rect(size.width - 23, 26, 14, 14))
 
@@ -82,7 +145,8 @@ proc showWorking(cell: ChatRow, working: bool, phase: float32) =
 
 proc configureLabels(cell: ChatRow, entry: AgentSessionSummary) =
   cell.title.text = entry.chatTitle()
-  cell.detail.text = $entry.provider & " • " & entry.modified.displayTime()
+  cell.badge.showProvider(entry.provider)
+  cell.detail.text = entry.modified.displayTime()
   cell.toolTip = cell.title.text
 
 proc configure(cell: ChatRow, list: ChatList, row: int) =
@@ -109,12 +173,14 @@ protocol ChatListCells of TableViewDelegate:
   ): View =
     if row notin 0 ..< list.entries.len:
       return
-    let cell = ChatRow(title: newLabel(), detail: newLabel())
+    let cell =
+      ChatRow(title: newLabel(), detail: newLabel(), badge: newProviderBadge(apClaude))
     discard cell.detail.withProtocol(ChatMetadataDrawing)
     cell.initViewFields()
     discard cell.withProtocol(ChatRowLayout)
     cell.addSubview(cell.title)
     cell.addSubview(cell.detail)
+    cell.addSubview(cell.badge)
     cell.configure(list, row)
     result = cell
 

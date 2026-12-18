@@ -46,6 +46,38 @@ proc emitMessage(node: JsonNode, shared: bool) =
     echo line
   stdout.flushFile()
 
+proc waitForFile(path: string) =
+  let deadline = getMonoTime() + initDuration(seconds = 60)
+  while not fileExists(path) and getMonoTime() < deadline:
+    sleep(5)
+  if not fileExists(path):
+    quit(2)
+
+proc interruptClaude(accepted = true, resultFirst = false) =
+  let stop = readMessage(false)
+  doAssert stop{"request", "subtype"}.getStr() == "interrupt"
+  let interrupted = %*{
+    "type": "result",
+    "subtype": "error_during_execution",
+    "is_error": true,
+    "terminal_reason": "aborted_streaming",
+  }
+  if accepted and resultFirst:
+    emitMessage(interrupted, false)
+  emitMessage(
+    %*{
+      "type": "control_response",
+      "response": {
+        "subtype": (if accepted: "success" else: "error"),
+        "request_id": stop["request_id"],
+        "response": {"still_queued": []},
+      },
+    },
+    false,
+  )
+  if accepted and not resultFirst:
+    emitMessage(interrupted, false)
+
 if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     fileExists("agent-test-project"):
   let
@@ -69,7 +101,7 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     )
 
   var prompt, resume: string
-  var turnParams = newJObject()
+  var turnParams, threadParams = newJObject()
   if codex:
     if shared:
       upgrade()
@@ -77,7 +109,18 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     doAssert init["method"].getStr() == "initialize"
     reply(init, %*{})
     doAssert readMessage(shared)["method"].getStr() == "initialized"
-    let request = readMessage(shared)
+    var request = readMessage(shared)
+    if request["method"].getStr() in ["config/read", "model/list"]:
+      # A catalog probe asks for both and never opens a thread.
+      while true:
+        let name = "codex-" & request["method"].getStr().replace("/", "-") & ".json"
+        if fileExists(name):
+          reply(request, parseFile(name))
+        else:
+          send(%*{"id": request["id"], "error": {"message": "unsupported"}})
+        if request["method"].getStr() == "model/list":
+          quit(0)
+        request = readMessage(shared)
     if request["method"].getStr() in ["turn/steer", "turn/interrupt"]:
       writeFile("control.json", $request)
       if request["method"].getStr() == "turn/steer":
@@ -86,6 +129,7 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
         reply(request, %*{})
       quit(0)
     resume = request{"params", "threadId"}.getStr()
+    threadParams = request{"params"}
     if resume.len > 0 and not shared and fileExists("refuse-resume"):
       send(
         %*{
@@ -108,13 +152,30 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
       quit(1)
     reply(first, %*{"turn": {"id": "begin"}})
   else:
-    prompt = readMessage(false)["message"]["content"].getStr()
+    let first = readMessage(false)
+    if first{"type"}.getStr() == "control_request":
+      # A catalog probe sends only `initialize`.
+      if not fileExists("claude-models.json"):
+        quit(1)
+      send(
+        %*{
+          "type": "control_response",
+          "response": {
+            "subtype": "success",
+            "request_id": first["request_id"],
+            "response": {"models": parseFile("claude-models.json")},
+          },
+        }
+      )
+      quit(0)
+    prompt = first["message"]["content"].getStr()
   writeFile(
     "request.json",
     $(
       %*{
         "args": args,
         "turnParams": turnParams,
+        "threadParams": threadParams,
         "prompt": prompt,
         "directory": home,
         "pid": getCurrentProcessId(),
@@ -154,8 +215,73 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
       },
     )
     notify("item/completed", %*{"type": "agentMessage", "text": "First paragraph"})
+    if prompt == "needs approval":
+      # The thread had generated 3,800 tokens before this turn.
+      send(
+        %*{
+          "method": "thread/tokenUsage/updated",
+          "params": {
+            "threadId": thread,
+            "turnId": "begin",
+            "tokenUsage":
+              {"total": {"outputTokens": 5000}, "last": {"outputTokens": 1200}},
+          },
+        }
+      )
+      send(
+        %*{
+          "id": 77,
+          "method": "item/commandExecution/requestApproval",
+          "params": {
+            "threadId": thread,
+            "turnId": "begin",
+            "itemId": "live",
+            "command": "touch approved.txt",
+            "reason": "Write outside the sandbox",
+            "startedAtMs": 0,
+          },
+        }
+      )
+      writeFile("approval.json", $readMessage(shared))
   else:
-    echo $(%*{"type": "system", "subtype": "init", "session_id": thread})
+    echo $(
+      %*{
+        "type": "system",
+        "subtype": "init",
+        "session_id": thread,
+        "model": (if fileExists("claude-model"): readFile("claude-model")
+        else: ""),
+      }
+    )
+    if prompt in ["needs approval", "withdraw approval"]:
+      for event in [
+        %*{"type": "message_start", "message": {"usage": {"output_tokens": 1}}},
+        %*{"type": "message_delta", "usage": {"output_tokens": 700}},
+        %*{"type": "message_start", "message": {"usage": {"output_tokens": 500}}},
+      ]:
+        echo $(%*{"type": "stream_event", "session_id": thread, "event": event})
+      echo $(
+        %*{
+          "type": "control_request",
+          "request_id": "perm-1",
+          "request": {
+            "subtype": "can_use_tool",
+            "tool_name": "Bash",
+            "display_name": "Bash",
+            "input": {"command": "touch approved.txt"},
+            "description": "Create a file",
+            "permission_suggestions":
+              [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}],
+            "tool_use_id": "bash-9",
+          },
+        }
+      )
+      stdout.flushFile()
+      if prompt == "withdraw approval":
+        waitForFile("withdraw-approval")
+        send(%*{"type": "control_cancel_request", "request_id": "perm-1"})
+      else:
+        writeFile("approval.json", $readMessage(false))
     if prompt == "use tool":
       echo $(
         %*{
@@ -189,6 +315,19 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
       }
     )
   stdout.flushFile()
+  if prompt == "interrupt Claude in place":
+    interruptClaude(resultFirst = true)
+    var line: string
+    if stdin.readLine(line):
+      writeFile("reused-claude.json", line)
+      send(
+        %*{
+          "type": "assistant",
+          "message": {"content": [{"type": "text", "text": "Same process"}]},
+        }
+      )
+      send(%*{"type": "result", "subtype": "success"})
+    quit(0)
   if prompt in ["steer this", "reject steer"]:
     let next = readMessage(shared)
     writeFile("control.json", $next)
@@ -234,12 +373,14 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
           "message": {"content": [{"type": "text", "text": "Adjusted"}]},
         }
       )
-  if not fileExists("agent-finish"):
-    let deadline = getMonoTime() + initDuration(seconds = 60)
-    while getMonoTime() < deadline and not fileExists("agent-finish"):
-      sleep(5)
-    if not fileExists("agent-finish"):
-      quit(2)
+      interruptClaude()
+      quit(0)
+  if prompt == "retry":
+    interruptClaude(accepted = false)
+    var line: string
+    discard stdin.readLine(line)
+    quit(0)
+  waitForFile("agent-finish")
   if codex:
     notify(
       "item/completed",

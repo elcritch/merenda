@@ -363,13 +363,20 @@ proc consume(reader: var CodexReader, line: string) =
       "CommandExecution" notin line and "command_execution" notin line and
       "exec_command_" notin line and "mcp_tool_call" notin line and
       "McpToolCall" notin line and "task_started" notin line and
-      "task_complete" notin line and "turn_aborted" notin line and "turn_diff" notin line:
+      "task_complete" notin line and "turn_aborted" notin line and "turn_diff" notin line and
+      "turn_context" notin line:
     return
   let record = parseJson(line)
   let data = record{"payload"}
   template session(): untyped =
     reader.session
 
+  if record{"type"}.getStr() == "turn_context":
+    let model = data{"model"}.getStr()
+    if model.len > 0:
+      session.settings.model = model
+      session.settings.effort = data{"effort"}.getStr()
+    return
   if record{"type"}.getStr() == "session_meta":
     if session.id.len == 0:
       session.id = data{"id"}.getStr()

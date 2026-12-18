@@ -5,7 +5,7 @@
 ## published API, so parsing skips records it does not recognize instead of
 ## failing. Hook events use Claude Code's documented hook input fields.
 
-import std/[algorithm, json, os, strutils, tables, times]
+import std/[algorithm, json, options, os, strutils, tables, times]
 import ./[types, patches, commands]
 export types, patches
 
@@ -27,6 +27,47 @@ proc claudeProjectDirectory*(
 ): string =
   ## Return the directory holding the transcripts for `projectPath`.
   configDirectory / "projects" / claudeProjectSlug(projectPath)
+
+const
+  SdkEntrypoint = "\"entrypoint\":\"sdk-cli\""
+  CliEntrypoint = "\"entrypoint\":\"cli\"    "
+  EntrypointSearchLimit = 64
+
+static:
+  doAssert SdkEntrypoint.len == CliEntrypoint.len
+
+proc showInResumePicker*(transcript: string): bool =
+  ## Claude Code's `--resume` picker lists a session only when its first
+  ## record names an interactive entrypoint, so chats driven through
+  ## `claude -p` stay hidden. Retag that record in place, padded with JSON
+  ## whitespace to keep its length, so a client appending to the transcript
+  ## is never disturbed. Returns whether the transcript changed.
+  try:
+    let file = open(transcript, fmReadWriteExisting)
+    defer:
+      file.close()
+    var line: string
+    for _ in 0 ..< EntrypointSearchLimit:
+      let start = file.getFilePos()
+      if not file.readLine(line):
+        return
+      if "\"entrypoint\"" notin line:
+        continue
+      if parseJson(line){"entrypoint"}.getStr() != "sdk-cli":
+        return
+      # Earlier matches can belong to nested objects, such as tool input.
+      var at = line.find(SdkEntrypoint)
+      while at >= 0:
+        var tagged = line
+        tagged[at ..< at + CliEntrypoint.len] = CliEntrypoint
+        if parseJson(tagged){"entrypoint"}.getStr() == "cli":
+          file.setFilePos(start + at)
+          file.write(CliEntrypoint)
+          return true
+        at = line.find(SdkEntrypoint, at + 1)
+      return
+  except CatchableError:
+    discard
 
 func taggedValue(text, tag: string): string =
   let
@@ -80,6 +121,53 @@ func userPrompt(record: JsonNode): string =
       discard
   parts.join("\n\n")
 
+const
+  ClaudeTurnIdleLimit* = initDuration(minutes = 10)
+    ## An open turn whose transcript has not changed for this long was most
+    ## likely abandoned, for example when its client quit. Claude Code's Bash
+    ## tool waits at most 10 minutes, and a turn otherwise writes records as
+    ## it goes.
+  TurnRecordWindow = 8
+
+func claudeTurnIdle*(modified, now: Time): bool =
+  ## Whether a transcript last written at `modified` has outlived an open
+  ## turn. A zero time means the modification time is unknown.
+  modified != Time() and now - modified > ClaudeTurnIdleLimit
+
+func turnOpening(record: JsonNode): Option[bool] =
+  ## Whether a record leaves a turn running, or none when it doesn't affect
+  ## the turn: sidechains, compaction summaries, attachments and the like.
+  if record{"isSidechain"}.getBool() or record{"isMeta"}.getBool() or
+      record{"isCompactSummary"}.getBool():
+    return
+  case record{"type"}.getStr()
+  of "user":
+    let content = record{"message", "content"}
+    for part in content.arrayItems():
+      if part{"type"}.getStr() == "tool_result":
+        return some(true)
+    let text = (
+      if content.isNil: ""
+      elif content.kind == JString: content.getStr()
+      else: (if content.len > 0: content[0]{"text"}.getStr() else: "")
+    ).strip()
+    if text.startsWith("[Request interrupted") or text.startsWith("<local-command-"):
+      return some(false)
+    if record.userPrompt().len > 0:
+      return some(true)
+  of "assistant":
+    # Text-only replies end a turn; tool calls continue it. Claude Code keeps
+    # going after a paused server tool.
+    let stop = record{"message", "stop_reason"}
+    return some(
+      stop.isNil or stop.kind == JNull or stop.getStr() in ["tool_use", "pause_turn"]
+    )
+  of "system":
+    if record{"subtype"}.getStr() == "turn_duration":
+      return some(false)
+  else:
+    discard
+
 proc applyToolResult(edit: var AgentEdit, input, output: JsonNode, root: string) =
   ## Build the edit's patch from the tool result, falling back to its input.
   let path = edit.filePath.relativeDiffPath(root)
@@ -130,6 +218,8 @@ type ClaudeReader = object
   pending: Table[string, (int, int, JsonNode)]
   tools: Table[string, (int, int)]
   firstPrompt: string
+  usage: tuple[message: string, tokens: int] ## Records repeat a message's usage.
+  turnOpen: bool
 
 proc consume(reader: var ClaudeReader, line: string) =
   if line.len == 0 or line[0] != '{':
@@ -141,6 +231,9 @@ proc consume(reader: var ClaudeReader, line: string) =
       return
   if record.kind != JObject:
     return
+  let turn = record.turnOpening()
+  if turn.isSome:
+    reader.turnOpen = turn.get()
   template session(): untyped =
     reader.session
 
@@ -199,10 +292,25 @@ proc consume(reader: var ClaudeReader, line: string) =
         )
       session.prompts.replaceEdit(promptIndex, editIndex, edit)
   of "assistant":
-    if record{"isSidechain"}.getBool() or record{"isMeta"}.getBool() or
-        session.prompts.len == 0:
+    if record{"isSidechain"}.getBool() or record{"isMeta"}.getBool():
+      return
+    let model = record{"message", "model"}.getStr()
+    if model.len > 0 and not model.startsWith("<"): # Skip `<synthetic>`.
+      session.settings.model = model
+      session.settings.effort = record{"effort"}.getStr()
+    if session.prompts.len == 0:
       return
     let idx = session.prompts.high
+    let
+      message = record{"message", "id"}.getStr()
+      tokens = record{"message", "usage", "output_tokens"}.getInt()
+      counted = (
+        if message.len > 0 and message == reader.usage.message: reader.usage.tokens
+        else: 0
+      )
+    if tokens > counted:
+      session.prompts.addOutputTokens(idx, tokens - counted)
+      reader.usage = (message, tokens)
     let content = record{"message", "content"}
     if not content.isNil and content.kind == JString:
       session.prompts.addReply(idx, content.getStr())
@@ -242,6 +350,14 @@ proc initClaudeReader(path: string): ClaudeReader =
 proc finish(reader: sink ClaudeReader): AgentSession =
   if reader.session.title.len == 0:
     reader.session.title = reader.firstPrompt.truncated(80)
+  if reader.turnOpen:
+    let prompts {.cursor.} = reader.session.prompts
+    reader.session.activeTurn = some(
+      if prompts.len > 0:
+        prompts[^1].turnId
+      else:
+        ""
+    )
   result = reader.session
 
 proc parseClaudeSession*(content: string, path = ""): AgentSession =
@@ -264,32 +380,56 @@ proc readClaudeSession*(path: string): AgentSession =
     while file.readLine(line):
       reader.consume(line)
     result = reader.finish()
+    result.modified = getLastModificationTime(path)
+    if result.modified.claudeTurnIdle(getTime()):
+      result.activeTurn = none(string)
   except CatchableError as error:
     result.path = path
     result.id = path.splitFile().name
     result.errorMessage = error.msg
 
-proc claudeSessionTitle*(path: string): string =
-  ## Find a session title without parsing every record.
-  var firstPrompt: string
+proc scanClaudeSummary*(path: string): tuple[title: string, working: bool] =
+  ## Find a session's title and whether its latest turn is still open,
+  ## parsing only titles, the first prompt and the last few turn records.
+  var
+    firstPrompt: string
+    recent: seq[string] # The last turn-related lines, oldest first.
   try:
     for line in lines(path):
       if "\"ai-title\"" in line:
         try:
           let title = parseJson(line){"aiTitle"}.getStr()
           if title.len > 0:
-            result = title
+            result.title = title
         except CatchableError:
           discard
-      elif firstPrompt.len == 0 and "\"user\"" in line and "\"tool_result\"" notin line:
+        continue
+      if firstPrompt.len == 0 and "\"user\"" in line and "\"tool_result\"" notin line:
         try:
           firstPrompt = parseJson(line).userPrompt().firstLine()
         except CatchableError:
           discard
+      if "\"type\":\"user\"" in line or "\"type\":\"assistant\"" in line or
+          "\"turn_duration\"" in line:
+        if recent.len == TurnRecordWindow:
+          recent.delete(0)
+        recent.add line
   except CatchableError:
     discard
-  if result.len == 0:
-    result = firstPrompt.truncated(80)
+  if result.title.len == 0:
+    result.title = firstPrompt.truncated(80)
+  for index in countdown(recent.high, 0):
+    try:
+      let turn = parseJson(recent[index]).turnOpening()
+      if turn.isSome:
+        result.working = turn.get()
+        break
+    except CatchableError:
+      discard
+
+proc claudeSessionTitle*(path: string): string =
+  ## Find a session title without parsing every record.
+  path.scanClaudeSummary().title
 
 proc listClaudeSessions*(
     projectPath: string,
@@ -324,7 +464,7 @@ proc listClaudeSessions*(
     result.setLen(limit)
   if readTitles:
     for summary in result.mitems:
-      summary.title = summary.path.claudeSessionTitle()
+      (summary.title, summary.working) = summary.path.scanClaudeSummary()
 
 proc claudeTranscriptStamps*(
     projectPath, selectedPath: string, configDirectory = claudeConfigDirectory()

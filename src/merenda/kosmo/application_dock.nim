@@ -1647,6 +1647,19 @@ proc newTerminal*(frontend: KosmoApplication): bool {.discardable.} =
         return attachment.openTmuxWindow(group)
   result = controller.openTerminal(group)
 
+proc openTerminalCommand*(
+    frontend: KosmoApplication, directory, command: string
+): bool {.discardable.} =
+  ## Run `command` through the login shell in a new terminal tab in the active
+  ## pane, starting in `directory`.
+  if frontend.isNil or frontend.dockController.isNil:
+    return
+  let controller = frontend.dockController
+  var options = nimkit.initTerminalSpawnOptions()
+  options.command = command
+  options.workingDirectory = directory
+  result = controller.openTerminal(controller.activePaneGroup(), options)
+
 proc showTerminal*(frontend: KosmoApplication): bool {.discardable.} =
   ## Focus an existing terminal, or open one in a pane to the active pane's right.
   if frontend.isNil or frontend.dockController.isNil:

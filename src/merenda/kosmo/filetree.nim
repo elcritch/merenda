@@ -31,6 +31,7 @@ type
     ftiaRename
     ftiaDelete
     ftiaGitDiff
+    ftiaAgentSessions
     ftiaRemoveRoot
     ftiaCopyFullPath
     ftiaCopyRelativePath
@@ -574,7 +575,8 @@ proc itemContextMenu*(tree: FileTree, path: string): nimkit.Menu =
   var actions =
     @[ftiaRename, ftiaDelete, ftiaGitDiff, ftiaCopyFullPath, ftiaCopyRelativePath]
   if path in tree.xRootPaths:
-    actions.add ftiaRemoveRoot
+    # Each root has its own Agent sessions tab, opened in that directory.
+    actions.add [ftiaAgentSessions, ftiaRemoveRoot]
   for action in actions:
     let
       title =
@@ -582,6 +584,7 @@ proc itemContextMenu*(tree: FileTree, path: string): nimkit.Menu =
         of ftiaRename: "Rename…"
         of ftiaDelete: "Delete…"
         of ftiaGitDiff: "Git Diff"
+        of ftiaAgentSessions: "Agent Sessions"
         of ftiaRemoveRoot: "Remove Project Root"
         of ftiaCopyFullPath: "Copy Full Path"
         of ftiaCopyRelativePath: "Copy Relative Path"

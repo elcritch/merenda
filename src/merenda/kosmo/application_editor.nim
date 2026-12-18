@@ -54,6 +54,10 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.}
 proc showAgentSessions*(frontend: KosmoApplication, path = ""): bool {.discardable.}
 proc newEditorTab*(frontend: KosmoApplication): bool {.discardable.}
 proc newTerminal*(frontend: KosmoApplication): bool {.discardable.}
+proc openTerminalCommand*(
+  frontend: KosmoApplication, directory, command: string
+): bool {.discardable.}
+
 proc showTerminal*(frontend: KosmoApplication): bool {.discardable.}
 proc showSettings*(frontend: KosmoApplication): bool {.discardable.}
 proc applyInterfaceAppearance(frontend: KosmoApplication, window: nimkit.Window)

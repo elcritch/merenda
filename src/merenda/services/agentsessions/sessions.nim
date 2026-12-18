@@ -47,8 +47,9 @@ proc summaries*(
       let cached = store.claudeTitles.getOrDefault(summary.path)
       if cached.modified == summary.modified and cached.size == summary.size:
         summary.title = cached.title
+        summary.working = cached.working
       else:
-        summary.title = claudeSessionTitle(summary.path)
+        (summary.title, summary.working) = scanClaudeSummary(summary.path)
         store.claudeTitles[summary.path] = summary
 
 proc readSession*(store: var SessionStore, summary: AgentSessionSummary): AgentSession =

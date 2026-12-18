@@ -19,6 +19,10 @@ type
 
   AgentKey* = tuple[provider: AgentProvider, id: string]
 
+  TurnSettings* = object ## Empty values inherit the client's settings.
+    model*, effort*: string
+    access*: string ## Claude Code's permission mode or Codex's sandbox mode.
+
   AgentEditStatus* = enum
     cesPending ## The tool call has no result yet.
     cesApplied
@@ -62,6 +66,7 @@ type
     timestamp*: string
     edits*: seq[AgentEdit]
     items*: seq[ChatItem] ## Visible events in transcript order.
+    outputTokens*: int ## Tokens the agent generated in reply, when recorded.
 
   AgentHistory* = object
     ## A snapshot shares its tree and prompt payloads until a prompt changes.
@@ -79,8 +84,10 @@ type
     title*: string
     cwd*: string
     gitBranch*: string
+    settings*: TurnSettings ## The model and effort of the latest recorded turn.
     turnAborted*: bool
     activeTurn*: Option[string] ## An open transcript turn, possibly without an ID.
+    modified*: Time ## When a Claude transcript last changed; zero if unknown.
     turnDiffs*: Table[string, TurnDiff]
     prompts*: AgentHistory
     errorMessage*: string
@@ -98,6 +105,20 @@ type
     path*: string
     modified*: Time
     size*: int64
+
+  AgentApprovalDecision* = enum
+    adAllow = "Allow"
+    adAllowSession = "Allow for this session"
+    adDeny = "Deny"
+
+  AgentApproval* = object
+    ## A tool call that waits until the person allows or denies it.
+    id*: string
+    title*: string ## Such as `Write · notes.txt`.
+    detail*: string ## The command or the tool's input.
+    reason*: string
+    shell*: bool ## Show `detail` as a shell script.
+    sessionScope*: bool ## The client can stop asking for similar requests.
 
   AgentActivity* = enum
     caUnknown
@@ -268,6 +289,10 @@ proc addEdit*(prompt: var AgentPrompt, edit: sink AgentEdit) =
 proc addReply*(history: var AgentHistory, index: Natural, text: sink string) =
   history.editPrompt(index):
     prompt.addReply(text)
+
+proc addOutputTokens*(history: var AgentHistory, index: Natural, tokens: int) =
+  history.editPrompt(index):
+    prompt.outputTokens += tokens
 
 proc addEdit*(history: var AgentHistory, index: Natural, edit: sink AgentEdit) =
   history.editPrompt(index):

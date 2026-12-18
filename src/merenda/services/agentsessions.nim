@@ -5,7 +5,7 @@ import std/[atomics, os]
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import ../foundation/backgroundworkers
-import ./agentsessions/[sessions, livechat, models, turns]
+import ./agentsessions/[sessions, livechat, models, turns, catalogs]
 export sessions, models, ChatAction, ChatUpdate, hasChanges, applyChatUpdate
 
 type
@@ -16,12 +16,15 @@ type
     store: SessionStore
     stamps: seq[AgentFileStamp]
     stampGeneration: uint64
-    catalogStamp: AgentFileStamp
     turn: LiveTurn
     tracker: TurnTracker
 
+  CatalogWorker* = ref object of AgentActor
+    ## Probes run separately so that a slow client start never delays a chat.
+
   AgentSessionClient* = object
     events*: AgentProxy[SessionWorker]
+    catalogs*: AgentProxy[CatalogWorker]
     control: SharedPtr[AgentRequestControl]
     generation: uint64
     programs: array[AgentProvider, string]
@@ -45,7 +48,26 @@ proc readSessions(
   control: SharedPtr[AgentRequestControl],
 ) {.signal.}
 
-proc modelsChanged*(worker: SessionWorker, catalog: seq[AgentModel]) {.signal.}
+proc catalogChanged*(
+  worker: CatalogWorker, provider: AgentProvider, catalog: AgentCatalog
+) {.signal.}
+
+proc loadCatalog(
+  worker: AgentProxy[CatalogWorker],
+  provider: AgentProvider,
+  program, project, directory: string,
+) {.signal.}
+
+proc loadCatalog(
+    worker: CatalogWorker, provider: AgentProvider, program, project, directory: string
+) {.slot.} =
+  let catalog =
+    case provider
+    of apClaude:
+      probeClaudeCatalog(program, project, directory)
+    of apCodex:
+      probeCodexCatalog(program, project, directory)
+  emit worker.catalogChanged(provider, catalog)
 
 proc sessionsFinished*(
   worker: SessionWorker,
@@ -95,10 +117,6 @@ proc readSessions(
 ) {.slot.} =
   if control[].cancelled.load(moAcquire):
     return
-  let catalog = fileStamp(query.codexDirectory / "models_cache.json")
-  if catalog != worker.catalogStamp:
-    worker.catalogStamp = catalog
-    emit worker.modelsChanged(codexModels(catalog))
   # File arguments need a filesystem check, so resolve them here.
   var query = query
   if fileExists(query.project):
@@ -148,11 +166,14 @@ proc initAgentSessionClient*(
   ## Own one serialized session store and live turn on the shared worker pool.
   startLocalThreadDefault()
   var worker = SessionWorker()
+  var catalogs = CatalogWorker()
   result.programs = programs
   result.events = worker.moveToThread(backgroundWorkerPool())
+  result.catalogs = catalogs.moveToThread(backgroundWorkerPool())
   connectThreaded(result.events, driveChat, result.events, driveChat)
   connectThreaded(result.events, readSessions, result.events, readSessions)
   connectThreaded(result.events, checkTranscripts, result.events, checkTranscripts)
+  connectThreaded(result.catalogs, loadCatalog, result.catalogs, loadCatalog)
 
 func isOpen*(client: AgentSessionClient): bool =
   not client.events.isNil
@@ -197,8 +218,11 @@ proc sendPrompt*(
     action = chatStart,
     turnId = "",
     settings = TurnSettings(),
+    cwd = "",
 ) =
-  ## An empty session ID starts a new conversation with the selected provider.
+  ## An empty session ID starts a new conversation with the selected provider
+  ## in the query's project. A continued chat runs in `cwd`, the directory it
+  ## was started in, while that still exists.
   client.cancelReads()
   let request = ChatRequest(
     action: action,
@@ -209,22 +233,46 @@ proc sendPrompt*(
     sessionId: session.id,
     prompt: prompt,
     program: client.programs[session.provider],
-    project: query.project,
+    project: (if session.id.len > 0 and dirExists(cwd): cwd else: query.project),
     directory: (
       if session.provider == apClaude: query.claudeDirectory else: query.codexDirectory
     ),
   )
   emit client.events.driveChat(request)
 
-proc pollChat*(client: AgentSessionClient, action = chatPoll, prompt = "") =
-  ## Request the next bounded pass after receiving chatProgress.
-  emit client.events.driveChat(ChatRequest(action: action, prompt: prompt))
+proc pollChat*(
+    client: AgentSessionClient,
+    action = chatPoll,
+    prompt = "",
+    approval = "",
+    decision = adDeny,
+) =
+  ## Request the next bounded pass after receiving chatProgress. Use
+  ## `chatApprove` to answer `approval`, an ID from `ChatUpdate.approvals`.
+  emit client.events.driveChat(
+    ChatRequest(action: action, prompt: prompt, approval: approval, decision: decision)
+  )
+
+proc requestCatalog*(
+    client: AgentSessionClient, query: SessionQuery, provider: AgentProvider
+) =
+  ## Ask the installed client for its models and defaults. The result arrives
+  ## through `catalogChanged` on `client.catalogs`.
+  emit client.catalogs.loadCatalog(
+    provider,
+    client.programs[provider],
+    query.project,
+    (if provider == apClaude: query.claudeDirectory else: query.codexDirectory),
+  )
 
 proc close*(client: var AgentSessionClient) =
   if not client.isOpen():
     return
+  client.pollChat(chatClose)
   client.cancelReads()
   client.events.disconnect(driveChat, client.events)
   client.events.disconnect(readSessions, client.events)
   client.events.disconnect(checkTranscripts, client.events)
+  client.catalogs.disconnect(loadCatalog, client.catalogs)
   client.events = nil
+  client.catalogs = nil

@@ -1,6 +1,6 @@
 ## One continuous conversation for MarkdownView's DocTree. Only expanded tools
 ## contribute their input/output to Markdown, layout and syntax highlighting.
-import std/[os, sets, strutils, tables]
+import std/[os, sets, strutils, tables, uri]
 import ../services/agentsessions/[types, patches]
 import ./github
 
@@ -12,6 +12,7 @@ const
   AgentSessionLinkPrefix* = AgentLinkPrefix & "session"
   AgentCommandLinkPrefix* = AgentLinkPrefix & "command/"
   AgentGroupLinkPrefix* = AgentLinkPrefix & "group/"
+  AgentApprovalLinkPrefix* = AgentLinkPrefix & "approve/"
   CommandDetailBytes = 24 * 1024
   MaxExpandedCommands* = 3
 
@@ -90,6 +91,56 @@ func fenced(text: string, language = ""): string =
       run = 0
   let fence = "`".repeat(width)
   fence & language & "\n" & text & "\n" & fence & "\n\n"
+
+func approvalLink*(decision: AgentApprovalDecision, id: string): string =
+  ## A link that answers one pending request, such as `approve/deny/<id>`.
+  let name = (
+    case decision
+    of adAllow: "allow"
+    of adAllowSession: "session"
+    of adDeny: "deny"
+  )
+  AgentApprovalLinkPrefix & name & "/" & encodeUrl(id, usePlus = false)
+
+func parseApprovalLink*(
+    link: string
+): tuple[valid: bool, decision: AgentApprovalDecision, id: string] =
+  if not link.startsWith(AgentApprovalLinkPrefix):
+    return
+  let
+    rest = link[AgentApprovalLinkPrefix.len .. ^1]
+    slash = rest.find('/')
+  if slash <= 0:
+    return
+  case rest[0 ..< slash]
+  of "allow":
+    result.decision = adAllow
+  of "session":
+    result.decision = adAllowSession
+  of "deny":
+    result.decision = adDeny
+  else:
+    return
+  result.id = decodeUrl(rest[slash + 1 .. ^1], decodePlus = false)
+  result.valid = result.id.len > 0
+
+proc approvalMarkdown*(provider: AgentProvider, approvals: seq[AgentApproval]): string =
+  ## Requests the running turn waits on, each with its own answers.
+  for approval in approvals:
+    result.add "\n\n**" & ($provider).markdownText() & " needs approval · " &
+      approval.title.markdownText() & "**\n\n"
+    if approval.reason.len > 0:
+      for line in approval.reason.splitLines():
+        result.add "> " & line.markdownText() & "  \n"
+      result.add "\n"
+    if approval.detail.len > 0:
+      let detail = approval.detail.truncated(CommandDetailBytes)
+      result.add detail.fenced((if approval.shell: "bash" else: ""))
+    result.add "[Allow](" & approvalLink(adAllow, approval.id) & ")"
+    if approval.sessionScope:
+      result.add " · [" & $adAllowSession & "](" &
+        approvalLink(adAllowSession, approval.id) & ")"
+    result.add " · [Deny](" & approvalLink(adDeny, approval.id) & ")\n"
 
 func disclosure(expanded: bool): string =
   if expanded: "  ⌄" else: "  ›"

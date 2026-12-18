@@ -1,4 +1,4 @@
-import std/[json, monotimes, os, strutils, tempfiles, times, unittest]
+import std/[importutils, json, monotimes, os, strutils, tempfiles, times, unittest]
 when defined(posix):
   from std/posix import kill, Pid, errno, ESRCH
 import sigils/threads
@@ -18,6 +18,23 @@ proc waitForReply(panel: KosmoAgentPanel, text = "First paragraph"): bool =
     if text in panel.markdownView.markdown():
       return true
     sleep(5)
+
+proc waitUntil(panel: KosmoAgentPanel, condition: proc(): bool): bool =
+  let deadline = getMonoTime() + initDuration(seconds = 60)
+  while getMonoTime() < deadline:
+    if condition():
+      return true
+    panel.pollTranscripts()
+    discard getCurrentSigilThread().pollAll(NonBlocking)
+    discard drainMainThreadWork()
+    sleep(5)
+  condition()
+
+proc menuTitles(button: PopupMenuButton): seq[string] =
+  for item in button.menu().items():
+    result.add item.title
+
+privateAccess(KosmoAgentPanel)
 
 template withLocalClients(body: untyped) =
   block:
@@ -127,6 +144,7 @@ suite "Kosmo live chat":
       withLocalClients:
         if provider == apCodex:
           createDir(project / "codex")
+          # Without a `model/list` answer, Kosmo falls back to this cache.
           writeFile(
             project / "codex" / "models_cache.json",
             """
@@ -136,8 +154,11 @@ suite "Kosmo live chat":
               {"slug":"test-b","display_name":"Beta","visibility":"list",
                "supported_reasoning_levels":[{"effort":"low"}]}]}""",
           )
-          panel.refresh()
-          require panel.waitForAgentSessions()
+          panel.reloadCatalogs()
+          require panel.waitUntil(
+            proc(): bool =
+              "Alpha" in panel.modelButton.menuTitles()
+          )
         panel.startNewChat(provider)
         panel.composer.stringValue = "initial"
         require panel.sendMessage()
@@ -171,6 +192,232 @@ suite "Kosmo live chat":
           check args[args.len - 5].getStr() == "sonnet"
           check args[args.len - 4].getStr() == "--effort"
           check args[args.len - 3].getStr() == "low"
+
+  test "menus list the client's models and continue a chat with its recorded model":
+    withLocalClients:
+      writeFile(
+        project / "claude-models.json",
+        $(
+          %*[
+            {
+              "value": "default",
+              "resolvedModel": "claude-opus-9",
+              "displayName": "Default",
+            },
+            {
+              "value": "opus",
+              "resolvedModel": "claude-opus-9",
+              "displayName": "Opus 9",
+              "supportedEffortLevels": ["low", "high"],
+            },
+            {
+              "value": "sonnet",
+              "resolvedModel": "claude-sonnet-9",
+              "displayName": "Sonnet 9",
+              "supportedEffortLevels": ["low", "high"],
+            },
+            {
+              "value": "claude-opus-8",
+              "resolvedModel": "claude-opus-8",
+              "displayName": "Opus 8",
+              "overflow": true,
+            },
+          ]
+        ),
+      )
+      createDir(project / "claude")
+      writeFile(project / "claude" / ".claude.json", "{}")
+      writeFile(
+        project / "claude" / "settings.json",
+        $(
+          %*{
+            "model": "opus",
+            "effortLevel": "high",
+            "permissions": {"defaultMode": "acceptEdits"},
+          }
+        ),
+      )
+      let folder = claudeProjectDirectory(project, project / "claude")
+      createDir(folder)
+      writeFile(
+        folder / "claude-456.jsonl",
+        $(
+          %*{
+            "type": "user",
+            "uuid": "u1",
+            "sessionId": "claude-456",
+            "cwd": project,
+            "timestamp": "2026-12-03T11:02:39.465Z",
+            "message": {"role": "user", "content": "Earlier question"},
+          }
+        ) & "\n" &
+          $(
+            %*{
+              "type": "assistant",
+              "sessionId": "claude-456",
+              "effort": "low",
+              "message": {
+                "model": "claude-sonnet-9",
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "Earlier answer"}],
+              },
+            }
+          ) & "\n",
+      )
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      require panel.session.provider == apClaude
+      require panel.waitUntil(
+        proc(): bool =
+          panel.catalogLoaded(apClaude)
+      )
+      check panel.modelButton.menuTitles() ==
+        @["Provider default · Opus 9", "Opus 9", "Sonnet 9", "More models"]
+      check panel.modelButton.menu()[3].submenu()[0].title == "Opus 8"
+      check panel.modelButton.title == "Sonnet 9"
+      check panel.effortButton.title == "Low"
+      check panel.accessButton.title == "Accept edits"
+      require panel.accessButton.menu()[3].perform(panel)
+      check panel.accessButton.title == "Plan"
+      panel.composer.stringValue = "Continue"
+      writeFile(project / "agent-finish", "")
+      require panel.sendMessage()
+      require panel.waitForAgentSessions()
+      let args = parseFile(project / "request.json")["args"].to(seq[string])
+      check args[^8 .. ^1] ==
+        @[
+          "--permission-mode", "plan", "--model", "sonnet", "--effort", "low",
+          "--resume", "claude-456",
+        ]
+
+  test "approval requests wait in the chat until the person answers them":
+    for provider in AgentProvider:
+      withLocalClients:
+        if provider == apCodex:
+          createDir(project / "codex")
+          writeFile(project / "codex" / "config.toml", "")
+          writeFile(
+            project / "codex-model-list.json",
+            $(
+              %*{
+                "data": [
+                  {
+                    "model": "gpt-9",
+                    "displayName": "GPT-9",
+                    "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+                  }
+                ]
+              }
+            ),
+          )
+          writeFile(
+            project / "codex-config-read.json",
+            $(
+              %*{
+                "config": {
+                  "model": "gpt-9",
+                  "model_reasoning_effort": "high",
+                  "sandbox_mode": "workspace-write",
+                }
+              }
+            ),
+          )
+          panel.reloadCatalogs()
+          require panel.waitUntil(
+            proc(): bool =
+              panel.modelButton.title == "GPT-9"
+          )
+          check panel.effortButton.title == "High"
+          check panel.accessButton.title == "Workspace write"
+        panel.startNewChat(provider)
+        if provider == apCodex:
+          require panel.accessButton.menu()[1].perform(panel)
+        panel.composer.stringValue = "needs approval"
+        require panel.sendMessage()
+        require panel.waitUntil(
+          proc(): bool =
+            panel.approvals.len == 1
+        )
+        let
+          approval = panel.approvals[0]
+          heading = $provider & " needs approval"
+        check heading in panel.markdownView.markdown()
+        check "touch approved.txt" in panel.markdownView.markdown()
+        check "Needs input" in panel.tabTitle
+        let decision = (if provider == apClaude: adAllowSession else: adDeny)
+        require panel.openLink(approvalLink(decision, approval.id))
+        check panel.approvals.len == 0
+        check heading notin panel.markdownView.markdown()
+        require panel.waitUntil(
+          proc(): bool =
+            fileExists(project / "approval.json")
+        )
+        # Both clients reported 1,200 tokens for this turn.
+        require panel.waitUntil(
+          proc(): bool =
+            "s · ↓ 1.2k tokens)" in panel.composerLabel.text
+        )
+        check "… (" in panel.composerLabel.text
+        let answer = parseFile(project / "approval.json")
+        if provider == apClaude:
+          check answer["response"]["request_id"].getStr() == "perm-1"
+          let response = answer["response"]["response"]
+          check response["behavior"].getStr() == "allow"
+          check response["updatedInput"]["command"].getStr() == "touch approved.txt"
+          check response["updatedPermissions"][0]["mode"].getStr() == "acceptEdits"
+        else:
+          check answer["id"].getInt() == 77
+          check answer["result"]["decision"].getStr() == "decline"
+          let thread = parseFile(project / "request.json")["threadParams"]
+          check thread["sandbox"].getStr() == "read-only"
+          check thread["approvalPolicy"].getStr() == "on-request"
+        writeFile(project / "agent-finish", "")
+        require panel.waitForAgentSessions()
+        check not panel.sending
+
+  test "Claude can withdraw an approval without ending its turn":
+    withLocalClients:
+      panel.startNewChat(apClaude)
+      panel.composer.stringValue = "withdraw approval"
+      require panel.sendMessage()
+      require panel.waitUntil(
+        proc(): bool =
+          panel.approvals.len == 1
+      )
+      let approval = panel.approvals[0]
+      writeFile(project / "withdraw-approval", "")
+      require panel.waitUntil(
+        proc(): bool =
+          panel.sending and panel.approvals.len == 0
+      )
+      check not panel.openLink(approvalLink(adAllow, approval.id))
+      check "Claude Code needs approval" notin panel.markdownView.markdown()
+      writeFile(project / "agent-finish", "")
+      require panel.waitForAgentSessions()
+
+  test "a new chat can be started and queued while another chat's turn runs":
+    withLocalClients:
+      panel.startNewChat(apClaude)
+      panel.composer.stringValue = "initial"
+      require panel.sendMessage()
+      require panel.waitForReply()
+      require panel.session.id.len > 0
+      check panel.newChatButton.enabled
+      panel.startNewChat(apCodex)
+      check panel.session.id.len == 0 and panel.session.provider == apCodex
+      check not panel.sending
+      check panel.chatList.hasWorkingRows()
+      panel.composer.stringValue = "next chat"
+      check not panel.sendMessage()
+      require panel.sendMessage(queue = true)
+      writeFile(project / "agent-finish", "")
+      require panel.waitUntil(
+        proc(): bool =
+          panel.sending and panel.session.provider == apCodex
+      )
+      require panel.waitForAgentSessions()
+      check parseFile(project / "request.json")["prompt"].getStr() == "next chat"
+      check panel.session.prompts[^1].text == "next chat"
 
   test "another chat can be read while a local turn keeps running":
     for provider in AgentProvider:
@@ -319,6 +566,7 @@ suite "Kosmo live chat":
         %[
           "-p", "--verbose", "--input-format", "stream-json", "--output-format",
           "stream-json", "--include-partial-messages", "--replay-user-messages",
+          "--permission-prompt-tool", "stdio",
         ]
       writeFile(project / "agent-finish", "")
       require panel.waitForAgentSessions()
@@ -353,6 +601,34 @@ suite "Kosmo live chat":
       check "First paragraph, complete." in text
       check panel.session.prompts[^1].items.len == 2
 
+  test "Claude Stop preserves the process for a follow-up or tab close":
+    for followUp in [true, false]:
+      withLocalClients:
+        panel.startNewChat(apClaude)
+        panel.composer.stringValue = "interrupt Claude in place"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        panel.stopChat()
+        require panel.waitForAgentSessions()
+        check panel.liveStatus == "Stopped"
+        when defined(posix):
+          let pid = Pid(parseFile(project / "request.json")["pid"].getInt())
+          require kill(pid, 0) == 0
+        if followUp:
+          panel.composer.stringValue = "Next message"
+          require panel.sendMessage()
+          require panel.waitForAgentSessions()
+          let message = parseFile(project / "reused-claude.json")
+          check message{"session_id"}.getStr() == "claude-456"
+          check message{"message", "content"}.getStr() == "Next message"
+          check "Same process" in panel.markdownView.markdown()
+        panel.close()
+        when defined(posix):
+          require panel.waitUntil(
+            proc(): bool =
+              kill(pid, 0) == -1 and errno == ESRCH
+          )
+
   test "Return shortcuts steer the running client or keep a separate editable queue":
     for provider in AgentProvider:
       withLocalClients:
@@ -365,21 +641,21 @@ suite "Kosmo live chat":
         require panel.sendMessage()
         require panel.waitForReply()
         require window.makeFirstResponder(panel.composer.textView())
-        const primary =
-          (when defined(macosx): {nimkit.kmCommand}
-          else: {nimkit.kmControl})
+        panel.composer.stringValue = ""
+        for modifier in [nimkit.kmControl, nimkit.kmOption]:
+          require window.dispatchKeyDown(
+            KeyEvent(key: keyEnter, keyCode: keyEnter.ord, modifiers: {modifier})
+          )
+        check panel.composer.stringValue == "\n\n"
+        check panel.session.prompts.len == 1
         panel.composer.stringValue = "later"
         require window.dispatchKeyDown(
-          KeyEvent(
-            key: keyEnter, keyCode: keyEnter.ord, modifiers: primary + {nimkit.kmShift}
-          )
+          KeyEvent(key: keyEnter, keyCode: keyEnter.ord, modifiers: {nimkit.kmShift})
         )
         check "later" in panel.pendingButton.title
         let followUp = "change direction ✓\nsecond line"
         panel.composer.stringValue = followUp
-        require window.dispatchKeyDown(
-          KeyEvent(key: keyEnter, keyCode: keyEnter.ord, modifiers: primary)
-        )
+        require window.dispatchKeyDown(KeyEvent(key: keyEnter, keyCode: keyEnter.ord))
         require panel.waitForReply("Adjusted")
         check panel.session.prompts.len == 2
         check panel.session.prompts[^1].text == followUp

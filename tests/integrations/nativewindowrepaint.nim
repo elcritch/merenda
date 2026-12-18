@@ -22,16 +22,19 @@ elif defined(windows):
 
   privateAccess winapiWindow.WindowWinapi
 
-proc pumpUntilClean(app: Application, windows: openArray[nimkitWindows.Window]): bool =
+proc pumpUntilClean(
+    app: Application, windows: openArray[nimkitWindows.Window], minimumFrames = 1
+): bool =
   let deadline = getMonoTime() + initDuration(seconds = 5)
   while getMonoTime() < deadline:
     discard app.runForFrames(1)
     var ready = true
     for window in windows:
-      if not window.nativeReady or window.nativeRenderCount() == 0 or
+      if not window.nativeReady or window.nativeRenderCount() < minimumFrames or
           window.needsDisplayUpdate() or window.nativeRenderRequested():
         ready = false
-    if ready and not siwinshim.sharedSiwinGlobals().pollEvents():
+    if ready and mainThreadTimerDelay(getMonoTime()) == Duration.high and
+        not siwinshim.sharedSiwinGlobals().pollEvents():
       return true
     sleep(1)
 
@@ -60,6 +63,25 @@ suite "NimKit native window repaint":
       nativeWindow = window.nativeWindowOrNil()
       waker = siwinshim.sharedSiwinGlobals().eventLoopWaker()
     require not nativeWindow.isNil
+
+  test "new panels get a follow-up frame and then settle":
+    let panel = newPanel("About Test", frame = rect(640, 80, 240, 140))
+    defer:
+      panel.close()
+    panel.setContentView(newView(frame = rect(0, 0, 240, 140)))
+    app.activateWindow(panel)
+    let deadline = getMonoTime() + initDuration(seconds = 5)
+    while panel.nativeRenderCount() == 0 and getMonoTime() < deadline:
+      discard app.runForFrames(1)
+      sleep(1)
+    require panel.nativeRenderCount() > 0
+    check mainThreadTimerDelay(getMonoTime()) < Duration.high
+    require app.pumpUntilClean([panel], minimumFrames = 2)
+    let frames = panel.nativeRenderCount()
+    check frames >= 2
+    waker.wake()
+    discard app.runForFrames(1)
+    check panel.nativeRenderCount() == frames
 
   test "event-loop wakes drain work without repainting clean windows":
     var workDrained = false

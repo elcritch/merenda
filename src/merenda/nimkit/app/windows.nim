@@ -13,6 +13,7 @@ from sigils/hom import findFirst, findFirstReply, get, isSome
 
 from ../../config import merendaConfig, MerendaConfig
 import ../../foundation/backrefs
+from ../../foundation/mainthreadwork import scheduleMainThreadTimer
 import ../accessibility/accessibility
 import ./backend as nimkitBackend
 when defined(ios):
@@ -192,6 +193,7 @@ type
     xThreadRenderer: ThreadRendererClient
     xThreadHost: ThreadHostClient
     xDeferredNativeRender: bool
+    xInitialRepaintPending: bool
     when defined(merenda.devControl):
       xDevCapture: proc(capture: RenderCapture) {.closure.}
       xDevCaptureSubmitted: bool
@@ -4024,6 +4026,9 @@ proc ensureNativeWindow*(window: Window) =
   window.ensureThreadHost()
   if window.xVisibleRequested:
     window.xHostWindow.setVisible(true)
+  if not window.xIsPopup:
+    window.xInitialRepaintPending = true
+    window.requestNativeDisplayUpdate()
 
 proc pumpNativeWindowFrameAt(window: Window, now: MonoTime) =
   if window.xClosed:
@@ -4052,6 +4057,20 @@ proc pumpNativeWindowFrameAt(window: Window, now: MonoTime) =
   discard window.requestNativeDisplayUpdateIfNeeded()
   if window.nativeReady:
     window.xHostWindow.pump()
+  if window.xInitialRepaintPending and window.nativeRenderCount() > 0:
+    window.xInitialRepaintPending = false
+    # A render completion doesn't guarantee presentation. Let the compositor
+    # finish showing the new window before requesting its one startup retry.
+    var owner: BackRef[Window]
+    owner.target = window
+    discard scheduleMainThreadTimer(
+      initDuration(milliseconds = 120),
+      proc() =
+        let window = owner{}
+        if not window.isNil and window.isVisible and window.nativeReady:
+          window.requestNativeDisplayUpdate()
+      ,
+    )
   if window.dispatchMouseTrackingTick():
     discard window.requestNativeDisplayUpdateIfNeeded()
   var idx = 0

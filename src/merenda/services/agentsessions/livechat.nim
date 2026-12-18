@@ -1,13 +1,13 @@
 ## Drive one bidirectional chat at a time. The shared agent worker owns the
 ## process and services its pipes in bounded passes between other requests.
-import std/[json, monotimes, os, osproc, strtabs, strutils, sysrand, tables, times]
+import std/[json, monotimes, os, osproc, strutils, sysrand, tables, times]
 when defined(posix):
   import std/posix
 else:
   import std/streams
 import ../../packageversion
 import ../backgroundprocesses
-import ./[types, models, claudecode, codex, codexproxy, commands]
+import ./[types, claudecode, clients, codexproxy, commands]
 
 type
   ChatAction* = enum
@@ -16,6 +16,7 @@ type
     chatSteer
     chatStop
     chatClose
+    chatApprove ## Answer the pending request `approval` with `decision`.
 
   ChatRequest* = object
     action*: ChatAction
@@ -24,6 +25,8 @@ type
     turnId*: string
     provider*: AgentProvider
     project*, directory*, program*, sessionId*, prompt*: string
+    approval*: string
+    decision*: AgentApprovalDecision
 
   LiveChange = object
     # Preserve text and command order when several events share a pipe read.
@@ -35,6 +38,10 @@ type
   ChatUpdate* = object
     sessionId*, activity*, error*: string
     turnId*: string
+    settings*: TurnSettings ## The model and effort the client reports using.
+    outputTokens*: int ## Tokens the client generated in this turn so far.
+    approvals*: seq[AgentApproval] ## Requests waiting for an answer, in order.
+    approvalsChanged*: bool
     diff*: TurnDiff
     diffChanged*, toolFinished*: bool
     replyOffset*: int ## Keep this many UTF-8 bytes of the previous live reply.
@@ -45,6 +52,11 @@ type
 
   ChatChild = object
     process: Process
+
+  PendingApproval = object
+    approval: AgentApproval
+    requestId: JsonNode ## The JSON-RPC ID of a Codex request.
+    input, suggestions: JsonNode ## Claude's tool input and session rules.
 
   LiveTurn* = object
     child: ChatChild
@@ -57,12 +69,18 @@ type
     sharedServer, hasReply, retry, stopping, controlSent: bool
     proxy: CodexProxy
     turnId, steer, steerId, lastClaudeId: string
+    interruptId: string
+    interruptConfirmed, interruptedResult, idleClaude, claudeBackgroundTasks: bool
     deadline: MonoTime
     promptNumber, steerRequest: int
     changes: seq[LiveChange]
     running: Table[string, tuple[owner, position: int]]
     nextItem: int
     request: ChatRequest
+    approvals: seq[PendingApproval]
+    finishedTokens, messageTokens: int ## Claude's earlier and current messages.
+    tokenBase: int ## Codex's thread total before this turn.
+    countingTokens: bool
 
 proc `=destroy`(child: ChatChild) {.raises: [].} =
   # Also reap if a remote actor is released with a turn in flight.
@@ -92,7 +110,10 @@ proc arguments(request: ChatRequest, sharedServer: bool): seq[string] =
     result = @[
       "-p", "--verbose", "--input-format", "stream-json", "--output-format",
       "stream-json", "--include-partial-messages", "--replay-user-messages",
+      "--permission-prompt-tool", "stdio",
     ]
+    if request.settings.access.len > 0:
+      result.add ["--permission-mode", request.settings.access]
     if request.settings.model.len > 0:
       result.add ["--model", request.settings.model]
     if request.settings.effort.len > 0:
@@ -140,9 +161,46 @@ proc sendClaude(turn: var LiveTurn, prompt, uuid: string) =
     "parent_tool_use_id": nil,
   }
 
+func codexAccess(access: string): tuple[sandbox, approvals: string] =
+  ## Match the Codex CLI's permission presets.
+  case access
+  of "read-only":
+    ("read-only", "on-request")
+  of "workspace-write":
+    ("workspace-write", "on-request")
+  of "danger-full-access":
+    ("danger-full-access", "never")
+  else:
+    ("", "")
+
+proc openThreadParams(request: ChatRequest): JsonNode =
+  result = (
+    if request.sessionId.len > 0:
+      %*{"threadId": request.sessionId, "excludeTurns": true}
+    else:
+      %*{"cwd": request.project}
+  )
+  let (sandbox, approvals) = codexAccess(request.settings.access)
+  if sandbox.len > 0:
+    result["sandbox"] = %sandbox
+    result["approvalPolicy"] = %approvals
+
 proc start(turn: var LiveTurn, request: ChatRequest, sharedServer = false) =
-  turn =
-    LiveTurn(provider: request.provider, request: request, sharedServer: sharedServer)
+  var child: ChatChild
+  # Claude's model, effort, and permissions are set by its launch arguments.
+  if turn.idleClaude and request.provider == apClaude and request.sessionId.len > 0 and
+      request.sessionId == turn.update.sessionId and
+      request.project == turn.request.project and
+      request.directory == turn.request.directory and
+      request.program == turn.request.program and
+      request.settings == turn.request.settings and turn.child.process.running():
+    child = move turn.child
+  turn = LiveTurn(
+    child: move child,
+    provider: request.provider,
+    request: request,
+    sharedServer: sharedServer,
+  )
   if request.external:
     if request.provider != apCodex or request.sessionId.len == 0 or
         request.turnId.len == 0:
@@ -153,48 +211,14 @@ proc start(turn: var LiveTurn, request: ChatRequest, sharedServer = false) =
     turn.turnId = request.turnId
     turn.deadline = getMonoTime() + ControlTimeout
   turn.update = ChatUpdate(sessionId: request.sessionId, activity: "Working")
-  let name = (if request.provider == apCodex: "codex" else: "claude")
-  var program = request.program
-  var extraPath: string
-  if program.len == 0:
-    program = findExe(name, followSymlinks = false)
-    when defined(posix):
-      if program.len == 0:
-        for directory in [
-          getHomeDir() / ".local/bin", "/opt/homebrew/bin", "/usr/local/bin"
-        ]:
-          if fileExists(directory / name):
-            program = directory / name
-            extraPath = directory
-            break
-  if program.len == 0:
-    raise newException(IOError, "Could not find " & name & " on PATH")
-  let defaultDirectory =
-    (if request.provider == apCodex: codexHome()
-    else: claudeConfigDirectory())
-  var environment: StringTableRef
-  if extraPath.len > 0 or
-      (request.directory.len > 0 and request.directory != defaultDirectory):
-    environment = newStringTable(modeCaseSensitive)
-    for key, value in envPairs():
-      environment[key] = value
-    if extraPath.len > 0:
-      # GUI launches may also need the adjacent Node executable.
-      environment["PATH"] = extraPath & PathSep & getEnv("PATH")
-    if request.directory.len > 0 and request.directory != defaultDirectory:
-      let key = (
-        if request.provider == apCodex: CodexHomeEnvironment
-        else: ClaudeConfigDirectoryEnvironment
-      )
-      environment[key] = request.directory
-  turn.child.process = startBackgroundProcess(
-    program, request.arguments(sharedServer), request.project, environment
-  )
-  when defined(posix):
-    let handle = turn.child.process.inputHandle()
-    let flags = fcntl(handle, F_GETFL)
-    if flags < 0 or fcntl(handle, F_SETFL, flags or O_NONBLOCK) < 0:
-      raiseOSError(osLastError())
+  if turn.child.process.isNil:
+    turn.child.process = startAgentProcess(
+      request.provider,
+      request.program,
+      request.project,
+      request.directory,
+      request.arguments(sharedServer),
+    )
 
   if sharedServer:
     turn.input = turn.proxy.connect()
@@ -321,8 +345,16 @@ proc sendControl(turn: var LiveTurn) =
     return
   let thread = turn.update.sessionId
   if turn.provider == apClaude:
-    turn.steerId = messageId()
-    turn.sendClaude(turn.steer, turn.steerId)
+    if turn.stopping:
+      turn.interruptId = messageId()
+      turn.send %*{
+        "type": "control_request",
+        "request_id": turn.interruptId,
+        "request": {"subtype": "interrupt"},
+      }
+    else:
+      turn.steerId = messageId()
+      turn.sendClaude(turn.steer, turn.steerId)
   elif turn.turnId.len == 0:
     return # The first turn/start response is still in flight.
   elif turn.stopping:
@@ -381,23 +413,19 @@ proc codexResponse(turn: var LiveTurn, event: JsonNode) =
     turn.send %*{"method": "initialized"}
     if turn.request.external:
       turn.sendControl()
-    elif thread.len > 0:
-      turn.send %*{
-        "id": OpenThread,
-        "method": "thread/resume",
-        "params": {"threadId": thread, "excludeTurns": true},
-      }
     else:
       turn.send %*{
         "id": OpenThread,
-        "method": "thread/start",
-        "params": {"cwd": turn.request.project},
+        "method": (if thread.len > 0: "thread/resume" else: "thread/start"),
+        "params": turn.request.openThreadParams(),
       }
   of OpenThread:
     let opened = response{"thread", "id"}.getStr()
     if opened.len == 0 or (thread.len > 0 and thread != opened):
       raise newException(IOError, "Codex did not open the requested thread")
     turn.update.sessionId = opened
+    turn.update.settings.model = response{"model"}.getStr()
+    turn.update.settings.effort = response{"reasoningEffort"}.getStr()
     if turn.stopping:
       turn.update.stopped = true
       turn.update.done = true
@@ -428,16 +456,39 @@ proc codexResponse(turn: var LiveTurn, event: JsonNode) =
   else:
     discard
 
+proc addApproval(turn: var LiveTurn, pending: sink PendingApproval) =
+  turn.approvals.add pending
+  turn.update.approvalsChanged = true
+  turn.update.activity = "Waiting for approval"
+
+proc codexRequest(turn: var LiveTurn, event: JsonNode) =
+  let data = event{"params"}
+  var approval =
+    AgentApproval(id: $event["id"], reason: data{"reason"}.getStr(), sessionScope: true)
+  case event{"method"}.getStr()
+  of "item/commandExecution/requestApproval":
+    approval.title = "Run a command"
+    approval.detail = data{"command"}.getStr()
+    approval.shell = approval.detail.len > 0
+  of "item/fileChange/requestApproval":
+    approval.title = "Apply file changes"
+    let root = data{"grantRoot"}.getStr()
+    if root.len > 0:
+      approval.detail = "Allow writes under " & root
+  else:
+    turn.send %*{
+      "id": event["id"],
+      "error": {"code": -32601, "message": "Open Codex for this request"},
+    }
+    return
+  turn.addApproval PendingApproval(approval: approval, requestId: event["id"])
+
 proc codexEvent(turn: var LiveTurn, event: JsonNode) =
   if event.hasKey("id"):
     if not event.hasKey("method"):
       turn.codexResponse(event)
-    elif not turn.sharedServer:
-      # An unattended panel cannot grant interactive approvals.
-      turn.send %*{
-        "id": event["id"],
-        "error": {"code": -32601, "message": "Open Codex for interactive requests"},
-      }
+    elif not turn.sharedServer and not turn.request.external:
+      turn.codexRequest(event)
     return
   let
     data = event{"params"}
@@ -447,6 +498,13 @@ proc codexEvent(turn: var LiveTurn, event: JsonNode) =
       data{"turnId"}.getStr(data{"turn", "id"}.getStr()) != turn.turnId:
     return
   case name
+  of "thread/tokenUsage/updated":
+    let usage = data{"tokenUsage"}
+    let total = usage{"total", "outputTokens"}.getInt()
+    if not turn.countingTokens:
+      turn.countingTokens = true
+      turn.tokenBase = total - usage{"last", "outputTokens"}.getInt()
+    turn.update.outputTokens = max(0, total - turn.tokenBase)
   of "turn/diff/updated":
     turn.update.diff = turnDiff(turn.request.project, data{"diff"}.getStr())
     turn.update.diffChanged = true
@@ -485,19 +543,149 @@ proc codexEvent(turn: var LiveTurn, event: JsonNode) =
   else:
     discard
 
+proc answerClaude(turn: var LiveTurn, id: string, response: JsonNode) =
+  turn.send %*{
+    "type": "control_response",
+    "response": {"subtype": "success", "request_id": id, "response": response},
+  }
+
+proc claudeRequest(turn: var LiveTurn, event: JsonNode) =
+  let
+    id = event{"request_id"}.getStr()
+    request = event{"request"}
+  if id.len == 0:
+    return
+  if request{"subtype"}.getStr() != "can_use_tool":
+    turn.send %*{
+      "type": "control_response",
+      "response": {
+        "subtype": "error",
+        "request_id": id,
+        "error": "Kosmo does not support this request",
+      },
+    }
+    return
+  let tool = request{"tool_name"}.getStr("tool")
+  if turn.stopping or tool == "AskUserQuestion":
+    turn.answerClaude(
+      id,
+      %*{
+        "behavior": "deny",
+        "message": (
+          if turn.stopping: "The user stopped this turn."
+          else: "Kosmo cannot show this question. Ask it in your reply instead."
+        ),
+      },
+    )
+    return
+  let
+    input = (if request{"input"}.isNil: newJObject()
+    else: request{"input"})
+    suggestions = request{"permission_suggestions"}
+    command = claudeCommand(request{"tool_use_id"}.getStr(), tool, input)
+  var title = request{"display_name"}.getStr(tool)
+  let description = request{"description"}.getStr()
+  if description.len > 0:
+    title.add " · " & description.truncated(120)
+  turn.addApproval PendingApproval(
+    approval: AgentApproval(
+      id: id,
+      title: title,
+      detail: command.input,
+      reason: request{"decision_reason"}.getStr(),
+      shell: command.shell,
+      sessionScope:
+        suggestions != nil and suggestions.kind == JArray and suggestions.len > 0,
+    ),
+    input: input,
+    suggestions: suggestions,
+  )
+
+proc takeApproval(turn: var LiveTurn, id: string): PendingApproval =
+  for i, pending in turn.approvals:
+    if pending.approval.id == id:
+      result = pending
+      turn.approvals.delete(i)
+      turn.update.approvalsChanged = true
+      if turn.approvals.len == 0:
+        turn.update.activity = "Working"
+      return
+
+proc answerApproval(turn: var LiveTurn, id: string, decision: AgentApprovalDecision) =
+  let pending = turn.takeApproval(id)
+  if pending.approval.id.len == 0:
+    return # Answered already, or the turn ended.
+  case turn.provider
+  of apClaude:
+    var response = %*{"behavior": "allow", "updatedInput": pending.input}
+    if decision == adDeny:
+      response = %*{"behavior": "deny", "message": "The person denied this in Kosmo."}
+    elif decision == adAllowSession and not pending.suggestions.isNil:
+      response["updatedPermissions"] = pending.suggestions
+    turn.answerClaude(id, response)
+  of apCodex:
+    let answer = (
+      case decision
+      of adAllow: "accept"
+      of adAllowSession: "acceptForSession"
+      of adDeny: "decline"
+    )
+    turn.send %*{"id": pending.requestId, "result": {"decision": answer}}
+
 proc claudeEvent(turn: var LiveTurn, event: JsonNode) =
+  let kind = event{"type"}.getStr()
+  case kind
+  of "control_request":
+    turn.claudeRequest(event)
+    return
+  of "control_cancel_request":
+    discard turn.takeApproval(event{"request_id"}.getStr())
+    return
+  of "control_response":
+    let response = event{"response"}
+    if turn.interruptId.len > 0 and response{"request_id"}.getStr() == turn.interruptId:
+      turn.interruptConfirmed =
+        response{"subtype"}.getStr() == "success" and
+        response{"response", "still_queued"}.getElems().len == 0
+      # A refusal or a still-queued prompt needs process termination.
+      if not turn.interruptConfirmed or turn.interruptedResult:
+        turn.update.stopped = true
+        turn.update.done = true
+    return
+  else:
+    discard
   turn.update.sessionId = event{"session_id"}.getStr(turn.update.sessionId)
   # The CLI can acknowledge input in system/init before replaying the
   # user message. Some versions report the IDs only on a result.
   let ids = event{"user_message_uuids"}
   if turn.steerId.len > 0 and (
     (ids != nil and ids.kind == JArray and ids.contains(%turn.steerId)) or
-    (event{"type"}.getStr() == "user" and event{"uuid"}.getStr() == turn.steerId)
+    (kind == "user" and event{"uuid"}.getStr() == turn.steerId)
   ):
     turn.acceptSteer()
-  case event{"type"}.getStr()
+  case kind
+  of "system":
+    case event{"subtype"}.getStr()
+    of "init":
+      turn.update.settings.model = event{"model"}.getStr()
+      turn.update.settings.effort = turn.request.settings.effort
+    of "background_tasks_changed":
+      turn.claudeBackgroundTasks = event{"tasks"}.getElems().len > 0
+    else:
+      discard
   of "stream_event":
-    let delta = event{"event", "delta"}
+    let inner = event{"event"}
+    case inner{"type"}.getStr()
+    of "message_start":
+      turn.finishedTokens += turn.messageTokens
+      turn.messageTokens = inner{"message", "usage", "output_tokens"}.getInt()
+    of "message_delta":
+      # The count covers the whole message so far.
+      turn.messageTokens = inner{"usage", "output_tokens"}.getInt(turn.messageTokens)
+    else:
+      discard
+    turn.update.outputTokens = turn.finishedTokens + turn.messageTokens
+    let delta = inner{"delta"}
     if delta{"type"}.getStr() == "text_delta":
       turn.addReply(delta{"text"}.getStr(), partial = true)
   of "assistant":
@@ -518,6 +706,12 @@ proc claudeEvent(turn: var LiveTurn, event: JsonNode) =
         turn.addCommand(part.claudeResult())
         turn.update.activity = "Working"
   of "result":
+    if turn.stopping:
+      turn.interruptedResult = true
+      if turn.interruptConfirmed:
+        turn.update.stopped = true
+        turn.update.done = true
+      return
     if not event{"is_error"}.getBool() and
         event{"subtype"}.getStr("success") == "success":
       # A follow-up can cross the result of the preceding Claude message.
@@ -605,6 +799,10 @@ proc pump(turn: var LiveTurn) =
   if turn.update.done:
     return
   if drained and exited:
+    if turn.provider == apClaude and turn.stopping:
+      turn.update.stopped = true
+      turn.update.done = true
+      return
     let code = turn.child.process.waitForExit()
     turn.update.error = turn.diagnostic.strip()
     if turn.update.error.len == 0:
@@ -625,6 +823,8 @@ proc pump(turn: var LiveTurn) =
 
 proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
   ## Only one pass is in flight. Control requests share the same ordered pipes.
+  if turn.idleClaude and request.action notin {chatStart, chatClose}:
+    return turn.update
   try:
     if request.action == chatClose:
       if turn.sharedServer and not turn.request.external and turn.turnId.len > 0 and
@@ -643,18 +843,24 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
       of chatStart:
         turn.start(request)
       of chatStop:
-        if turn.provider == apClaude or (turn.turnId.len == 0 and not turn.sharedServer):
+        if turn.turnId.len == 0 and not turn.sharedServer:
           turn.update.stopped = true
           turn.update.done = true
         else:
           turn.stopping = true
           turn.controlSent = false
+          if turn.provider == apClaude and turn.approvals.len > 0:
+            turn.approvals.setLen(0)
+            turn.update.approvalsChanged = true
           turn.deadline = getMonoTime() + ControlTimeout
           turn.sendControl()
       of chatSteer:
         turn.steer = request.prompt
         turn.deadline = getMonoTime() + ControlTimeout
         turn.sendControl()
+      of chatApprove:
+        if turn.provider != apClaude or not turn.stopping:
+          turn.answerApproval(request.approval, request.decision)
       else:
         discard
     if not turn.update.done:
@@ -662,8 +868,15 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
   except CatchableError as err:
     turn.update.error = err.msg
     turn.update.done = true
+  if turn.update.done and turn.approvals.len > 0:
+    turn.approvals.setLen(0)
+    turn.update.approvalsChanged = true
   result = turn.update
   result.turnId = turn.turnId
+  if result.approvalsChanged:
+    for pending in turn.approvals:
+      result.approvals.add pending.approval
+  turn.update.approvalsChanged = false
   turn.update.diffChanged = false
   turn.update.toolFinished = false
   turn.update.steered = false
@@ -672,7 +885,22 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
   result.replyDelta = move turn.pending
   turn.update.replyOffset += result.replyDelta.len
   if result.done:
+    if turn.provider == apClaude and result.sessionId.len > 0:
+      let directory = (
+        if turn.request.directory.len > 0: turn.request.directory
+        else: claudeConfigDirectory()
+      )
+      discard showInResumePicker(
+        claudeProjectDirectory(turn.request.project, directory) / result.sessionId &
+          ".jsonl"
+      )
     if turn.request.external and result.error.len > 0:
       result.error = "Use the Codex client running this turn. " & result.error
     result.error = result.error.strip().truncated(1024)
-    turn = LiveTurn()
+    if request.action != chatClose and turn.interruptConfirmed and turn.interruptedResult and
+        result.error.len == 0 and result.sessionId.len > 0 and turn.steer.len == 0 and
+        not turn.claudeBackgroundTasks and turn.input.len == 0 and
+        turn.child.process.running():
+      turn.idleClaude = true
+    else:
+      turn = LiveTurn()

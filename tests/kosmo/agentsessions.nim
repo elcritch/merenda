@@ -340,6 +340,48 @@ suite "Agent sessions":
     check after.prompts[2].edits.combinedPatch().len == 0
     check reader.readCodexSession(path).prompts[1].edits.len == 3
 
+  test "Codex records each turn's model and reads the app server's catalog":
+    let dir = createTempDir("codex-models-", "")
+    defer:
+      removeDir(dir)
+    let path = dir / "session.jsonl"
+    let context =
+      %*{"type": "turn_context", "payload": {"model": "gpt-9", "effort": "max"}}
+    writeFile(path, header(dir) & $context & "\n" & message("a", "first"))
+    var reader: CodexReader
+    check reader.readCodexSession(path).settings ==
+      TurnSettings(model: "gpt-9", effort: "max")
+
+    # The shapes of `model/list` and `config/read` results.
+    let models = parseCodexModels(
+      %*{
+        "data": [
+          {
+            "model": "gpt-9",
+            "displayName": "GPT-9",
+            "supportedReasoningEfforts":
+              [{"reasoningEffort": "low"}, {"reasoningEffort": "max"}],
+            "defaultReasoningEffort": "low",
+          },
+          {"model": "internal", "hidden": true},
+        ],
+        "nextCursor": nil,
+      }
+    )
+    require models.len == 1
+    check models[0].title == "GPT-9" and models[0].efforts == @["low", "max"]
+    check models[0].defaultEffort == "low"
+    let defaults = parseCodexDefaults(
+      %*{
+        "config":
+          {"model": "gpt-9", "model_reasoning_effort": "max", "sandbox_mode": nil}
+      }
+    )
+    check defaults == TurnSettings(model: "gpt-9", effort: "max")
+    check AgentCatalog(models: models, defaults: defaults).chatSettings(
+      reader.readCodexSession(path).settings
+    ) == TurnSettings()
+
   test "one worker lists both providers and isolates matching IDs, projects and subagents":
     let dir = createTempDir("agents-viewer-", "")
     defer:
@@ -559,7 +601,13 @@ suite "Agent sessions":
     let codexRow = table.visibleCellView(1, table.columnAt(0))
     require not codexRow.isNil
     let detail = Label(codexRow.subviews()[1])
-    check detail.text == "Codex • Dec 16 · 15:10"
+    check detail.text == "Dec 16 · 15:10"
+    # A drawn mark stands in for the name; assistive text and search keep it.
+    let badge = ProviderBadge(codexRow.subviews()[2])
+    check badge.provider == apCodex
+    check badge.accessibilityLabel == "Codex"
+    check badge.frame().maxX <= detail.frame().minX
+    check badge.frame().size.width > 0
 
     proc spinner(row: int): ProgressIndicator =
       let cell = table.visibleCellView(row, table.columnAt(0))
@@ -605,6 +653,10 @@ suite "Agent sessions":
     hook(apCodex, "Stop")
     check spinner(0).isNil
     check clock.animationCount() == 0
+    # Rows no longer print the provider name, but search still matches it.
+    panel.chatFilter.stringValue = "codex"
+    panel.layoutSubtreeIfNeeded()
+    check table.rowCount == 1
 
   test "an external Codex turn drives the spinner without hooks":
     let dir = createTempDir("codex-activity-", "")

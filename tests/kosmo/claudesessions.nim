@@ -1,6 +1,6 @@
 ## Claude Code transcript parsing, the Claude sessions tab, and hook relay.
 
-import std/[json, monotimes, os, strutils, tempfiles, times, unittest]
+import std/[json, monotimes, options, os, strutils, tempfiles, times, unittest]
 
 import sigils/[core, threads]
 import merenda/nimkit
@@ -194,6 +194,80 @@ suite "Claude Code transcripts":
     check "@@ -1,2 +1,1 @@\n-one\n-two\n+three\n" in second[1].patch
     check second[2].status == cesPending
 
+  test "a chat's recorded model maps onto the client's catalog and defaults":
+    var content: string
+    for record in [
+      userRecord("u1", "/work/project", %"Plan it"),
+      %*{
+        "type": "assistant",
+        "effort": "low",
+        "message": {
+          "id": "m1",
+          "model": "claude-sonnet-9",
+          "usage": {"output_tokens": 10},
+          "content": [{"type": "text", "text": "Done"}],
+        },
+      },
+      # Each content block repeats its message's usage.
+      %*{
+        "type": "assistant",
+        "message": {"id": "m1", "usage": {"output_tokens": 25}, "content": []},
+      },
+      %*{
+        "type": "assistant",
+        "message":
+          {"model": "<synthetic>", "content": [{"type": "text", "text": "Retry"}]},
+      },
+    ]:
+      content.add $record & "\n"
+    let parsed = parseClaudeSession(content)
+    let recorded = parsed.settings
+    check recorded == TurnSettings(model: "claude-sonnet-9", effort: "low")
+    check parsed.prompts[0].outputTokens == 25
+    check (apClaude, "a b").AgentKey.resumeCommand() == "claude --resume 'a b'"
+    check (apCodex, "").AgentKey.resumeCommand() == ""
+
+    # The shape of Claude Code's `initialize` control response.
+    let response = %*{
+      "models": [
+        {"value": "default", "resolvedModel": "claude-opus-9", "displayName": "Default"},
+        {
+          "value": "opus",
+          "resolvedModel": "claude-opus-9",
+          "displayName": "Opus 9",
+          "supportsEffort": true,
+          "supportedEffortLevels": ["low", "max"],
+        },
+        {
+          "value": "sonnet",
+          "resolvedModel": "claude-sonnet-9",
+          "displayName": "Sonnet 9",
+        },
+        {
+          "value": "claude-opus-8-20250101",
+          "resolvedModel": "claude-opus-8-20250101",
+          "displayName": "Opus 8",
+          "overflow": true,
+        },
+      ]
+    }
+    var catalog = AgentCatalog(models: parseClaudeModels(response))
+    require catalog.models.len == 3
+    check catalog.models[0].efforts == @["low", "max"]
+    check catalog.models[1].efforts.len == 0
+    check catalog.models[2].more
+    check claudeModelTitle("claude-haiku-4-5-20251001") == "Haiku 4.5"
+    check claudeModelTitle("gpt-6") == "gpt-6"
+
+    # An alias's full name selects the alias. Values matching the client's
+    # defaults stay with the client, and permissions are never inherited.
+    catalog.defaults = TurnSettings(model: "opus", effort: "high", access: "plan")
+    check catalog.chatSettings(recorded) == TurnSettings(model: "sonnet", effort: "low")
+    check catalog.chatSettings(TurnSettings(model: "claude-opus-9", effort: "high")) ==
+      TurnSettings()
+    check catalog.chatSettings(TurnSettings(model: "claude-gone-1")).model ==
+      "claude-gone-1"
+
   test "malformed tool results and edits outside the project still produce diffs":
     let cwd = "/work/project"
     var content: string
@@ -279,6 +353,102 @@ suite "Claude Code transcripts":
     check sessions[0].path == latest
     check sessions[0].title == "Rename value"
     check sessions[1].title == "First prompt"
+
+  test "SDK chats are retagged in place for Claude Code's resume picker":
+    let config = createTempDir("kosmo-claude-config-", "")
+    defer:
+      removeDir(config)
+    let path = config / "sdk.jsonl"
+    # A nested key and quoted text must not be mistaken for the record's tag.
+    let first = userRecord(
+      "p",
+      "/p",
+      %*[
+        {
+          "type": "tool_result",
+          "content": "\"entrypoint\":\"sdk-cli\"",
+          "input": {"entrypoint": "sdk-cli"},
+        }
+      ],
+    )
+    first["entrypoint"] = %"sdk-cli"
+    let later = userRecord("q", "/p", %"Next", %*{"entrypoint": "sdk-cli"})
+    let original =
+      $(%*{"type": "queue-operation"}) & "\n" & $first & "\n" & $later & "\n"
+    writeFile(path, original)
+
+    check showInResumePicker(path)
+    let content = readFile(path)
+    check content.len == original.len
+    let lines = content.splitLines()
+    check lines[0] == ($(%*{"type": "queue-operation"}))
+    let tagged = parseJson(lines[1])
+    check tagged{"entrypoint"}.getStr() == "cli"
+    check tagged{"message", "content"}[0]{"input", "entrypoint"}.getStr() == "sdk-cli"
+    check lines[2] == $later
+    check not showInResumePicker(path)
+    check not showInResumePicker(config / "missing.jsonl")
+
+  test "transcripts show whether another client's turn is still running":
+    let config = createTempDir("kosmo-claude-turn-", "")
+    defer:
+      removeDir(config)
+    let path = config / SessionId & ".jsonl"
+    var records: seq[JsonNode]
+    proc state(records: seq[JsonNode]): tuple[parsed: Option[string], scanned: bool] =
+      var content: string
+      for record in records:
+        content.add $record & "\n"
+      writeFile(path, content)
+      (parseClaudeSession(content).activeTurn, scanClaudeSummary(path).working)
+
+    proc reply(stop: string): JsonNode =
+      %*{
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "stop_reason": stop,
+          "content": [{"type": "text", "text": "Done."}],
+        },
+      }
+
+    check records.state() == (none(string), false)
+    records.add userRecord("p1", "/p", %"Build it")
+    check records.state() == (some("p1"), true)
+    records.add toolUse("t1", "Bash", %*{"command": "make"})
+    records.add toolResult("t1", nil)
+    # An automatic compaction during the turn does not end it.
+    records.add userRecord("summary", "/p", %"Continued", %*{"isCompactSummary": true})
+    let compacted = records.state()
+    check compacted.parsed.isSome and compacted.scanned
+    records.add reply("end_turn")
+    records.add userRecord("side", "/p", %"Subagent prompt", %*{"isSidechain": true})
+    check records.state() == (none(string), false)
+    records.add userRecord("p2", "/p", %"Again")
+    records.add reply("tool_use")
+    check records.state() == (some("p2"), true)
+    records.add userRecord(
+      "stop", "/p", %*[{"type": "text", "text": "[Request interrupted by user]"}]
+    )
+    check records.state() == (none(string), false)
+    records.add userRecord("p3", "/p", %"Once more")
+    records.add %*{"type": "system", "subtype": "turn_duration"}
+    check records.state() == (none(string), false)
+    records.add userRecord("p4", "/p", %"<command-name>/effort</command-name>")
+    records.add userRecord(
+      "out", "/p", %"<local-command-stdout>high</local-command-stdout>"
+    )
+    check records.state() == (none(string), false)
+
+    records.add userRecord("p5", "/p", %"Left running")
+    discard records.state()
+    check readClaudeSession(path).activeTurn == some("p5")
+    setLastModificationTime(
+      path, getTime() - ClaudeTurnIdleLimit - initDuration(minutes = 1)
+    )
+    let quiet = readClaudeSession(path)
+    check quiet.activeTurn.isNone
+    check quiet.modified.claudeTurnIdle(getTime())
 
   test "hook events update a session's activity":
     var status: ClaudeSessionStatus
@@ -416,6 +586,38 @@ suite "Kosmo Claude sessions tab":
     require panel.handleHookEvent(hookEvent("Stop", "/work"))
     check spinner.isHidden and not spinner.animating
     check clock.animationCount() == 0
+
+  test "another client's open turn runs the spinner until it ends or goes quiet":
+    let
+      window = newWindow("External activity", frame = rect(0, 0, 860, 560))
+      panel = newKosmoClaudePanel("/work", reads = false)
+      spinner = panel.workingIndicator
+    defer:
+      panel.close()
+      window.close()
+    window.setContentView(panel)
+    var session = ClaudeSession(
+      id: SessionId, path: "/work/s.jsonl", activeTurn: some("p"), modified: getTime()
+    )
+    let other = AgentSessionSummary(
+      provider: apClaude, id: "other", working: true, modified: getTime()
+    )
+    panel.applySessions(@[other], session)
+    require panel.waitForClaudeSessions()
+    check spinner.animating
+    check panel.chatList.hasWorkingRows()
+
+    # A client that quit mid-turn leaves the transcript open but unchanged.
+    panel.session.modified = getTime() - ClaudeTurnIdleLimit - initDuration(seconds = 1)
+    panel.pollTranscripts()
+    check not spinner.animating
+
+    session.activeTurn = none(string)
+    var finished = other
+    finished.working = false
+    panel.applySessions(@[finished], session)
+    check not spinner.animating
+    check not panel.chatList.hasWorkingRows()
 
   test "incoming turns keep a drawable transcript and follow it over 200 ms":
     let
@@ -570,3 +772,50 @@ suite "Kosmo Claude sessions tab":
         panel.session.path == older
     )
     check panel.session.prompts.len == 2
+
+  test "each project root has its own agent tab, chosen from the active file":
+    let
+      workspace = createTempDir("kosmo-agent-roots-", "")
+      roots = @[workspace / "first", workspace / "second"]
+      previousClaude = getEnv(ClaudeConfigDirectoryEnvironment)
+      previousCodex = getEnv(CodexHomeEnvironment)
+    for root in roots:
+      createDir(root)
+      writeFile(root / "notes.txt", "notes")
+    # Configuration directories that were never written keep both clients idle.
+    putEnv(ClaudeConfigDirectoryEnvironment, workspace / "claude")
+    putEnv(CodexHomeEnvironment, workspace / "codex")
+    let
+      manager = newKosmoWindowManager(newApplication("Kosmo agent roots"))
+      frontend = newKosmoApplication(manager, roots[0], monitorsGitStatus = false)
+    defer:
+      manager.close()
+      putEnv(ClaudeConfigDirectoryEnvironment, previousClaude)
+      putEnv(CodexHomeEnvironment, previousCodex)
+      removeDir(workspace)
+    frontend.show()
+    require frontend.openPath(roots[1])
+    require frontend.fileTree.rootPaths == roots
+    require frontend.openPath(roots[1] / "notes.txt")
+    require frontend.showAgentSessions()
+    require frontend.editorPane.contentView of KosmoAgentPanel
+    check KosmoAgentPanel(frontend.editorPane.contentView).projectPath == roots[1]
+
+    var opener: MenuItem
+    for item in frontend.fileTree.itemContextMenu(roots[0]).items():
+      if item.title == "Agent Sessions":
+        opener = item
+    require not opener.isNil
+    for item in frontend.fileTree.itemContextMenu(roots[0] / "notes.txt").items():
+      check item.title != "Agent Sessions"
+    require opener.perform(frontend.fileTree)
+    require frontend.editorPane.contentView of KosmoAgentPanel
+    let first = KosmoAgentPanel(frontend.editorPane.contentView)
+    check first.projectPath == roots[0]
+    check first.tabTitle().endsWith(" · first")
+    # Showing agents from a root's tab keeps that root.
+    require frontend.showAgentSessions()
+    check frontend.editorPane.contentView == first
+    let tabs = frontend.editorPane.documentTabs.identifiers()
+    for root in roots:
+      check KosmoAgentTabIdentifier & ":" & root in tabs
