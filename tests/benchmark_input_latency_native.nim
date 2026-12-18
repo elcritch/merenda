@@ -35,7 +35,7 @@ proc prepareInputWindow(
 
 proc coverWindow(window: pointer, covered: cint) {.importc: "merendaCoverWindow".}
 proc resizeWindow(
-  window: pointer, deltaWidth: cdouble
+  window: pointer, deltaWidth: cdouble, index: cint
 ) {.importc: "merendaResizeWindow".}
 
 proc setApplicationActive(
@@ -95,7 +95,7 @@ proc inject(injection: Injection) {.thread.} =
     if injection.workload == wResize and index mod 50 == 25:
       let delta = (if index mod 100 == 25: 24.0 else: -24.0)
       recordTerminalTrace("input-resize", index.uint64)
-      resizeWindow(injection.window, delta)
+      resizeWindow(injection.window, delta, index.cint)
     if injection.workload == wCoverScroll and index in [75, 110, 325, 490]:
       coverWindow(injection.window, (index in [75, 325]).cint)
     case injection.workload
@@ -238,7 +238,7 @@ else:
 probe.injection.workload = workload
 if workload == wCoverScroll:
   # A separate visible progress bar measures whether a covered window
-  # blocks the renderer shared by the rest of the application.
+  # delays presentation in another window.
   let frame = probe.frontend.window.frame
   probe.companion =
     newWindow("Renderer probe", frame = rect(frame.maxX + 16, frame.minY, 220, 48))

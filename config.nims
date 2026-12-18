@@ -1,3 +1,10 @@
+when (NimMajor, NimMinor, NimPatch) < (2, 4, 4):
+  if getCommand() in [
+    "build_apps", "install_apps", "build_fixpoint", "build_yoggy", "build_kosmo",
+    "install_fixpoint", "install_yoggy", "install_kosmo",
+  ]:
+    quit "Merenda app tasks require Nim 2.4.4 or later. Found Nim " & NimVersion & "."
+
 --define:
   useMalloc
 --mm:

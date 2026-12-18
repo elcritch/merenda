@@ -75,6 +75,7 @@ else:
     import nimkit/nifresources
   import nimkit/iconlabels
   import nimkit/images
+  import nimkit/inputlatency
   import nimkit/itemcollections
   import nimkit/intrinsiccache
   import nimkit/keybindings

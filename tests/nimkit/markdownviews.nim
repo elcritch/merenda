@@ -5,7 +5,7 @@ import
 
 import figdraw
 import sigils/threads
-from threading/smartptrs import `[]`
+from thetos/box import `[]`, unsafeGet
 
 import pkg/pixie
 
@@ -1985,7 +1985,8 @@ echo "fenced"
     check lineColors() == @[original, tinted, color(0.1, 0.6, 0.2, 0.25).rgba]
     text.clearTextTint()
     check lineColors() == @[original, attributes.foregroundColor.rgba]
-    check addr(manager.glyphArrangementResource()[]) == addr(layout[])
+    check unsafeAddr(manager.glyphArrangementResource().unsafeGet()) ==
+      unsafeAddr(layout.unsafeGet())
 
   test "fitting code blocks do not allocate embedded text views":
     let view =

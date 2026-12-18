@@ -27,6 +27,11 @@
 - Chat history rows mark each chat's provider with a small colored symbol
   instead of its name: an asterisk for Claude Code and a prompt for Codex.
   Hover over the symbol for the name; **Search chats** still matches it.
+- NimKit gives each top-level window its own render thread on supported
+  backends. A covered Metal window can wait for a drawable while other
+  windows keep updating. Popups and sheets use their owner's thread.
+  `isThreaded` and `rendererThreadId` now take a `Window`.
+  [Input latency measurements](docs/input-latency.md#keeping-other-windows-responsive)
 
 ## 0.38.2
 

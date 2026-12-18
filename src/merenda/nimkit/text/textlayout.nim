@@ -1,6 +1,7 @@
 import std/[algorithm, hashes, isolation, options, sets, unicode]
 
 import sigils/[core, threads]
+from thetos/box import Box, isEmpty, unsafeGet
 import threading/smartptrs
 
 import figdraw except Hash, TextCaretPosition, parseSomePaint
@@ -57,7 +58,7 @@ type
     xResponderClient: BackRef[Responder]
     xDelegate: DynamicAgent
     xMutableLayout: GlyphArrangement
-    xSharedLayout: ConstPtr[GlyphArrangement]
+    xSharedLayout: Box[GlyphArrangement]
     xFontRefs: seq[FontRef]
     xLayoutRect: Rect
     xSnapshot: TextLayoutSnapshot
@@ -85,9 +86,9 @@ type
     xSnapshotThreadId: int
 
 proc xLayout(manager: TextLayoutManager): lent GlyphArrangement {.inline.} =
-  if manager.xSharedLayout.isNil:
+  if manager.xSharedLayout.isEmpty:
     return manager.xMutableLayout
-  return manager.xSharedLayout[]
+  return manager.xSharedLayout.unsafeGet()
 
 proc addContainerPayload(estimate: var TextPayloadEstimate, container: TextContainer) =
   estimate.addTextPayloadBytes(container.exclusionPaths.len * sizeof(Rect))
@@ -96,10 +97,10 @@ proc addArrangementPayload(
     estimate: var TextPayloadEstimate, layout: GlyphArrangement
 ) =
   # Immutable glyph-range views can themselves point at a shared arrangement.
-  if not layout.shared.isNil:
-    let identity = cast[pointer](unsafeAddr(layout.shared[]))
+  if not layout.shared.isEmpty:
+    let identity = cast[pointer](unsafeAddr(layout.shared.unsafeGet()))
     if estimate.claimTextPayloadOwner(tpoLayout, identity):
-      estimate.addArrangementPayload(layout.shared[])
+      estimate.addArrangementPayload(layout.shared.unsafeGet())
   estimate.addTextPayloadBytes(layout.lines.len * sizeof(Slice[int]))
   estimate.addTextPayloadBytes(layout.spans.len * sizeof(Slice[int]))
   estimate.addTextPayloadBytes(layout.fonts.len * sizeof(GlyphFont))
@@ -122,10 +123,10 @@ proc addTextLayoutPayload*(
   if not estimate.claimTextPayloadOwner(tpoLayoutManager, cast[pointer](manager)):
     return
   estimate.addArrangementPayload(manager.xMutableLayout)
-  if not manager.xSharedLayout.isNil:
-    let identity = cast[pointer](unsafeAddr(manager.xSharedLayout[]))
+  if not manager.xSharedLayout.isEmpty:
+    let identity = cast[pointer](unsafeAddr(manager.xSharedLayout.unsafeGet()))
     if estimate.claimTextPayloadOwner(tpoLayout, identity):
-      estimate.addArrangementPayload(manager.xSharedLayout[])
+      estimate.addArrangementPayload(manager.xSharedLayout.unsafeGet())
   estimate.addTextPayloadBytes(manager.xFontRefs.len * sizeof(FontRef))
   estimate.addContainerPayload(manager.xTextContainer)
   estimate.addTextPayloadBytes(manager.xTextContainers.len * sizeof(TextContainer))
@@ -1233,7 +1234,7 @@ proc retainedFonts(arrangement: GlyphArrangement): seq[FontRef] =
 
 proc finishLayout(
     manager: TextLayoutManager,
-    arrangement: sink ConstPtr[GlyphArrangement],
+    arrangement: sink Box[GlyphArrangement],
     snapshot: sink TextLayoutSnapshot,
     fontRefs: sink seq[FontRef],
     snapshotThreadId = 0,
@@ -1275,7 +1276,7 @@ proc adoptPreparedLayout*(manager, prepared: TextLayoutManager): bool =
   ## Commit a worker-built arrangement only when it still describes this view.
   ## The immutable glyph data can be shared without copying or reshaping it.
   if prepared.isNil or not prepared.hasValidLayout() or
-      not prepared.hasLayoutForCurrentStorage() or prepared.xSharedLayout.isNil or
+      not prepared.hasLayoutForCurrentStorage() or prepared.xSharedLayout.isEmpty or
       manager.xTextStorage != prepared.xTextStorage or
       manager.effectiveContainers() != prepared.effectiveContainers() or
       manager.xTextStyle != prepared.xTextStyle or
@@ -1403,7 +1404,7 @@ proc completeBackgroundTextLayout(
       manager.scheduleBackgroundTextLayout()
   else:
     # Delegates are UI-owned; never send their callbacks to workers.
-    manager.xSharedLayout = default(ConstPtr[GlyphArrangement])
+    manager.xSharedLayout = default(Box[GlyphArrangement])
     manager.xMutableLayout = move layoutResult.arrangement
     var
       snapshot = manager.snapshotFromCurrentLayout()
@@ -1456,9 +1457,9 @@ proc buildFigDrawTextLayout(request: TextLayoutRequest): TextLayoutResult =
 
 proc glyphArrangement*(manager: TextLayoutManager): GlyphArrangement =
   manager.updateLayout()
-  if manager.xSharedLayout.isNil:
+  if manager.xSharedLayout.isEmpty:
     return
-  let glyphCount = manager.xSharedLayout[].glyphCount()
+  let glyphCount = manager.xSharedLayout.unsafeGet().glyphCount()
   if glyphCount == 0:
     result.shared = manager.xSharedLayout
   else:
@@ -1468,7 +1469,7 @@ proc glyphArrangement*(manager: TextLayoutManager): GlyphArrangement =
       result.contentHash =
         hash((manager.xLayout.contentHash, manager.xTextStorage.revision))
 
-proc glyphArrangementResource*(manager: TextLayoutManager): ConstPtr[GlyphArrangement] =
+proc glyphArrangementResource*(manager: TextLayoutManager): Box[GlyphArrangement] =
   ## Borrow immutable glyph geometry. Renderers apply current storage colors to
   ## their range views, since display-only edits preserve this shared resource.
   manager.updateLayout()
