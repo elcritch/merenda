@@ -976,8 +976,8 @@ proc newSessionItem(
 
 func resumeCommand*(session: AgentKey): string =
   ## The command that continues a chat in its client's terminal interface.
-  ## Claude Code's `--resume` picker hides chats started through its SDK
-  ## interface, such as Kosmo's, but resuming by ID works.
+  ## Resuming by ID works even before a Kosmo chat's first turn finishes and
+  ## `showInResumePicker` lists it in Claude Code's `--resume` picker.
   if session.id.len > 0:
     result =
       (

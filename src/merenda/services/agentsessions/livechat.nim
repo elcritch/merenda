@@ -7,7 +7,7 @@ else:
   import std/streams
 import ../../packageversion
 import ../backgroundprocesses
-import ./[types, clients, codexproxy, commands]
+import ./[types, claudecode, clients, codexproxy, commands]
 
 type
   ChatAction* = enum
@@ -816,6 +816,15 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
   result.replyDelta = move turn.pending
   turn.update.replyOffset += result.replyDelta.len
   if result.done:
+    if turn.provider == apClaude and result.sessionId.len > 0:
+      let directory = (
+        if turn.request.directory.len > 0: turn.request.directory
+        else: claudeConfigDirectory()
+      )
+      discard showInResumePicker(
+        claudeProjectDirectory(turn.request.project, directory) / result.sessionId &
+          ".jsonl"
+      )
     if turn.request.external and result.error.len > 0:
       result.error = "Use the Codex client running this turn. " & result.error
     result.error = result.error.strip().truncated(1024)

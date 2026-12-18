@@ -354,6 +354,41 @@ suite "Claude Code transcripts":
     check sessions[0].title == "Rename value"
     check sessions[1].title == "First prompt"
 
+  test "SDK chats are retagged in place for Claude Code's resume picker":
+    let config = createTempDir("kosmo-claude-config-", "")
+    defer:
+      removeDir(config)
+    let path = config / "sdk.jsonl"
+    # A nested key and quoted text must not be mistaken for the record's tag.
+    let first = userRecord(
+      "p",
+      "/p",
+      %*[
+        {
+          "type": "tool_result",
+          "content": "\"entrypoint\":\"sdk-cli\"",
+          "input": {"entrypoint": "sdk-cli"},
+        }
+      ],
+    )
+    first["entrypoint"] = %"sdk-cli"
+    let later = userRecord("q", "/p", %"Next", %*{"entrypoint": "sdk-cli"})
+    let original =
+      $(%*{"type": "queue-operation"}) & "\n" & $first & "\n" & $later & "\n"
+    writeFile(path, original)
+
+    check showInResumePicker(path)
+    let content = readFile(path)
+    check content.len == original.len
+    let lines = content.splitLines()
+    check lines[0] == ($(%*{"type": "queue-operation"}))
+    let tagged = parseJson(lines[1])
+    check tagged{"entrypoint"}.getStr() == "cli"
+    check tagged{"message", "content"}[0]{"input", "entrypoint"}.getStr() == "sdk-cli"
+    check lines[2] == $later
+    check not showInResumePicker(path)
+    check not showInResumePicker(config / "missing.jsonl")
+
   test "hook events update a session's activity":
     var status: ClaudeSessionStatus
     status.applyHookEvent(

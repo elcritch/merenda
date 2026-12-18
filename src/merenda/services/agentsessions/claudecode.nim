@@ -28,6 +28,47 @@ proc claudeProjectDirectory*(
   ## Return the directory holding the transcripts for `projectPath`.
   configDirectory / "projects" / claudeProjectSlug(projectPath)
 
+const
+  SdkEntrypoint = "\"entrypoint\":\"sdk-cli\""
+  CliEntrypoint = "\"entrypoint\":\"cli\"    "
+  EntrypointSearchLimit = 64
+
+static:
+  doAssert SdkEntrypoint.len == CliEntrypoint.len
+
+proc showInResumePicker*(transcript: string): bool =
+  ## Claude Code's `--resume` picker lists a session only when its first
+  ## record names an interactive entrypoint, so chats driven through
+  ## `claude -p` stay hidden. Retag that record in place, padded with JSON
+  ## whitespace to keep its length, so a client appending to the transcript
+  ## is never disturbed. Returns whether the transcript changed.
+  try:
+    let file = open(transcript, fmReadWriteExisting)
+    defer:
+      file.close()
+    var line: string
+    for _ in 0 ..< EntrypointSearchLimit:
+      let start = file.getFilePos()
+      if not file.readLine(line):
+        return
+      if "\"entrypoint\"" notin line:
+        continue
+      if parseJson(line){"entrypoint"}.getStr() != "sdk-cli":
+        return
+      # Earlier matches can belong to nested objects, such as tool input.
+      var at = line.find(SdkEntrypoint)
+      while at >= 0:
+        var tagged = line
+        tagged[at ..< at + CliEntrypoint.len] = CliEntrypoint
+        if parseJson(tagged){"entrypoint"}.getStr() == "cli":
+          file.setFilePos(start + at)
+          file.write(CliEntrypoint)
+          return true
+        at = line.find(SdkEntrypoint, at + 1)
+      return
+  except CatchableError:
+    discard
+
 func taggedValue(text, tag: string): string =
   let
     opening = "<" & tag & ">"

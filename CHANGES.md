@@ -20,6 +20,8 @@
   file or from the root's context menu. A continued chat runs in the
   directory it started in. **Continue in Terminal** resumes the displayed
   chat in the client's terminal interface.
+- Claude Code chats started in Kosmo appear in `claude --resume`'s session
+  picker after their first turn.
 - Chat history rows mark each chat's provider with a small colored symbol
   instead of its name: an asterisk for Claude Code and a prompt for Codex.
   Hover over the symbol for the name; **Search chats** still matches it.
