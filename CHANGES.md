@@ -1,6 +1,6 @@
 # Changes
 
-## 0.38.3
+## 0.38.4
 
 - On macOS, closing a NimKit application releases its windows. The native
   main menu no longer keeps the application alive.
