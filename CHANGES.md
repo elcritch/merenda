@@ -22,6 +22,8 @@
   chat in the client's terminal interface.
 - Claude Code chats started in Kosmo appear in `claude --resume`'s session
   picker after their first turn.
+- Kosmo's chat view shows its working spinner while a Claude Code turn runs in
+  another client, such as a terminal, even without Kosmo's hooks installed.
 - Chat history rows mark each chat's provider with a small colored symbol
   instead of its name: an asterisk for Claude Code and a prompt for Codex.
   Hover over the symbol for the name; **Search chats** still matches it.

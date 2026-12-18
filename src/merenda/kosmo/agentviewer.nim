@@ -144,6 +144,7 @@ type
     sessions*: seq[AgentSessionSummary]
     session*: AgentSession
     statuses: Table[AgentKey, AgentSessionStatus]
+    turnIdle: bool ## The displayed Claude turn's transcript stopped changing.
     loading*: bool
     switchingChat: bool
     closed*: bool
@@ -191,9 +192,20 @@ func sessionStatus(panel: KosmoAgentPanel): AgentSessionStatus =
   if panel.sending and panel.live.approvals.len > 0:
     result.activity = caWaiting
     result.detail = "Waiting for approval"
-  elif (panel.sending and result.activity != caWaiting) or
-      (result.activity == caUnknown and panel.session.activeTurn.isSome):
+  elif (panel.sending and result.activity != caWaiting) or (
+    result.activity == caUnknown and panel.session.activeTurn.isSome and
+    not panel.turnIdle
+  ):
     result.activity = caWorking
+
+proc refreshTurnIdle(panel: KosmoAgentPanel): bool =
+  ## Stop showing an open Claude turn from another client once its transcript
+  ## goes quiet. Returns whether that changed.
+  let idle =
+    panel.session.provider == apClaude and panel.session.activeTurn.isSome and
+    panel.session.modified.claudeTurnIdle(getTime())
+  result = idle != panel.turnIdle
+  panel.turnIdle = idle
 
 func tabTitle*(panel: KosmoAgentPanel): string =
   ## The document title, including the displayed session's live activity.
@@ -619,7 +631,9 @@ proc composerStatus(panel: KosmoAgentPanel): string =
   )
 
 proc syncActivity(panel: KosmoAgentPanel) =
+  discard panel.refreshTurnIdle()
   let
+    now = getTime()
     status = panel.sessionStatus()
     working = not panel.closed and status.activity == caWorking
     indicator = panel.workingIndicator
@@ -634,7 +648,9 @@ proc syncActivity(panel: KosmoAgentPanel) =
         if entry.key == panel.session.key: working
         elif panel.live.running and entry.key == panel.live.session.key:
           activity != caWaiting
-        elif activity == caUnknown: entry.working
+        elif activity == caUnknown:
+          entry.working and
+            not (entry.provider == apClaude and entry.modified.claudeTurnIdle(now))
         else: activity == caWorking
       )
       if active:
@@ -757,6 +773,7 @@ proc layoutHistory(panel: KosmoAgentPanel, frame: Rect) =
   panel.syncHistoryButton()
 
 proc syncControls(panel: KosmoAgentPanel) =
+  discard panel.refreshTurnIdle()
   let available = not panel.closed
   panel.chatList.enabled = available
   panel.historyButton.enabled = available
@@ -1314,7 +1331,11 @@ proc transcriptsChecked(
 proc pollTranscripts*(panel: KosmoAgentPanel): bool {.discardable.} =
   ## Refresh after a pending change, and periodically ask the worker whether
   ## the transcripts changed on disk. At most one check is in flight.
-  if panel.isNil or panel.closed or not panel.client.isOpen():
+  if panel.isNil or panel.closed:
+    return
+  if panel.refreshTurnIdle():
+    panel.syncControls()
+  if not panel.client.isOpen():
     return
   if panel.busy():
     let status = panel.composerStatus()

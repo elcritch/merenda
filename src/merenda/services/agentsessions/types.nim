@@ -87,6 +87,7 @@ type
     settings*: TurnSettings ## The model and effort of the latest recorded turn.
     turnAborted*: bool
     activeTurn*: Option[string] ## An open transcript turn, possibly without an ID.
+    modified*: Time ## When a Claude transcript last changed; zero if unknown.
     turnDiffs*: Table[string, TurnDiff]
     prompts*: AgentHistory
     errorMessage*: string
