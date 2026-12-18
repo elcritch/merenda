@@ -23,8 +23,11 @@ filtered to Claude Code.
   break. Drafts stay with their chat while the tab is open.
 - Drag the handle between the conversation and the message box to resize
   the box. In a long draft, the box scrolls as you move the caret.
-- Kosmo starts the installed [Codex app server](https://developers.openai.com/codex/app-server/)
-  or [Claude Code](https://code.claude.com/docs/en/headless). A new chat
+- On Linux, macOS, and Windows, Kosmo uses ACPort for live chats when
+  `codex-acp` or `claude-agent-acp` is installed. Install the corresponding
+  `@agentclientprotocol` package and put its executable on `PATH`, or set
+  `KOSMO_CODEX_ACP` or `KOSMO_CLAUDE_ACP` to its path. Without an adapter,
+  Kosmo uses the native client. A new chat
   starts in the tab's project root. A continued chat runs in the directory
   it started in, if that directory still exists. Sign in to the client
   first. Sending a message uses that client's account and settings.
@@ -35,12 +38,11 @@ filtered to Claude Code.
   prompts in your next message instead. If Claude withdraws a request
   during a turn, its approval controls disappear.
 - Kosmo sends each prompt through standard input and resumes by session ID.
-  The tab shows progress and displays text as the client emits it. Claude
-  can stream partial text. Codex reports completed messages. Expand a command
+  The tab shows progress and displays text as the client emits it. Expand a command
   while it runs to see the input. Its output appears in the same row when
   the client reports the result. Kosmo checks the saved transcript for
   commands and diffs after each turn.
-- On macOS and Linux, if Codex refuses to resume a chat because another
+- With the native Codex client on macOS and Linux, if Codex refuses to resume a chat because another
   client owns it, Kosmo tries the shared local Codex server once. It only
   retries when the refusal happens before the thread starts.
 
@@ -54,6 +56,10 @@ would use. Kosmo remembers your choices per chat while the tab stays open.
 Opening an existing chat selects the model and effort of its latest turn.
 The menus follow later turns until you choose something else. Permissions
 always start from the client's configuration.
+
+Codex also offers **Priority**. ACPort passes this choice to the adapter's
+Fast mode control when the selected model supports it. Queued prompts keep
+their settings until they are sent.
 
 Kosmo asks each installed client for the same model list as its command
 line interface, including versions and older models under **More models**.

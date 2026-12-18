@@ -16,7 +16,8 @@ import
 import std/hashes
 from pkg/pixie import resize
 
-from figdraw import FontRef, SystemTypeface, Utf8Runes, arrangedGlyphs, len, pairs, `[]`
+from figdraw import
+  FontRef, SystemTypeface, Utf8Runes, arrangedGlyphs, bounding, len, pairs, `[]`
 from figdraw/extras/systemfonts import findSystemFontFile, findSystemTypeface
 from figdraw/extras/systemfonttypes import initSystemTypeface
 from figdraw/common/fonttypes import FontVariation
@@ -78,7 +79,8 @@ const
   MarkdownTableSeparatorWidth = 3
   MarkdownTableFontScale = 0.9'f32
   MarkdownTableColumnGapScale = 1.6'f32
-    ## Space between tab-stop columns, in table font sizes; a rule sits in it.
+    ## Space between columns, in table font sizes; a rule sits in it.
+  MarkdownTableRowPadding = 3.0'f32
   MarkdownTableViewportFraction = 0.9'f32
   MarkdownTableStripeAlpha = 0.20'f32
     ## Opacity of the rule color shading every other table body row.
@@ -236,6 +238,34 @@ type
     storage: TextStorage
     sourceSlices: seq[MarkdownCodeSlice]
     overflowing: bool
+    grid: MarkdownTableGridLayout
+
+  MarkdownTableGridCell = object
+    storage: TextStorage
+    range: TextRange
+    frame: Rect
+    alignment: TextAlignment
+
+  MarkdownTableGridRow = object
+    frame: Rect
+    header, shaded: bool
+
+  MarkdownTableGridLayout = object
+    size: Size
+    cells: seq[MarkdownTableGridCell]
+    rows: seq[MarkdownTableGridRow]
+    dividers: seq[float32]
+    ruleColor: Color
+
+  MarkdownTableGridView = ref object of View
+    layout: MarkdownTableGridLayout
+    cellViews: seq[TextView]
+
+  MarkdownTableGridPresentation = object
+    range: TextRange
+    layout: MarkdownTableGridLayout
+    rangeLayout: MarkdownRangeLayout
+    view: MarkdownTableGridView
 
   MarkdownTableScrollPresentation = object
     range: TextRange
@@ -285,6 +315,7 @@ type
     markdownImages: seq[MarkdownImagePresentation]
     markdownCodeBlocks: seq[MarkdownCodeBlockScrollPresentation]
     markdownTables: seq[MarkdownTableScrollPresentation]
+    markdownTableGrids: seq[MarkdownTableGridPresentation]
     markdownHeadings: seq[MarkdownHeadingControlPresentation]
     markdownHeadingButtons: Table[string, MarkdownHeadingDisclosureButton]
     markdownQuotes: seq[MarkdownQuotePresentation]
@@ -323,6 +354,7 @@ type
     highlightsCode: bool ## Whether code blocks use the tree's highlight indexes.
     cachedCodeSpans: proc(index: int): seq[SyntaxTokenSpan] {.closure.}
     tableColumnLimit: int
+    laysOutTableCells: bool
     tableCharacterWidth: float32 ## Cached width of a table grid character.
     definitionDepth: int ## Definitions the builder's text is nested in.
     tables: seq[MarkdownTablePresentation]
@@ -1011,6 +1043,15 @@ proc retainedMarkdownCost*(view: MarkdownView): MarkdownRetainedCost =
     payload.addTextPayloadBytes(table.savedSelection.len * sizeof(TextRange))
     if not table.textView.isNil:
       payload.addTextLayoutPayload(table.textView.layoutManager())
+  for grid in textView.markdownTableGrids:
+    payload.addTextPayloadBytes(grid.layout.rows.len * sizeof(MarkdownTableGridRow))
+    payload.addTextPayloadBytes(grid.layout.cells.len * sizeof(MarkdownTableGridCell))
+    for cell in grid.layout.cells:
+      payload.addTextStoragePayload(cell.storage)
+    if not grid.view.isNil:
+      for cell in grid.view.cellViews:
+        if not cell.isNil:
+          payload.addTextLayoutPayload(cell.layoutManager())
   payload.addTextPayloadBytes(
     view.xMarkdownCodePresentations.len * sizeof(MarkdownCodeBlockPresentation)
   )
@@ -1019,6 +1060,9 @@ proc retainedMarkdownCost*(view: MarkdownView): MarkdownRetainedCost =
   )
   payload.addTextPayloadBytes(
     textView.markdownTables.len * sizeof(MarkdownTableScrollPresentation)
+  )
+  payload.addTextPayloadBytes(
+    textView.markdownTableGrids.len * sizeof(MarkdownTableGridPresentation)
   )
   payload.addTextPayloadBytes(
     textView.markdownImages.len * sizeof(MarkdownImagePresentation)
@@ -1209,6 +1253,7 @@ func childBuilder(builder: MarkdownBuilder): MarkdownBuilder =
     highlightsCode: builder.highlightsCode,
     cachedCodeSpans: builder.cachedCodeSpans,
     tableColumnLimit: builder.tableColumnLimit,
+    laysOutTableCells: builder.laysOutTableCells,
     tableCharacterWidth: builder.tableCharacterWidth,
     definitionDepth: builder.definitionDepth,
   )
@@ -1862,6 +1907,125 @@ func fitsOneLine(cell: MarkdownTableCell): bool =
       return false
   true
 
+proc layoutTableGrid(
+    builder: var MarkdownBuilder,
+    rows: seq[MarkdownTableRow],
+    attributes: TextAttributes,
+): bool =
+  ## Measure columns in points, then measure each row at the fitted widths.
+  var columnCount = 0
+  for row in rows:
+    columnCount = max(columnCount, row.cells.len)
+    for cell in row.cells:
+      if cell.images.len > 0:
+        return false
+  if columnCount == 0:
+    return false
+
+  let
+    style = attributes.measurementStyle()
+    gap = style.fontSize * MarkdownTableColumnGapScale
+    gapWidth = gap * float32(columnCount - 1)
+    available =
+      builder.tableWidthLimit() - attributes.paragraphStyle.headIndent - gapWidth
+  if available <= 0:
+    return false
+  var widths = newSeq[float32](columnCount)
+  var grid = MarkdownTableGridLayout(ruleColor: builder.style.ruleColor)
+  for row in rows:
+    for index, cell in row.cells:
+      let
+        value = cell.text(0 ..< cell.content.len)
+        storage = newTextStorage(value, cell.runs)
+        alignment = (
+          case cell.alignment
+          of mtaLeft: taLeft
+          of mtaCenter: taCenter
+          of mtaRight: taRight
+        )
+      widths[index] = max(widths[index], ceil(storage.naturalTextWidth(style)) + 1)
+      grid.cells.add MarkdownTableGridCell(storage: storage, alignment: alignment)
+
+  var minimum, natural = 0.0'f32
+  let minimumCellWidth = style.fontSize * 4
+  for width in widths.mitems:
+    width = max(width, style.fontSize)
+    minimum += min(width, minimumCellWidth)
+    natural += width
+  if minimum > available:
+    return false
+  if natural > available:
+    let proportion = (available - minimum) / (natural - minimum)
+    for width in widths.mitems:
+      let floor = min(width, minimumCellWidth)
+      width = floor + (width - floor) * proportion
+  var x = 0.0'f32
+  for index, width in widths:
+    x += width
+    if index < widths.high:
+      grid.dividers.add x + gap / 2
+      x += gap
+  grid.size.width = x
+
+  var
+    cellIndex, bodyRow = 0
+    y = 0.0'f32
+  let
+    start = builder.runeLength
+    lineHeight = textNaturalSize("", style).height
+  for rowIndex, row in rows:
+    if rowIndex > 0:
+      builder.add("\n", attributes)
+    var height = lineHeight
+    x = 0
+    for index in 0 ..< row.cells.len:
+      let cell = addr grid.cells[cellIndex + index]
+      let layout = textLayoutForMeasurement(
+        rect(0, 0, widths[index], 100_000),
+        cell.storage,
+        style,
+        cell.alignment,
+        wrap = true,
+      )
+      let cellHeight = max(lineHeight, ceil(layout.bounding.y + layout.bounding.h))
+      height = max(height, cellHeight)
+      cell.frame = rect(x, y + MarkdownTableRowPadding, widths[index], cellHeight)
+      x += widths[index] + gap
+    height += 2 * MarkdownTableRowPadding
+    grid.rows.add MarkdownTableGridRow(
+      frame: rect(0, y, grid.size.width, height),
+      header: row.header,
+      shaded: not row.header and bodyRow mod 2 == 1,
+    )
+    if not row.header:
+      inc bodyRow
+    # Reserve the height in the parent and keep the original cell text there
+    # in reading order for find, copy, and selections across the document.
+    var spacer = attributes
+    spacer.fontSize = attributes.imageLineFontSize(height - MarkdownImageBlockSpacing)
+    builder.add(" ", spacer)
+    for index, cell in row.cells:
+      if index > 0:
+        builder.add("\t", attributes)
+      let cellStart = builder.runeLength - start
+      for runIndex in 0 ..< cell.runs.len:
+        let range = cell.runs.rangeAt(runIndex)
+        var cellAttributes = cell.runs[runIndex].attributes
+        cellAttributes.paragraphStyle = attributes.paragraphStyle
+        builder.add(
+          cell.text(int(range.location) ..< range.maxIndex).replace('\n', ' '),
+          cellAttributes,
+        )
+      grid.cells[cellIndex].range = initTextRange(cellStart, cell.content.len)
+      inc cellIndex
+    y += height
+  grid.size.height = y
+  builder.tables.add MarkdownTablePresentation(
+    range: initTextRange(start, builder.runeLength - start), grid: move grid
+  )
+  builder.hasTables = true
+  true
+
 proc layoutTabbedTable(
     builder: var MarkdownBuilder,
     rows: seq[MarkdownTableRow],
@@ -1871,9 +2035,6 @@ proc layoutTabbedTable(
   ## stops at measured positions. Returns false, adding nothing, when a cell
   ## needs more than one line or the table is wider than the width limit;
   ## the monospaced grid wraps and scrolls those.
-  ##
-  ## TODO: A full table layout, with a view laying out each cell in its own
-  ## rect, would also wrap cells, show images in them and draw real borders.
   var columnCount = 0
   for row in rows:
     columnCount = max(columnCount, row.cells.len)
@@ -2676,7 +2837,13 @@ proc renderTable(
   let
     imageUrlCount = builder.imageUrls.len
     tabbedAttributes = builder.tabbedTableAttributes(attributes)
-  if builder.layoutTabbedTable(builder.tableRows(tabbedAttributes), tabbedAttributes):
+  if builder.laysOutTableCells:
+    var cellAttributes = tabbedAttributes
+    cellAttributes.paragraphStyle =
+      initTextParagraphStyle(lineBreakMode = tlbmCharWrapping)
+    if builder.layoutTableGrid(builder.tableRows(cellAttributes), tabbedAttributes):
+      return
+  elif builder.layoutTabbedTable(builder.tableRows(tabbedAttributes), tabbedAttributes):
     return
   # Render the cells again in the grid's monospaced font.
   builder.imageUrls.setLen(imageUrlCount)
@@ -3171,6 +3338,7 @@ proc ensureMarkdownTableView(
   )
   presentation.scrollView = embedded.scrollView
   presentation.textView = embedded.textView
+  presentation.textView.delegate = textView.delegate()
   if presentation.hasSavedState:
     presentation.textView.selectedRanges = presentation.savedSelection
   textView.addSubview(presentation.scrollView)
@@ -3414,6 +3582,81 @@ proc layoutMarkdownTables(
         presentation.savedSelection.setLen(0)
       scrollView.setHiddenFromLayout(false)
 
+protocol MarkdownTableGridDrawing of ViewDrawingProtocol:
+  method draw(grid: MarkdownTableGridView, context: DrawContext) =
+    let rule = grid.layout.ruleColor
+    var stripe = rule
+    stripe.a *= MarkdownTableStripeAlpha
+    for row in grid.layout.rows:
+      if row.shaded:
+        discard context.addRectangle(row.frame, stripe)
+    for x in grid.layout.dividers:
+      discard context.addRectangle(rect(x, 0, 1, grid.layout.size.height), rule)
+    for row in grid.layout.rows:
+      if row.header:
+        discard context.addRectangle(
+          rect(0, row.frame.maxY - 1, grid.layout.size.width, 1), rule
+        )
+
+proc newMarkdownTableGridView(layout: MarkdownTableGridLayout): MarkdownTableGridView =
+  result = MarkdownTableGridView(layout: layout)
+  result.initViewFields()
+  result.clipsToBounds = true
+  discard result.withProtocol(MarkdownTableGridDrawing)
+  result.cellViews.setLen(layout.cells.len)
+
+proc layoutGridCells(
+    grid: MarkdownTableGridView, visible: Rect, delegate: DynamicAgent
+) =
+  for index, cell in grid.layout.cells:
+    let existing = grid.cellViews[index]
+    if cell.frame.intersection(visible).isEmpty:
+      if not existing.isNil and not existing.isFocused:
+        existing.removeFromSuperview()
+        grid.cellViews[index] = nil
+      continue
+    if not existing.isNil:
+      continue
+    let view = newTextView(frame = cell.frame)
+    view.textStorage = cell.storage
+    view.textContainer = initTextContainer(
+      size = cell.frame.size,
+      widthTracksTextView = true,
+      heightTracksTextView = true,
+      wraps = true,
+      lineBreakMode = tlbmCharWrapping,
+    )
+    view.alignment = cell.alignment
+    view.editable = false
+    view.delegate = delegate
+    view.propagatesIntrinsicContentSizeChanges = false
+    view.focusRingType = frtNone
+    view.clipsToBounds = true
+    grid.addSubview(view)
+    grid.cellViews[index] = view
+
+proc layoutMarkdownTableGrids(
+    textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
+) =
+  for item in textView.markdownTableGrids.mitems:
+    item.rangeLayout.resolveMarkdownRangeLayout(item.range, snapshot)
+    let frame = rect(item.rangeLayout.firstLineRect.origin, item.layout.size)
+    if frame.intersection(bufferedVisible).isEmpty:
+      if not item.view.isNil:
+        item.view.setHiddenFromLayout(true)
+        item.view.layoutGridCells(Rect(), textView.delegate())
+    else:
+      if item.view.isNil:
+        item.view = newMarkdownTableGridView(item.layout)
+        textView.addSubview(item.view)
+      item.view.setFrameFromLayout(frame)
+      let visible = rect(
+        initPoint(bufferedVisible.minX - frame.minX, bufferedVisible.minY - frame.minY),
+        bufferedVisible.size,
+      )
+      item.view.layoutGridCells(visible, textView.delegate())
+      item.view.setHiddenFromLayout(false)
+
 proc layoutMarkdownHeadings(textView: MarkdownTextView, snapshot: TextLayoutSnapshot) =
   for presentation in textView.markdownHeadings.mitems:
     presentation.rangeLayout.resolveMarkdownRangeLayout(
@@ -3450,6 +3693,10 @@ proc clearMarkdownTables(textView: MarkdownTextView) =
     if not presentation.scrollView.isNil:
       presentation.scrollView.removeFromSuperview()
   textView.markdownTables.setLen(0)
+  for grid in textView.markdownTableGrids:
+    if not grid.view.isNil:
+      grid.view.removeFromSuperview()
+  textView.markdownTableGrids.setLen(0)
 
 proc clearMarkdownCodeBlocks(textView: MarkdownTextView) =
   for presentation in textView.markdownCodeBlocks:
@@ -3524,15 +3771,25 @@ proc installMarkdownTables(
 ) =
   textView.clearMarkdownTables()
   for table in tables:
-    if not table.overflowing:
-      continue
-    textView.markdownTables.add MarkdownTableScrollPresentation(
-      range: table.range, storage: table.storage
-    )
+    if table.grid.rows.len > 0:
+      textView.markdownTableGrids.add MarkdownTableGridPresentation(
+        range: table.range, layout: table.grid
+      )
+    elif table.overflowing:
+      textView.markdownTables.add MarkdownTableScrollPresentation(
+        range: table.range, storage: table.storage
+      )
   textView.hasMarkdownEmbeddedViewport = false
   textView.setNeedsLayout()
 
 when defined(merendaTests):
+  proc markdownTableGridCellsForTest*(view: MarkdownView): seq[TextView] =
+    for item in MarkdownTextView(view.textView()).markdownTableGrids:
+      if not item.view.isNil:
+        for cell in item.view.cellViews:
+          if not cell.isNil:
+            result.add cell
+
   proc markdownEmbeddedStoragesForTest*(
       view: MarkdownView
   ): tuple[code, tables: seq[TextStorage]] =
@@ -3685,7 +3942,8 @@ proc layoutMarkdownSvgViews(
 
 proc markdownViewportGeometryDidChange(textView: MarkdownTextView) {.slot.} =
   if textView.markdownCodeBlocks.len == 0 and textView.markdownTables.len == 0 and
-      not textView.hasDeferredMarkdownMedia and not textView.hasMarkdownSvgViews():
+      textView.markdownTableGrids.len == 0 and not textView.hasDeferredMarkdownMedia and
+      not textView.hasMarkdownSvgViews():
     return
   let visible = textView.visibleRect()
   if textView.markdownViewportLayoutPending or
@@ -3710,8 +3968,8 @@ proc markdownClipGeometryDidChange(view: MarkdownView) {.slot.} =
 protocol MarkdownTextViewLayout of ViewLayoutProtocol:
   method layoutSubviews(textView: MarkdownTextView) =
     if textView.markdownCodeBlocks.len == 0 and textView.markdownTables.len == 0 and
-        textView.markdownHeadings.len == 0 and not textView.hasDeferredMarkdownMedia and
-        not textView.hasMarkdownSvgViews():
+        textView.markdownTableGrids.len == 0 and textView.markdownHeadings.len == 0 and
+        not textView.hasDeferredMarkdownMedia and not textView.hasMarkdownSvgViews():
       return
     let
       snapshot = textView.layoutManager().layoutSnapshot()
@@ -3723,6 +3981,7 @@ protocol MarkdownTextViewLayout of ViewLayoutProtocol:
     textView.layoutMarkdownHeadings(snapshot)
     textView.layoutMarkdownCodeBlocks(snapshot, bufferedVisible)
     textView.layoutMarkdownTables(snapshot, bufferedVisible)
+    textView.layoutMarkdownTableGrids(snapshot, bufferedVisible)
     textView.layoutMarkdownSvgViews(snapshot, bufferedVisible)
     if textView.hasDeferredMarkdownMedia and
         not textView.layoutManager().isBackgroundLayoutPending():
@@ -3837,7 +4096,17 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
 
   method draw(textView: MarkdownTextView, context: DrawContext) =
     if textView.layoutManager().hasLayoutForCurrentStorage():
-      TextView(textView).drawTextViewTextInViewport(context)
+      if textView.markdownTableGrids.len == 0:
+        TextView(textView).drawTextViewTextInViewport(context)
+      else:
+        TextView(textView).drawTextViewTextInViewport(
+          context,
+          drawsRange = proc(range: TextRange): bool =
+            for table in textView.markdownTableGrids:
+              if table.range.textRangesIntersect(range):
+                return false
+            true,
+        )
 
   method drawOverlay(textView: MarkdownTextView, context: DrawContext) =
     TextView(textView).drawTextViewOverlay(context)
@@ -4444,6 +4713,7 @@ proc scheduleMarkdownRendering(view: MarkdownView) =
       syntaxHighlighter: highlighter,
       tree: view.xMarkdownRoot,
       defersMedia: view.xDefersMedia,
+      laysOutTableCells: true,
       highlightsCode: highlightsCode,
       cachedCodeSpans: cachedCodeSpans,
       tableColumnLimit: tableColumnLimit,
@@ -4977,6 +5247,13 @@ proc selectMarkdownRange*(view: MarkdownView, range: TextRange) =
     selectEmbeddedMarkdownRange(
       table.textView, table.scrollView, embeddedMarkdownRange(range, table.range)
     )
+  for table in textView.markdownTableGrids:
+    if not table.view.isNil:
+      let local = embeddedMarkdownRange(range, table.range)
+      for index, cell in table.layout.cells:
+        if not table.view.cellViews[index].isNil:
+          table.view.cellViews[index].selectedRange =
+            embeddedMarkdownRange(local, cell.range)
 
 proc editable*(view: MarkdownView): bool =
   ## Markdown views are deliberately read-only.

@@ -32,6 +32,7 @@ requires "gh:elcritch/dmon-nim >= 0.5.2"
 requires "stylus == 0.1.5"
 # Builds the NimKit shared library and its Nim bindings.
 requires "gh:elcritch/binny >= 0.14.5"
+requires "gh:elcritch/ACPort#devel"
 
 feature "nifDemo":
   requires "gh:openpeeps/openparser >= 0.4.1"

@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+- Markdown and HTML readers wrap text inside measured table cells and draw
+  continuous column dividers and header rules.
+- Kosmo keeps chat settings above the progress and send controls at every
+  pane width. Codex chats offer Standard and Priority processing.
+- Kosmo uses ACPort for live chats when a Codex or Claude ACP adapter is
+  installed. Local transcripts and Git snapshots still power history and diffs.
+- Links in Kosmo chats open local files in the editor and web pages in the
+  default browser.
+
 ## 0.38.4
 
 - On macOS, closing a NimKit application releases its windows. The native

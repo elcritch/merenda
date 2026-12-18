@@ -1,6 +1,6 @@
 ## Kosmo chat presentation and interaction for the agent session service.
 
-import std/[monotimes, options, os, sequtils, sets, strutils, tables, times]
+import std/[monotimes, options, os, sequtils, sets, strutils, tables, times, uri]
 import sigils/[core, threadProxies, threads]
 import merenda/nimkit/core as nimkitCore
 import merenda/nimkit/tables as nimkitTables
@@ -8,12 +8,14 @@ import merenda/nimkit/[containers, drawing, themes]
 import
   merenda/nimkit/
     [accessibility, app, controls, mainthread, responder, text, view, viewgeometry]
+from merenda/nimkit/terminal import resolveTerminalFileLocation
 import ../services/agentsessions
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
 import ./panehost
 import ../foundation/backrefs
+import ../foundation/urls as urls
 
 import ./[chatdocument, chatlist, github, viewerbuttons, viewersearch]
 from ./gitdiff import parseGitDiff
@@ -57,6 +59,8 @@ type
 
   AgentOpenFileHandler* = proc(path: string): bool {.closure.}
 
+  AgentWebLinkHandler* = proc(link: string): bool {.closure.}
+
   AgentTerminalHandler* = proc(directory, command: string): bool {.closure.}
     ## Run a command in a new terminal tab.
 
@@ -65,6 +69,12 @@ type
   Draft = object
     text: string
     settings: TurnSettings
+
+  ChatSetting = enum
+    csModel
+    csEffort
+    csAccess
+    csPriority
 
   PromptQueue = object
     prompts: seq[Draft]
@@ -92,7 +102,8 @@ type
     composer*: TextEditor
     newChatButton*: PopupMenuButton
     sendButton*: Button
-    steerButton*, modelButton*, effortButton*, accessButton*: PopupMenuButton
+    steerButton*, modelButton*, effortButton*, accessButton*, priorityButton*:
+      PopupMenuButton
     catalogs: array[AgentProvider, AgentCatalog]
     catalogsRequested, catalogsLoaded: set[AgentProvider]
     settings: TurnSettings
@@ -155,6 +166,7 @@ type
     refreshDeadline, nextPoll: MonoTime
     diffHandler: AgentDiffHandler
     openFileHandler: AgentOpenFileHandler
+    webLinkHandler: AgentWebLinkHandler
     terminalHandler: AgentTerminalHandler
     keyEquivalentHandler: AgentKeyEquivalentHandler
     pendingSearchRange: Option[TextRange]
@@ -312,6 +324,15 @@ func effortTitle(level: string): string =
 func defaultTitle(title: string): string =
   (if title.len > 0: "Provider default · " & title else: "Provider default")
 
+func serviceTierTitle(tier: string): string =
+  case tier
+  of "default":
+    "Standard"
+  of "fast", "priority":
+    "Priority"
+  else:
+    tier.capitalizeAscii()
+
 proc chatSettings(panel: KosmoAgentPanel): TurnSettings =
   ## The menu choices that continue the displayed chat's model and effort.
   panel.catalogs[panel.session.provider].chatSettings(panel.session.settings)
@@ -321,7 +342,7 @@ proc addSettingsItem(
     menu: Menu,
     title: string,
     selected: bool,
-    setting: tuple[field: int, value: string],
+    setting: tuple[field: ChatSetting, value: string],
 ) =
   let action = actionSelector(sig"kosmo.chatSetting")
   let item = newMenuItem(title, action)
@@ -329,16 +350,18 @@ proc addSettingsItem(
   item.state = (if selected: bsOn else: bsOff)
   item.target = newActionTarget(action, panel, setting) do(
     panel: KosmoAgentPanel,
-    setting: tuple[field: int, value: string],
+    setting: tuple[field: ChatSetting, value: string],
     sender: DynamicAgent
   ):
     case setting.field
-    of 0:
+    of csModel:
       panel.settings.model = setting.value
-    of 1:
+    of csEffort:
       panel.settings.effort = setting.value
-    else:
+    of csAccess:
       panel.settings.access = setting.value
+    of csPriority:
+      panel.settings.serviceTier = setting.value
     panel.pinChat()
     panel.syncSettings()
   menu.add(item)
@@ -355,7 +378,7 @@ proc syncSettings(panel: KosmoAgentPanel) =
   let modelMenu = panel.modelButton.menu()
   modelMenu.clear()
   panel.addSettingsItem(
-    modelMenu, defaultModel.defaultTitle(), panel.settings.model.len == 0, (0, "")
+    modelMenu, defaultModel.defaultTitle(), panel.settings.model.len == 0, (csModel, "")
   )
   var more: Menu
   for model in catalog.models:
@@ -367,12 +390,12 @@ proc syncSettings(panel: KosmoAgentPanel) =
       else: more
     )
     panel.addSettingsItem(
-      menu, model.title, panel.settings.model == model.id, (0, model.id)
+      menu, model.title, panel.settings.model == model.id, (csModel, model.id)
     )
   let model = panel.settings.model
   if model.len > 0 and catalog.findModel(model) < 0:
     # The client no longer lists a model that this chat or an earlier pick used.
-    panel.addSettingsItem(modelMenu, catalog.modelTitle(model), true, (0, model))
+    panel.addSettingsItem(modelMenu, catalog.modelTitle(model), true, (csModel, model))
   if not more.isNil:
     let item = newMenuItem("More models")
     item.submenu = more
@@ -406,11 +429,14 @@ proc syncSettings(panel: KosmoAgentPanel) =
   let effortDefault = (if defaultEffort.len > 0: defaultEffort.effortTitle()
   else: "")
   panel.addSettingsItem(
-    effortMenu, effortDefault.defaultTitle(), panel.settings.effort.len == 0, (1, "")
+    effortMenu,
+    effortDefault.defaultTitle(),
+    panel.settings.effort.len == 0,
+    (csEffort, ""),
   )
   for level in efforts:
     panel.addSettingsItem(
-      effortMenu, level.effortTitle(), level == panel.settings.effort, (1, level)
+      effortMenu, level.effortTitle(), level == panel.settings.effort, (csEffort, level)
     )
   panel.effortButton.title = (
     if panel.settings.effort.len > 0: panel.settings.effort.effortTitle()
@@ -433,10 +459,12 @@ proc syncSettings(panel: KosmoAgentPanel) =
     accessMenu = panel.accessButton.menu()
   accessMenu.clear()
   panel.addSettingsItem(
-    accessMenu, accessDefault.defaultTitle(), access.len == 0, (2, "")
+    accessMenu, accessDefault.defaultTitle(), access.len == 0, (csAccess, "")
   )
   for choice in provider.accessChoices():
-    panel.addSettingsItem(accessMenu, choice.title, access == choice.id, (2, choice.id))
+    panel.addSettingsItem(
+      accessMenu, choice.title, access == choice.id, (csAccess, choice.id)
+    )
   panel.accessButton.title = (
     if access.len > 0: provider.accessTitle(access)
     elif accessDefault.len > 0: accessDefault
@@ -447,6 +475,32 @@ proc syncSettings(panel: KosmoAgentPanel) =
     if choice.id == access:
       detail = choice.title & " · " & choice.detail
   panel.accessButton.toolTip = "Permissions for the next turn · " & detail
+
+  panel.priorityButton.hidden = provider != apCodex
+  if provider == apCodex:
+    let
+      menu = panel.priorityButton.menu()
+      tier = panel.settings.serviceTier
+      defaultTier = defaults.serviceTier.serviceTierTitle()
+    menu.clear()
+    panel.addSettingsItem(
+      menu, defaultTier.defaultTitle(), tier.len == 0, (csPriority, "")
+    )
+    for choice in ["default", "fast"]:
+      panel.addSettingsItem(
+        menu, choice.serviceTierTitle(), tier == choice, (csPriority, choice)
+      )
+    panel.priorityButton.title = (
+      if tier.len > 0: tier.serviceTierTitle()
+      elif defaultTier.len > 0: defaultTier
+      else: "Priority"
+    )
+    panel.priorityButton.toolTip =
+      "Priority for the next turn · " &
+      (if tier.len > 0: tier.serviceTierTitle()
+      else: defaultTier.defaultTitle())
+  if not panel.priorityButton.superview().isNil:
+    panel.priorityButton.superview().needsLayout = true
 
 proc followChatSettings(panel: KosmoAgentPanel, before: TurnSettings) =
   ## Keep the menus on the chat's model and effort until the person picks
@@ -787,6 +841,7 @@ proc syncControls(panel: KosmoAgentPanel) =
   panel.effortButton.enabled =
     panel.modelButton.enabled and panel.effortButton.menu().len > 1
   panel.accessButton.enabled = panel.modelButton.enabled
+  panel.priorityButton.enabled = panel.modelButton.enabled
   panel.composerLabel.text = panel.composerStatus()
   panel.composerLabel.toolTip = panel.liveStatus
   panel.olderButton.enabled = available and not panel.switchingChat
@@ -1466,8 +1521,45 @@ func approvals*(panel: KosmoAgentPanel): seq[AgentApproval] =
   if panel.sending:
     result = panel.live.approvals
 
+proc openChatReference(panel: KosmoAgentPanel, link: string): bool =
+  let url = urls.initUrl(link)
+  if url.isHttpUrl():
+    return not panel.webLinkHandler.isNil and panel.webLinkHandler(link)
+  if panel.openFileHandler.isNil:
+    return
+  let
+    base = (if dirExists(panel.session.cwd): panel.session.cwd else: panel.projectPath)
+    reference = link.split({'?', '#'}, maxsplit = 1)[0]
+    fileUrl = urls.initUrl(reference)
+  var path: string
+  if fileUrl.scheme() == "file":
+    path = fileUrl.localFilePath(base)
+  elif not fileUrl.hasScheme() and fileUrl.host().len == 0:
+    path = fileUrl.decodedPath().expandTilde()
+  else:
+    # A bare filename followed by a line can look like a URL scheme.
+    let suffix = parseUri(reference).path
+    if fileUrl.host().len == 0 and suffix.len > 0 and
+        suffix.allCharsInSet(Digits + {':'}):
+      path = decodeUrl(reference, decodePlus = false)
+  if path.len == 0 or '\0' in path:
+    return
+  if not path.isAbsolute():
+    if base.len == 0:
+      return
+    path = base / path
+
+  let anchor = parseUri(link).anchor
+  if anchor.len > 1 and anchor[0] == 'L' and anchor[1 .. ^1].allCharsInSet(Digits) and
+      fileExists(path):
+    let location = path & ":" & anchor[1 .. ^1]
+    if resolveTerminalFileLocation(location, base).isSome:
+      return panel.openFileHandler(location)
+  if dirExists(path) or resolveTerminalFileLocation(path, base).isSome:
+    return panel.openFileHandler(path)
+
 proc openLink*(panel: KosmoAgentPanel, link: string): bool =
-  ## Perform a `kosmo-agent:` link action.
+  ## Perform a chat action or open a file or web reference from the transcript.
   if panel.isNil or panel.closed:
     return
   if link.startsWith(AgentApprovalLinkPrefix):
@@ -1495,6 +1587,8 @@ proc openLink*(panel: KosmoAgentPanel, link: string): bool =
         return panel.showDiff(title, diff.patch, diff.root)
   elif link == AgentSessionLinkPrefix:
     return panel.showDiff("Session edits", panel.sessionPatch())
+  elif not link.startsWith(AgentLinkPrefix):
+    return panel.openChatReference(link)
 
 proc close*(panel: KosmoAgentPanel) {.slot.} =
   ## Cancel pending reads and stop delivering results to this panel.
@@ -1518,6 +1612,7 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
   panel.expanded.clear()
   panel.diffHandler = nil
   panel.openFileHandler = nil
+  panel.webLinkHandler = nil
   panel.terminalHandler = nil
   panel.keyEquivalentHandler = nil
   panel.syncControls()
@@ -1563,6 +1658,9 @@ proc `diffHandler=`*(panel: KosmoAgentPanel, handler: AgentDiffHandler) =
 proc `openFileHandler=`*(panel: KosmoAgentPanel, handler: AgentOpenFileHandler) =
   panel.openFileHandler = handler
 
+proc `webLinkHandler=`*(panel: KosmoAgentPanel, handler: AgentWebLinkHandler) =
+  panel.webLinkHandler = handler
+
 proc `terminalHandler=`*(panel: KosmoAgentPanel, handler: AgentTerminalHandler) =
   panel.terminalHandler = handler
 
@@ -1590,7 +1688,8 @@ proc toggleToolbarFocus*(panel: KosmoAgentPanel, focused: Responder): bool =
     Control(panel.historyButton), panel.filterButton, panel.sessionButton,
     panel.newChatButton, panel.latestButton, panel.refreshButton, panel.chatFilter,
     panel.chatList, panel.olderButton, panel.modelButton, panel.effortButton,
-    panel.accessButton, panel.queueButton, panel.steerButton, panel.sendButton,
+    panel.accessButton, panel.priorityButton, panel.queueButton, panel.steerButton,
+    panel.sendButton,
   ]:
     if not control.isNil and not control.isHiddenOrHasHiddenAncestor():
       if focused == Responder(control):
@@ -1608,7 +1707,7 @@ protocol AgentLinks of TextViewDelegateProtocol:
   method tvClickedLink(
       delegate: AgentLinkDelegate, textView: TextView, link: string, range: TextRange
   ): bool =
-    if not delegate.panel.isNil and link.startsWith(AgentLinkPrefix):
+    if not delegate.panel.isNil:
       return delegate.panel{}.openLink(link)
 
 proc parsingFinished(panel: KosmoAgentPanel, workerThreadId: int) {.slot.} =
@@ -1696,9 +1795,6 @@ protocol ChatHistoryLayout of ViewLayoutProtocol:
       rect(0, 42, width, max(0.0'f32, size.height - 42 - footer))
     )
 
-func compactComposer(width: float32): bool =
-  width - 2 * min(12.0'f32, width * 0.05'f32) < 560
-
 func pendingPromptRowHeight(panel: KosmoAgentPanel): float32 =
   (if panel.pending.prompts.len > 0: ComposerExtraRowHeight else: 0.0'f32)
 
@@ -1713,7 +1809,7 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
       available = max(0.0'f32, bounds.size.height - ComposerDividerThickness)
       reservedHeight =
         ComposerVerticalGap + ComposerFooterHeight + panel.pendingPromptRowHeight() +
-        (if bounds.size.width.compactComposer(): ComposerExtraRowHeight else: 0.0'f32)
+        ComposerExtraRowHeight
       minComposer = reservedHeight + MinimumComposerHeight
     split.setPaneSizeLimits(
       0, min(MinimumTranscriptHeight, max(0.0'f32, available - minComposer))
@@ -1750,27 +1846,30 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
       )
       actionX = right - sendWidth - (if followWidth > 0: followWidth + gap
       else: 0)
-      compact = bounds.size.width.compactComposer()
-      settingsY = (if compact: rowY - ComposerExtraRowHeight else: rowY)
-      settingsWidth = (if compact: composerWidth else: actionX - gap - inset)
-      effortWidth = min(112.0'f32, settingsWidth * 0.28'f32)
-      accessWidth = min(148.0'f32, settingsWidth * 0.32'f32)
-      modelWidth = min(
-        178.0'f32, max(0.0'f32, settingsWidth - effortWidth - accessWidth - 2 * gap)
-      )
-      effortX = inset + modelWidth + gap
-      accessX = effortX + effortWidth + gap
-      labelX = (if compact: inset else: accessX + accessWidth + gap)
-      labelWidth = max(0.0'f32, actionX - gap - labelX)
+      settingsY = rowY - ComposerExtraRowHeight
+      labelWidth = max(0.0'f32, actionX - gap - inset)
       pendingHeight = panel.pendingPromptRowHeight()
       # Leave room for the focus ring below the clipped pane's divider.
       editorY = ComposerVerticalGap + pendingHeight
       height = max(0.0'f32, settingsY - ComposerVerticalGap - editorY)
     panel.queueButton.setFrameFromLayout(rect(actionX, rowY, followWidth, 28))
     panel.steerButton.setFrameFromLayout(rect(actionX, rowY, followWidth, 28))
-    panel.modelButton.setFrameFromLayout(rect(inset, settingsY, modelWidth, 28))
-    panel.effortButton.setFrameFromLayout(rect(effortX, settingsY, effortWidth, 28))
-    panel.accessButton.setFrameFromLayout(rect(accessX, settingsY, accessWidth, 28))
+    let
+      settings = [
+        panel.modelButton, panel.effortButton, panel.accessButton, panel.priorityButton
+      ]
+      preferredWidths = [178.0'f32, 112.0'f32, 148.0'f32, 104.0'f32]
+      lastSetting = (if panel.priorityButton.isHidden: 2 else: 3)
+    var preferred = 0.0'f32
+    for index in 0 .. lastSetting:
+      preferred += preferredWidths[index]
+    let scale =
+      clamp((composerWidth - float32(lastSetting) * gap) / preferred, 0.0'f32, 1.0'f32)
+    var settingX = inset
+    for index in 0 .. lastSetting:
+      let width = preferredWidths[index] * scale
+      settings[index].setFrameFromLayout(rect(settingX, settingsY, width, 28))
+      settingX += width + gap
     if pendingHeight > 0:
       var x = right
       for button in [panel.removeButton, panel.editButton, panel.resumeButton]:
@@ -1784,7 +1883,7 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
       )
     panel.composer.setFrameFromLayout(rect(inset, editorY, composerWidth, height))
     panel.composerLabel.hidden = labelWidth < 64
-    panel.composerLabel.setFrameFromLayout(rect(labelX, rowY, labelWidth, 28))
+    panel.composerLabel.setFrameFromLayout(rect(inset, rowY, labelWidth, 28))
     panel.sendButton.setFrameFromLayout(rect(right - sendWidth, rowY, sendWidth, 28))
     panel.workingIndicator.setFrameFromLayout(rect(6, 6, 16, 16))
 
@@ -2203,6 +2302,7 @@ proc newKosmoAgentPanel*(
     modelButton: newPopupMenuButton("Model", newMenu("Model")),
     effortButton: newPopupMenuButton("Effort", newMenu("Reasoning effort")),
     accessButton: newPopupMenuButton("Permissions", newMenu("Permissions")),
+    priorityButton: newPopupMenuButton("Priority", newMenu("Codex priority")),
     catalogs: [fallbackCatalog(apClaude), fallbackCatalog(apCodex)],
     composerLabel: newLabel(),
     pendingButton: newPopupMenuButton("Pending", newMenu("Pending prompts")),
@@ -2271,6 +2371,7 @@ proc newKosmoAgentPanel*(
   result.modelButton.accessibilityIdentifier = "kosmo.agent.model"
   result.effortButton.accessibilityIdentifier = "kosmo.agent.effort"
   result.accessButton.accessibilityIdentifier = "kosmo.agent.permissions"
+  result.priorityButton.accessibilityIdentifier = "kosmo.agent.priority"
   result.spinnerAnimation = newAnimation(initDuration(seconds = 1), loopCount = -1)
   result.spinnerAnimation.cadence = spinnerCadence()
   result.spinnerAnimation.connect(progressChanged, result, advanceSpinners)
@@ -2312,7 +2413,7 @@ proc newKosmoAgentPanel*(
     View(result.composer), result.composerLabel, result.sendButton,
     result.pendingButton, result.queueButton, result.steerButton, result.editButton,
     result.removeButton, result.resumeButton, result.modelButton, result.effortButton,
-    result.accessButton,
+    result.accessButton, result.priorityButton,
   ]:
     composerPane.addSubview(view)
   for view in [

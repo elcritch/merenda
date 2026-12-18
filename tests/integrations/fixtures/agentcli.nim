@@ -78,6 +78,152 @@ proc interruptClaude(accepted = true, resultFirst = false) =
   if accepted and not resultFirst:
     emitMessage(interrupted, false)
 
+proc acpFixture() =
+  const sessionId = "codex-acp-123"
+  var fast = false
+  proc reply(request, data: JsonNode) =
+    emitMessage(%*{"jsonrpc": "2.0", "id": request["id"], "result": data}, false)
+
+  proc update(event: JsonNode) =
+    emitMessage(
+      %*{
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {"sessionId": sessionId, "update": event},
+      },
+      false,
+    )
+
+  proc choices(): JsonNode =
+    %*[
+      {"id": "fast-mode", "name": "Fast mode", "type": "boolean", "currentValue": fast}
+    ]
+
+  while true:
+    var request: JsonNode
+    try:
+      request = readMessage(false)
+    except EOFError:
+      return
+    case request{"method"}.getStr()
+    of "initialize":
+      reply(
+        request,
+        %*{
+          "protocolVersion": 1,
+          "agentCapabilities":
+            {"loadSession": true, "sessionCapabilities": {"resume": {}}},
+        },
+      )
+    of "session/new", "session/resume":
+      reply(request, %*{"sessionId": sessionId, "configOptions": choices()})
+    of "session/set_config_option":
+      doAssert request{"params", "configId"}.getStr() == "fast-mode"
+      fast = request{"params", "value"}.getBool()
+      reply(request, %*{"configOptions": choices()})
+    of "session/prompt":
+      let prompt = request["params"]["prompt"][0]["text"].getStr()
+      if prompt == "hold":
+        update(
+          %*{
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "Holding"},
+          }
+        )
+        let control = readMessage(false)
+        if control{"method"}.getStr() == "session/prompt":
+          reply(request, %*{"stopReason": "end_turn"})
+          update(
+            %*{
+              "sessionUpdate": "agent_message_chunk",
+              "content": {"type": "text", "text": "Steered"},
+            }
+          )
+          doAssert readMessage(false){"method"}.getStr() == "session/cancel"
+          reply(control, %*{"stopReason": "cancelled"})
+        else:
+          doAssert control{"method"}.getStr() == "session/cancel"
+          reply(request, %*{"stopReason": "cancelled"})
+      else:
+        doAssert fast
+        let tool = %*{
+          "toolCallId": "write",
+          "title": "Write source.txt",
+          "kind": "edit",
+          "status": "in_progress",
+        }
+        tool["sessionUpdate"] = %"tool_call"
+        update(tool)
+        emitMessage(
+          %*{
+            "jsonrpc": "2.0",
+            "id": 80,
+            "method": "session/request_permission",
+            "params": {
+              "sessionId": sessionId,
+              "toolCall": tool,
+              "options": [
+                {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+              ],
+            },
+          },
+          false,
+        )
+        let decision = readMessage(false)
+        doAssert decision{"result", "outcome", "optionId"}.getStr() == "allow"
+        update(
+          %*{
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "write",
+            "status": "completed",
+            "content": [
+              {
+                "type": "diff",
+                "path": "source.txt",
+                "oldText": "before\n",
+                "newText": "after\n",
+              }
+            ],
+          }
+        )
+        update(
+          %*{
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "ACP result"},
+          }
+        )
+        let folder = getEnv("CODEX_HOME") / "sessions"
+        createDir(folder)
+        let output = open(folder / "acp.jsonl", fmWrite)
+        output.writeLine $(
+          %*{
+            "type": "session_meta", "payload": {"id": sessionId, "cwd": getCurrentDir()}
+          }
+        )
+        for item in [
+          %*{"type": "UserMessage", "content": [{"type": "text", "text": prompt}]},
+          %*{
+            "type": "AgentMessage", "content": [{"type": "text", "text": "ACP result"}]
+          },
+        ]:
+          output.writeLine $(
+            %*{
+              "timestamp": now().utc().format("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+              "type": "event_msg",
+              "payload":
+                {"type": "item_completed", "turn_id": "recorded-acp-turn", "item": item},
+            }
+          )
+        output.close()
+        reply(request, %*{"stopReason": "end_turn"})
+    else:
+      quit(2)
+
+if paramCount() == 0 and fileExists("agent-acp-project"):
+  acpFixture()
+  quit(0)
+
 if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     fileExists("agent-test-project"):
   let

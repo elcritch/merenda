@@ -42,17 +42,13 @@ suite "HtmlView":
     view.layoutSubtreeIfNeeded()
     let
       storage = view.textStorage()
-      text = storage.stringValue()
       label = storage.attributesFor("Professional work")
     check label.foregroundColor != storage.attributesFor("Benchmark").foregroundColor
-    var dividers: seq[float32]
-    for index, rune in text.toRunes():
-      if rune == "│".runeAt(0):
-        let rects = view.textView().selectionRects(initTextRange(index, 1))
-        require rects.len == 1
-        dividers.add rects[0].minX
-    require dividers.len == 2
-    check abs(dividers[0] - dividers[1]) < 0.5'f32
+    let cells = view.markdownTableGridCellsForTest()
+    require cells.len == 2
+    check cells[0].frame().maxX < cells[1].frame().minX
+    check cells[0].frame().minY == cells[1].frame().minY
+    check cells[1].layoutManager().lineCount() == 2
 
   test "HTML tables paint every other body row under a dark theme":
     var style = initMarkdownStyle()
@@ -68,14 +64,8 @@ suite "HtmlView":
     require view.waitForMarkdownParsing()
     require view.waitForMarkdownLayout()
     view.layoutSubtreeIfNeeded()
-    let
-      storage = view.textStorage()
-      stripe = storage.attributesFor("Second").lineBackgroundColor
-    require stripe.a > 0
-    check storage.attributesFor("Title").lineBackgroundColor.a == 0
-    check storage.attributesFor("First").lineBackgroundColor.a == 0
-    check storage.attributesFor("Third").lineBackgroundColor.a == 0
-    check storage.attributesFor("Fourth").lineBackgroundColor == stripe
+    var stripe = style.ruleColor
+    stripe.a *= 0.20'f32
     let renders = view.buildRenders()
     require DefaultDrawLevel in renders
     var stripeCount = 0
