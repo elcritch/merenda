@@ -621,6 +621,73 @@ suite "Kosmo":
     check frontend.editorView.editor.tabs()[^1].filePath.get ==
       absolutePath(fileUrlTarget)
 
+  test "chat transcript opens file references and web links":
+    let
+      root = createTempDir("merenda-kosmo-chat-links-", "")
+      chatDirectory = root / "nested"
+      localPath = chatDirectory / "source file.nim"
+      barePath = chatDirectory / "other.nim"
+      app = newApplication("Chat links")
+      browser = app.recordOpenedUrls()
+      manager = newKosmoWindowManager(app)
+      previousClaude = getEnv(ClaudeConfigDirectoryEnvironment)
+      previousCodex = getEnv(CodexHomeEnvironment)
+    createDir(chatDirectory)
+    writeFile(localPath, "first\nsecond\nthird\n")
+    writeFile(barePath, "first\nsecond\nthird\n")
+    putEnv(ClaudeConfigDirectoryEnvironment, root / "claude")
+    putEnv(CodexHomeEnvironment, root / "codex")
+    defer:
+      manager.close()
+      putEnv(ClaudeConfigDirectoryEnvironment, previousClaude)
+      putEnv(CodexHomeEnvironment, previousCodex)
+      removeDir(root)
+
+    let frontend = newKosmoApplication(manager, root, monitorsGitStatus = false)
+    frontend.show()
+    require frontend.showAgentSessions(root)
+    require frontend.editorPane.contentView of KosmoAgentPanel
+    let panel = KosmoAgentPanel(frontend.editorPane.contentView)
+    require panel.waitForAgentSessions()
+    let
+      encodedPath = localPath.replace('\\', '/').replace(" ", "%20")
+      fileUrl =
+        (if encodedPath.startsWith('/'): "file://" else: "file:///") & encodedPath
+      source = """
+[Relative source](source%20file.nim:2:3)
+[Bare source](other.nim:3)
+[File URL]($1#L2)
+[Web page](https://example.test/guide?q=nim#install)
+[Missing file](missing.nim)
+""".replace(
+        "$1", fileUrl
+      )
+    var session = AgentSession(provider: apCodex, id: "chat-links", cwd: chatDirectory)
+    session.prompts.add AgentPrompt(
+      text: "Show the reference material",
+      items: @[ChatItem(kind: ciReply, markdown: source)],
+    )
+    panel.applySessions(@[], session)
+    let view = panel.markdownView
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    check not view.clickMarkdownLink("Missing file")
+    check view.clickMarkdownLink("Web page")
+    check browser.openedUrls == @["https://example.test/guide?q=nim#install"]
+    require view.clickMarkdownLink("Relative source")
+    check frontend.editorView.editor.tabs()[^1].filePath.get() == localPath
+    check frontend.editorView.editor.bufferCursor() ==
+      KosmoBufferCursor(line: 1, column: 2)
+    require view.clickMarkdownLink("Bare source")
+    check frontend.editorView.editor.tabs()[^1].filePath.get() == barePath
+    check frontend.editorView.editor.bufferCursor() == KosmoBufferCursor(line: 2)
+    require view.clickMarkdownLink("File URL")
+    var fileUrlOpened = false
+    for tab in frontend.editorView.editor.tabs():
+      fileUrlOpened = fileUrlOpened or (tab.active and tab.filePath == some(localPath))
+    check fileUrlOpened
+    check frontend.editorView.editor.bufferCursor() == KosmoBufferCursor(line: 1)
+
   test "closing the last Markdown tab releases its rendered images":
     let
       root = createTempDir("merenda-kosmo-markdown-close-", "")

@@ -3338,6 +3338,7 @@ proc ensureMarkdownTableView(
   )
   presentation.scrollView = embedded.scrollView
   presentation.textView = embedded.textView
+  presentation.textView.delegate = textView.delegate()
   if presentation.hasSavedState:
     presentation.textView.selectedRanges = presentation.savedSelection
   textView.addSubview(presentation.scrollView)

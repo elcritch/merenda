@@ -1,6 +1,6 @@
 ## Kosmo chat presentation and interaction for the agent session service.
 
-import std/[monotimes, options, os, sequtils, sets, strutils, tables, times]
+import std/[monotimes, options, os, sequtils, sets, strutils, tables, times, uri]
 import sigils/[core, threadProxies, threads]
 import merenda/nimkit/core as nimkitCore
 import merenda/nimkit/tables as nimkitTables
@@ -8,12 +8,14 @@ import merenda/nimkit/[containers, drawing, themes]
 import
   merenda/nimkit/
     [accessibility, app, controls, mainthread, responder, text, view, viewgeometry]
+from merenda/nimkit/terminal import resolveTerminalFileLocation
 import ../services/agentsessions
 import ./readerpresentation
 import ./themetargets
 import ./scrolling
 import ./panehost
 import ../foundation/backrefs
+import ../foundation/urls as urls
 
 import ./[chatdocument, chatlist, github, viewerbuttons, viewersearch]
 from ./gitdiff import parseGitDiff
@@ -56,6 +58,8 @@ type
     ## Show a unified diff produced by agent edits.
 
   AgentOpenFileHandler* = proc(path: string): bool {.closure.}
+
+  AgentWebLinkHandler* = proc(link: string): bool {.closure.}
 
   AgentTerminalHandler* = proc(directory, command: string): bool {.closure.}
     ## Run a command in a new terminal tab.
@@ -162,6 +166,7 @@ type
     refreshDeadline, nextPoll: MonoTime
     diffHandler: AgentDiffHandler
     openFileHandler: AgentOpenFileHandler
+    webLinkHandler: AgentWebLinkHandler
     terminalHandler: AgentTerminalHandler
     keyEquivalentHandler: AgentKeyEquivalentHandler
     pendingSearchRange: Option[TextRange]
@@ -1516,8 +1521,45 @@ func approvals*(panel: KosmoAgentPanel): seq[AgentApproval] =
   if panel.sending:
     result = panel.live.approvals
 
+proc openChatReference(panel: KosmoAgentPanel, link: string): bool =
+  let url = urls.initUrl(link)
+  if url.isHttpUrl():
+    return not panel.webLinkHandler.isNil and panel.webLinkHandler(link)
+  if panel.openFileHandler.isNil:
+    return
+  let
+    base = (if dirExists(panel.session.cwd): panel.session.cwd else: panel.projectPath)
+    reference = link.split({'?', '#'}, maxsplit = 1)[0]
+    fileUrl = urls.initUrl(reference)
+  var path: string
+  if fileUrl.scheme() == "file":
+    path = fileUrl.localFilePath(base)
+  elif not fileUrl.hasScheme() and fileUrl.host().len == 0:
+    path = fileUrl.decodedPath().expandTilde()
+  else:
+    # A bare filename followed by a line can look like a URL scheme.
+    let suffix = parseUri(reference).path
+    if fileUrl.host().len == 0 and suffix.len > 0 and
+        suffix.allCharsInSet(Digits + {':'}):
+      path = decodeUrl(reference, decodePlus = false)
+  if path.len == 0 or '\0' in path:
+    return
+  if not path.isAbsolute():
+    if base.len == 0:
+      return
+    path = base / path
+
+  let anchor = parseUri(link).anchor
+  if anchor.len > 1 and anchor[0] == 'L' and anchor[1 .. ^1].allCharsInSet(Digits) and
+      fileExists(path):
+    let location = path & ":" & anchor[1 .. ^1]
+    if resolveTerminalFileLocation(location, base).isSome:
+      return panel.openFileHandler(location)
+  if dirExists(path) or resolveTerminalFileLocation(path, base).isSome:
+    return panel.openFileHandler(path)
+
 proc openLink*(panel: KosmoAgentPanel, link: string): bool =
-  ## Perform a `kosmo-agent:` link action.
+  ## Perform a chat action or open a file or web reference from the transcript.
   if panel.isNil or panel.closed:
     return
   if link.startsWith(AgentApprovalLinkPrefix):
@@ -1545,6 +1587,8 @@ proc openLink*(panel: KosmoAgentPanel, link: string): bool =
         return panel.showDiff(title, diff.patch, diff.root)
   elif link == AgentSessionLinkPrefix:
     return panel.showDiff("Session edits", panel.sessionPatch())
+  elif not link.startsWith(AgentLinkPrefix):
+    return panel.openChatReference(link)
 
 proc close*(panel: KosmoAgentPanel) {.slot.} =
   ## Cancel pending reads and stop delivering results to this panel.
@@ -1568,6 +1612,7 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
   panel.expanded.clear()
   panel.diffHandler = nil
   panel.openFileHandler = nil
+  panel.webLinkHandler = nil
   panel.terminalHandler = nil
   panel.keyEquivalentHandler = nil
   panel.syncControls()
@@ -1612,6 +1657,9 @@ proc `diffHandler=`*(panel: KosmoAgentPanel, handler: AgentDiffHandler) =
 
 proc `openFileHandler=`*(panel: KosmoAgentPanel, handler: AgentOpenFileHandler) =
   panel.openFileHandler = handler
+
+proc `webLinkHandler=`*(panel: KosmoAgentPanel, handler: AgentWebLinkHandler) =
+  panel.webLinkHandler = handler
 
 proc `terminalHandler=`*(panel: KosmoAgentPanel, handler: AgentTerminalHandler) =
   panel.terminalHandler = handler
@@ -1659,7 +1707,7 @@ protocol AgentLinks of TextViewDelegateProtocol:
   method tvClickedLink(
       delegate: AgentLinkDelegate, textView: TextView, link: string, range: TextRange
   ): bool =
-    if not delegate.panel.isNil and link.startsWith(AgentLinkPrefix):
+    if not delegate.panel.isNil:
       return delegate.panel{}.openLink(link)
 
 proc parsingFinished(panel: KosmoAgentPanel, workerThreadId: int) {.slot.} =

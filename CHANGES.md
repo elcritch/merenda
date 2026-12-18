@@ -8,6 +8,8 @@
   pane width. Codex chats offer Standard and Priority processing.
 - Kosmo uses ACPort for live chats when a Codex or Claude ACP adapter is
   installed. Local transcripts and Git snapshots still power history and diffs.
+- Links in Kosmo chats open local files in the editor and web pages in the
+  default browser.
 
 ## 0.38.4
 

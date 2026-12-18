@@ -1619,6 +1619,9 @@ proc openAgentSessions(
   panel.openFileHandler = proc(path: string): bool =
     if not weakFrontend.isNil:
       return weakFrontend{}.openPath(path)
+  panel.webLinkHandler = proc(link: string): bool =
+    if not weakFrontend.isNil:
+      return weakFrontend{}.application.workspace().openUrl(link).succeeded
   panel.terminalHandler = proc(directory, command: string): bool =
     if not weakFrontend.isNil:
       return weakFrontend{}.openTerminalCommand(directory, command)

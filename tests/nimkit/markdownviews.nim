@@ -31,6 +31,16 @@ type
     state: MarkdownViewState
     armed, resumed: bool
 
+  MarkdownLinkSpy = ref object of DynamicAgent
+    links: seq[string]
+
+protocol MarkdownLinkSpyMethods of TextViewDelegateProtocol:
+  method tvClickedLink(
+      spy: MarkdownLinkSpy, textView: TextView, link: string, range: TextRange
+  ): bool =
+    spy.links.add link
+    true
+
 proc rememberOwnerRetention(spy: MarkdownOwnerRetentionSpy) {.slot.} =
   inc spy.notifications
 
@@ -2311,14 +2321,19 @@ Press <kbd>Enter</kbd>.
 
   test "wide GFM tables scroll independently while the Markdown document fits":
     let
+      link = "https://example.test/table"
       source =
         "A deliberately long paragraph that should continue to use wrapped text " &
         "layout even when the table below needs horizontal overflow. ".repeat(4) & "\n\n" &
-        "| A | B | C | D | E | F | G | H |\n" & "| - | - | - | - | - | - | - | - |\n" &
+        "| [A](" & link & ") | B | C | D | E | F | G | H |\n" &
+        "| - | - | - | - | - | - | - | - |\n" &
         "| CPU p95 | CPU p95 | CPU p95 | CPU p95 | CPU p95 | CPU p95 | " &
         "CPU p95 | CPU p95 |\n" &
         "| memory | memory | memory | memory | memory | memory | memory | memory |"
       view = newMarkdownView(source, frame = rect(0, 0, 300, 240))
+      linkSpy = MarkdownLinkSpy()
+    discard linkSpy.withProtocol(MarkdownLinkSpyMethods)
+    view.textView().delegate = linkSpy
     require view.waitForMarkdownParsing()
     discard buildRenders(view)
     require view.waitForMarkdownLayout()
@@ -2337,7 +2352,13 @@ Press <kbd>Enter</kbd>.
     check view.textView().frame().size.width <=
       view.scrollView().viewportSize().width + 0.001'f32
     require tableScrollViews.len == 1
-    let tableScrollView = tableScrollViews[0]
+    let
+      tableScrollView = tableScrollViews[0]
+      tableTextView = TextView(tableScrollView.documentView())
+      linkIndex = tableTextView.textStorage().stringValue().runeIndexOf("A")
+    require linkIndex >= 0
+    check tableTextView.openLinkAtIndex(linkIndex)
+    check linkSpy.links == @[link]
     check tableScrollView.hasHorizontalScroller
     check tableScrollView.maximumContentOffset().x > 0.0'f32
     check abs(tableScrollView.frame().maxX - view.textView().bounds().maxX) <= 0.001'f32
@@ -2356,7 +2377,6 @@ Press <kbd>Enter</kbd>.
       viewportWidth = view.scrollView().viewportSize().width
       tableRange = initTextRange(tableStart, rendered.runeLen - tableStart)
       mainTableRect = view.textView().textRangeRect(tableRange)
-      tableTextView = TextView(tableScrollView.documentView())
       localTableRect =
         tableTextView.textRangeRect(initTextRange(0, tableTextView.textStorage().len))
 
