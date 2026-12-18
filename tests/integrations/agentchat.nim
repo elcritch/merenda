@@ -258,6 +258,7 @@ suite "Kosmo live chat":
               "effort": "low",
               "message": {
                 "model": "claude-sonnet-9",
+                "stop_reason": "end_turn",
                 "content": [{"type": "text", "text": "Earlier answer"}],
               },
             }
