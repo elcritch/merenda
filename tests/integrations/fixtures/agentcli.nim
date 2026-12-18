@@ -46,6 +46,38 @@ proc emitMessage(node: JsonNode, shared: bool) =
     echo line
   stdout.flushFile()
 
+proc waitForFile(path: string) =
+  let deadline = getMonoTime() + initDuration(seconds = 60)
+  while not fileExists(path) and getMonoTime() < deadline:
+    sleep(5)
+  if not fileExists(path):
+    quit(2)
+
+proc interruptClaude(accepted = true, resultFirst = false) =
+  let stop = readMessage(false)
+  doAssert stop{"request", "subtype"}.getStr() == "interrupt"
+  let interrupted = %*{
+    "type": "result",
+    "subtype": "error_during_execution",
+    "is_error": true,
+    "terminal_reason": "aborted_streaming",
+  }
+  if accepted and resultFirst:
+    emitMessage(interrupted, false)
+  emitMessage(
+    %*{
+      "type": "control_response",
+      "response": {
+        "subtype": (if accepted: "success" else: "error"),
+        "request_id": stop["request_id"],
+        "response": {"still_queued": []},
+      },
+    },
+    false,
+  )
+  if accepted and not resultFirst:
+    emitMessage(interrupted, false)
+
 if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     fileExists("agent-test-project"):
   let
@@ -221,7 +253,7 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
         else: ""),
       }
     )
-    if prompt == "needs approval":
+    if prompt in ["needs approval", "withdraw approval"]:
       for event in [
         %*{"type": "message_start", "message": {"usage": {"output_tokens": 1}}},
         %*{"type": "message_delta", "usage": {"output_tokens": 700}},
@@ -245,7 +277,11 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
         }
       )
       stdout.flushFile()
-      writeFile("approval.json", $readMessage(false))
+      if prompt == "withdraw approval":
+        waitForFile("withdraw-approval")
+        send(%*{"type": "control_cancel_request", "request_id": "perm-1"})
+      else:
+        writeFile("approval.json", $readMessage(false))
     if prompt == "use tool":
       echo $(
         %*{
@@ -279,6 +315,19 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
       }
     )
   stdout.flushFile()
+  if prompt == "interrupt Claude in place":
+    interruptClaude(resultFirst = true)
+    var line: string
+    if stdin.readLine(line):
+      writeFile("reused-claude.json", line)
+      send(
+        %*{
+          "type": "assistant",
+          "message": {"content": [{"type": "text", "text": "Same process"}]},
+        }
+      )
+      send(%*{"type": "result", "subtype": "success"})
+    quit(0)
   if prompt in ["steer this", "reject steer"]:
     let next = readMessage(shared)
     writeFile("control.json", $next)
@@ -324,12 +373,14 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
           "message": {"content": [{"type": "text", "text": "Adjusted"}]},
         }
       )
-  if not fileExists("agent-finish"):
-    let deadline = getMonoTime() + initDuration(seconds = 60)
-    while getMonoTime() < deadline and not fileExists("agent-finish"):
-      sleep(5)
-    if not fileExists("agent-finish"):
-      quit(2)
+      interruptClaude()
+      quit(0)
+  if prompt == "retry":
+    interruptClaude(accepted = false)
+    var line: string
+    discard stdin.readLine(line)
+    quit(0)
+  waitForFile("agent-finish")
   if codex:
     notify(
       "item/completed",

@@ -375,6 +375,26 @@ suite "Kosmo live chat":
         require panel.waitForAgentSessions()
         check not panel.sending
 
+  test "Claude can withdraw an approval without ending its turn":
+    withLocalClients:
+      panel.startNewChat(apClaude)
+      panel.composer.stringValue = "withdraw approval"
+      require panel.sendMessage()
+      require panel.waitUntil(
+        proc(): bool =
+          panel.approvals.len == 1
+      )
+      let approval = panel.approvals[0]
+      writeFile(project / "withdraw-approval", "")
+      require panel.waitUntil(
+        proc(): bool =
+          panel.sending and panel.approvals.len == 0
+      )
+      check not panel.openLink(approvalLink(adAllow, approval.id))
+      check "Claude Code needs approval" notin panel.markdownView.markdown()
+      writeFile(project / "agent-finish", "")
+      require panel.waitForAgentSessions()
+
   test "a new chat can be started and queued while another chat's turn runs":
     withLocalClients:
       panel.startNewChat(apClaude)
@@ -580,6 +600,34 @@ suite "Kosmo live chat":
       check text.count("First paragraph") == 1
       check "First paragraph, complete." in text
       check panel.session.prompts[^1].items.len == 2
+
+  test "Claude Stop preserves the process for a follow-up or tab close":
+    for followUp in [true, false]:
+      withLocalClients:
+        panel.startNewChat(apClaude)
+        panel.composer.stringValue = "interrupt Claude in place"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        panel.stopChat()
+        require panel.waitForAgentSessions()
+        check panel.liveStatus == "Stopped"
+        when defined(posix):
+          let pid = Pid(parseFile(project / "request.json")["pid"].getInt())
+          require kill(pid, 0) == 0
+        if followUp:
+          panel.composer.stringValue = "Next message"
+          require panel.sendMessage()
+          require panel.waitForAgentSessions()
+          let message = parseFile(project / "reused-claude.json")
+          check message{"session_id"}.getStr() == "claude-456"
+          check message{"message", "content"}.getStr() == "Next message"
+          check "Same process" in panel.markdownView.markdown()
+        panel.close()
+        when defined(posix):
+          require panel.waitUntil(
+            proc(): bool =
+              kill(pid, 0) == -1 and errno == ESRCH
+          )
 
   test "Return shortcuts steer the running client or keep a separate editable queue":
     for provider in AgentProvider:

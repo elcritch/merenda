@@ -1011,6 +1011,9 @@ proc continueInTerminal*(panel: KosmoAgentPanel): bool {.discardable.} =
     return
   let directory =
     (if dirExists(panel.session.cwd): panel.session.cwd else: panel.projectPath)
+  if panel.client.isOpen() and not panel.live.running and
+      panel.session.provider == apClaude and panel.live.session.key == panel.session.key:
+    panel.client.pollChat(chatClose)
   panel.terminalHandler(directory, command)
 
 proc rebuildSessionMenu(panel: KosmoAgentPanel) =
@@ -1497,8 +1500,6 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
   ## Cancel pending reads and stop delivering results to this panel.
   if panel.isNil or panel.closed:
     return
-  if panel.live.running:
-    panel.client.pollChat(chatClose)
   panel.cancelArrival()
   panel.stopHistoryAnimation()
   panel.closed = true

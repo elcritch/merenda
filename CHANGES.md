@@ -12,6 +12,8 @@
   selects the model and effort of its latest turn.
 - Claude Code and Codex approval requests appear in the chat with Allow,
   Allow for this session, and Deny links. [Agent sessions](docs/agent-sessions.md)
+- Stop interrupts Claude Code over its chat connection. The next prompt
+  can reuse that process, and withdrawn Claude approvals disappear from the chat.
 - Return sends a chat message and Shift+Return queues it while a turn runs.
   Ctrl+Return and Option+Return insert a line break.
 - While a turn runs, the chat view shows the activity, elapsed time, and

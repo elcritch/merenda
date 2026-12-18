@@ -32,7 +32,8 @@ filtered to Claude Code.
   don't cover, the request appears at the end of the chat. Choose **Allow**,
   **Allow for this session**, or **Deny**. The turn waits until you answer.
   Kosmo asks you to answer questions such as Claude's multiple-choice
-  prompts in your next message instead.
+  prompts in your next message instead. If Claude withdraws a request
+  during a turn, its approval controls disappear.
 - Kosmo sends each prompt through standard input and resumes by session ID.
   The tab shows progress and displays text as the client emits it. Claude
   can stream partial text. Codex reports completed messages. Expand a command
@@ -94,6 +95,9 @@ only allows queuing, the button shows **Queue**.
   already made remain on disk. If the client rejects a message, Kosmo
   restores it in the composer or puts it at the front of a paused queue
   to protect a newer draft.
+  When Claude confirms the interruption and finishes the turn, Kosmo can
+  keep the process for the next prompt in the same chat with the same
+  settings. Closing the tab releases it.
 - You can open another chat or start a new one while a turn is running.
   The turn continues in the background. Select its chat again to steer or
   stop it. Prompts you queue in another chat start after it finishes.

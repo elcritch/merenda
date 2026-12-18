@@ -268,6 +268,7 @@ proc requestCatalog*(
 proc close*(client: var AgentSessionClient) =
   if not client.isOpen():
     return
+  client.pollChat(chatClose)
   client.cancelReads()
   client.events.disconnect(driveChat, client.events)
   client.events.disconnect(readSessions, client.events)
