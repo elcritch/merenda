@@ -13,6 +13,7 @@ from sigils/hom import findFirst, findFirstReply, get, isSome
 
 from ../../config import merendaConfig, MerendaConfig
 import ../../foundation/backrefs
+from ../../foundation/mainthreadwork import scheduleMainThreadTimer
 import ../accessibility/accessibility
 import ./backend as nimkitBackend
 when defined(ios):
@@ -4056,17 +4057,20 @@ proc pumpNativeWindowFrameAt(window: Window, now: MonoTime) =
   discard window.requestNativeDisplayUpdateIfNeeded()
   if window.nativeReady:
     window.xHostWindow.pump()
-  if window.xInitialRepaintPending and window.xVisibleRequested:
-    let frames = window.nativeRenderCount()
-    if frames > 0:
-      window.xInitialRepaintPending = false
-      if frames == 1:
-        # A first draw can happen before the native surface is ready to present.
-        # Queue a separate frame after the first one has left the render loop.
-        if not window.nativeRenderRequested():
+  if window.xInitialRepaintPending and window.nativeRenderCount() > 0:
+    window.xInitialRepaintPending = false
+    # A render completion doesn't guarantee presentation. Let the compositor
+    # finish showing the new window before requesting its one startup retry.
+    var owner: BackRef[Window]
+    owner.target = window
+    discard scheduleMainThreadTimer(
+      initDuration(milliseconds = 120),
+      proc() =
+        let window = owner{}
+        if not window.isNil and window.isVisible and window.nativeReady:
           window.requestNativeDisplayUpdate()
-        when not defined(ios):
-          nimkitBackend.wakeNativeEventLoop()
+      ,
+    )
   if window.dispatchMouseTrackingTick():
     discard window.requestNativeDisplayUpdateIfNeeded()
   var idx = 0

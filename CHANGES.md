@@ -34,8 +34,8 @@
   windows keep updating. Popups and sheets use their owner's thread.
   `isThreaded` and `rendererThreadId` now take a `Window`.
   [Input latency measurements](docs/input-latency.md#keeping-other-windows-responsive)
-- New windows get a follow-up redraw so panels such as Kosmo's About window
-  can recover when their first frame does not appear.
+- New windows get a delayed follow-up redraw so panels such as Kosmo's
+  About window can recover when the compositor drops their first frame.
 
 ## 0.38.2
 
