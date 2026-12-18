@@ -355,20 +355,20 @@ proc install(app: InstallApp, buildDir: string) =
     else:
       installMacBundle(app, builtBundle)
   elif defined(linux) or defined(bsd) or defined(windows):
-    let binary = buildDir / addFileExt(app.command, ExeExt)
+    let
+      binary = buildDir / addFileExt(app.command, ExeExt)
+      manifest = buildDir / "nimkit-library.txt"
     if not fileExists(binary):
       raise newException(IOError, "missing " & binary & "; " & buildFirst)
-    var library: string
-    if app.sharedNimkit:
-      let manifest = buildDir / "nimkit-library.txt"
-      if not fileExists(manifest):
-        raise newException(IOError, "missing " & manifest & "; " & buildFirst)
-      let libraryName = readFile(manifest).strip()
+    if not fileExists(manifest):
+      raise newException(IOError, "missing " & manifest & "; " & buildFirst)
+    let
+      libraryName = readFile(manifest).strip()
       library = buildDir / libraryName
-      if libraryName != libraryName.extractFilename or not fileExists(library):
-        raise newException(
-          IOError, "missing NimKit library in " & buildDir & "; " & buildFirst
-        )
+    if libraryName != libraryName.extractFilename or not fileExists(library):
+      raise newException(
+        IOError, "missing NimKit library in " & buildDir & "; " & buildFirst
+      )
     when defined(windows):
       let defaultDir = getEnv("LOCALAPPDATA") / "Programs" / "Merenda" / "bin"
     else:
@@ -377,6 +377,7 @@ proc install(app: InstallApp, buildDir: string) =
       installDir =
         installDirectory(app.command.toUpperAscii() & "_INSTALL_DIR", defaultDir)
       installed = installDir / binary.extractFilename
+      installedLibrary = installDir / libraryName
     if app.command == "kosmo":
       let builtDocs = buildDir / "notices"
       let docs =
@@ -387,10 +388,8 @@ proc install(app: InstallApp, buildDir: string) =
         builtDocs / "text-library-licenses" / "harfnim.txt",
         docs / "text-library-licenses" / "harfnim.txt",
       )
-    if library.len > 0:
-      let installedLibrary = installDir / library.extractFilename
-      if not fileExists(installedLibrary):
-        replaceFile(library, installedLibrary)
+    if not fileExists(installedLibrary):
+      replaceFile(library, installedLibrary)
     replaceFile(binary, installed)
     echo "Installed ", installed
     when defined(windows):
