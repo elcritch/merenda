@@ -2,7 +2,7 @@ import std/[hashes, strutils, tables, unicode, unittest]
 
 import figdraw
 import pkg/pixie except draw
-import threading/smartptrs
+from thetos/box import `[]`
 
 import merenda/nimkit
 import merenda/nimkit/drawing/renderscenes as retainedScenes

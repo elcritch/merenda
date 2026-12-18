@@ -1,11 +1,16 @@
 # Changes
 
-## Unreleased
+## 0.38.4
 
 - On macOS, closing a NimKit application releases its windows. The native
   main menu no longer keeps the application alive.
 - Arrow keys move the caret in the search field of Kosmo's Markdown preview
   again instead of scrolling the document behind it.
+- NimKit gives each top-level window its own render thread on supported
+  backends. A covered Metal window can wait for a drawable while other
+  windows keep updating. Popups and sheets use their owner's thread.
+  `isThreaded` and `rendererThreadId` now take a `Window`.
+  [Input latency measurements](docs/input-latency.md#keeping-other-windows-responsive)
 
 ## 0.38.2
 

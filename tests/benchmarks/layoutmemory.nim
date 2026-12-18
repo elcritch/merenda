@@ -7,7 +7,7 @@
 import std/[hashes, os, strutils]
 
 import figdraw
-import threading/smartptrs
+from thetos/box import `[]`
 
 when defined(macosx):
   {.

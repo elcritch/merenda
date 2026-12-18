@@ -575,8 +575,8 @@ nim build_apps kosmo
 nim install_apps kosmo yoggy fixpoint
 ```
 
-Both commands run Atlas to install each app's dependencies first. Pass
-`--skip-atlas` to reuse the current `deps/` folder.
+Both commands require Nim 2.4.4 or later and run Atlas to install each app's
+dependencies first. Pass `--skip-atlas` to reuse the current `deps/` folder.
 
 ## Tekton interface builder
 

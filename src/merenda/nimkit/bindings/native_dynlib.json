@@ -241,6 +241,8 @@
     {"name": "Fill", "source": "$pkg/figdraw/common/filltypes.nim", "module": "figdraw/common/filltypes"}
   ],
   "opaqueTypes": [
+    {"name": "WindowRenderThreads", "source": "$pkg/merenda/nimkit/app/windows.nim"},
+    {"name": "WindowRenderWorker", "source": "$pkg/merenda/nimkit/app/windows.nim"},
     {"name": "TableViewStateStore", "source": "$pkg/merenda/nimkit/tables/tablestate.nim"},
     {"name": "TableModel", "source": "$pkg/merenda/nimkit/tables/tablecore.nim"},
     {"name": "AnimationScheduler", "source": "$pkg/merenda/nimkit/app/animations.nim"},

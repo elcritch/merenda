@@ -219,11 +219,13 @@ void merendaSetApplicationActive(void *nsWindow, int active) {
 }
 
 // Resizes the window on the main thread, alternating its width.
-void merendaResizeWindow(void *nsWindow, double deltaWidth) {
+void merendaResizeWindow(void *nsWindow, double deltaWidth, int index) {
   NSWindow *window = (__bridge NSWindow *)nsWindow;
   dispatch_async(dispatch_get_main_queue(), ^{
     NSRect frame = [window frame];
     frame.size.width += deltaWidth;
+    record("native-resize-start", index, 0, 0);
     [window setFrame:frame display:YES];
+    record("native-resize-end", index, 0, 0);
   });
 }

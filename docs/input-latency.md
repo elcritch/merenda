@@ -9,7 +9,7 @@ nim c -d:release --debuginfo:on --linedir:on -d:nimkitTerminalTrace tests/benchm
 tests/benchmark_input_latency_native hover readme /tmp/kosmo-hover.jsonl
 tests/benchmark_input_latency_native scroll readme /tmp/kosmo-scroll.jsonl
 tests/benchmark_input_latency_native cover-scroll readme /tmp/kosmo-cover.jsonl
-python3 tests/benchmarks/input_latency_summary.py /tmp/kosmo-{hover,scroll,cover}.jsonl
+nim c -r tests/benchmarks/input_latency_summary.nim /tmp/kosmo-{hover,scroll,cover}.jsonl
 ```
 
 The probe opens a Kosmo window on the current directory and briefly brings it
@@ -29,6 +29,12 @@ in place.
 | `switch-scroll` | Scrolls while deactivating and reactivating Kosmo. |
 | `cover-scroll` | Covers the scrolling window for 280 ms and 1,320 ms while a second window animates a progress bar. |
 | `resize` | Hovers while resizing the window every 400 ms. |
+
+In `resize` traces, `native-resize-start` and `native-resize-end` bracket each
+AppKit size change. Match `submit-start` inside that interval to its
+`resize-frame-completed` or `resize-frame-expired` event by host and render ID.
+Completion means Siwin accepted the drawable for the resize transaction. Metal's
+`drawable-displayed` timestamp measures when it reached the screen.
 
 The second argument opens `none`, a `source` file, `readme`, the agent `chat`
 sessions, or `occluded`, which opens the README and runs a busy terminal in a
@@ -54,7 +60,8 @@ drawable count for that run. Omit it to use the normal layer settings.
 - `drawable wait` measures `CAMetalLayer.nextDrawable`. A stalled frame is
   listed with its drawable wait, any acquisition failures and its start time
   relative to the workload. The stall report includes startup and other
-  windows, which share the renderer thread.
+  windows. Match each stall to its host before attributing a display gap
+  to a blocked renderer.
 - `renderer return -> display` measures the time from the renderer's return
   to Metal's display timestamp. The `present` trace event marks renderer
   return, as in the [terminal diagnostics](terminal-latency.md).
@@ -148,12 +155,39 @@ visibility data, so their trigger is still uncertain. [Metal layer drawable acqu
 
 ## Keeping other windows responsive
 
-The renderer serves several windows on one thread. In the two-window
-`cover-scroll` probe, a second, visible window animates a progress bar every
-32 ms. Covering the scrolling window for 1,320 ms left the progress bar
-frozen for 1,025 ms even though its main-thread updates continued. In two
-loaded runs the longest update gaps were 34 ms and the longest display gaps
-were 1,017 and 1,033 ms. Both windows already used the renderer priority fix.
+NimKit starts a dedicated render thread for each top-level window when the
+backend supports it. Popups and sheets share their owner's thread. Metal
+still calls `nextDrawable`, so a covered window can stall its own renderer.
+A separate top-level window can continue presenting frames.
+
+The following comparison used the release build above on an M3 Pro running
+macOS 15.7.9 at 120 Hz, with two runs per workload and the default drawable
+pool. Both windows used interactive QoS. The scrolling window resumed
+displaying frames after each cover in every run.
+
+| Measurement | One shared thread | Per-window threads |
+| --- | ---: | ---: |
+| Longest covered-window drawable wait | 1,001–1,002 ms | 1,001–1,002 ms |
+| Longest progress bar display gap | 1,025–1,033 ms | 42–58 ms |
+| Progress bar frames displayed | 132–133 | 171–172 |
+| Median input to display in uncovered `scroll` | 44.05–44.24 ms | 44.03–44.16 ms |
+
+A separate startup probe opened twelve 280 × 80 windows in succession, each
+with the same label as an existing window. In two runs, median first-frame
+render time rose from 0.9–1.0 ms to 6.1–6.2 ms. New workers start with cold
+text caches. This measures renderer work through return, including other
+setup costs. Metal reported the first drawable as dropped in both
+configurations. In a separate shared-thread run an explicit redraw 120 ms
+after opening reached the display for all twelve windows.
+
+### Earlier experiments with one shared renderer
+
+In the two-window `cover-scroll` probe, a second, visible window animates a
+progress bar every 32 ms. Covering the scrolling window for 1,320 ms left
+the progress bar frozen for 1,025 ms even though its main-thread updates
+continued. In two loaded runs the longest update gaps were 34 ms and the
+longest display gaps were 1,017 and 1,033 ms. Both windows already used
+the renderer priority fix.
 
 A temporary prototype waited for a `CAMetalDisplayLink` callback before
 submitting work for the scrolling window. The benchmark intercepted

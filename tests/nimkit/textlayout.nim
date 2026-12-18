@@ -4,7 +4,7 @@ import sigils/core
 import sigils/threads
 from figdraw import
   GlyphArrangement, len, sameUtf8Runes, sourceRunes, spanColors, utf8RunesFromText, `[]`
-from threading/smartptrs import `[]`
+from thetos/box import `[]`
 import merenda/foundation/backrefs
 import merenda/foundation/mainthreadwork
 
