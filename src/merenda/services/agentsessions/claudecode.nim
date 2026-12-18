@@ -130,6 +130,7 @@ type ClaudeReader = object
   pending: Table[string, (int, int, JsonNode)]
   tools: Table[string, (int, int)]
   firstPrompt: string
+  usage: tuple[message: string, tokens: int] ## Records repeat a message's usage.
 
 proc consume(reader: var ClaudeReader, line: string) =
   if line.len == 0 or line[0] != '{':
@@ -199,10 +200,25 @@ proc consume(reader: var ClaudeReader, line: string) =
         )
       session.prompts.replaceEdit(promptIndex, editIndex, edit)
   of "assistant":
-    if record{"isSidechain"}.getBool() or record{"isMeta"}.getBool() or
-        session.prompts.len == 0:
+    if record{"isSidechain"}.getBool() or record{"isMeta"}.getBool():
+      return
+    let model = record{"message", "model"}.getStr()
+    if model.len > 0 and not model.startsWith("<"): # Skip `<synthetic>`.
+      session.settings.model = model
+      session.settings.effort = record{"effort"}.getStr()
+    if session.prompts.len == 0:
       return
     let idx = session.prompts.high
+    let
+      message = record{"message", "id"}.getStr()
+      tokens = record{"message", "usage", "output_tokens"}.getInt()
+      counted = (
+        if message.len > 0 and message == reader.usage.message: reader.usage.tokens
+        else: 0
+      )
+    if tokens > counted:
+      session.prompts.addOutputTokens(idx, tokens - counted)
+      reader.usage = (message, tokens)
     let content = record{"message", "content"}
     if not content.isNil and content.kind == JString:
       session.prompts.addReply(idx, content.getStr())

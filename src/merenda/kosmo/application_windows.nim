@@ -1509,26 +1509,50 @@ proc showGitHub*(frontend: KosmoApplication, path = ""): bool {.discardable.} =
   panel.close()
 
 proc agentProjectRoot(frontend: KosmoApplication, path: string): string =
-  ## Use the selected workspace directly. Discovery runs on the panel worker.
+  ## Use the focused project root, the root holding the active tab's file or
+  ## repository, then the first root. Each root has its own tab, and new chats
+  ## start in it. Discovery runs on the panel worker.
   if path.len > 0:
     return normalizedPath(absolutePath(path))
   let tree = frontend.fileTree
+  var roots: seq[string]
   if not tree.isNil:
     let window = frontend.application.keyWindow()
     if not window.isNil and window.firstResponder == tree:
       let selected = tree.selectedItemIdentifier()
       if selected in tree.rootPaths:
         return normalizedPath(absolutePath(selected))
-    if tree.rootPath.len > 0:
-      return normalizedPath(absolutePath(tree.rootPath))
+    for root in tree.rootPaths:
+      roots.add normalizedPath(absolutePath(root))
+  var active: string
   let group = frontend.dockController.activePaneGroup()
   if not group.isNil:
     var id: KosmoBufferId
     if group.selectedTabIdentifier.parseTabIdentifier(id):
       for tab in group.editorView.editor.tabs():
         if tab.id == id and tab.filePath.isSome:
-          return absolutePath(tab.filePath.get)
-  getCurrentDir()
+          active = absolutePath(tab.filePath.get)
+    else:
+      let document = group.documentForIdentifier(group.selectedTabIdentifier)
+      if not document.isNil:
+        if document.contentView of KosmoAgentPanel:
+          return KosmoAgentPanel(document.contentView).projectPath
+        elif document.contentView of KosmoGitDiffPanel:
+          active = KosmoGitDiffPanel(document.contentView).snapshot.rootPath
+        elif document.contentView of KosmoGitHubPanel:
+          active = KosmoGitHubPanel(document.contentView).snapshot.rootPath
+  if active.len > 0:
+    active = normalizedPath(active)
+    # The innermost root wins when roots are nested.
+    for root in roots:
+      if (active == root or active.isRelativeTo(root)) and root.len > result.len:
+        result = root
+    if result.len > 0:
+      return
+  result =
+    (if roots.len > 0: roots[0]
+    elif active.len > 0: active
+    else: getCurrentDir())
 
 proc agentTabIdentifier(rootPath: string): string =
   KosmoAgentTabIdentifier & ":" & rootPath
@@ -1595,6 +1619,9 @@ proc openAgentSessions(
   panel.openFileHandler = proc(path: string): bool =
     if not weakFrontend.isNil:
       return weakFrontend{}.openPath(path)
+  panel.terminalHandler = proc(directory, command: string): bool =
+    if not weakFrontend.isNil:
+      return weakFrontend{}.openTerminalCommand(directory, command)
   if controller.openPaneDocument(group, document):
     return true
   panel.close()
@@ -1649,6 +1676,9 @@ proc performFileTreeAction(
     return
   if action == ftiaGitDiff:
     discard frontend.showGitDiff(path)
+    return
+  if action == ftiaAgentSessions:
+    discard frontend.showAgentSessions(path)
     return
   if action == ftiaRemoveRoot:
     if frontend.fileTree.removeRootPath(path):

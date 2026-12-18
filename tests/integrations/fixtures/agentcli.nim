@@ -69,7 +69,7 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     )
 
   var prompt, resume: string
-  var turnParams = newJObject()
+  var turnParams, threadParams = newJObject()
   if codex:
     if shared:
       upgrade()
@@ -77,7 +77,18 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     doAssert init["method"].getStr() == "initialize"
     reply(init, %*{})
     doAssert readMessage(shared)["method"].getStr() == "initialized"
-    let request = readMessage(shared)
+    var request = readMessage(shared)
+    if request["method"].getStr() in ["config/read", "model/list"]:
+      # A catalog probe asks for both and never opens a thread.
+      while true:
+        let name = "codex-" & request["method"].getStr().replace("/", "-") & ".json"
+        if fileExists(name):
+          reply(request, parseFile(name))
+        else:
+          send(%*{"id": request["id"], "error": {"message": "unsupported"}})
+        if request["method"].getStr() == "model/list":
+          quit(0)
+        request = readMessage(shared)
     if request["method"].getStr() in ["turn/steer", "turn/interrupt"]:
       writeFile("control.json", $request)
       if request["method"].getStr() == "turn/steer":
@@ -86,6 +97,7 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
         reply(request, %*{})
       quit(0)
     resume = request{"params", "threadId"}.getStr()
+    threadParams = request{"params"}
     if resume.len > 0 and not shared and fileExists("refuse-resume"):
       send(
         %*{
@@ -108,13 +120,30 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
       quit(1)
     reply(first, %*{"turn": {"id": "begin"}})
   else:
-    prompt = readMessage(false)["message"]["content"].getStr()
+    let first = readMessage(false)
+    if first{"type"}.getStr() == "control_request":
+      # A catalog probe sends only `initialize`.
+      if not fileExists("claude-models.json"):
+        quit(1)
+      send(
+        %*{
+          "type": "control_response",
+          "response": {
+            "subtype": "success",
+            "request_id": first["request_id"],
+            "response": {"models": parseFile("claude-models.json")},
+          },
+        }
+      )
+      quit(0)
+    prompt = first["message"]["content"].getStr()
   writeFile(
     "request.json",
     $(
       %*{
         "args": args,
         "turnParams": turnParams,
+        "threadParams": threadParams,
         "prompt": prompt,
         "directory": home,
         "pid": getCurrentProcessId(),
@@ -154,8 +183,69 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
       },
     )
     notify("item/completed", %*{"type": "agentMessage", "text": "First paragraph"})
+    if prompt == "needs approval":
+      # The thread had generated 3,800 tokens before this turn.
+      send(
+        %*{
+          "method": "thread/tokenUsage/updated",
+          "params": {
+            "threadId": thread,
+            "turnId": "begin",
+            "tokenUsage":
+              {"total": {"outputTokens": 5000}, "last": {"outputTokens": 1200}},
+          },
+        }
+      )
+      send(
+        %*{
+          "id": 77,
+          "method": "item/commandExecution/requestApproval",
+          "params": {
+            "threadId": thread,
+            "turnId": "begin",
+            "itemId": "live",
+            "command": "touch approved.txt",
+            "reason": "Write outside the sandbox",
+            "startedAtMs": 0,
+          },
+        }
+      )
+      writeFile("approval.json", $readMessage(shared))
   else:
-    echo $(%*{"type": "system", "subtype": "init", "session_id": thread})
+    echo $(
+      %*{
+        "type": "system",
+        "subtype": "init",
+        "session_id": thread,
+        "model": (if fileExists("claude-model"): readFile("claude-model")
+        else: ""),
+      }
+    )
+    if prompt == "needs approval":
+      for event in [
+        %*{"type": "message_start", "message": {"usage": {"output_tokens": 1}}},
+        %*{"type": "message_delta", "usage": {"output_tokens": 700}},
+        %*{"type": "message_start", "message": {"usage": {"output_tokens": 500}}},
+      ]:
+        echo $(%*{"type": "stream_event", "session_id": thread, "event": event})
+      echo $(
+        %*{
+          "type": "control_request",
+          "request_id": "perm-1",
+          "request": {
+            "subtype": "can_use_tool",
+            "tool_name": "Bash",
+            "display_name": "Bash",
+            "input": {"command": "touch approved.txt"},
+            "description": "Create a file",
+            "permission_suggestions":
+              [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}],
+            "tool_use_id": "bash-9",
+          },
+        }
+      )
+      stdout.flushFile()
+      writeFile("approval.json", $readMessage(false))
     if prompt == "use tool":
       echo $(
         %*{

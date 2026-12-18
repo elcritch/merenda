@@ -4,6 +4,11 @@ Choose **File › Show Agent Sessions** or press `primary-Shift-K` to open
 Claude Code and Codex chats for the current project. You can read local
 history without signing in or running either client.
 
+Each project root has its own tab. Kosmo picks the root you selected in the
+file browser, or the root that holds the active tab's file or repository.
+Choose **Agent Sessions** from a root's context menu in the file browser to
+open that root's tab directly.
+
 ## Sending a message
 
 The message box receives keyboard focus when you open the tab.
@@ -13,17 +18,21 @@ shows **+**. Check the agent name in the chat selector.
 If the project has no chats, the composer starts with Codex unless you
 filtered to Claude Code.
 
-- Type in the box below the conversation. Return inserts a line break.
-  Click **Send** or press `⌘Return` on macOS or `Ctrl+Enter` elsewhere.
-  Drafts stay with their chat while the tab is open.
+- Type in the box below the conversation. Press Return or click **Send** to
+  send. Press Ctrl+Return or Option+Return (Alt+Enter) to insert a line
+  break. Drafts stay with their chat while the tab is open.
 - Drag the handle between the conversation and the message box to resize
   the box. In a long draft, the box scrolls as you move the caret.
 - Kosmo starts the installed [Codex app server](https://developers.openai.com/codex/app-server/)
-  or [Claude Code](https://code.claude.com/docs/en/headless) in the project
-  directory. Sign in to the client first. Sending a message uses that
-  client's account and permissions. The agent can run tools or edit files
-  if its configuration allows it. Interactive approvals still require the
-  client.
+  or [Claude Code](https://code.claude.com/docs/en/headless). A new chat
+  starts in the tab's project root. A continued chat runs in the directory
+  it started in, if that directory still exists. Sign in to the client
+  first. Sending a message uses that client's account and settings.
+- When the agent asks to run a command or edit a file that its permissions
+  don't cover, the request appears at the end of the chat. Choose **Allow**,
+  **Allow for this session**, or **Deny**. The turn waits until you answer.
+  Kosmo asks you to answer questions such as Claude's multiple-choice
+  prompts in your next message instead.
 - Kosmo sends each prompt through standard input and resumes by session ID.
   The tab shows progress and displays text as the client emits it. Claude
   can stream partial text. Codex reports completed messages. Expand a command
@@ -34,32 +43,49 @@ filtered to Claude Code.
   client owns it, Kosmo tries the shared local Codex server once. It only
   retries when the refusal happens before the thread starts.
 
-## Model and effort
+## Model, effort, and permissions
 
-Choose **Model** and **Effort** below the message box to override the
-provider's settings for new turns in this chat. **Provider default** leaves
-that option up to the client. Kosmo remembers your choices per chat while
-the tab stays open.
+Choose **Model**, **Effort**, and **Permissions** below the message box to
+override the client's settings for new turns in this chat. **Provider
+default** leaves that option up to the client and shows what the client
+would use. Kosmo remembers your choices per chat while the tab stays open.
 
-The Codex picker reads the local model catalog and lists each model's
-supported effort levels. The Claude Code picker uses model aliases.
-Availability depends on your client and account.
+Opening an existing chat selects the model and effort of its latest turn.
+The menus follow later turns until you choose something else. Permissions
+always start from the client's configuration.
+
+Kosmo asks each installed client for the same model list as its command
+line interface, including versions and older models under **More models**.
+**Refresh** asks again, for example after you upgrade a client. A client
+that has never run under its configuration directory isn't started. Kosmo
+then shows Claude Code's model aliases or the Codex model cache.
+
+- For Claude Code, **Permissions** selects the permission mode: Ask, Accept
+  edits, Plan, Auto, Don't ask, or Bypass permissions.
+- For Codex, it selects the sandbox: Read only, Workspace write, or Full
+  access. Kosmo asks for approval when a command needs more access, except
+  with Full access.
 
 Queued prompts keep their own model and effort. **Edit** lets you change
 both settings along with the text. Steering uses the running turn's settings.
 
 ## While a task is running
 
+Next to the message box, Kosmo shows what the agent is doing, how long the
+turn has run, and how many tokens it has generated, such as
+`Using Bash… (4m 6s · ↓ 38.1k tokens)`. For a Claude Code turn running in
+another client, the count comes from its transcript.
+
 Click **Steer** to send immediately, or open its arrow menu and choose
 **Queue**. Hover over the button to see both shortcuts. When the client
 only allows queuing, the button shows **Queue**.
 
-- **Steer** (⌘Return) sends the message immediately. Codex targets the active
+- **Steer** (Return) sends the message immediately. Codex targets the active
   turn by ID. [Claude Code streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode)
   lets Claude read follow-ups when it reaches the next opportunity, often
   after the current tool finishes. A message that crosses the end of a
   reply may start the next turn.
-- **Queue** (⌘Shift+Return) holds the message in Kosmo. Queued prompts run
+- **Queue** (Shift+Return) holds the message in Kosmo. Queued prompts run
   in order, one per turn, after the current task finishes. Steering leaves
   the queue in place.
 - **Stop** shows a spinner while the agent works and stays visible while
@@ -68,18 +94,23 @@ only allows queuing, the button shows **Queue**.
   already made remain on disk. If the client rejects a message, Kosmo
   restores it in the composer or puts it at the front of a paused queue
   to protect a newer draft.
-- You can open another chat while a turn is running. The turn continues in
-  the background. Select its chat again to steer or stop it, or wait for
-  it to finish before sending from another chat in the same tab.
-
-Use Ctrl+Enter and Ctrl+Shift+Enter on other platforms. Return on its own
-inserts a line break.
+- You can open another chat or start a new one while a turn is running.
+  The turn continues in the background. Select its chat again to steer or
+  stop it. Prompts you queue in another chat start after it finishes.
 
 For chats started elsewhere, Kosmo can steer or stop a Codex turn when
 the shared local server owns it and Kosmo knows its turn ID. If it is
 private to another client, use that client. External Claude Code hooks
 report status only. **Queue** still works for either provider when a
 transcript or hook reports completion.
+
+## Continuing in a terminal
+
+Choose **Continue in Terminal** from the chat menu in the toolbar to open
+the displayed chat in a Kosmo terminal tab with `claude --resume <id>` or
+`codex resume <id>`. Claude Code's `claude --resume` picker doesn't list
+chats that Kosmo started, but resuming by ID works. While the chat runs in
+the terminal, Kosmo follows its transcript and shows its progress.
 
 ## Pending prompts
 
@@ -94,8 +125,9 @@ transcript or hook reports completion.
 
 ## Reading a chat
 
-- Pick a chat from the sidebar or the toolbar menu. Use **Search chats** to
-  filter titles or provider names. Use the sidebar button at the left of the
+- Pick a chat from the sidebar or the toolbar menu. A colored symbol marks
+  each chat's provider: an asterisk for Claude Code and a prompt for Codex.
+  Use **Search chats** to filter titles or provider names. Use the sidebar button at the left of the
   toolbar to show or hide chat history. Drag the divider to resize it.
   When the chat pane shrinks below 740 points, the sidebar closes to give
   the conversation more room. You can reopen it even in a narrow pane.
@@ -262,8 +294,11 @@ The client runs file and process operations on Merenda’s shared worker pool.
   generation of the last accepted `sessionsFinished` result and pass it
   to `checkForChanges(query, listingGeneration)`. The worker keeps the
   corresponding file stamps.
-- Connect to `modelsChanged` to receive Codex picker entries when the
-  local catalog changes. Use `claudeModels()` for Claude Code aliases.
+- Connect to `catalogChanged` on `client.catalogs`, then call
+  `requestCatalog(query, provider)` to receive the client's models and its
+  default model, effort, and permissions as an `AgentCatalog`.
+  `chatSettings(catalog, session.settings)` maps a chat's recorded model and
+  effort onto the catalog.
 - Call `sendPrompt(query, session.key, prompt, settings = TurnSettings(...))`
   to start a turn. Omit `settings` to use provider defaults. An empty
   session ID starts a new conversation. Append the provisional prompt to
@@ -274,5 +309,8 @@ The client runs file and process operations on Merenda’s shared worker pool.
   Use `update.hasChanges()` to skip unnecessary rendering. Call `pollChat()`
   from the event loop after each update until `update.done`, including
   updates that only report activity.
+- When `update.approvalsChanged` is set, `update.approvals` lists the
+  requests the turn waits on. Answer one with
+  `pollChat(chatApprove, approval = id, decision = adAllow)`.
 - Use `stopChat()` to interrupt a running turn. Disconnect the receiver
   and call `client.close()` when leaving the conversation.

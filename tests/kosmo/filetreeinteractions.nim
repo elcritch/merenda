@@ -1262,9 +1262,10 @@ suite "Kosmo file browser item actions":
     )
     let menu = tree.menu()
     require not menu.isNil
-    require menu.items().len == 6
+    require menu.items().len == 7
     check not menu.items()[0].enabled
     check not menu.items()[1].enabled
+    check menu.items()[^2].title == "Agent Sessions"
     let removeItem = menu.items()[^1]
     check removeItem.title == "Remove Project Root"
     check removeItem.enabled

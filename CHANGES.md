@@ -6,6 +6,23 @@
   main menu no longer keeps the application alive.
 - Arrow keys move the caret in the search field of Kosmo's Markdown preview
   again instead of scrolling the document behind it.
+- Kosmo's chat view lists the same models as each client's command line
+  interface, including versions and older models, and adds a Permissions
+  menu: Claude Code permission modes or the Codex sandbox. Opening a chat
+  selects the model and effort of its latest turn.
+- Claude Code and Codex approval requests appear in the chat with Allow,
+  Allow for this session, and Deny links. [Agent sessions](docs/agent-sessions.md)
+- Return sends a chat message and Shift+Return queues it while a turn runs.
+  Ctrl+Return and Option+Return insert a line break.
+- While a turn runs, the chat view shows the activity, elapsed time, and
+  generated tokens. **New chat** works while another chat's turn runs.
+- Each project root has its own Agent Sessions tab, chosen from the active
+  file or from the root's context menu. A continued chat runs in the
+  directory it started in. **Continue in Terminal** resumes the displayed
+  chat in the client's terminal interface.
+- Chat history rows mark each chat's provider with a small colored symbol
+  instead of its name: an asterisk for Claude Code and a prompt for Codex.
+  Hover over the symbol for the name; **Search chats** still matches it.
 
 ## 0.38.2
 
