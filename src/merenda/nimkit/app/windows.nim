@@ -134,6 +134,15 @@ type
     textRect: Rect
     text: string
 
+  WindowRenderWorker = ref object
+    # Nim passes the address of Thread to its worker. Keep each runtime at a
+    # stable address even as windows open, close and leave the application.
+    runtime: ThreadRendererRuntime
+    closingHost: HostWindow
+
+  WindowRenderThreads* = ref object
+    workers: seq[WindowRenderWorker]
+
   Window* = ref object of Responder
     xFrame: Rect
     xTitle: string
@@ -178,6 +187,8 @@ type
       xContentInsets: EdgeInsets
     when defined(linux) or defined(bsd):
       xLayerSurface: Option[nimkitBackend.LayerSurfaceConfig]
+    xRenderThreads: WindowRenderThreads
+    xRenderWorker: WindowRenderWorker
     xThreadRenderer: ThreadRendererClient
     xThreadHost: ThreadHostClient
     xDeferredNativeRender: bool
@@ -2136,6 +2147,8 @@ proc attachAuxiliaryWindow(owner, auxiliary: Window) =
   auxiliary.xOwnerWindow = owner
   if auxiliary notin owner.xAuxiliaryWindows:
     owner.xAuxiliaryWindows.add auxiliary
+  if not owner.xThreadRenderer.isNil and auxiliary.xThreadHost.isNil:
+    auxiliary.useThreadRenderer(owner.xThreadRenderer)
 
 proc detachChildWindow(parent, child: Window) =
   if parent.isNil:
@@ -2358,7 +2371,16 @@ proc close*(window: Window) =
   if not window.xSheetParent.isNil and window.xSheetParent.xSheet == window:
     window.xSheetParent.xSheet = nil
     window.xSheetParent = nil
-  window.releaseThreadRenderer()
+  if not window.xRenderWorker.isNil and not window.xThreadHost.isNil and
+      window.xThreadHost.renderRequested:
+    # A covered window may still be blocked in drawable acquisition. Keep
+    # the surface until worker exit instead of waiting here for the detach.
+    window.xHostWindow.detachThreadRenderer(window.xThreadRenderer, window.xThreadHost)
+    window.xThreadHost = nil
+    window.xHostWindow.retire()
+    window.xRenderWorker.closingHost = move window.xHostWindow
+  window.useThreadRenderer(nil)
+  window.xRenderThreads = nil
   if not window.xHostWindow.isNil:
     window.xHostWindow.close()
     window.xHostWindow = nil
@@ -2398,8 +2420,6 @@ proc newPopupWindow*(
   result.xPopupPresentation = owner.popupPresentation()
   result.xUiScaleOverride = owner.xUiScaleOverride
   result.setInheritedAppearance(owner.effectiveAppearance())
-  if not owner.xThreadRenderer.isNil:
-    result.useThreadRenderer(owner.xThreadRenderer)
 
 proc popupHostInlineParent(host: PopupHost): View =
   if not host.xInlineParent.isNil:
@@ -3695,7 +3715,8 @@ proc markHostClosed(window: Window) =
   emit window.willClose()
   window.postWindowNotification(nkWindowWillClose)
   window.clearToolTip()
-  window.releaseThreadRenderer()
+  window.useThreadRenderer(nil)
+  window.xRenderThreads = nil
   window.stopInsertionPointBlink()
   window.stopAnimationClock()
   discard window.saveFrameUsingName()
@@ -3730,15 +3751,63 @@ proc useThreadRenderer*(window: Window, renderer: ThreadRendererClient) =
     return
   window.releaseThreadRenderer()
   window.xThreadRenderer = renderer
-  window.xThreadHost = nil
   for auxiliary in window.xAuxiliaryWindows:
     if not auxiliary.isNil:
       auxiliary.useThreadRenderer(renderer)
+  if not window.xRenderWorker.isNil:
+    window.xRenderWorker.runtime.stop()
+    window.xRenderWorker = nil
+
+proc useRenderThreads*(window: Window, threads: WindowRenderThreads) =
+  if threads.isNil or window.xOwnerWindow.isNil:
+    window.xRenderThreads = threads
+
+proc join(worker: WindowRenderWorker) =
+  worker.runtime.join()
+  if not worker.closingHost.isNil:
+    worker.closingHost.close()
+    worker.closingHost = nil
+
+proc hasStoppingThreads*(threads: WindowRenderThreads): bool =
+  if not threads.isNil:
+    for worker in threads.workers:
+      if not worker.runtime.client.isRunning():
+        return true
+
+proc reapFinishedThreads*(threads: WindowRenderThreads) =
+  if not threads.isNil:
+    for i in countdown(threads.workers.high, 0):
+      let worker = threads.workers[i]
+      if worker.runtime.client.hasFinished():
+        worker.join()
+        threads.workers.del(i)
+
+proc shutdown*(threads: WindowRenderThreads) =
+  if not threads.isNil:
+    for worker in threads.workers:
+      worker.runtime.stop()
+    for worker in threads.workers:
+      worker.join()
+    threads.workers.setLen(0)
+
+proc isThreaded*(window: Window): bool =
+  not window.xThreadHost.isNil and window.xThreadRenderer.isRunning()
+
+proc rendererThreadId*(window: Window): int =
+  window.xThreadRenderer.rendererThreadId()
 
 proc ensureThreadHost(window: Window) =
-  if window.xThreadRenderer.isNil or window.xHostWindow.isNil or
-      not window.xThreadHost.isNil:
+  if window.xHostWindow.isNil or not window.xThreadHost.isNil:
     return
+  if window.xThreadRenderer.isNil:
+    if window.xRenderThreads.isNil or
+        not window.xHostWindow.rendererOrNil().supportsDedicatedRenderThread():
+      return
+    let worker = WindowRenderWorker(runtime: newThreadRendererRuntime())
+    worker.runtime.start()
+    window.xRenderThreads.workers.add worker
+    window.useThreadRenderer(worker.runtime.client)
+    window.xRenderWorker = worker
   window.xThreadHost =
     window.xHostWindow.attachThreadRenderer(window.xThreadRenderer, window.xFrame.size)
   window.xThreadHost.installNativeEventLoopWaker()

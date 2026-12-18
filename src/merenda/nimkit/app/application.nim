@@ -111,7 +111,7 @@ type
     xAnimationScheduler: AnimationScheduler
     xAnimationClock: AnimationSchedulerClock
     xRenderExecutionMode: RenderExecutionMode
-    xThreadRenderer: ThreadRendererClient
+    xRenderThreads: WindowRenderThreads
     xApplicationThreadId: int
     xAutomaticallyStartsLocalSigilThread: bool
     xMerendaSettingsWindow: MerendaSettingsWindow
@@ -1145,8 +1145,8 @@ proc addWindow*(app: Application, window: Window) =
   window.setInheritedAppearance(app.effectiveAppearance())
   if not app.xIcon.isNil:
     window.icon = app.xIcon
-  if not app.xThreadRenderer.isNil:
-    window.useThreadRenderer(app.xThreadRenderer)
+  if not app.xRenderThreads.isNil:
+    window.useRenderThreads(app.xRenderThreads)
   if app.xMainWindow.isNil:
     app.setMainWindow(window)
   if app.xKeyWindow.isNil:
@@ -1216,16 +1216,8 @@ proc usesDedicatedRenderer(app: Application): bool =
   of remAutomatic:
     dedicatedRendererSupported()
 
-proc isThreaded*(app: Application): bool =
-  not app.xThreadRenderer.isNil and app.xThreadRenderer.isRunning()
-
 proc applicationThreadId*(app: Application): int =
   app.xApplicationThreadId
-
-proc rendererThreadId*(app: Application): int =
-  if not app.xThreadRenderer.isNil:
-    return app.xThreadRenderer.rendererThreadId()
-  -1
 
 proc keyEquivalentDispatchStart(app: Application): Responder =
   let window = app.xKeyWindow
@@ -1494,14 +1486,15 @@ proc runApplicationFrame(app: Application): int =
     else:
       if window.isVisible:
         let wasNativeReady = window.nativeReady
-        if not app.xThreadRenderer.isNil:
-          window.useThreadRenderer(app.xThreadRenderer)
+        if not app.xRenderThreads.isNil:
+          window.useRenderThreads(app.xRenderThreads)
         window.pumpNativeWindowFrame()
         if not wasNativeReady and window.nativeReady:
           hostWindowCreated = true
         if not window.isClosed:
           inc result
       inc idx
+  app.xRenderThreads.reapFinishedThreads()
   if removedWindow:
     app.updateWindowsMenu()
   if hostWindowCreated:
@@ -1544,6 +1537,9 @@ proc nextApplicationWait(app: Application): Duration =
     else:
       Duration.high
   result = min(result, mainThreadTimerDelay(now))
+  # The release event can wake us just before the worker finishes cleanup.
+  if app.xRenderThreads.hasStoppingThreads():
+    result = min(result, initDuration(milliseconds = 16))
   when defined(merenda.devControl):
     if not app.xDevController.isNil:
       result = min(result, initDuration(milliseconds = 20))
@@ -1652,17 +1648,13 @@ when defined(ios):
 proc run*(app: Application) =
   app.xApplicationThreadId = getThreadId()
   app.prepareApplicationEventLoop()
-  var
-    runtime: ThreadRendererRuntime
-    noVisibleWindows = false
+  var noVisibleWindows = false
   try:
     if app.usesDedicatedRenderer():
-      runtime = newThreadRendererRuntime()
-      runtime.start()
-      app.xThreadRenderer = runtime.client
+      app.xRenderThreads = WindowRenderThreads()
       for window in app.xWindows:
         if not window.isNil:
-          window.useThreadRenderer(runtime.client)
+          window.useRenderThreads(app.xRenderThreads)
 
     app.xRunning = true
     when defined(ios):
@@ -1681,11 +1673,11 @@ proc run*(app: Application) =
     try:
       for window in app.xWindows:
         if not window.isNil:
+          window.useRenderThreads(nil)
           window.useThreadRenderer(nil)
     finally:
-      runtime.stop()
-      runtime.join()
-      app.xThreadRenderer = nil
+      app.xRenderThreads.shutdown()
+      app.xRenderThreads = nil
       app.xRunning = false
       app.stopAnimationClock()
       when defined(merenda.devControl):

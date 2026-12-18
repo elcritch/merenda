@@ -1,7 +1,7 @@
 import std/[os, unittest]
 
 from figdraw import arrangedGlyph, glyphCount
-from threading/smartptrs import `[]`
+from thetos/box import `[]`
 import merenda/nimkit
 
 const FigDrawSubpixelPositioningEnv = "FIGDRAW_TEXT_SUBPIXEL_POSITIONING"

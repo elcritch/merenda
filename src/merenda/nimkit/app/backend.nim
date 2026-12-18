@@ -250,7 +250,6 @@ type
   ThreadRendererClient* = ref object
     commands: RChan[ThreadRendererCommand]
     wakeups: RChan[bool]
-    nextHostId: uint64
     threadId: Atomic[int]
     running: Atomic[bool]
     finished: Atomic[bool]
@@ -469,8 +468,7 @@ proc newThreadRenderer*(): tuple[renderer: ThreadRenderer, client: ThreadRendere
     wakeups: wakeups,
     hosts: initTable[ThreadHostId, ThreadRendererHost](),
   )
-  result.client =
-    ThreadRendererClient(commands: commands, wakeups: wakeups, nextHostId: 1)
+  result.client = ThreadRendererClient(commands: commands, wakeups: wakeups)
   result.client.threadId.store(-1, moRelaxed)
   result.client.running.store(false, moRelaxed)
   result.client.finished.store(true, moRelaxed)
@@ -521,7 +519,7 @@ proc start*(runtime: var ThreadRendererRuntime) =
   runtime.client.running.store(true, moRelease)
 
 proc stop*(runtime: var ThreadRendererRuntime) =
-  if runtime.started:
+  if runtime.started and runtime.client.running.load(moAcquire):
     runtime.client.running.store(false, moRelease)
     runtime.client.sendCommand(ThreadRendererCommand(kind: trcQuit))
 
@@ -542,11 +540,14 @@ proc hasFinished*(client: ThreadRendererClient): bool =
   ## True only after the worker has released all renderer state.
   client.isNil or client.finished.load(moAcquire)
 
+# Frame traces identify hosts across all render threads in the process.
+var lastHostId: Atomic[ThreadHostId]
+
 proc newThreadHostClient*(renderer: ThreadRendererClient): ThreadHostClient =
   if renderer.isNil:
     return nil
   result = ThreadHostClient(
-    id: ThreadHostId(renderer.nextHostId),
+    id: lastHostId.fetchAdd(1, moRelaxed) + 1,
     channels: ThreadHostChannels(
       events: newThreadHostEventQueue(),
       renders: newRChan[ThreadRenderSnapshot](ThreadRenderCapacity),
@@ -556,7 +557,6 @@ proc newThreadHostClient*(renderer: ThreadRendererClient): ThreadHostClient =
     targetGeneration: 1,
     forceFullSceneUpdate: true,
   )
-  inc renderer.nextHostId
 
 proc submitRenders*(
     host: ThreadHostClient,
@@ -2043,6 +2043,13 @@ proc configureTransparentPresentation(host: HostWindow) =
       if not host.xRenderer.backendState.vulkanMetalLayer.layer.isNil:
         host.xRenderer.backendState.vulkanMetalLayer.setOpaque(false)
 
+proc retire*(host: HostWindow) =
+  ## Stop routing events to a closing window. The platform thread retains
+  ## the native surface until the worker has released its presentation target.
+  host.markClosed(notify = false)
+  if not host.xNativeWindow.isNil and not host.xNativeWindow.closed():
+    host.xNativeWindow.visible = false
+
 proc close*(host: HostWindow) =
   let nativeWindow = host.xNativeWindow
   let shouldClose = not nativeWindow.isNil and not nativeWindow.closed()
@@ -2675,10 +2682,11 @@ proc renderLatest(state: ThreadRendererHost, frame: siwinshim.Frame) =
   else:
     state.resources.prepare(state.renderer, state.lastFragmentResources)
   let size = vec2(state.logicalSize.width, state.logicalSize.height)
+  let resizing = frame.renderingResize
   recordTerminalTrace("render-prepared", state.id, state.lastRenderId)
   state.renderer.beginFrame()
   recordTerminalTrace("render-begun", state.id, state.lastRenderId)
-  if frame.renderingResize:
+  if resizing:
     state.renderer.synchronizeNextPresent()
   if not state.lastScene.isNil:
     if state.transparent:
@@ -2699,12 +2707,18 @@ proc renderLatest(state: ThreadRendererHost, frame: siwinshim.Frame) =
       state.captureNextFrame = 0
   let accepted = state.renderer.endFrame(frame)
   recordTerminalTrace("present", state.id, state.lastRenderId)
+  if resizing:
+    recordTerminalTrace(
+      (if accepted: "resize-frame-completed" else: "resize-frame-expired"),
+      state.id,
+      state.lastRenderId,
+    )
   inc state.renderCount
   var event = ThreadHostEvent(
     kind: theRendered,
     renderCount: state.renderCount,
     renderId: state.lastRenderId,
-    resizeCompletionExpired: frame.renderingResize and not accepted,
+    resizeCompletionExpired: resizing and not accepted,
   )
   when defined(merenda.devControl):
     event.capture = move capture

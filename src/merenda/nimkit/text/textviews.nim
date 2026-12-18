@@ -5,7 +5,7 @@ from figdraw import
   positions, runes, selectionRects, shareGlyphArrangement, spans, fonts, spanColors,
   `[]`
 from pkg/vmath import x, y
-import threading/smartptrs
+from thetos/box import Box, isEmpty, unsafeGet
 
 import sigils/core
 
@@ -2963,7 +2963,7 @@ proc glyphLineRevision(
 
 proc drawGlyphLine(
     context: DrawContext,
-    owner: ConstPtr[GlyphArrangement],
+    owner: Box[GlyphArrangement],
     textRect: Rect,
     storage: TextStorage,
     tint: TextTint,
@@ -2975,7 +2975,7 @@ proc drawGlyphLine(
   var revision = (if reuseRevision: context.cachedRenderSlotRevision(slot)
   else: 0'u64)
   if revision == 0:
-    revision = owner[].glyphLineRevision(glyphRange, storage, tint)
+    revision = owner.unsafeGet().glyphLineRevision(glyphRange, storage, tint)
   if context.beginRenderSlot(slot, revision):
     var line = owner.glyphArrangementView(glyphRange)
     line.applyTextColors(storage, glyphRange.a, tint)
@@ -3085,11 +3085,11 @@ proc drawTextViewText*(textView: TextView, context: DrawContext) =
           textView.xTextContainer.wraps,
         )
       )
-  if owner.isNil:
+  if owner.isEmpty:
     discard context.beginRenderSlot(textLineRenderSlotId(0), 0)
     return
   let
-    layout = owner[]
+    layout = owner.unsafeGet()
     lineRanges = layout.lineGlyphRanges()
   if lineRanges.len == 0:
     let slot = textLineRenderSlotId(0)
@@ -3129,10 +3129,10 @@ proc drawTextViewTextInViewport*(
     textRect = textView.textDrawRect()
     manager = textView.xLayoutManager
     owner = manager.glyphArrangementResource()
-  if owner.isNil:
+  if owner.isEmpty:
     return
   let
-    layout = owner[]
+    layout = owner.unsafeGet()
     fragments = manager.layoutSnapshot().lineFragments
     viewportRevision = textView.renderSlotRevision(TextViewportRenderSlot)
     # Layout and display edits invalidate this revision. Scrolling only changes

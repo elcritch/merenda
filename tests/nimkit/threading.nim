@@ -1,10 +1,11 @@
-import std/[assertions, monotimes, os, times, unittest]
+import std/[assertions, hashes, monotimes, os, tables, times, unittest]
 
 import figdraw
 import figdraw/windowing/siwinshim as figdrawSiwin
 import pkg/pixie except draw
 import sigils/[rchannels, weakrefs]
 
+import merenda/foundation/mainthreadwork
 import merenda/nimkit/app/application
 import merenda/nimkit/app/backend as nimkitBackend
 import merenda/nimkit/app/windows
@@ -24,6 +25,43 @@ type
   RaisingDrawView = ref object of View
   ThreadResourceView = ref object of View
     image: ImageResource
+
+type DelayedFrameContext = ref object of BackendContext
+  renderer {.cursor.}: FigRenderer[figdrawSiwin.SiwinRenderBackend]
+  original: BackendContext
+  started, proceed: RChan[bool]
+
+method kind(context: DelayedFrameContext): RendererBackendKind =
+  context.original.kind()
+
+method atlasSize(context: DelayedFrameContext): int =
+  context.original.atlasSize()
+
+method entriesPtr(context: DelayedFrameContext): ptr Table[Hash, figdraw.Rect] =
+  context.original.entriesPtr()
+
+method atlasEntryMetaPtr(
+    context: DelayedFrameContext
+): var Table[Hash, AtlasEntryMeta] =
+  context.original.atlasEntryMetaPtr()
+
+method beginFrame(context: DelayedFrameContext, size: Vec2, clear: bool, color: Color) =
+  context.started.send(true)
+  var allowed: bool
+  let deadline = getMonoTime() + initDuration(seconds = 60)
+  while not context.proceed.tryRecv(allowed) and getMonoTime() < deadline:
+    sleep(1)
+  doAssert allowed, "blocked frame was never released"
+  # Restore the real context for drawing, presentation and teardown.
+  let renderer = context.renderer
+  renderer.ctx = move context.original
+  renderer.ctx.beginFrame(size, clear, color)
+
+proc blockFirstFrame(window: windows.Window, started, proceed: RChan[bool]) =
+  let renderer = window.rendererOrNil()
+  renderer.ctx = DelayedFrameContext(
+    renderer: renderer, original: move renderer.ctx, started: started, proceed: proceed
+  )
 
 type ReleaseProbe = object
   started, proceed, completed: RChan[bool]
@@ -288,7 +326,7 @@ suite "NimKit threading":
     check not native.hasRenderFrame()
 
   when defined(macosx) and UseMetalBackend:
-    test "threaded Metal resize returns presentation through Siwin":
+    test "consecutive Metal resizes complete their Siwin frames on a render thread":
       if not nimkitBackend.dedicatedRendererSupported() or
           PreferredBackendKind != rbMetal:
         skip()
@@ -297,7 +335,7 @@ suite "NimKit threading":
           runtime = nimkitBackend.newThreadRendererRuntime()
           host: nimkitBackend.HostWindow
           client: nimkitBackend.ThreadHostClient
-          submitted: bool
+          resizeFrames: int
         runtime.start()
         defer:
           runtime.stop()
@@ -313,23 +351,39 @@ suite "NimKit threading":
           "Threaded Metal resize completion",
           nimkitBackend.HostWindowCallbacks(
             onRender: proc() =
-              if not client.isNil and host.renderingResize() and not submitted:
+              if not client.isNil and host.renderingResize():
                 let frame = host.currentRenderFrame()
                 doAssert frame.renderingResize
-                submitted = client.submitRenderScene(
-                  root.buildRenderScene(), nimkitTypes.initSize(120, 90), frame = frame
+                let size = host.logicalSize(root.frame.size)
+                root.frame = nimkitTypes.rect(0, 0, size.width, size.height)
+                doAssert client.submitRenderScene(
+                  root.buildRenderScene(), size, frame = frame
                 )
+                inc resizeFrames
           ),
         )
         host.setVisible(true)
         client = host.attachThreadRenderer(runtime.client, nimkitTypes.initSize(80, 60))
         require not client.isNil
-        host.nativeWindowOrNil().size = ivec2(120, 90)
-        require submitted
-        check not host.nativeWindowOrNil().hasRenderFrame()
-        var event: nimkitBackend.ThreadHostEvent
-        require host.waitForRenderedEvent(client, 1, event)
-        check not event.resizeCompletionExpired
+        let native = host.nativeWindowOrNil()
+        require client.submitRenders(
+          newRectangleRenders(), nimkitTypes.initSize(80, 60)
+        )
+        require host.waitForRenderedFrame(client, 1)
+        # Resize with ordinary work queued, then issue consecutive native resizes
+        # before pumping renderer acknowledgements.
+        require client.submitRenders(
+          newRectangleRenders(), nimkitTypes.initSize(80, 60)
+        )
+        let sizes = [ivec2(120, 90), ivec2(152, 100), ivec2(96, 65), ivec2(80, 60)]
+        for index, size in sizes:
+          native.size = size
+          require resizeFrames == index + 1
+          check not native.hasRenderFrame()
+        for index in 0 ..< sizes.len:
+          var event: nimkitBackend.ThreadHostEvent
+          require host.waitForRenderedEvent(client, index.uint64 + 3, event)
+          check not event.resizeCompletionExpired
 
   test "main-thread resize renders once and presents through its Siwin frame":
     when defined(macosx) or defined(linux) or defined(bsd):
@@ -592,9 +646,69 @@ suite "NimKit threading":
     app.run()
 
     check app.applicationThreadId() == primaryThread
-    check app.rendererThreadId() == -1
-    check not app.isThreaded()
     check not app.isRunning()
+
+  test "a blocked frame leaves a newly opened window free to render":
+    if not nimkitBackend.dedicatedRendererSupported():
+      skip()
+    else:
+      let
+        app = newApplication("Independent renderers")
+        blocked = newWindow("Blocked", frame = nimkitTypes.rect(80, 80, 120, 80))
+        other = newWindow("Other", frame = nimkitTypes.rect(240, 80, 120, 80))
+        started = newRChan[bool](1)
+        proceed = newRChan[bool](1)
+      defer:
+        other.close()
+        blocked.close()
+      app.renderExecutionMode = nimkitBackend.remDedicatedThread
+      app.addWindow(blocked)
+      blocked.setContentView(newView(frame = nimkitTypes.rect(0, 0, 120, 80)))
+      blocked.ensureNativeWindow()
+      let native = blocked.nativeWindowOrNil()
+      blocked.blockFirstFrame(started, proceed)
+      blocked.orderFront()
+
+      let deadline = getMonoTime() + initDuration(seconds = 50)
+      var entered, rendered, closed: bool
+      scheduleMainThreadWork(
+        proc(): bool =
+          if not entered and started.tryRecv(entered):
+            discard
+              app.showWindow(other, newView(frame = nimkitTypes.rect(0, 0, 120, 80)))
+          if entered and not rendered and other.nativeRenderCount() > 0:
+            rendered = true
+            check blocked.nativeRenderCount() == 0
+            check blocked.isThreaded() and other.isThreaded()
+            check blocked.rendererThreadId() != other.rendererThreadId()
+            check other.rendererThreadId() != app.applicationThreadId()
+
+            # An auxiliary attached after the owner has started still shares it.
+            let sheet = newWindow("Sheet", frame = nimkitTypes.rect(400, 80, 120, 80))
+            other.beginSheet(sheet)
+            sheet.ensureNativeWindow()
+            check sheet.isThreaded()
+            check sheet.rendererThreadId() == other.rendererThreadId()
+            sheet.close()
+
+            blocked.close()
+            check not blocked.isThreaded()
+            check native.opened()
+            proceed.send(true)
+          closed = rendered and not native.opened()
+          if closed or getMonoTime() >= deadline:
+            if not rendered:
+              proceed.send(true)
+            app.stop()
+          else:
+            sleep(1)
+            result = true
+      )
+      app.run()
+      check entered
+      check rendered
+      check closed
+      check not other.isThreaded()
 
   test "application loop releases native renderer after an exception":
     if not nimkitBackend.dedicatedRendererSupported() and not compileOption("mm", "orc"):
@@ -628,11 +742,11 @@ suite "NimKit threading":
         else:
           raise
       finally:
+        check window.rendererThreadId() == -1
+        check not window.isThreaded()
         window.close()
 
       check raised
-      check app.rendererThreadId() == -1
-      check not app.isThreaded()
       check not app.isRunning()
 
   test "render snapshots exclude app-thread managed resource handles":

@@ -12,10 +12,9 @@ requires "parsetoml >= 0.7.2"
 requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
-# FigDraw v0.54.1 on main (Metal drawable handoff).
-requires "gh:elcritch/figdraw#24d3da963af9dc02d5f34f177d1f45ba9e17fa8e [siwin]"
-# Release HarfNim's hinting caches when a background layout finishes.
-requires "gh:nimbase/harfnim >= 0.3.6"
+# FigDraw shares HarfNim typefaces across render threads.
+requires "gh:elcritch/figdraw#fed75121511492f270feff5fb6f8548b7e650cba [siwin]"
+requires "gh:nimbase/harfnim >= 0.4.0"
 requires "gh:elcritch/harfbuzzy >= 0.8.5 [runtime]"
 requires "gh:elcritch/sigils == 0.42.0 [sigNameAsString, closures, siwin]"
 requires "gh:elcritch/thetos >= 0.17.0"
