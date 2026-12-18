@@ -192,6 +192,7 @@ type
     xThreadRenderer: ThreadRendererClient
     xThreadHost: ThreadHostClient
     xDeferredNativeRender: bool
+    xInitialRepaintPending: bool
     when defined(merenda.devControl):
       xDevCapture: proc(capture: RenderCapture) {.closure.}
       xDevCaptureSubmitted: bool
@@ -4024,6 +4025,9 @@ proc ensureNativeWindow*(window: Window) =
   window.ensureThreadHost()
   if window.xVisibleRequested:
     window.xHostWindow.setVisible(true)
+  if not window.xIsPopup:
+    window.xInitialRepaintPending = true
+    window.requestNativeDisplayUpdate()
 
 proc pumpNativeWindowFrameAt(window: Window, now: MonoTime) =
   if window.xClosed:
@@ -4052,6 +4056,17 @@ proc pumpNativeWindowFrameAt(window: Window, now: MonoTime) =
   discard window.requestNativeDisplayUpdateIfNeeded()
   if window.nativeReady:
     window.xHostWindow.pump()
+  if window.xInitialRepaintPending and window.xVisibleRequested:
+    let frames = window.nativeRenderCount()
+    if frames > 0:
+      window.xInitialRepaintPending = false
+      if frames == 1:
+        # A first draw can happen before the native surface is ready to present.
+        # Queue a separate frame after the first one has left the render loop.
+        if not window.nativeRenderRequested():
+          window.requestNativeDisplayUpdate()
+        when not defined(ios):
+          nimkitBackend.wakeNativeEventLoop()
   if window.dispatchMouseTrackingTick():
     discard window.requestNativeDisplayUpdateIfNeeded()
   var idx = 0

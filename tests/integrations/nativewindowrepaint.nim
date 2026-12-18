@@ -61,6 +61,19 @@ suite "NimKit native window repaint":
       waker = siwinshim.sharedSiwinGlobals().eventLoopWaker()
     require not nativeWindow.isNil
 
+  test "new panels get a follow-up frame and then settle":
+    let panel = newPanel("About Test", frame = rect(640, 80, 240, 140))
+    defer:
+      panel.close()
+    panel.setContentView(newView(frame = rect(0, 0, 240, 140)))
+    app.activateWindow(panel)
+    require app.pumpUntilClean([panel])
+    let frames = panel.nativeRenderCount()
+    check frames >= 2
+    waker.wake()
+    discard app.runForFrames(1)
+    check panel.nativeRenderCount() == frames
+
   test "event-loop wakes drain work without repainting clean windows":
     var workDrained = false
     scheduleMainThreadWork(
