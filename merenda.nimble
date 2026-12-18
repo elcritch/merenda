@@ -13,7 +13,7 @@ requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
 # FigDraw v0.54.1 on main (Metal drawable handoff).
-requires "gh:elcritch/figdraw#24d3da963af9dc02d5f34f177d1f45ba9e17fa8e [siwin]"
+requires "gh:elcritch/figdraw#874699b5b07b3079b839a3a037630dde97ad0ff0 [siwin]"
 # Release HarfNim's hinting caches when a background layout finishes.
 requires "gh:nimbase/harfnim >= 0.3.6"
 requires "gh:elcritch/harfbuzzy >= 0.8.5 [runtime]"

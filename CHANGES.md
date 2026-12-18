@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- On macOS 14 and later, NimKit paces each Metal window with a
+  `CAMetalDisplayLink`. A covered window no longer stalls the render thread
+  for about a second, so other windows keep animating. Frames reach the
+  screen about one frame later (8 ms at 120 Hz); set
+  `MERENDA_METAL_DISPLAY_LINK=0` to turn pacing off.
+  [Input latency](docs/input-latency.md#keeping-other-windows-responsive)
+
 ## 0.38.2
 
 - On macOS and iOS, NimKit's renderer thread runs at user-interactive priority.

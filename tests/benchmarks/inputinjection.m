@@ -51,6 +51,16 @@ const InputProbeEvent *merendaFinishInputProbe(size_t *count) {
 static id<CAMetalDrawable> (*originalNextDrawable)(CAMetalLayer *, SEL);
 static NSUInteger maximumDrawables;
 
+static void tracePresentation(id<CAMetalDrawable> drawable, uint64_t layerId,
+                              uint64_t sequence) {
+  [drawable addPresentedHandler:^(id<MTLDrawable> displayed) {
+    // Metal host time and Nim's MonoTime both use the Mach absolute clock.
+    CFTimeInterval seconds = displayed.presentedTime;
+    record(seconds > 0 ? "drawable-displayed" : "drawable-dropped", layerId,
+           sequence, (uint64_t)(seconds * 1e9));
+  }];
+}
+
 static id<CAMetalDrawable> traceNextDrawable(CAMetalLayer *layer, SEL selector) {
   if (maximumDrawables && layer.maximumDrawableCount != maximumDrawables)
     layer.maximumDrawableCount = maximumDrawables;
@@ -59,12 +69,26 @@ static id<CAMetalDrawable> traceNextDrawable(CAMetalLayer *layer, SEL selector) 
   record("drawable-start", layerId, sequence, 0);
   id<CAMetalDrawable> drawable = originalNextDrawable(layer, selector);
   record(drawable ? "drawable-ready" : "drawable-unavailable", layerId, sequence, 0);
-  [drawable addPresentedHandler:^(id<MTLDrawable> displayed) {
-    // Metal host time and Nim's MonoTime both use the Mach absolute clock.
-    CFTimeInterval seconds = displayed.presentedTime;
-    record(seconds > 0 ? "drawable-displayed" : "drawable-dropped", layerId,
-           sequence, (uint64_t)(seconds * 1e9));
-  }];
+  tracePresentation(drawable, layerId, sequence);
+  return drawable;
+}
+
+static id<CAMetalDrawable> (*originalLinkDrawable)(id, SEL);
+
+// A CAMetalDisplayLink offers a drawable that is already available, so the
+// renderer never waits for it. FigDraw reads it once per update, just before
+// rendering the frame on the same thread.
+static id<CAMetalDrawable> traceLinkDrawable(id update, SEL selector) {
+  id<CAMetalDrawable> drawable = originalLinkDrawable(update, selector);
+  CAMetalLayer *layer = drawable.layer;
+  if (maximumDrawables && layer.maximumDrawableCount != maximumDrawables)
+    layer.maximumDrawableCount = maximumDrawables;
+  const uint64_t layerId = (uintptr_t)layer;
+  const uint64_t sequence = atomic_fetch_add_explicit(&drawableSequence, 1, memory_order_relaxed);
+  const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  record("drawable-start", layerId, sequence, now);
+  record(drawable ? "drawable-ready" : "drawable-unavailable", layerId, sequence, now);
+  tracePresentation(drawable, layerId, sequence);
   return drawable;
 }
 
@@ -75,6 +99,12 @@ void merendaTraceMetalDrawables(unsigned int drawableCount) {
   Method method = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
   originalNextDrawable = (void *)method_getImplementation(method);
   method_setImplementation(method, (IMP)traceNextDrawable);
+  Class updates = NSClassFromString(@"CAMetalDisplayLinkUpdate");
+  if (updates) {
+    Method linkMethod = class_getInstanceMethod(updates, @selector(drawable));
+    originalLinkDrawable = (void *)method_getImplementation(linkMethod);
+    method_setImplementation(linkMethod, (IMP)traceLinkDrawable);
+  }
 }
 
 int merendaPrepareInjector(void) {

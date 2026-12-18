@@ -178,9 +178,23 @@ The other pair recorded the following maxima.
 | Progress bar display gap | 1,025 ms | 33.3 ms |
 | Scrolling window renderer time | 1,002 ms | 8.8 ms |
 
-The PR provides the drawable handoff. The display link scheduler was
-experimental and remains outside Merenda. The probe in this branch uses
-normal drawable acquisition.
+On macOS 14 and later, NimKit's render thread now works this way. Each
+Metal window has a `CAMetalDisplayLink` on the render thread's run loop, and
+a submitted frame waits until its link offers a drawable. A covered window's
+frame keeps waiting without holding up other windows. Live-resize frames wait
+for the link too, because Core Animation forbids `nextDrawable` on a layer
+with a display link. Set `MERENDA_METAL_DISPLAY_LINK=0` to acquire drawables
+on demand instead. With the link, the probe traces the drawable each update
+offers: `drawable wait` is zero, and the wait for the link appears in
+`submit -> render-start`.
+
+In idle `cover-scroll` runs the longest progress bar display gap was 42–50 ms
+with the link and 1,033 ms without it, and the renderer never stalled.
+The link costs one frame of latency. Each update targets a presentation about
+41.6 ms away, whether `preferredFrameLatency` is 1 or 2, while a frame
+rendered with `nextDrawable` displays about 32 ms after the renderer returns.
+In two pairs of idle `scroll` runs the median input-to-display time was
+52.3–52.5 ms with the link and 43.9–44.2 ms without it.
 
 Check `visibility changes` for unexpected occlusion and confirm that the
 target resumed displaying frames after both covers. Exclude runs where it

@@ -55,6 +55,8 @@ def collect_frames(events):
     """Join renderer spans and drawable acquisition on the owning thread."""
     frames, drawables = defaultdict(dict), defaultdict(dict)
     rendering = {}
+    # A display link hands out its drawable just before the render it is for.
+    offered = {}
     frame_stages = {"submit-start", "render-start", "present"}
     for event in events:
         stage, ticks, thread = event["stage"], event["ticks"], event["thread"]
@@ -63,6 +65,8 @@ def collect_frames(events):
             frames[key][stage] = ticks
             if stage == "render-start":
                 rendering[thread] = key
+                if thread in offered:
+                    frames[key].setdefault("drawables", []).append(offered.pop(thread))
             elif stage == "present":
                 rendering.pop(thread, None)
         elif stage.startswith("drawable-"):
@@ -70,6 +74,8 @@ def collect_frames(events):
             if stage == "drawable-start" and thread in rendering:
                 frame = frames[rendering[thread]]
                 frame.setdefault("drawables", []).append(drawables[key])
+            elif stage == "drawable-start":
+                offered[thread] = drawables[key]
     return frames
 
 

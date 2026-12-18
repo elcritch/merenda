@@ -54,6 +54,7 @@ import ../core/types
 import ../core/events
 import ../terminal/terminaltrace
 import ./pasteboards
+import ./renderrunloop
 import ./workspaces
 import ./windoweffects
 
@@ -147,6 +148,13 @@ when defined(merenda.devControl):
     scale*: float32
     error*: string
 
+const
+  MetalDisplayLinkPacing =
+    defined(macosx) and not defined(ios) and figrender.UseMetalBackend
+  MetalDisplayLinkEnv* = "MERENDA_METAL_DISPLAY_LINK"
+    ## Set to 0 to acquire Metal drawables on demand instead of pacing frames
+    ## with `CAMetalDisplayLink`.
+
 type
   HostKeyEvent* = object
     event*: events.KeyEvent
@@ -188,6 +196,12 @@ type
 
   ThreadHostId* = uint64
 
+  RendererWake = object
+    ## Ends the render thread's wait. The channel serves a thread blocked on
+    ## it; the run loop serves one waiting with its Metal display links.
+    channel: RChan[bool]
+    runLoop: RenderRunLoop
+
   ThreadHostEventKind* = enum
     theRendered
     theRenderUpdateRejected
@@ -198,6 +212,7 @@ type
     renderCount*: Natural
     renderId*: uint64
     resizeCompletionExpired*: bool
+    displayLinked*: bool ## A Metal display link supplied the frame's drawable.
     when defined(merenda.devControl):
       capture*: RenderCapture
 
@@ -249,7 +264,7 @@ type
 
   ThreadRendererClient* = ref object
     commands: RChan[ThreadRendererCommand]
-    wakeups: RChan[bool]
+    wakeups: RendererWake
     nextHostId: uint64
     threadId: Atomic[int]
     running: Atomic[bool]
@@ -276,7 +291,7 @@ type
     forceFullSceneUpdate: bool
     activeResources: RenderResourceManifest
     pendingResources: Deque[ThreadRenderResourceLease]
-    rendererWakeups: RChan[bool]
+    rendererWakeups: RendererWake
     when defined(merenda.devControl):
       captureNextFrame: uint64
       captureFirstRenderId: uint64
@@ -319,15 +334,23 @@ type
     lastSceneIdentity: uint64
     lastSceneGeneration: uint64
     lastFragmentResources: RenderResourceSnapshot
+    when MetalDisplayLinkPacing:
+      displayLink: figrender.MetalDisplayLink
+        ## Offers this window's drawables; paused while no frame waits.
+      waitingFrame: PendingFrame
+      waiting: bool
+      failure: ref CatchableError
+        ## Raised by the render loop; a display link callback cannot unwind.
     when defined(merenda.devControl):
       captureNextFrame: uint64
       lastCaptureFirstRenderId: uint64
 
   ThreadRenderer* = ref object
     commands: RChan[ThreadRendererCommand]
-    wakeups: RChan[bool]
+    wakeups: RendererWake
     hosts: Table[ThreadHostId, ThreadRendererHost]
     running: bool
+    displayLinks: bool ## Waits in its run loop and paces Metal frames.
 
   ThreadRendererStart = object
     renderer: ThreadRenderer
@@ -404,9 +427,10 @@ proc sendMoved[T](channel: RChan[T], value: sink T) =
     GC_runOrc()
   channel.send(ensureMove payload)
 
-proc wakeRenderer(channel: RChan[bool]) =
+proc wakeRenderer(wake: RendererWake) =
   # Work remains in its owning queue, so one coalesced notification is enough.
-  discard channel.trySend(true)
+  discard wake.channel.trySend(true)
+  wake.runLoop.wake()
 
 proc sendCommand(renderer: ThreadRendererClient, command: sink ThreadRendererCommand) =
   renderer.commands.sendMoved(ensureMove command)
@@ -463,7 +487,9 @@ proc run*(renderer: ThreadRenderer)
 proc newThreadRenderer*(): tuple[renderer: ThreadRenderer, client: ThreadRendererClient] =
   let
     commands = newRChan[ThreadRendererCommand](ThreadRendererCommandCapacity)
-    wakeups = newRChan[bool](ThreadRendererWakeCapacity)
+    wakeups = RendererWake(
+      channel: newRChan[bool](ThreadRendererWakeCapacity), runLoop: newRenderRunLoop()
+    )
   result.renderer = ThreadRenderer(
     commands: commands,
     wakeups: wakeups,
@@ -2661,7 +2687,9 @@ proc acceptPendingRender(
   state.pixelScale = snapshot.pixelScale
   true
 
-proc renderLatest(state: ThreadRendererHost, frame: siwinshim.Frame) =
+proc renderLatest(
+    state: ThreadRendererHost, frame: siwinshim.Frame, displayLinked = false
+) =
   if state.isNil or state.renderer.isNil:
     return
   if state.lastScene.isNil and state.lastRenders.isNil:
@@ -2705,14 +2733,63 @@ proc renderLatest(state: ThreadRendererHost, frame: siwinshim.Frame) =
     renderCount: state.renderCount,
     renderId: state.lastRenderId,
     resizeCompletionExpired: frame.renderingResize and not accepted,
+    displayLinked: displayLinked,
   )
   when defined(merenda.devControl):
     event.capture = move capture
   state.postEvent(ensureMove event)
 
+when MetalDisplayLinkPacing:
+  proc presentWaitingFrame(
+      state: ThreadRendererHost, update: figrender.MetalDisplayLinkUpdate
+  ) =
+    state.displayLink.paused = true
+    if not state.waiting or not state.failure.isNil:
+      return
+    state.waiting = false
+    let frame = move state.waitingFrame
+    try:
+      state.renderer.ctx.withMetalDrawable(update.drawable):
+        state.renderLatest(frame.token, displayLinked = true)
+    except CatchableError as error:
+      state.failure = error
+
+  proc startDisplayLink(state: ThreadRendererHost) =
+    ## Pace this window's frames on the render thread's run loop. Without a
+    ## Metal layer or OS support, frames keep acquiring drawables on demand.
+    if state.renderer.isNil:
+      return
+    state.displayLink = state.renderer.newMetalDisplayLink(
+      proc(update: figrender.MetalDisplayLinkUpdate) =
+        state.presentWaitingFrame(update),
+      paused = true,
+    )
+
+  proc stopDisplayLink(state: ThreadRendererHost) =
+    # Closing drops the callback, which is the link's only reference to state.
+    if not state.displayLink.isNil:
+      state.displayLink.close()
+      state.displayLink = nil
+    state.waiting = false
+    state.waitingFrame = PendingFrame()
+
+  proc takeFailure(renderer: ThreadRenderer): ref CatchableError =
+    for state in renderer.hosts.values:
+      if not state.failure.isNil:
+        return move state.failure
+
 proc drainHostChannels(state: ThreadRendererHost) =
   var snapshot: ThreadRenderSnapshot
   if state.acceptPendingRender(snapshot):
+    when MetalDisplayLinkPacing:
+      if not state.displayLink.isNil:
+        # A linked layer forbids acquiring drawables, so every frame, live
+        # resizes included, waits for the link. A newer frame replaces one
+        # still waiting; a resize frame is then presented by the window thread.
+        state.waitingFrame = move snapshot.frame
+        state.waiting = true
+        state.displayLink.paused = false
+        return
     state.renderLatest(snapshot.frame.token)
 
 proc releaseRenderHost(state: ThreadRendererHost) =
@@ -2720,6 +2797,8 @@ proc releaseRenderHost(state: ThreadRendererHost) =
     return
   if not state.resources.isNil:
     state.resources.clear()
+  when MetalDisplayLinkPacing:
+    state.stopDisplayLink()
   if not state.renderer.isNil:
     state.renderer.processImageMessages()
     state.renderer.finishPendingFrames()
@@ -2741,7 +2820,11 @@ proc drainRendererCommands(renderer: ThreadRenderer) =
       if not state.isNil:
         if state.id in renderer.hosts:
           renderer.hosts[state.id].releaseRenderHost()
+        # Register first so a failure below still releases this renderer.
         renderer.hosts[state.id] = state
+        when MetalDisplayLinkPacing:
+          if renderer.displayLinks:
+            state.startDisplayLink()
     of trcDetachRenderHost:
       if command.hostId in renderer.hosts:
         renderer.hosts[command.hostId].releaseRenderHost()
@@ -2749,20 +2832,41 @@ proc drainRendererCommands(renderer: ThreadRenderer) =
     of trcQuit:
       renderer.running = false
 
+proc useDisplayLinks(renderer: ThreadRenderer): bool =
+  when MetalDisplayLinkPacing:
+    if getEnv(MetalDisplayLinkEnv).strip() != "0" and
+        figrender.metalDisplayLinkSupported():
+      result = renderer.wakeups.runLoop.attachCurrentThread()
+
 proc run*(renderer: ThreadRenderer) =
   if renderer.isNil:
     return
   renderer.running = true
+  renderer.displayLinks = renderer.useDisplayLinks()
   try:
     while renderer.running:
-      # Commands and render submissions notify this channel after publishing work.
-      discard renderer.wakeups.recv()
+      if renderer.displayLinks:
+        # Drain first: a wake that arrived earlier left its work queued.
+        var woken: bool
+        discard renderer.wakeups.channel.tryRecv(woken)
+      else:
+        # Commands and render submissions notify this channel after publishing work.
+        discard renderer.wakeups.channel.recv()
       renderer.drainRendererCommands()
       for state in renderer.hosts.values:
         state.drainHostChannels()
+      when MetalDisplayLinkPacing:
+        if renderer.displayLinks and renderer.running:
+          # Display link callbacks render waiting frames during this wait.
+          renderer.wakeups.runLoop.waitForWork()
+          let failure = renderer.takeFailure()
+          if not failure.isNil:
+            raise failure
   finally:
     try:
       for state in renderer.hosts.values:
         state.releaseRenderHost()
     finally:
       renderer.hosts.clear()
+      if renderer.displayLinks:
+        renderer.wakeups.runLoop.detachCurrentThread()

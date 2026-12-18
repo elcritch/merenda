@@ -331,6 +331,50 @@ suite "NimKit threading":
         require host.waitForRenderedEvent(client, 1, event)
         check not event.resizeCompletionExpired
 
+    test "display links pace dedicated Metal frames unless disabled":
+      if not nimkitBackend.dedicatedRendererSupported() or
+          PreferredBackendKind != rbMetal:
+        skip()
+      else:
+        let previous = getEnv(nimkitBackend.MetalDisplayLinkEnv)
+        defer:
+          if previous.len > 0:
+            putEnv(nimkitBackend.MetalDisplayLinkEnv, previous)
+          else:
+            delEnv(nimkitBackend.MetalDisplayLinkEnv)
+        for enabled in [true, false]:
+          if enabled:
+            delEnv(nimkitBackend.MetalDisplayLinkEnv)
+          else:
+            putEnv(nimkitBackend.MetalDisplayLinkEnv, "0")
+          var
+            runtime = nimkitBackend.newThreadRendererRuntime()
+            host: nimkitBackend.HostWindow
+          runtime.start()
+          try:
+            require runtime.client.waitForRendererThread() >= 0
+            host = nimkitBackend.createHostWindow(
+              nimkitTypes.rect(20, 20, 80, 60),
+              "Display link pacing",
+              nimkitBackend.HostWindowCallbacks(),
+            )
+            host.setVisible(true)
+            let client =
+              host.attachThreadRenderer(runtime.client, nimkitTypes.initSize(80, 60))
+            require not client.isNil
+            for frame in 1'u64 .. 3'u64:
+              doAssert client.submitRenders(
+                newRectangleRenders(), nimkitTypes.initSize(80, 60)
+              )
+              var event: nimkitBackend.ThreadHostEvent
+              require host.waitForRenderedEvent(client, frame, event)
+              check event.displayLinked == (enabled and metalDisplayLinkSupported())
+          finally:
+            runtime.stop()
+            runtime.join()
+            if not host.isNil:
+              host.close()
+
   test "main-thread resize renders once and presents through its Siwin frame":
     when defined(macosx) or defined(linux) or defined(bsd):
       block resize:
