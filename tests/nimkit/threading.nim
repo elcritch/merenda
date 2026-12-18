@@ -370,8 +370,8 @@ suite "NimKit threading":
           newRectangleRenders(), nimkitTypes.initSize(80, 60)
         )
         require host.waitForRenderedFrame(client, 1)
-        # Resize with ordinary work queued, then issue consecutive native resizes
-        # before pumping renderer acknowledgements.
+        # Resize with ordinary work queued. Read each completion before the
+        # next resize can replace it in the renderer event queue.
         require client.submitRenders(
           newRectangleRenders(), nimkitTypes.initSize(80, 60)
         )
@@ -380,7 +380,6 @@ suite "NimKit threading":
           native.size = size
           require resizeFrames == index + 1
           check not native.hasRenderFrame()
-        for index in 0 ..< sizes.len:
           var event: nimkitBackend.ThreadHostEvent
           require host.waitForRenderedEvent(client, index.uint64 + 3, event)
           check not event.resizeCompletionExpired
