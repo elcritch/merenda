@@ -13,6 +13,7 @@ elif defined(macosx):
   import darwin/objc/runtime
 
 import ../core/events
+import ../../foundation/backrefs
 import ../../foundation/mainthreadwork
 import ../terminal/terminaltrace
 import ./notifications
@@ -697,9 +698,15 @@ proc syncMenuBarPresenters(app: Application) =
 proc syncMainMenuPresentation(app: Application) =
   app.xMainMenu.presentedNatively = app.usesNativeMainMenu()
   if app.usesNativeMainMenu():
+    # The native menu stays installed after the app is released. Capture the
+    # app weakly so the installed menu doesn't keep it and its windows alive.
+    var weakApp: BackRef[Application]
+    weakApp.target = app
     app.xMainMenu.installNativeMainMenu(
       proc(): Responder =
-        app.keyEquivalentDispatchStart()
+        let app = weakApp.target
+        if not app.isNil:
+          result = app.keyEquivalentDispatchStart()
     )
     app.xWindowsMenu.installNativeWindowsMenu()
     app.xServicesMenu.installNativeServicesMenu()
