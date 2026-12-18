@@ -564,6 +564,20 @@ nim c -o:yoggy apps/yoggy/yoggy.nim
 
 See [Yoggy's guide](docs/yoggy.md) for searching and installing other sets.
 
+## Build and install the apps from source
+
+Build Kosmo, Yoggy, or Fixpoint in `build/<app>`, or build and install them for
+the current user. On macOS, an install puts the app in `~/Applications` and its
+command in `~/.local/bin`; on Linux, it adds a desktop launcher.
+
+```sh
+nim build_apps kosmo
+nim install_apps kosmo yoggy fixpoint
+```
+
+Both commands run Atlas to install each app's dependencies first. Pass
+`--skip-atlas` to reuse the current `deps/` folder.
+
 ## Tekton interface builder
 
 Build an interface with Tekton's widget palette, property inspector, and live
