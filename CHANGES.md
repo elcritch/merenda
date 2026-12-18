@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- On macOS, closing a NimKit application releases its windows. The native
+  main menu no longer keeps the application alive.
+- Arrow keys move the caret in the search field of Kosmo's Markdown preview
+  again instead of scrolling the document behind it.
+
 ## 0.38.2
 
 - On macOS and iOS, NimKit's renderer thread runs at user-interactive priority.

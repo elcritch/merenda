@@ -1035,9 +1035,10 @@ when defined(macosx) and not defined(ios):
     nativeSyncSuspended: bool
 
   proc currentNativeActionStart(): Responder =
-    if nativeActionStart.isNil:
-      return Responder(nativeMainMenu)
-    nativeActionStart()
+    if not nativeActionStart.isNil:
+      result = nativeActionStart()
+    if result.isNil:
+      result = Responder(nativeMainMenu)
 
   proc nativeMenuIdentity(menu: Menu): pointer =
     cast[pointer](menu)
