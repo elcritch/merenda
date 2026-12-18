@@ -1,15 +1,20 @@
 ## Drive one bidirectional chat at a time. The shared agent worker owns the
 ## process and services its pipes in bounded passes between other requests.
-import
-  std/[json, monotimes, options, os, osproc, sequtils, strutils, sysrand, tables, times]
-import acport
+import std/[json, monotimes, os, osproc, strutils, sysrand, tables, times]
 when defined(posix):
   import std/posix
 else:
   import std/streams
 import ../../packageversion
 import ../backgroundprocesses
-import ./[types, acpchat, claudecode, clients, codexproxy, commands, patches]
+import ./[types, claudecode, clients, codexproxy, commands]
+
+const AcpSupported = defined(linux) or defined(macosx) or defined(windows)
+
+when AcpSupported:
+  import std/[options, sequtils]
+  import acport
+  import ./[acpchat, patches]
 
 type
   ChatAction* = enum
@@ -62,12 +67,13 @@ type
 
   LiveTurn* = object
     child: ChatChild
-    acp: AcpTurn
-    acpApprovals: seq[AcpApproval]
-    acpDiffs: OrderedTable[string, FileDiff]
-    acpDiffBytes: int
-    acpCompletion: Option[PromptResponse]
-    idleAcp: bool
+    when AcpSupported:
+      acp: AcpTurn
+      acpApprovals: seq[AcpApproval]
+      acpDiffs: OrderedTable[string, FileDiff]
+      acpDiffBytes: int
+      acpCompletion: Option[PromptResponse]
+      idleAcp: bool
     provider: AgentProvider
     input, line, diagnostic: string
     pending: string ## Reply text accumulated during one pass through the pipes.
@@ -348,160 +354,161 @@ proc acceptSteer(turn: var LiveTurn) =
   if not turn.stopping:
     turn.controlSent = false
 
-proc readAcpTool(turn: var LiveTurn, tool: ToolCall) =
-  var command = ChatCommand(
-    id: tool.toolCallId,
-    summary: (if tool.title.len > 0: tool.title else: tool.name),
-    status: (
-      case tool.status
-      of "completed": "Completed"
-      of "failed": "Failed"
-      else: "Running"
-    ),
-    shell: tool.kind == "execute",
-  )
-  if not tool.rawInput.isNil:
-    command.input = tool.rawInput.getStr($tool.rawInput)
-  var output: string
-  if not tool.rawOutput.isNil:
-    output = tool.rawOutput.getStr($tool.rawOutput)
-  if tool.content.isSome:
-    for item in tool.content.get():
-      case item.kind
-      of blockToolContent:
-        if item.content.kind == textContent and item.content.text.len > 0:
-          if output.len > 0:
-            output.add '\n'
-          output.add item.content.text
-      of diffToolContent:
-        if tool.status != "failed" and item.diff.path.len > 0 and
-            item.diff.oldText.get("").len + item.diff.newText.len <= 1024 * 1024:
-          let previous = turn.acpDiffs.getOrDefault(item.diff.path)
-          let diff = FileDiff(
-            path: item.diff.path,
-            oldText:
-              (if previous.path.len > 0: previous.oldText else: item.diff.oldText),
-            newText: item.diff.newText,
-          )
-          let bytes =
-            turn.acpDiffBytes - previous.oldText.get("").len - previous.newText.len +
-            diff.oldText.get("").len + diff.newText.len
-          if bytes <= 16 * 1024 * 1024:
-            turn.acpDiffs[diff.path] = diff
-            turn.acpDiffBytes = bytes
-      else:
-        discard
-    if turn.acpDiffs.len > 0:
-      var edits: seq[AgentEdit]
-      var bytes = 0
-      for diff in turn.acpDiffs.values:
-        if bytes < 32 * 1024 * 1024:
-          let edit = diff.editFor(turn.request.project)
-          bytes += edit.patch.len
-          edits.add edit
-      turn.update.diff = turnDiff(turn.request.project, edits.combinedPatch())
-      turn.update.diffChanged = true
-  command.output = move output
-  turn.addCommand(move command)
-
-proc pumpAcp(turn: var LiveTurn) =
-  # A completed handoff ends the earlier prompt before the new reply is applied.
-  let primary = turn.acp.finishPrimary()
-  var steering: Option[PromptResponse]
-  try:
-    steering = turn.acp.finishSteering()
-  except CatchableError as error:
-    turn.update.controlError = error.msg
-    turn.steer = ""
-  if primary.isSome and turn.acp.steeringPending and turn.steer.len > 0:
-    turn.acceptSteer()
-  if steering.isSome and turn.steer.len > 0:
-    turn.acceptSteer()
-  if steering.isSome:
-    turn.acpCompletion = steering
-  elif primary.isSome and turn.acpCompletion.isNone:
-    turn.acpCompletion = primary
-  var drained = false
-  for _ in 0 ..< 128:
-    let event = turn.acp.nextEvent()
-    if not event.dataAvailable:
-      drained = true
-      break
-    if event.msg.approval.isPending():
-      turn.acpApprovals.add event.msg.approval
-      turn.update.approvalsChanged = true
-    elif event.msg.update.len > 0:
-      let update = parseUpdate(parseJson(event.msg.update))
-      if update.sessionId != turn.update.sessionId:
-        continue
-      case update.kind
-      of agentMessageChunk:
-        if update.content.kind == textContent:
-          turn.addReply(update.content.text, partial = true)
-      of toolCall, toolCallUpdate:
-        turn.readAcpTool(update.tool)
-      else:
-        discard
-  let approvalCount = turn.acpApprovals.len
-  keepItIf(turn.acpApprovals, it.isPending())
-  if turn.acpApprovals.len != approvalCount:
-    turn.update.approvalsChanged = true
-  if drained and not turn.acp.primaryPending and not turn.acp.steeringPending:
-    let response = turn.acpCompletion
-    if response.isSome:
-      turn.update.stopped = turn.stopping or response.get().stopReason == cancelled
-      turn.update.outputTokens =
-        response.get().meta{"usage", "outputTokens"}.getInt(turn.update.outputTokens)
-    turn.update.done = true
-  elif turn.stopping and getMonoTime() >= turn.deadline:
-    turn.update.stopped = true
-    turn.update.done = true
-
-proc advanceAcp(turn: var LiveTurn, request: ChatRequest, program: AcpProgram) =
-  case request.action
-  of chatStart:
-    var acp: AcpTurn
-    if turn.acp.matches(
-      request.provider, request.project, request.directory, request.sessionId
-    ):
-      acp = move turn.acp
-    turn = LiveTurn(
-      acp: move acp,
-      request: request,
-      provider: request.provider,
-      turnId: "acp-" & messageId(),
-      update: ChatUpdate(activity: "Connecting"),
+when AcpSupported:
+  proc readAcpTool(turn: var LiveTurn, tool: ToolCall) =
+    var command = ChatCommand(
+      id: tool.toolCallId,
+      summary: (if tool.title.len > 0: tool.title else: tool.name),
+      status: (
+        case tool.status
+        of "completed": "Completed"
+        of "failed": "Failed"
+        else: "Running"
+      ),
+      shell: tool.kind == "execute",
     )
-    turn.acp.start(
-      program, request.provider, request.project, request.directory, request.sessionId,
-      request.prompt, request.settings,
-    )
-    turn.update.sessionId = turn.acp.session.id
-    turn.update.activity = "Working"
-  of chatSteer:
-    if not turn.acp.steeringPending and not turn.stopping:
-      try:
-        turn.acp.steer(request.prompt)
-        turn.steer = request.prompt
-      except CatchableError as error:
-        turn.update.controlError = error.msg
-  of chatStop, chatClose:
-    if not turn.stopping:
-      turn.acp.stop()
-      turn.deadline = getMonoTime() + ControlTimeout
-      turn.stopping = true
-    if request.action == chatClose:
-      turn.update.done = true
-      turn.update.stopped = true
-  of chatApprove:
-    for pending in turn.acpApprovals:
-      if pending.approval.id == request.approval:
-        pending.answer(request.decision)
+    if not tool.rawInput.isNil:
+      command.input = tool.rawInput.getStr($tool.rawInput)
+    var output: string
+    if not tool.rawOutput.isNil:
+      output = tool.rawOutput.getStr($tool.rawOutput)
+    if tool.content.isSome:
+      for item in tool.content.get():
+        case item.kind
+        of blockToolContent:
+          if item.content.kind == textContent and item.content.text.len > 0:
+            if output.len > 0:
+              output.add '\n'
+            output.add item.content.text
+        of diffToolContent:
+          if tool.status != "failed" and item.diff.path.len > 0 and
+              item.diff.oldText.get("").len + item.diff.newText.len <= 1024 * 1024:
+            let previous = turn.acpDiffs.getOrDefault(item.diff.path)
+            let diff = FileDiff(
+              path: item.diff.path,
+              oldText:
+                (if previous.path.len > 0: previous.oldText else: item.diff.oldText),
+              newText: item.diff.newText,
+            )
+            let bytes =
+              turn.acpDiffBytes - previous.oldText.get("").len - previous.newText.len +
+              diff.oldText.get("").len + diff.newText.len
+            if bytes <= 16 * 1024 * 1024:
+              turn.acpDiffs[diff.path] = diff
+              turn.acpDiffBytes = bytes
+        else:
+          discard
+      if turn.acpDiffs.len > 0:
+        var edits: seq[AgentEdit]
+        var bytes = 0
+        for diff in turn.acpDiffs.values:
+          if bytes < 32 * 1024 * 1024:
+            let edit = diff.editFor(turn.request.project)
+            bytes += edit.patch.len
+            edits.add edit
+        turn.update.diff = turnDiff(turn.request.project, edits.combinedPatch())
+        turn.update.diffChanged = true
+    command.output = move output
+    turn.addCommand(move command)
+
+  proc pumpAcp(turn: var LiveTurn) =
+    # A completed handoff ends the earlier prompt before the new reply is applied.
+    let primary = turn.acp.finishPrimary()
+    var steering: Option[PromptResponse]
+    try:
+      steering = turn.acp.finishSteering()
+    except CatchableError as error:
+      turn.update.controlError = error.msg
+      turn.steer = ""
+    if primary.isSome and turn.acp.steeringPending and turn.steer.len > 0:
+      turn.acceptSteer()
+    if steering.isSome and turn.steer.len > 0:
+      turn.acceptSteer()
+    if steering.isSome:
+      turn.acpCompletion = steering
+    elif primary.isSome and turn.acpCompletion.isNone:
+      turn.acpCompletion = primary
+    var drained = false
+    for _ in 0 ..< 128:
+      let event = turn.acp.nextEvent()
+      if not event.dataAvailable:
+        drained = true
         break
-  of chatPoll:
-    discard
-  if not turn.update.done:
-    turn.pumpAcp()
+      if event.msg.approval.isPending():
+        turn.acpApprovals.add event.msg.approval
+        turn.update.approvalsChanged = true
+      elif event.msg.update.len > 0:
+        let update = parseUpdate(parseJson(event.msg.update))
+        if update.sessionId != turn.update.sessionId:
+          continue
+        case update.kind
+        of agentMessageChunk:
+          if update.content.kind == textContent:
+            turn.addReply(update.content.text, partial = true)
+        of toolCall, toolCallUpdate:
+          turn.readAcpTool(update.tool)
+        else:
+          discard
+    let approvalCount = turn.acpApprovals.len
+    keepItIf(turn.acpApprovals, it.isPending())
+    if turn.acpApprovals.len != approvalCount:
+      turn.update.approvalsChanged = true
+    if drained and not turn.acp.primaryPending and not turn.acp.steeringPending:
+      let response = turn.acpCompletion
+      if response.isSome:
+        turn.update.stopped = turn.stopping or response.get().stopReason == cancelled
+        turn.update.outputTokens =
+          response.get().meta{"usage", "outputTokens"}.getInt(turn.update.outputTokens)
+      turn.update.done = true
+    elif turn.stopping and getMonoTime() >= turn.deadline:
+      turn.update.stopped = true
+      turn.update.done = true
+
+  proc advanceAcp(turn: var LiveTurn, request: ChatRequest, program: AcpProgram) =
+    case request.action
+    of chatStart:
+      var acp: AcpTurn
+      if turn.acp.matches(
+        request.provider, request.project, request.directory, request.sessionId
+      ):
+        acp = move turn.acp
+      turn = LiveTurn(
+        acp: move acp,
+        request: request,
+        provider: request.provider,
+        turnId: "acp-" & messageId(),
+        update: ChatUpdate(activity: "Connecting"),
+      )
+      turn.acp.start(
+        program, request.provider, request.project, request.directory,
+        request.sessionId, request.prompt, request.settings,
+      )
+      turn.update.sessionId = turn.acp.session.id
+      turn.update.activity = "Working"
+    of chatSteer:
+      if not turn.acp.steeringPending and not turn.stopping:
+        try:
+          turn.acp.steer(request.prompt)
+          turn.steer = request.prompt
+        except CatchableError as error:
+          turn.update.controlError = error.msg
+    of chatStop, chatClose:
+      if not turn.stopping:
+        turn.acp.stop()
+        turn.deadline = getMonoTime() + ControlTimeout
+        turn.stopping = true
+      if request.action == chatClose:
+        turn.update.done = true
+        turn.update.stopped = true
+    of chatApprove:
+      for pending in turn.acpApprovals:
+        if pending.approval.id == request.approval:
+          pending.answer(request.decision)
+          break
+    of chatPoll:
+      discard
+    if not turn.update.done:
+      turn.pumpAcp()
 
 proc sendControl(turn: var LiveTurn) =
   if turn.controlSent or (turn.steer.len == 0 and not turn.stopping):
@@ -993,19 +1000,25 @@ proc pump(turn: var LiveTurn) =
 
 proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
   ## Only one pass is in flight. Control requests share the same ordered pipes.
-  if (turn.idleClaude or turn.idleAcp) and request.action notin {chatStart, chatClose}:
+  when AcpSupported:
+    if turn.idleAcp and request.action notin {chatStart, chatClose}:
+      return turn.update
+    let program = (
+      if request.action == chatStart and not request.external:
+        acpProgram(request.provider, request.program)
+      else: AcpProgram()
+    )
+    let usesAcp =
+      program.requested or program.command.len > 0 or
+      (turn.acp.isOpen() and request.action != chatStart and not request.external)
+  else:
+    const usesAcp = false
+  if turn.idleClaude and request.action notin {chatStart, chatClose}:
     return turn.update
-  let program = (
-    if request.action == chatStart and not request.external:
-      acpProgram(request.provider, request.program)
-    else: AcpProgram()
-  )
-  let usesAcp =
-    program.requested or program.command.len > 0 or
-    (turn.acp.isOpen() and request.action != chatStart and not request.external)
   try:
     if usesAcp:
-      turn.advanceAcp(request, program)
+      when AcpSupported:
+        turn.advanceAcp(request, program)
     elif request.action == chatClose:
       if turn.sharedServer and not turn.request.external and turn.turnId.len > 0 and
           not turn.stopping and turn.child.process.running():
@@ -1051,16 +1064,18 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
   if turn.update.done and turn.approvals.len > 0:
     turn.approvals.setLen(0)
     turn.update.approvalsChanged = true
-  if turn.update.done and turn.acpApprovals.len > 0:
-    turn.acpApprovals.setLen(0)
-    turn.update.approvalsChanged = true
+  when AcpSupported:
+    if turn.update.done and turn.acpApprovals.len > 0:
+      turn.acpApprovals.setLen(0)
+      turn.update.approvalsChanged = true
   result = turn.update
   result.turnId = turn.turnId
   if result.approvalsChanged:
     for pending in turn.approvals:
       result.approvals.add pending.approval
-    for pending in turn.acpApprovals:
-      result.approvals.add pending.approval
+    when AcpSupported:
+      for pending in turn.acpApprovals:
+        result.approvals.add pending.approval
   turn.update.approvalsChanged = false
   turn.update.diffChanged = false
   turn.update.toolFinished = false
@@ -1082,12 +1097,14 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
     if turn.request.external and result.error.len > 0:
       result.error = "Use the Codex client running this turn. " & result.error
     result.error = result.error.strip().truncated(1024)
-    if usesAcp and request.action != chatClose and result.error.len == 0 and
-        not turn.acp.primaryPending and not turn.acp.steeringPending:
-      turn.idleAcp = true
-    elif request.action != chatClose and turn.interruptConfirmed and
-        turn.interruptedResult and result.error.len == 0 and result.sessionId.len > 0 and
-        turn.steer.len == 0 and not turn.claudeBackgroundTasks and turn.input.len == 0 and
+    when AcpSupported:
+      if usesAcp and request.action != chatClose and result.error.len == 0 and
+          not turn.acp.primaryPending and not turn.acp.steeringPending:
+        turn.idleAcp = true
+        return
+    if request.action != chatClose and turn.interruptConfirmed and turn.interruptedResult and
+        result.error.len == 0 and result.sessionId.len > 0 and turn.steer.len == 0 and
+        not turn.claudeBackgroundTasks and turn.input.len == 0 and
         turn.child.process.running():
       turn.idleClaude = true
     else:

@@ -23,10 +23,11 @@ filtered to Claude Code.
   break. Drafts stay with their chat while the tab is open.
 - Drag the handle between the conversation and the message box to resize
   the box. In a long draft, the box scrolls as you move the caret.
-- Kosmo uses ACPort for live chats when `codex-acp` or `claude-agent-acp` is
-  installed. Install the corresponding `@agentclientprotocol` package and put
-  its executable on `PATH`, or set `KOSMO_CODEX_ACP` or `KOSMO_CLAUDE_ACP` to its
-  path. Without an adapter, Kosmo uses the native client. A new chat
+- On Linux, macOS, and Windows, Kosmo uses ACPort for live chats when
+  `codex-acp` or `claude-agent-acp` is installed. Install the corresponding
+  `@agentclientprotocol` package and put its executable on `PATH`, or set
+  `KOSMO_CODEX_ACP` or `KOSMO_CLAUDE_ACP` to its path. Without an adapter,
+  Kosmo uses the native client. A new chat
   starts in the tab's project root. A continued chat runs in the directory
   it started in, if that directory still exists. Sign in to the client
   first. Sending a message uses that client's account and settings.
