@@ -134,7 +134,7 @@ type
     textRect: Rect
     text: string
 
-  WindowRenderWorker = ref object
+  WindowRenderWorker* = ref object
     # Nim passes the address of Thread to its worker. Keep each runtime at a
     # stable address even as windows open, close and leave the application.
     runtime: ThreadRendererRuntime

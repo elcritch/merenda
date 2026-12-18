@@ -12,7 +12,6 @@ else:
 
 type InstallApp = object
   command, name, source, icon, features, categories: string
-  sharedNimkit: bool
 
 const apps = [
   InstallApp(
@@ -22,7 +21,6 @@ const apps = [
     icon: "apps/fixpoint/fixpoint-icon.png",
     features: "chronos",
     categories: "Network;News;",
-    sharedNimkit: true,
   ),
   InstallApp(
     command: "yoggy",
@@ -31,7 +29,6 @@ const apps = [
     icon: "apps/yoggy/yoggy-icon.png",
     features: "yoggy",
     categories: "Development;Documentation;",
-    sharedNimkit: true,
   ),
   InstallApp(
     command: "kosmo",
@@ -40,8 +37,6 @@ const apps = [
     icon: "data/kosmo-icon.png",
     features: "kosmo,chronos",
     categories: "Development;TextEditor;",
-    # Keep standalone Kosmo builds available on older Nim toolchains.
-    sharedNimkit: (NimMajor, NimMinor, NimPatch) > (2, 4, 2),
   ),
 ]
 
@@ -57,7 +52,7 @@ proc run(tool: string, args: openArray[string], workingDir = "") =
   if code != 0:
     raise newException(IOError, tool & " exited with status " & $code)
 
-proc requireNewerTool(tool, versionPrefix: string, minimum: array[3, int]) =
+proc requireToolVersion(tool, versionPrefix: string, minimum: array[3, int]) =
   let required = $minimum[0] & "." & $minimum[1] & "." & $minimum[2]
   let (output, code) = execCmdEx(tool & " --version")
   if code == 0:
@@ -70,13 +65,14 @@ proc requireNewerTool(tool, versionPrefix: string, minimum: array[3, int]) =
           if parts.len == 3:
             let version =
               (parts[0].parseInt(), parts[1].parseInt(), parts[2].parseInt())
-            if version > (minimum[0], minimum[1], minimum[2]):
+            if version >= (minimum[0], minimum[1], minimum[2]):
               return
             raise newException(
-              IOError, tool & " must be newer than " & required & "; found " & found
+              IOError,
+              tool & " requires version " & required & " or later. Found " & found & ".",
             )
   raise newException(
-    IOError, "could not verify " & tool & " version (requires > " & required & ")"
+    IOError, "could not verify that " & tool & " is at least version " & required
   )
 
 proc installDirectory(variable, default: string): string =
@@ -251,10 +247,7 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
   echo "Building ", app.name
   when defined(macosx):
     if app.command == "kosmo" and not forRelease:
-      var args = @["packaging/macos/install-local.sh", "build"]
-      if app.sharedNimkit:
-        args.add "--nimkit-dynlib"
-      run("bash", args)
+      run("bash", ["packaging/macos/install-local.sh", "build", "--nimkit-dynlib"])
       return
 
   createDir(buildDir)
@@ -297,26 +290,24 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
       if getEnv("KOSMO_WINDOWS_RENDERER") == "software":
         flags.add "-d:merenda.softwareRenderer"
   var library: string
-  if app.sharedNimkit or forRelease:
-    let builtLibrary = buildDir.parentDir / nimkitLibraryName
-    when defined(macosx):
-      library = cacheDir / builtLibrary.extractFilename
-      flags.add "-d:nativeLibrary=@executable_path/../Frameworks/" &
-        library.extractFilename
-    elif defined(linux) or defined(bsd) or defined(windows):
-      # Release apps ship together. Independent local installs need distinct names.
-      if forRelease:
-        library = buildDir / nimkitLibraryName
-      else:
-        let fingerprint = $secureHashFile(builtLibrary)
-        library =
-          buildDir /
-          (app.command & "-nimkit-" & fingerprint & builtLibrary.splitFile.ext)
-      flags.add "-d:nativeLibrary=" & library.extractFilename
-      when defined(linux) or defined(bsd):
-        flags.add "--passL:" & quoteShell("-Wl,-rpath,$ORIGIN")
-    copyFileWithPermissions(builtLibrary, library)
-    flags.add "-d:merenda.nimkitDynlib"
+  let builtLibrary = buildDir.parentDir / nimkitLibraryName
+  when defined(macosx):
+    library = cacheDir / builtLibrary.extractFilename
+    flags.add "-d:nativeLibrary=@executable_path/../Frameworks/" &
+      library.extractFilename
+  elif defined(linux) or defined(bsd) or defined(windows):
+    # Release apps ship together. Independent local installs need distinct names.
+    if forRelease:
+      library = buildDir / nimkitLibraryName
+    else:
+      let fingerprint = $secureHashFile(builtLibrary)
+      library =
+        buildDir / (app.command & "-nimkit-" & fingerprint & builtLibrary.splitFile.ext)
+    flags.add "-d:nativeLibrary=" & library.extractFilename
+    when defined(linux) or defined(bsd):
+      flags.add "--passL:" & quoteShell("-Wl,-rpath,$ORIGIN")
+  copyFileWithPermissions(builtLibrary, library)
+  flags.add "-d:merenda.nimkitDynlib"
   when defined(windows):
     flags.add ["--cc:gcc", "--passL:" & compileIcon(app, cacheDir)]
     if app.command != "yoggy":
@@ -409,15 +400,14 @@ proc install(app: InstallApp, buildDir: string) =
   else:
     raise newException(IOError, "unsupported OS: " & hostOS)
 
-proc installDependencies(selected: openArray[InstallApp], sharedNimkit: bool) =
-  if sharedNimkit:
-    requireNewerTool("atlas", "version: ", [0, 16, 0])
+proc installDependencies(selected: openArray[InstallApp]) =
+  requireToolVersion("atlas", "version: ", [0, 16, 1])
   var features: seq[string]
   for app in selected:
     for feature in app.features.split(','):
       if feature notin features:
         features.add feature
-  if sharedNimkit and "chronos" notin features:
+  if "chronos" notin features:
     features.add "chronos"
 
   let featureArg = "--features:" & features.join(",")
@@ -450,13 +440,11 @@ proc needsNimkitBuild*(buildRoot: string, needsTerminal: bool): bool =
       return true
 
 proc buildApps(selected: openArray[InstallApp], buildRoot: string, skipAtlas: bool) =
-  let sharedNimkit = selected.anyIt(it.sharedNimkit)
-  if sharedNimkit:
-    requireNewerTool("nim", "Nim Compiler Version ", [2, 4, 2])
+  requireToolVersion("nim", "Nim Compiler Version ", [2, 4, 4])
   if not skipAtlas:
-    installDependencies(selected, sharedNimkit)
+    installDependencies(selected)
 
-  if sharedNimkit and buildRoot.needsNimkitBuild(selected.anyIt(it.command == "kosmo")):
+  if buildRoot.needsNimkitBuild(selected.anyIt(it.command == "kosmo")):
     echo "Building the NimKit shared library"
     run("nim", ["buildDynlib"])
   for app in selected:

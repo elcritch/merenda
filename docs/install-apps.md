@@ -36,11 +36,10 @@ app in a different directory. On macOS, the corresponding `*_BIN_DIR` variable
 controls where the command symlink goes. On Linux, FreeBSD, and Windows,
 `KOSMO_DOC_DIR` changes the location of Kosmo's font and text library notices.
 
-Builds require your platform's native build tools. With Nim newer than 2.4.2,
+The app tasks require Nim 2.4.4 or later and your platform's native build tools.
 Kosmo, Fixpoint and Yoggy share one NimKit build and the generated bindings in
 `build/libmerenda_nimkit_bindings/`. You need `nifler`, `nifmake`, the compiler
-sources and, when installing dependencies, Atlas newer than 0.16.0. Kosmo also
-supports standalone builds with Nim 2.2.12 through 2.4.2.
+sources and, when installing dependencies, Atlas 0.16.1 or later.
 
 `nim build_apps kosmo --skip-atlas` reuses the library and bindings. It builds
 them if they are missing, NimKit sources changed, or Kosmo needs terminal
