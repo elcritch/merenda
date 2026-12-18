@@ -22,6 +22,7 @@ type
   TurnSettings* = object ## Empty values inherit the client's settings.
     model*, effort*: string
     access*: string ## Claude Code's permission mode or Codex's sandbox mode.
+    serviceTier*: string ## Codex service tier. `default` requests standard routing.
 
   AgentEditStatus* = enum
     cesPending ## The tool call has no result yet.

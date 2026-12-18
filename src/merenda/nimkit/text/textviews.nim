@@ -3115,7 +3115,10 @@ func firstFragmentEndingAfter(
   low
 
 proc drawTextViewTextInViewport*(
-    textView: TextView, context: DrawContext, verticalBufferScreens = 1.0'f32
+    textView: TextView,
+    context: DrawContext,
+    verticalBufferScreens = 1.0'f32,
+    drawsRange: proc(range: TextRange): bool {.closure.} = nil,
 ) =
   ## Draws only visual lines near the clipped viewport while retaining full layout.
   ## The viewport slot causes scrolling to reconcile entering and leaving line slots.
@@ -3146,7 +3149,8 @@ proc drawTextViewTextInViewport*(
   var index = fragments.firstFragmentEndingAfter(visible.minY)
   while index < fragments.len and fragments[index].fragmentRect.minY <= visible.maxY:
     let fragment = fragments[index]
-    if fragment.glyphRange.length > 0:
+    if fragment.glyphRange.length > 0 and
+        (drawsRange.isNil or drawsRange(fragment.textRange)):
       let
         start = fragment.glyphRange.location.toInt
         stop = min(fragment.glyphRange.maxIndex, glyphCount)

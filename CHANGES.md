@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- Markdown and HTML readers wrap text inside measured table cells and draw
+  continuous column dividers and header rules.
+- Kosmo keeps chat settings above the progress and send controls at every
+  pane width. Codex chats offer Standard and Priority processing.
+
 ## 0.38.4
 
 - On macOS, closing a NimKit application releases its windows. The native

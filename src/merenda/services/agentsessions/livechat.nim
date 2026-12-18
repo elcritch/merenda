@@ -436,6 +436,13 @@ proc codexResponse(turn: var LiveTurn, event: JsonNode) =
       params["model"] = %turn.request.settings.model
     if turn.request.settings.effort.len > 0:
       params["effort"] = %turn.request.settings.effort
+    case turn.request.settings.serviceTier
+    of "":
+      discard
+    of "default":
+      params["serviceTier"] = newJNull()
+    else:
+      params["serviceTier"] = %turn.request.settings.serviceTier
     turn.send %*{"id": StartTurn, "method": "turn/start", "params": params}
     turn.request.prompt = ""
   of StartTurn:

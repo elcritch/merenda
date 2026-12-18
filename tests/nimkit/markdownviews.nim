@@ -2211,35 +2211,26 @@ Press <kbd>Enter</kbd>.
     )
     require view.waitForMarkdownParsing()
     require view.waitForMarkdownLayout()
-    let
-      text = view.textStorage().stringValue()
-      textView = view.textView()
-    proc cell(row: int, value: string): Rect =
-      let line = text.splitLines()[row]
-      var start = 0
-      for index in 0 ..< row:
-        start += text.splitLines()[index].runeLen + 1
-      start += line[0 ..< line.find(value)].runeLen
-      textView.textRangeRect(initTextRange(start, value.runeLen))
+    view.layoutSubtreeIfNeeded()
+    let cells = view.markdownTableGridCellsForTest()
+    require cells.len == 12
+    proc cell(index: int): Rect =
+      let textView = cells[index]
+      textView.rectToView(
+        textView.textRangeRect(initTextRange(0, textView.textStorage().len)), view
+      )
 
-    let rows = [
-      (2, "Apple", "1", "$1.50"),
-      (3, "Watermelon", "12", "$10.25"),
-      (4, "Fig", "300", "$0.10"),
-    ]
     let
-      first = cell(0, "Name")
-      middle = cell(0, "Qty")
-      last = cell(0, "Price")
-    for (row, name, quantity, price) in rows:
-      check abs(cell(row, name).minX - first.minX) <= 0.5
-      check abs(
-        (cell(row, quantity).minX + cell(row, quantity).maxX) -
-          (middle.minX + middle.maxX)
-      ) <= 1.0
-      check abs(cell(row, price).maxX - last.maxX) <= 0.5
+      first = cell(0)
+      middle = cell(1)
+      last = cell(2)
+    for row in 1 .. 3:
+      let quantity = cell(3 * row + 1)
+      check abs(cell(3 * row).minX - first.minX) <= 0.5
+      check abs(quantity.minX + quantity.maxX - middle.minX - middle.maxX) <= 1.0
+      check abs(cell(3 * row + 2).maxX - last.maxX) <= 0.5
     # Columns never overlap: the widest name still ends before the next column.
-    check cell(3, "Watermelon").maxX < cell(3, "12").minX
+    check cell(6).maxX < cell(7).minX
 
   test "GFM table Unicode styling and attachments survive cell wrapping":
     let image = newImageResourceFromFile(TestImagePath)
@@ -2441,15 +2432,13 @@ Press <kbd>Enter</kbd>.
     require view.waitForMarkdownLayout()
     view.layoutSubtreeIfNeeded()
 
-    let fittingScrollViews = view.tableScrollViews()
-    require fittingScrollViews.len == 1
-    let fittingScrollView = fittingScrollViews[0]
-    check fittingScrollView.maximumContentOffset().x <= 0.001'f32
-    check fittingScrollView.horizontalScroller().hidden
-    check abs(
-      fittingScrollView.frame().size.height -
-        fittingScrollView.documentView().frame().size.height
-    ) <= 0.001'f32
+    for fittingScrollView in view.tableScrollViews():
+      check fittingScrollView.maximumContentOffset().x <= 0.001'f32
+      check fittingScrollView.horizontalScroller().hidden
+      check abs(
+        fittingScrollView.frame().size.height -
+          fittingScrollView.documentView().frame().size.height
+      ) <= 0.001'f32
 
   test "each overflowing GFM table gets its own horizontal scroll view":
     let
@@ -2494,9 +2483,13 @@ Press <kbd>Enter</kbd>.
     require view.waitForMarkdownParsing()
     require view.waitForMarkdownRendering()
     let lines = view.textStorage().stringValue().splitLines()
-    # One line per row plus the header rule: no cell needed to wrap.
-    require lines.len == 4
-    check lines[2].contains("Full rebuilt no-op / full direct recomposition")
+    require lines.len == 3
+    check lines[1].contains("Full rebuilt no-op / full direct recomposition")
+    require view.waitForMarkdownLayout()
+    view.layoutSubtreeIfNeeded()
+    let cells = view.markdownTableGridCellsForTest()
+    require cells.len == 9
+    check cells[3].layoutManager().lineCount() == 1
 
   test "GFM table body rows paint alternating stripes within the table width":
     let
@@ -2509,35 +2502,32 @@ Press <kbd>Enter</kbd>.
     require view.waitForMarkdownParsing()
     require view.waitForMarkdownLayout()
     view.layoutSubtreeIfNeeded()
-    let storage = view.textStorage()
-    check storage.attributesFor("Name").lineBackgroundColor.a == 0
-    check storage.attributesFor("first").lineBackgroundColor.a == 0
-    check storage.attributesFor("third").lineBackgroundColor.a == 0
-    let stripe = storage.attributesFor("second").lineBackgroundColor
-    require stripe.a > 0 and stripe.a < 0.5
-    check stripe.r == style.ruleColor.r
-    let secondRow = storage.stringValue().splitLines()[3]
-    check secondRow.contains("second")
-    let rowStart = storage.stringValue().runeIndexOf(secondRow)
+    let cells = view.markdownTableGridCellsForTest()
+    require cells.len == 8
+    var stripe = style.ruleColor
+    stripe.a *= 0.20'f32
     let
-      textView = view.textView()
-      rowRect = textView.rectToView(
-        textView.textRangeRect(initTextRange(rowStart, secondRow.runeLen)), view
-      )
+      firstCell = cells[4].rectToView(cells[4].bounds(), view)
+      lastCell = cells[5].rectToView(cells[5].bounds(), view)
       renders = view.buildRenders()
     require DefaultDrawLevel in renders
     let list = renders[DefaultDrawLevel]
-    var stripes: seq[Rect]
+    var stripes, rules: seq[Rect]
     for index, node in list.nodes:
       if node.kind == nkRectangle and node.fill.kind == flColor and
           node.fill.color == stripe.rgba:
         stripes.add list.translatedRenderRect(index)
+      if node.kind == nkRectangle and node.fill.kind == flColor and
+          node.fill.color == style.ruleColor.rgba:
+        rules.add list.translatedRenderRect(index)
     require stripes.len == 1
-    check abs(stripes[0].minX - rowRect.minX) < 1.0'f32
-    check abs(stripes[0].maxX - rowRect.maxX) < 1.0'f32
+    check abs(stripes[0].minX - firstCell.minX) < 1.0'f32
+    check abs(stripes[0].maxX - lastCell.maxX) < 1.0'f32
     check stripes[0].size.width < view.bounds().size.width * 0.5'f32
-    check stripes[0].minY <= rowRect.minY + 1.0'f32
-    check stripes[0].maxY >= rowRect.maxY - 1.0'f32
+    check stripes[0].minY <= firstCell.minY
+    check stripes[0].maxY >= firstCell.maxY
+    require rules.len == 2
+    check not rules[0].intersection(rules[1]).isEmpty
 
   test "GFM tables reflow once the Markdown viewport settles":
     let
@@ -2548,16 +2538,23 @@ Press <kbd>Enter</kbd>.
 """
       view = newMarkdownView(source, frame = rect(0, 0, 360, 240))
     require view.waitForMarkdownParsing()
-    let narrowLineCount = view.textStorage().stringValue().splitLines().len
+    require view.waitForMarkdownLayout()
+    view.layoutSubtreeIfNeeded()
+    let narrowCells = view.markdownTableGridCellsForTest()
+    require narrowCells.len == 6
+    let narrowLineCount = narrowCells[5].layoutManager().lineCount()
+    check narrowLineCount > 1
 
     # Crosses the first whole-word wrap threshold even with wide fallback fonts.
     view.frame = rect(0, 0, 600, 240)
     require view.isMarkdownRendering()
     view.frame = rect(0, 0, 1_600, 240)
     require view.waitForMarkdownRendering()
-    let wideLineCount = view.textStorage().stringValue().splitLines().len
-
-    check wideLineCount < narrowLineCount
+    require view.waitForMarkdownLayout()
+    view.layoutSubtreeIfNeeded()
+    let wideCells = view.markdownTableGridCellsForTest()
+    require wideCells.len == 6
+    check wideCells[5].layoutManager().lineCount() < narrowLineCount
 
     view.frame = rect(0, 0, 360, 240)
     require view.isMarkdownRendering()
@@ -3156,12 +3153,14 @@ Press <kbd>Enter</kbd>.
     test "embedded source ranges preserve full quoted code and table text":
       let
         code = "let value = 1\nlet longValue = \"" & repeat("αβxyz", 40) & "\""
-        tableRow = "| " & repeat("long linked words ", 12) & " | second | third |"
+        tableRow =
+          "| " & repeat("long linked words ", 12) &
+          " | second | third | fourth | fifth | sixth |"
         source =
           "```nim\n" & code & "\n```\n\n" & "> > ```nim\n> > " &
           code.replace("\n", "\n> > ") & "\n> > let next = 2\n> > ```\n\n" &
           "- ```nim\n  " & code.replace("\n", "\n  ") & "\n  ```\n\n" & "> " & tableRow &
-          "\n> | --- | --- | --- |\n> " & tableRow
+          "\n> | --- | --- | --- | --- | --- | --- |\n> " & tableRow
         view = newMarkdownView(source, frame = rect(0, 0, 240, 200))
       require view.waitForMarkdownParsing(60_000)
       let

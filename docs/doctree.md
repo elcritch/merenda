@@ -700,30 +700,15 @@ assembled.
 
 ### Tables
 
-Tables render in one of two ways:
+Markdown and HTML readers fit text tables in points and lay out each cell in
+its own rectangle. A row is as tall as its tallest wrapped cell. The table
+draws its dividers, header rule, and alternating stripes from those rectangles.
+The parent text reserves the rows' height and keeps the cell text in reading
+order for document selection, copy, and find.
 
-- **Tab stops.** When every cell fits on one line and the table fits the
-  table width limit, each row is one paragraph in the body font. Cells are
-  measured in points, and tab stops place them: left stops at a column's
-  start, centered stops at its middle, right stops at its end. A rule
-  character sits on a centered stop in each gap, and a last stop past the
-  table's edge carries a row's shading across the table. Text layout
-  (harfbuzzy) resolves the stops.
-- **Character grid.** Otherwise, the table falls back to a monospaced grid.
-  Cells are padded with spaces, cells too wide for their column wrap onto more
-  lines, and tables wider than the limit scroll sideways in an embedded view.
-
-Tab stops cannot keep a wrapped cell in its column, since a continuation line
-starts at the paragraph's indent. Cells with images or line breaks therefore
-still use the grid.
-
-A full table layout would replace both. The text would reserve a placeholder
-as tall as the table, as images do, and a table view would lay out each cell
-in its own rect: columns fitted in points, rows as tall as their tallest
-wrapped cell, images in cells, and borders and stripes drawn as rectangles.
-That costs a second layout pass, since row heights depend on the width. It
-also needs cell text kept in the parent storage, hidden under the grid, so
-selection, copy and find still see the table.
+Tables with images or columns whose minimum widths exceed the viewport still
+use the monospaced grid and can scroll sideways. `markdownTextStorage` exports
+attributed text by itself and uses tab stops for tables that fit on one line.
 
 ## Views
 

@@ -169,6 +169,9 @@ suite "Kosmo live chat":
           check panel.modelButton.menu().len == 3
           check panel.modelButton.title == "Alpha"
           check panel.effortButton.title == "High"
+          require panel.priorityButton.menu()[2].perform(panel)
+        else:
+          check panel.priorityButton.isHidden
         panel.composer.stringValue = "next"
         require panel.steerButton.menu()[1].perform(panel)
         require panel.modelButton.menu()[2].perform(panel)
@@ -186,6 +189,7 @@ suite "Kosmo live chat":
         if provider == apCodex:
           check request["turnParams"]["model"].getStr() == "test-a"
           check request["turnParams"]["effort"].getStr() == "high"
+          check request["turnParams"]["serviceTier"].getStr() == "fast"
         else:
           let args = request["args"]
           check args[args.len - 6].getStr() == "--model"
@@ -512,7 +516,7 @@ suite "Kosmo live chat":
       check panel.workingIndicator.animating
       check not panel.sendMessage()
       check panel.sendButton.title == "Stop"
-      for width in [340.0'f32, 960.0'f32]:
+      for width in [340.0'f32, 960.0'f32, 1400.0'f32]:
         panel.frame = rect(0, 0, width, 560)
         panel.layoutSubtreeIfNeeded()
         let spinner = panel.workingIndicator.frame()
@@ -522,8 +526,9 @@ suite "Kosmo live chat":
         check panel.sendButton.hitTest(spinner.origin) == panel.sendButton
         check spinner.maxX < panel.sendButton.bounds().size.width / 2
         check panel.modelButton.frame().maxX < panel.effortButton.frame().minX
-        check panel.effortButton.frame().maxY < panel.steerButton.frame().minY or
-          panel.effortButton.frame().maxX < panel.steerButton.frame().minX
+        check panel.accessButton.frame().maxX < panel.priorityButton.frame().minX
+        check not panel.priorityButton.isHidden
+        check panel.priorityButton.frame().maxY < panel.steerButton.frame().minY
         check panel.steerButton.frame().maxX < panel.sendButton.frame().minX
       require panel.waitForReply()
       check panel.session.id == "codex-123"
@@ -535,6 +540,7 @@ suite "Kosmo live chat":
       check request["args"] == %["app-server"]
       check not request["turnParams"].hasKey("model")
       check not request["turnParams"].hasKey("effort")
+      check not request["turnParams"].hasKey("serviceTier")
       check request["prompt"].getStr() == message
       check request["directory"].getStr() == project / "codex"
       writeFile(project / "agent-finish", "")

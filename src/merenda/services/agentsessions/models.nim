@@ -128,6 +128,7 @@ proc parseCodexDefaults*(response: JsonNode): TurnSettings =
   result.model = config{"model"}.getStr()
   result.effort = config{"model_reasoning_effort"}.getStr()
   result.access = config{"sandbox_mode"}.getStr()
+  result.serviceTier = config{"service_tier"}.getStr()
 
 proc claudeDefaults*(project, configDirectory: string): TurnSettings =
   ## Merge the user, project and local settings Claude Code applies without
