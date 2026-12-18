@@ -1,6 +1,6 @@
 ## Search controls exercised through the same keyboard dispatch as user input.
 
-import std/[options, strutils, unicode, unittest]
+import std/[options, os, strutils, tempfiles, unicode, unittest]
 
 import figdraw
 import merenda/nimkit
@@ -10,6 +10,13 @@ import fixtures/ui
 func center(bounds: Rect): Point =
   initPoint(
     bounds.origin.x + bounds.size.width / 2, bounds.origin.y + bounds.size.height / 2
+  )
+
+proc sampleSearchSnapshot(): GitHubSnapshot =
+  result = GitHubSnapshot(rootPath: "/projects/project")
+  result.items.add parseGitHubItems(
+    """[{"number":7,"title":"Needle","body":"Some needle text.","url":"https://github.com/owner/project/issues/7","state":"OPEN","author":{"login":"alice"},"labels":[],"updatedAt":"2026-10-06T12:00:00Z"}]""",
+    ghikIssue,
   )
 
 proc pointForBufferPosition(view: KosmoEditorView, line, column: int): Point =
@@ -599,3 +606,82 @@ suite "Kosmo search synthetic input":
         check query.text() == queryText
         require window.pressSearchKey(keyTab)
         check query.text() == queryText
+
+  for host in ["Markdown preview", "GitHub", "agent chat", "Git diff"]:
+    test "arrow keys move the caret in the " & host & " search field":
+      # Reader views scroll on bare arrow keys. A focused search field inside
+      # them must still receive the keys for caret movement and selection.
+      let
+        frontend = newSearchInputFrontend()
+        window = frontend.window
+        root = createTempDir("kosmo-search-arrows-", "")
+      defer:
+        frontend.close()
+        removeDir(root)
+      var reader: MarkdownView
+      var closePanel: proc() = proc() =
+        discard
+      defer:
+        closePanel()
+      proc openReader(identifier: string, panel: View, view: MarkdownView) =
+        require frontend.openDocument(
+          newKosmoPaneDocument(
+            identifier, host, panel, preferredFirstResponder = view.textView()
+          )
+        )
+        reader = view
+
+      case host
+      of "Markdown preview":
+        let path = root / "arrows.md"
+        writeFile(path, "# Arrows\n\n" & "Reading text.\n\n".repeat(80))
+        require frontend.openPath(path)
+        reader = frontend.editorPane.markdownView
+        require reader.waitForMarkdownParsing()
+        require reader.waitForMarkdownLayout()
+      of "GitHub":
+        let panel = newKosmoGitHubPanel(sampleSearchSnapshot())
+        closePanel = proc() =
+          panel.close()
+        openReader("test.search-arrows.github", panel, panel.markdownView)
+        require panel.waitForGitHub()
+      of "agent chat":
+        let panel = newKosmoAgentPanel(root, reads = false)
+        closePanel = proc() =
+          panel.close()
+        openReader("test.search-arrows.agent", panel, panel.markdownView)
+        require panel.waitForAgentSessions()
+      else:
+        let panel = newKosmoGitDiffPanel(
+          parseGitDiff("diff --git a/a.nim b/a.nim\n@@ -1 +1 @@\n-old\n+new\n")
+        )
+        closePanel = proc() =
+          panel.close()
+        openReader("test.search-arrows.diff", panel, panel.markdownView)
+        require panel.waitForDiff()
+      discard window.buildRenders()
+      require window.makeFirstResponder(reader.textView())
+      require window.pressSearchKey(keyF, frontend.shortcutProfile().primaryModifiers())
+      require window.fieldEditorClient() of TextField
+      let field = TextField(window.fieldEditorClient())
+      window.typeSearchText("abcd")
+      check field.text() == "abcd"
+      check field.selectedRange() == initTextRange(4, 0)
+
+      check window.pressSearchKey(keyArrowLeft)
+      check window.pressSearchKey(keyArrowLeft)
+      check field.selectedRange() == initTextRange(2, 0)
+      window.typeSearchText("X")
+      check field.text() == "abXcd"
+      check window.pressSearchKey(keyArrowRight)
+      check field.selectedRange() == initTextRange(4, 0)
+      check window.pressSearchKey(keyArrowLeft, {nimkit.kmShift})
+      check window.pressSearchKey(keyArrowLeft, {nimkit.kmShift})
+      check field.selectedRange() == initTextRange(2, 2)
+      window.typeSearchText("Y")
+      check field.text() == "abYd"
+      check window.pressSearchKey(keyHome)
+      check field.selectedRange() == initTextRange(0, 0)
+      check window.pressSearchKey(keyEnd)
+      check field.selectedRange() == initTextRange(4, 0)
+      check window.fieldEditorClient() == field

@@ -5056,6 +5056,14 @@ proc handleMarkdownNavigationKey*(view: MarkdownView, event: KeyEvent): bool =
   ## j/k, and toggle the selected block's section with Enter.
   if view.isNil or event.modifiers != {}:
     return
+  # Key equivalents reach this reader from descendants first. An embedded
+  # search or text field keeps its editing keys for the caret.
+  let owner = view.window()
+  if owner of Window:
+    let focused = Window(owner).firstResponder()
+    if focused of TextView and focused != view.textView() and
+        TextView(focused).editable():
+      return
   case event.key
   of keyJ, keyK, keyEnter:
     if view.xActiveMarkdownGeneration != 0 or view.xActiveMarkdownRenderGeneration != 0:
