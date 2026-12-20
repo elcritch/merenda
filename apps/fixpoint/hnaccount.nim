@@ -202,8 +202,7 @@ proc finishRequest(account: HnAccount, id: uint64, error: string) {.slot.} =
     var error = error
     if error.len > 0:
       error = "Could not reach Hacker News: " & error
-    # A reply that posts redirects back to the thread, as a vote does.
-    elif request.status div 100 != 3 or request.location.startsWith("login"):
+    elif not replyPosted(request.status, request.location):
       error = request.body.replyFailure()
     emit account.accountDidReply(request.itemId, request.storyId, error)
 

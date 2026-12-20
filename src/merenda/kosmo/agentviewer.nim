@@ -118,7 +118,7 @@ type
     newChatButton*: PopupMenuButton
     profileButton*: PopupMenuButton
     fiveHourMeter*, weeklyMeter*: RateMeter
-    rateLimits: array[AgentProvider, AgentRateLimits]
+    rateLimits: Table[(AgentProvider, string), AgentRateLimits]
     nextRateRead: MonoTime
     sendButton*: Button
     steerButton*, modelButton*, effortButton*, accessButton*, priorityButton*:
@@ -230,7 +230,11 @@ func chatQuery(panel: KosmoAgentPanel, chat: LiveChat): SessionQuery =
 proc syncRateMeters(panel: KosmoAgentPanel) =
   ## Show the displayed client's remaining five-hour and weekly capacity.
   let
-    limits = panel.rateLimits[panel.session.provider]
+    provider = panel.session.provider
+    chat = panel.live
+    directory = (if chat.isNil: panel.profileDirectory(provider)
+    else: chat.directory)
+    limits = panel.rateLimits.getOrDefault((provider, directory))
     now = getTime().toUnix()
     before = (panel.fiveHourMeter.isHidden, panel.weeklyMeter.isHidden)
   panel.fiveHourMeter.showWindow("5h", "Five-hour limit", limits.fiveHour, now)
@@ -645,7 +649,7 @@ proc rateLimitsRead(
     panel: KosmoAgentPanel, directory: string, limits: AgentRateLimits
 ) {.slot.} =
   if not panel.closed and directory == panel.query.codexDirectory and
-      panel.rateLimits[apCodex].merge(limits):
+      panel.rateLimits.mgetOrPut((apCodex, directory), AgentRateLimits()).merge(limits):
     panel.syncRateMeters()
 
 proc syncSubmission(panel: KosmoAgentPanel) =
@@ -1164,10 +1168,23 @@ func resumeCommand*(session: AgentKey): string =
         of apCodex: "codex resume "
       ) & quoteShell(session.id)
 
+proc resumeCommand(panel: KosmoAgentPanel, session: AgentKey): string =
+  result = session.resumeCommand()
+  if result.len == 0:
+    return
+  let
+    chat = panel.chatFor(session)
+    provider = session.provider
+    directory = (if chat.isNil: panel.profileDirectory(provider)
+    else: chat.directory)
+  if directory.len > 0 and directory != defaultDirectory(provider):
+    let key = (if provider == apClaude: "CLAUDE_CONFIG_DIR" else: "CODEX_HOME")
+    result = "env " & key & "=" & quoteShell(directory) & " " & result
+
 proc continueInTerminal(
     panel: KosmoAgentPanel, session: AgentKey, cwd: string
 ): bool {.discardable.} =
-  let command = session.resumeCommand()
+  let command = panel.resumeCommand(session)
   if panel.closed or panel.terminalHandler.isNil or command.len == 0:
     return
   let directory = (if dirExists(cwd): cwd else: panel.projectPath)
@@ -1986,7 +2003,6 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
       actionX = right - sendWidth - (if followWidth > 0: followWidth + gap
       else: 0)
       settingsY = rowY - ComposerExtraRowHeight
-      labelWidth = max(0.0'f32, actionX - gap - inset)
       pendingHeight = panel.pendingPromptRowHeight()
       # Leave room for the focus ring below the clipped pane's divider.
       editorY = ComposerVerticalGap + pendingHeight
@@ -1999,28 +2015,11 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
       ]
       preferredWidths = [178.0'f32, 112.0'f32, 148.0'f32, 104.0'f32]
       lastSetting = (if panel.priorityButton.isHidden: 2 else: 3)
-    var
-      preferred = 0.0'f32
-      metersWidth = 0.0'f32
-      meterX = right
+    var preferred = 0.0'f32
     for index in 0 .. lastSetting:
       preferred += preferredWidths[index]
-    # Capacity meters take the end of the row when it leaves room for settings.
-    for meter in [panel.weeklyMeter, panel.fiveHourMeter]:
-      let width = (
-        if meter.isHidden or composerWidth - metersWidth < 420: 0.0'f32
-        else: RateMeterWidth
-      )
-      meterX -= width
-      meter.setFrameFromLayout(rect(meterX, settingsY, width, 28))
-      if width > 0:
-        metersWidth += width + gap
-        meterX -= gap
-    let scale = clamp(
-      (composerWidth - metersWidth - float32(lastSetting) * gap) / preferred,
-      0.0'f32,
-      1.0'f32,
-    )
+    let scale =
+      clamp((composerWidth - float32(lastSetting) * gap) / preferred, 0.0'f32, 1.0'f32)
     var settingX = inset
     for index in 0 .. lastSetting:
       let width = preferredWidths[index] * scale
@@ -2038,7 +2037,16 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
         rect(inset, ComposerVerticalGap, max(0.0'f32, x - inset), 28)
       )
     panel.composer.setFrameFromLayout(rect(inset, editorY, composerWidth, height))
-    panel.composerLabel.hidden = labelWidth < 64
+    # Fit meters beside the actions while keeping the status readable.
+    const minLabelWidth = 64.0'f32
+    var labelWidth = max(0.0'f32, actionX - gap - inset)
+    for meter in [panel.weeklyMeter, panel.fiveHourMeter]:
+      var width = 0.0'f32
+      if not meter.isHidden and labelWidth >= minLabelWidth + gap + RateMeterWidth:
+        width = RateMeterWidth
+        labelWidth -= width + gap
+      meter.setFrameFromLayout(rect(inset + labelWidth + gap, rowY, width, 28))
+    panel.composerLabel.hidden = labelWidth < minLabelWidth
     panel.composerLabel.setFrameFromLayout(rect(inset, rowY, labelWidth, 28))
     panel.sendButton.setFrameFromLayout(rect(right - sendWidth, rowY, sendWidth, 28))
     panel.workingIndicator.setFrameFromLayout(rect(6, 6, 16, 16))
@@ -2155,7 +2163,6 @@ proc selectProfile*(
     panel.query.claudeDirectory = directory
   of apCodex:
     panel.query.codexDirectory = directory
-  panel.rateLimits[provider] = AgentRateLimits()
   panel.nextRateRead = MonoTime()
   # Kept idle clients are signed in to the other account.
   for chat in panel.chats.toSeq():
@@ -2298,9 +2305,10 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
     return
   live.pumping = false
   let provider = live.session.provider
-  if not update.rateLimits.isEmpty and live.directory == panel.profileDirectory(
-    provider
-  ) and panel.rateLimits[provider].merge(update.rateLimits):
+  if not update.rateLimits.isEmpty and
+      panel.rateLimits.mgetOrPut((provider, live.directory), AgentRateLimits()).merge(
+        update.rateLimits
+      ):
     panel.syncRateMeters()
   if not live.running:
     panel.backgroundProgress(live, update)
@@ -2691,7 +2699,7 @@ proc performChatMenuAction*(
   of cmaCopyId:
     result = generalPasteboard().replaceWithPlainText(entry.id)
   of cmaCopyResumeCommand:
-    result = generalPasteboard().replaceWithPlainText(entry.key.resumeCommand())
+    result = generalPasteboard().replaceWithPlainText(panel.resumeCommand(entry.key))
   of cmaCopyTranscriptPath:
     result = generalPasteboard().replaceWithPlainText(entry.path)
   of cmaRevealTranscript:

@@ -129,6 +129,8 @@ the displayed chat in a Kosmo terminal tab with `claude --resume <id>` or
 `codex resume <id>`. Claude Code's `claude --resume` picker doesn't list
 chats that Kosmo started, but resuming by ID works. While the chat runs in
 the terminal, Kosmo follows its transcript and shows its progress.
+For a nondefault account, both **Continue in Terminal** and **Copy Resume
+Command** include the chat's `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
 
 ## Chat history menu
 
@@ -152,7 +154,8 @@ toolbar shows an account menu. Kosmo lists folders named `.codex-NAME` that
 contain `config.toml`, `auth.json` or `sessions`, and folders named
 `.claude-NAME` that contain `settings.json`, `.credentials.json` or
 `projects`. To add an account, sign in once from a terminal with the folder
-set, such as `CODEX_HOME=~/.codex-personal codex login`.
+set, such as `CODEX_HOME=~/.codex-personal codex login` or
+`CLAUDE_CONFIG_DIR=~/.claude-work claude`.
 
 Choosing an account lists its chats and starts new chats with it. Running
 chats keep the account they started with. Kosmo remembers the choice for
@@ -160,8 +163,8 @@ new Agent Sessions tabs in its settings.
 
 ## Usage limits
 
-Two small rings next to the chat settings show how much of the displayed
-client's five-hour and weekly limits remains, such as `5h 82%` and
+Two small rings to the left of the send controls show how much of the
+displayed client's five-hour and weekly limits remains, such as `5h 82%` and
 `wk 94%`. Hover over a ring to see when it resets. A ring turns orange
 at 25% and red at 10%.
 

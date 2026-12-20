@@ -174,6 +174,16 @@ func replyForm*(fields: openArray[(string, string)], text: string): string =
   pairs.add ("text", text)
   encodeQuery(pairs)
 
+func replyPosted*(status: int, location: string): bool =
+  ## Only a redirect to an item confirms a post. A session can expire
+  ## between fetching the form and submitting it.
+  if status notin [301, 302, 303]:
+    return
+  var target = location
+  target.removePrefix(HnUrl)
+  target.removePrefix("/")
+  target.startsWith("item?id=")
+
 func replyFailure*(html: string): string =
   ## Why Hacker News turned down a reply, from the page it answers with.
   if "too fast" in html.toLowerAscii():

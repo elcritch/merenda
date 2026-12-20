@@ -598,7 +598,11 @@ suite "Fixpoint reader interaction":
 
     browser.openReply("b")
     check box.editor.stringValue == "Not yet"
-    browser.setReplyPosting(true)
+    browser.postingReplies.incl "b"
+    browser.closeReply()
+    browser.openReply("b")
+    check not box.editor.editable()
+    check not box.post.enabled
     browser.replyDidFinish("b", story.id, "Hacker News did not take the reply.")
     check box.editor.editable()
     check "kept" in browser.status{}

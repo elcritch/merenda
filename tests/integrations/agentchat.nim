@@ -575,7 +575,8 @@ suite "Kosmo live chat":
       check menu.enabledTitles() ==
         @["Open", "End Background Work", "Copy Chat ID", "Copy Resume Command"]
       require panel.performChatMenuAction(codex, cmaCopyResumeCommand)
-      check generalPasteboard().plainText() == "codex resume codex-123"
+      check generalPasteboard().plainText() ==
+        "env CODEX_HOME=" & quoteShell(project / "codex") & " codex resume codex-123"
       check not panel.performChatMenuAction(codex, cmaStop)
       require panel.performChatMenuAction(codex, cmaEndBackgroundWork)
       when defined(posix):
@@ -652,14 +653,26 @@ suite "Kosmo live chat":
       check panel.weeklyMeter.label.text == "wk 94%"
       panel.layoutSubtreeIfNeeded()
       check panel.fiveHourMeter.frame.size.width > 0
+      check panel.composerLabel.frame.maxX <= panel.fiveHourMeter.frame.minX
       check panel.fiveHourMeter.frame.maxX <= panel.weeklyMeter.frame.minX
-      check panel.priorityButton.frame.maxX <= panel.fiveHourMeter.frame.minX
+      check panel.fiveHourMeter.frame.minY == panel.sendButton.frame.minY
+      check panel.weeklyMeter.frame.minY == panel.sendButton.frame.minY
+      check panel.weeklyMeter.frame.maxX <= panel.steerButton.frame.minX
+      # Switching profiles leaves the running chat on its original account.
+      let personal = project / "codex-personal"
+      createDir(personal)
+      panel.selectProfile(apCodex, personal)
+      check not panel.weeklyMeter.isHidden
+      check panel.weeklyMeter.label.text == "wk 94%"
       writeFile(project / "agent-finish", "")
       require panel.waitUntil(
         proc(): bool =
           panel.runningChats == 0
       )
       removeFile(project / "agent-finish")
+
+      panel.startNewChat(apCodex)
+      check panel.fiveHourMeter.isHidden and panel.weeklyMeter.isHidden
 
       # Claude Code reports one window at a time.
       panel.startNewChat(apClaude)
@@ -679,49 +692,78 @@ suite "Kosmo live chat":
       )
 
   test "an account folder lists its own chats and starts new chats with it":
-    withLocalClients:
-      let personal = project / "codex-personal"
-      for (home, id, text) in [
-        (project / "codex", "work-chat", "Work conversation"),
-        (personal, "personal-chat", "Personal conversation"),
-      ]:
-        createDir(home / "sessions")
-        writeFile(
-          home / "sessions" / id & ".jsonl",
-          $(%*{"type": "session_meta", "payload": {"id": id, "cwd": project}}) & "\n" &
-            $(
-              %*{
-                "type": "event_msg",
-                "payload": {"type": "user_message", "message": text},
-              }
-            ) & "\n",
+    for provider in AgentProvider:
+      withLocalClients:
+        let
+          client = (if provider == apClaude: "claude" else: "codex")
+          personal = project / (client & "-personal")
+        for (home, id, text) in [
+          (project / client, "work-chat", "Work conversation"),
+          (personal, "personal-chat", "Personal conversation"),
+        ]:
+          if provider == apClaude:
+            let folder = claudeProjectDirectory(project, home)
+            createDir(folder)
+            writeFile(
+              folder / id & ".jsonl",
+              $(
+                %*{
+                  "type": "user",
+                  "uuid": "u1",
+                  "sessionId": id,
+                  "cwd": project,
+                  "timestamp": "2026-12-03T11:02:39.465Z",
+                  "message": {"role": "user", "content": text},
+                }
+              ) & "\n",
+            )
+          else:
+            createDir(home / "sessions")
+            writeFile(
+              home / "sessions" / id & ".jsonl",
+              $(%*{"type": "session_meta", "payload": {"id": id, "cwd": project}}) & "\n" &
+                $(
+                  %*{
+                    "type": "event_msg",
+                    "payload": {"type": "user_message", "message": text},
+                  }
+                ) & "\n",
+            )
+        panel.refresh()
+        require panel.waitForAgentSessions()
+        check panel.chatList.entries.anyIt(it.id == "work-chat")
+        check not panel.chatList.entries.anyIt(it.id == "personal-chat")
+
+        var chosen: seq[(AgentProvider, string)]
+        panel.profileHandler = proc(provider: AgentProvider, directory: string) =
+          chosen.add (provider, directory)
+        panel.selectProfile(provider, personal)
+        check chosen == @[(provider, personal)]
+        check panel.profileDirectory(provider) == personal
+        require panel.waitUntil(
+          proc(): bool =
+            panel.chatList.entries.anyIt(it.id == "personal-chat")
         )
-      panel.refresh()
-      require panel.waitForAgentSessions()
-      check panel.chatList.entries.anyIt(it.id == "work-chat")
-      check not panel.chatList.entries.anyIt(it.id == "personal-chat")
+        check not panel.chatList.entries.anyIt(it.id == "work-chat")
 
-      var chosen: seq[(AgentProvider, string)]
-      panel.profileHandler = proc(provider: AgentProvider, directory: string) =
-        chosen.add (provider, directory)
-      panel.selectProfile(apCodex, personal)
-      check chosen == @[(apCodex, personal)]
-      check panel.profileDirectory(apCodex) == personal
-      require panel.waitUntil(
-        proc(): bool =
-          panel.chatList.entries.anyIt(it.id == "personal-chat")
-      )
-      check not panel.chatList.entries.anyIt(it.id == "work-chat")
-
-      writeFile(project / "agent-finish", "")
-      panel.startNewChat(apCodex)
-      panel.composer.stringValue = "initial"
-      require panel.sendMessage()
-      require panel.waitUntil(
-        proc(): bool =
-          panel.runningChats == 0
-      )
-      check parseFile(project / "request.json")["directory"].getStr() == personal
+        writeFile(project / "agent-finish", "")
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "initial"
+        require panel.sendMessage()
+        require panel.waitUntil(
+          proc(): bool =
+            panel.runningChats == 0
+        )
+        check parseFile(project / "request.json")["directory"].getStr() == personal
+        var resumed: string
+        panel.terminalHandler = proc(directory, command: string): bool =
+          resumed = command
+          true
+        require panel.continueInTerminal()
+        let variable = (if provider == apClaude: "CLAUDE_CONFIG_DIR" else: "CODEX_HOME")
+        check resumed ==
+          "env " & variable & "=" & quoteShell(personal) & " " &
+          panel.session.key.resumeCommand()
 
   test "another chat can be read while a local turn keeps running":
     for provider in AgentProvider:

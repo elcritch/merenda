@@ -113,7 +113,6 @@ type
     hint: Label
     post, cancel: Button
     parentId: string ## The comment answered, or empty while the box is closed.
-    posting: bool
     revealPending: bool ## Show the box and focus its editor once it is placed.
     returnsCursor: bool ## Put the reading cursor back on the comment after.
 
@@ -159,6 +158,7 @@ type
     reselectsComment: bool ## Select `selectedComment` again once the thread redraws.
     refreshesThread: bool ## Keep the reader's place when the thread next arrives.
     replyBox: HnReplyBox
+    postingReplies: HashSet[string] ## Parent IDs awaiting a post result.
     replyDrafts: Table[string, string] ## Unposted replies, by the comment they answer.
 
   HnLinkHandler = ref object of Responder
@@ -356,6 +356,7 @@ proc readVotes(browser: FixpointApp, html: string) =
     return
   if html.signedInUser().len == 0:
     browser.account.logOut()
+    browser.postingReplies.clear()
     browser.account.cancelPage(browser.frontPageRequest)
     browser.frontPageRequest = 0
     browser.votes.clear()
@@ -710,6 +711,7 @@ proc showLogin(browser: FixpointApp) =
 proc toggleLogin(browser: FixpointApp) =
   if browser.account.signedIn:
     browser.account.logOut()
+    browser.postingReplies.clear()
     browser.votes.clear()
     browser.user <- ""
     browser.karma <- ""
@@ -845,9 +847,10 @@ proc closeReply(browser: FixpointApp) =
     browser.reselectsComment = true
   browser.renderThread(keepPlace = true)
 
-proc setReplyPosting(browser: FixpointApp, posting: bool) =
-  let box = browser.replyBox
-  box.posting = posting
+proc syncReplyPosting(browser: FixpointApp) =
+  let
+    box = browser.replyBox
+    posting = box.parentId in browser.postingReplies
   box.editor.editable = not posting
   box.post.enabled = not posting
   box.post.title = (if posting: "Posting…" else: "Reply")
@@ -872,7 +875,7 @@ proc openReply(browser: FixpointApp, id: string) =
     box.returnsCursor = browser.selectedComment == id
     box.editor.stringValue = browser.replyDrafts.getOrDefault(id)
     box.editor.accessibilityLabel = "Reply to " & browser.thread[parentIndex].user
-    browser.setReplyPosting(false)
+    browser.syncReplyPosting()
     # The box goes under the comment's text, which a folded comment hides.
     browser.collapsed.excl id
     box.setHiddenFromLayout(true)
@@ -886,23 +889,25 @@ proc postReply(browser: FixpointApp) =
   ## Post what the reply box holds. It stays open, holding the reply, until
   ## Hacker News takes it.
   let box = browser.replyBox
-  if box.parentId.len == 0 or box.posting:
+  if box.parentId.len == 0 or box.parentId in browser.postingReplies:
     return
   let text = box.editor.stringValue.strip()
   if text.len == 0:
     browser.status <- "Write a reply first."
     return
   browser.replyDrafts[box.parentId] = text
-  browser.setReplyPosting(true)
+  browser.postingReplies.incl box.parentId
+  browser.syncReplyPosting()
   browser.status <- "Posting reply…"
   browser.account.reply(box.parentId, browser.threadStoryId, text)
 
 proc replyDidFinish(browser: FixpointApp, parentId, storyId, error: string) {.slot.} =
+  browser.postingReplies.excl parentId
   let box = browser.replyBox
   if error.len > 0:
     browser.status <- error & " The reply is kept for the next try."
     if box.parentId == parentId:
-      browser.setReplyPosting(false)
+      browser.syncReplyPosting()
     return
   if box.parentId == parentId:
     box.editor.stringValue = ""

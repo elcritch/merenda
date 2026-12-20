@@ -293,6 +293,11 @@ suite "Hacker News account":
       "parent=22&goto=item%3Fid%3D11%2322&hmac=a1%26b2&text=Yes+%26+no%0Amaybe"
     # A login page in place of the reply page offers no form.
     check "<form action=\"login\" method=\"post\"></form>".replyFormFields().len == 0
+    check replyPosted(302, "item?id=11#22")
+    check replyPosted(303, HnUrl & "item?id=11")
+    check not replyPosted(302, "/login?goto=item?id=11")
+    check not replyPosted(302, HnUrl & "login")
+    check not replyPosted(302, "")
     check "too fast" in "<html>You're posting too fast.</html>".replyFailure()
 
   test "keeps blank lines for a reply under the comment answered":
