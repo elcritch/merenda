@@ -1,5 +1,6 @@
 import std/[os, tempfiles, unittest]
 import merenda/services/agentsessions/[profiles, types]
+import merenda/services/remote/sshconfig
 
 suite "Agent profiles":
   test "configured client folders in the home become named profiles":
@@ -40,3 +41,26 @@ suite "Agent profiles":
     let profiles = agentProfiles(apCodex, home, current = elsewhere)
     check profiles[0].directory == elsewhere and profiles[0].name == "codex-team"
     check profiles.len == 4
+
+  test "SSH host discovery reads literal aliases and follows includes without executing configuration":
+    let home = createTempDir("kosmo-ssh-", "")
+    defer:
+      removeDir(home)
+    let folder = home / ".ssh"
+    check configuredSshHosts(home).len == 0
+    createDir(folder / "hosts")
+    writeFile(
+      folder / "config",
+      """
+# Host disabled
+  hOsT = work "builder" *.example !dev -bad worker? # skip me
+  HostName real.example
+  ProxyCommand ssh jump
+  Include hosts/*.conf missing.conf
+  Match exec "false"
+  Host *
+""",
+    )
+    writeFile(folder / "hosts/a.conf", "Host WORK sandbox\nInclude config\n")
+    writeFile(folder / "hosts/ignored", "Host unused\n")
+    check configuredSshHosts(home) == @["builder", "sandbox", "work"]

@@ -46,14 +46,33 @@ type KosmoConfig* = object ## User choices persisted by the standalone editor.
     ## Horizontal spacing in points for each file-tree level; zero removes indentation.
   justifyMarkdown*: bool
     ## Justify Markdown paragraphs with optimal (Knuth-Plass) line breaking.
-  remoteProjects*: Table[string, RemoteProject]
-    ## Last SSH destination for each local root.
+  remoteProjects*: Table[string, seq[RemoteProject]]
+    ## Recent SSH projects per local workspace, newest first.
   agentCodexHome*: string
     ## Codex account folder for Agent session tabs, such as `~/.codex-personal`;
     ## empty uses `CODEX_HOME` or `~/.codex`.
   agentClaudeDirectory*: string
     ## Claude Code account folder for Agent session tabs; empty uses
     ## `CLAUDE_CONFIG_DIR` or `~/.claude`.
+
+const RecentRemoteProjectLimit* = 10
+
+proc recordRemoteProject*(
+    config: var KosmoConfig, root: string, project: RemoteProject, remember = true
+) =
+  ## A mode change updates the entry for that host and folder.
+  var recent = config.remoteProjects.getOrDefault(root)
+  for i in countdown(recent.high, 0):
+    if recent[i].host == project.host and recent[i].path == project.path:
+      recent.delete(i)
+  if remember:
+    recent.insert(project, 0)
+  if recent.len > RecentRemoteProjectLimit:
+    recent.setLen(RecentRemoteProjectLimit)
+  if recent.len > 0:
+    config.remoteProjects[root] = move recent
+  else:
+    config.remoteProjects.del(root)
 
 proc defaultKosmoConfigPath*(): string =
   ## Return the standalone editor's JSON configuration file path.
@@ -69,6 +88,12 @@ proc loadKosmoConfig*(path: string): KosmoConfig =
     let node = parseJson(readFile(path))
     if node.kind == JObject and node.hasKey("nimdexStopped"):
       node.delete("nimdexStopped")
+    # Older builds saved one destination per workspace.
+    let projects = node{"remoteProjects"}
+    if not projects.isNil and projects.kind == JObject:
+      for value in projects.fields.mvalues:
+        if value.kind == JObject:
+          value = %*[value]
     config.fromJson(node, Joptions(allowMissingKeys: true))
     result = config
   except CatchableError:

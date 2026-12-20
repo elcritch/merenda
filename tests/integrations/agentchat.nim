@@ -1238,12 +1238,12 @@ when defined(posix):
         removeDir(project)
       writeFile(project / "agent-test-project", project)
       let ssh = project / "ssh"
-      let helper = project / ".local/bin/kosmo-agent-helper"
+      let helper = project / ".local/bin/kosmo-remote"
       createDir(helper.parentDir())
       writeFile(
         helper,
         "#!/bin/sh\nexec " & quoteShell(getAppFilename()) &
-          " --test-agent-helper \"$@\"\n",
+          " --test-kosmo-remote \"$@\"\n",
       )
       setFilePermissions(helper, {fpUserRead, fpUserWrite, fpUserExec})
       writeFile(

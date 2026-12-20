@@ -1,9 +1,9 @@
 ## Run a foreground project service under the test's ownership. The SSH
 ## substitute exercises the production relay, handshake and direct fallback.
 import std/[net, os]
-import ../../../apps/kosmo_agent_helper/kosmo_agent_helper
+import ../../../apps/kosmo_remote/kosmo_remote
 
-if paramCount() > 0 and paramStr(1) in ["--test-agent-service", "--test-agent-helper"]:
+if paramCount() > 0 and paramStr(1) in ["--test-agent-service", "--test-kosmo-remote"]:
   let
     project = paramStr(paramCount())
     programs = [getAppFilename(), getAppFilename()]

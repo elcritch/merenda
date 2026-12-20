@@ -78,13 +78,7 @@ suite "Agent sessions":
     check not panel.openLink(AgentPromptLinkPrefix & "2")
 
   test "New chat stays in the toolbar when the history is hidden":
-    var requestedHost = false
-    let panel = newKosmoAgentPanel(
-      "/work",
-      reads = false,
-      connectHandler = proc() =
-        requestedHost = true,
-    )
+    let panel = newKosmoAgentPanel("/work", reads = false)
     defer:
       panel.close()
     let button = panel.newChatButton
@@ -106,13 +100,57 @@ suite "Agent sessions":
     panel.selectProvider(afCodex)
     var agents: set[AgentProvider]
     for item in panel.profileButton.menu().items():
-      if item.title() == "Connect via SSH…":
-        require item.perform(panel)
       for provider in AgentProvider:
         if item.title().startsWith($provider & " · "):
           agents.incl provider
     check agents == {apClaude, apCodex}
-    check requestedHost
+
+  test "the agent menu refreshes SSH destinations without selecting a host":
+    let project = RemoteProject(host: "work", path: "~/My Project", direct: true)
+    var
+      choices = AgentDestinations(
+        hosts: @["work", "other"], recent: @[project], connected: @[project]
+      )
+      requests: seq[RemoteProject]
+      picker: AgentRemotePicker
+    picker.destinations = proc(): AgentDestinations =
+      choices
+    picker.select = proc(project: RemoteProject) =
+      requests.add project
+    picker.clearHistory = proc() =
+      choices.recent.setLen(0)
+    let panel = newKosmoAgentPanel("/work", reads = false, remotePicker = picker)
+    defer:
+      panel.close()
+    let menu = panel.profileButton.menu()
+    proc find(title: string): MenuItem =
+      for item in menu.items():
+        if item.title() == title:
+          return item
+
+    menu.open()
+    menu.update()
+    menu.close()
+    check requests.len == 0
+    require not find("SSH Hosts").isNil
+    require not find("Recent Remote Projects").isNil
+    let hosts = find("SSH Hosts").submenu()
+    let recent = find("Recent Remote Projects").submenu()
+    require hosts.len == 2 and recent.len == 3
+    check hosts[0].title() == "● work…"
+    check hosts[1].title() == "○ other…"
+    check recent[0].title() == "● work · ~/My Project"
+    require hosts[1].perform(panel)
+    require recent[0].perform(panel)
+    require find("Connect via SSH…").perform(panel)
+    check requests == @[RemoteProject(host: "other"), project, RemoteProject()]
+    require recent[2].perform(panel)
+    choices.hosts = @["new"]
+    menu.open()
+    menu.close()
+    check find("Recent Remote Projects").isNil
+    check find("SSH Hosts").submenu()[0].title() == "○ new…"
+    check requests.len == 3
 
   test "dragging the history split resizes the transcript and composer together":
     let

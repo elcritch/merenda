@@ -273,12 +273,9 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
         # The SSH host only needs the standalone helper, without the GUI library.
         var helperFlags = flags
         helperFlags.add [
-          "--nimcache:" & cacheDir & "-agent-helper",
-          "--out:" & (buildDir / "kosmo-agent-helper"),
+          "--nimcache:" & cacheDir & "-remote", "--out:" & (buildDir / "kosmo-remote")
         ]
-        helperFlags.add [
-          "--debugger:off", "apps/kosmo_agent_helper/kosmo_agent_helper.nim"
-        ]
+        helperFlags.add ["--debugger:off", "apps/kosmo_remote/kosmo_remote.nim"]
         run("nim", helperFlags)
     if app.command == "kosmo" or not defined(freebsd):
       flags.add "--debugger:native"

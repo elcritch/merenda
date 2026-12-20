@@ -1,7 +1,7 @@
 ## SSH entry point. The relay owns only the SSH pipes. A private Unix socket
 ## keeps the project service independent of individual SSH connections.
 when not defined(posix):
-  {.error: "kosmo-agent-helper requires a POSIX host".}
+  {.error: "kosmo-remote requires a POSIX host".}
 
 import std/[monotimes, nativesockets, net, os, posix, sha1, times]
 import merenda/services/remote/projects
@@ -174,8 +174,7 @@ proc runHelper*(
 ) =
   discard posix.signal(SIGPIPE, SIG_IGN)
   if args.len != 2 or args[0] notin ["--direct", "--connect"]:
-    raise
-      newException(ValueError, "Usage: kosmo-agent-helper --connect|--direct PROJECT")
+    raise newException(ValueError, "Usage: kosmo-remote --connect|--direct PROJECT")
   let project = absolutePath(args[1].expandTilde()).normalizedPath()
   if not dirExists(project):
     raise newException(IOError, "Missing remote folder: " & project)

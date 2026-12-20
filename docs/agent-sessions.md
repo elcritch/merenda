@@ -11,13 +11,25 @@ open that root's tab directly.
 
 ## Chats over SSH
 
-On macOS and Linux, open the agent and profile menu and choose **Connect via
-SSH…**. Enter an SSH alias or `user@host` and an existing folder on that host,
-such as `~/src/merenda`. Use an alias in `~/.ssh/config` for custom ports,
-keys or jump hosts. Kosmo can remember the destination and connection
-preference for the local workspace. It opens a separate tab labeled with
-the host. Choose a remote agent and profile, then click **New** or open an
-existing conversation.
+On macOS and Linux, open the agent and profile menu.
+
+- **SSH Hosts** lists named `Host` aliases from `~/.ssh/config` and local
+  `Include` files. Choose an alias, enter an existing folder such as
+  `~/src/merenda`, then click **Connect**.
+- **Connect via SSH…** lets you enter an alias or `user@host` manually.
+- **Recent Remote Projects** reopens a host and folder with the saved
+  connection preference. Kosmo remembers up to ten successful connections
+  per local workspace. Uncheck **Remember this destination for this workspace**
+  to omit that project, or choose **Clear Recent Projects** to forget the
+  workspace's list.
+
+Opening the menu never contacts hosts or runs SSH commands. Kosmo skips
+wildcard and negated patterns. A filled circle (●) means a tab in this
+window is connected. A hollow circle (○) means there is no such connection.
+It says nothing about whether the host is reachable.
+
+Kosmo opens a separate tab labeled with the host. Choose a remote agent
+and profile, then click **New** or open an existing conversation.
 
 ### Prepare the host
 
@@ -28,16 +40,16 @@ existing conversation.
    uses that machine's profiles, tools, working directory and transcripts.
    Kosmo adds `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` to
    the noninteractive SSH command's search path.
-3. Extract `kosmo-agent-helper` from the Kosmo archive matching the **host's**
+3. Extract `kosmo-remote` from the Kosmo archive matching the **host's**
    OS and CPU. Run the following on the host from the extracted directory.
 
    ```sh
    mkdir -p ~/.local/bin
-   install -m 755 kosmo-agent-helper ~/.local/bin/
+   install -m 755 kosmo-remote ~/.local/bin/
    ```
 
    To build it from a checkout with Atlas dependencies installed, run
-   `nim c --out:kosmo-agent-helper apps/kosmo_agent_helper/kosmo_agent_helper.nim`
+   `nim c --out:kosmo-remote apps/kosmo_remote/kosmo_remote.nim`
    before installing. Use the same version as the desktop.
 
 ### Disconnecting and reconnecting

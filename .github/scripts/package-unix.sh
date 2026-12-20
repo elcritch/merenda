@@ -12,7 +12,7 @@ case "$2" in
 esac
 binaries=(kosmo fixpoint yoggy libmerenda_nimkit.so)
 if [[ $1 == linux ]]; then
-  binaries+=(kosmo-agent-helper)
+  binaries+=(kosmo-remote)
 fi
 for file in "${binaries[@]}"; do
   file -b "$stage/$file" | grep -E "$arch"

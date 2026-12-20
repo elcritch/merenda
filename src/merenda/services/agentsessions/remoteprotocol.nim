@@ -1,4 +1,4 @@
-## Value representations exchanged with kosmo-agent-helper. Keep the
+## Value representations exchanged with kosmo-remote. Keep the
 ## immutable transcript containers and process handles local to each end.
 import std/[json, jsonutils, times]
 import ./[types, profiles, models, ratelimits, livechat]
@@ -100,8 +100,7 @@ proc decodeEvent(connection: ProjectConnection, event: JsonNode): RemoteAgentEve
     raise newException(IOError, event["message"].getStr())
   if connection.mode == connecting:
     if operation != "hello" or event["version"].getInt() != ProtocolVersion:
-      raise
-        newException(IOError, "Update kosmo-agent-helper on " & connection.project.host)
+      raise newException(IOError, "Update kosmo-remote on " & connection.project.host)
     let hello = event["welcome"].jsonTo(RemoteWelcome)
     connection.mode = (if hello.persistent: persistent else: direct)
     connection.diagnostic = hello.reason

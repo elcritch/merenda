@@ -115,8 +115,7 @@ proc connect*(connection: ProjectConnection) =
       let
         mode = (if project.direct: "--direct" else: "--connect")
         command =
-          RemotePath & "exec kosmo-agent-helper " & mode & " " &
-          quoteShellPosix(project.path)
+          RemotePath & "exec kosmo-remote " & mode & " " & quoteShellPosix(project.path)
       connection.process = startBackgroundProcess(
         "ssh",
         [
@@ -160,7 +159,7 @@ proc receive*(connection: ProjectConnection): seq[JsonNode] =
         if connection.diagnostic.len > 4096:
           connection.diagnostic = connection.diagnostic[^4096 .. ^1]
       if connection.mode == connecting and getMonoTime() >= connection.deadline:
-        raise newException(IOError, "Timed out waiting for kosmo-agent-helper")
+        raise newException(IOError, "Timed out waiting for kosmo-remote")
       result = connection.stream.pump(child.outputHandle(), child.inputHandle())
     except CatchableError as error:
       if connection.mode != connecting or connection.diagnostic.len == 0:

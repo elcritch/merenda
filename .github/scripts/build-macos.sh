@@ -31,7 +31,7 @@ version="${KOSMO_RELEASE_VERSION#v}"
 mkdir -p "$app/MacOS" "$app/Frameworks" "$app/Resources/text-library-licenses"
 mv build/release/{Fixpoint.app,Yoggy.app} "$stage/"
 mv build/release/kosmo "$app/MacOS/"
-mv build/release/kosmo-agent-helper "$stage/"
+mv build/release/kosmo-remote "$stage/"
 cp build/libmerenda_nimkit.dylib "$stage/"
 cp build/libmerenda_nimkit.dylib "$app/Frameworks/"
 cp packaging/macos/Info.plist "$app/Info.plist"
@@ -63,19 +63,19 @@ for binary in "$app/MacOS/kosmo" \
 done
 nm "$app/MacOS/kosmo" |
   awk '$NF == "_backtrace_create_state" { found = 1 } END { exit !found }'
-for binary in "$stage/kosmo-agent-helper" "$stage"/*.app/Contents/MacOS/* "$stage"/*.app/Contents/Frameworks/*.dylib "$stage"/*.dylib; do
+for binary in "$stage/kosmo-remote" "$stage"/*.app/Contents/MacOS/* "$stage"/*.app/Contents/Frameworks/*.dylib "$stage"/*.dylib; do
   if [[ -f $binary ]]; then
     xcrun lipo "$binary" -verify_arch "$arch"
   fi
 done
 
 if [[ $NOTARIZE_MACOS == true ]]; then
-  for item in "$stage/kosmo-agent-helper" "$stage"/*.dylib "$stage"/*.app/Contents/Frameworks/*.dylib "$stage"/*.app; do
+  for item in "$stage/kosmo-remote" "$stage"/*.dylib "$stage"/*.app/Contents/Frameworks/*.dylib "$stage"/*.app; do
     codesign --force --options runtime --timestamp --sign "$KOSMO_SIGNING_IDENTITY" "$item"
     codesign --verify --deep --strict --verbose=2 "$item"
   done
 else
-  codesign --force --sign - "$stage/kosmo-agent-helper"
+  codesign --force --sign - "$stage/kosmo-remote"
   codesign --force --sign - "$stage/libmerenda_nimkit.dylib"
   codesign --force --sign - "$app/Frameworks/libmerenda_nimkit.dylib"
   codesign --force --options runtime --sign - \

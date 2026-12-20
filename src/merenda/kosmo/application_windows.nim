@@ -1584,16 +1584,47 @@ proc openAgentSessions(
   path: string,
   filter: Option[AgentFilter],
   remote = RemoteProject(),
+  remember = true,
 ): bool
 
-proc connectAgentProject(frontend: KosmoApplication, root: string) =
-  var previous: RemoteProject
+proc trackRemoteProject(
+    frontend: KosmoApplication,
+    panel: KosmoAgentPanel,
+    root: string,
+    project: RemoteProject,
+    remember: bool,
+) =
+  if frontend.xWindowManager.isNil:
+    return
+  let owner = frontend.xWindowManager
+  let record = proc() =
+    if not owner.isNil:
+      let manager = owner{}
+      manager.config.recordRemoteProject(root, project, remember)
+      discard manager.config.saveKosmoConfig(manager.configPath)
+  panel.onRemoteReady = nil
+  if not remember or panel.remoteConnection.mode in {persistent, direct}:
+    record()
+  else:
+    # Failed connections must not displace a working entry.
+    panel.onRemoteReady = record
+
+proc connectAgentProject(
+    frontend: KosmoApplication, root: string, choice: RemoteProject
+) =
+  if choice.path.len > 0:
+    discard frontend.openAgentSessions(root, none(AgentFilter), choice)
+    return
+  var previous = choice
   if not frontend.xWindowManager.isNil:
-    previous = frontend.xWindowManager{}.config.remoteProjects.getOrDefault(root)
+    for project in frontend.xWindowManager{}.config.remoteProjects.getOrDefault(root):
+      if choice.host.len == 0 or project.host == choice.host:
+        previous = project
+        break
   let
     alert = nimkit.newAlert(
       "Connect via SSH",
-      "Open a remote agent tab. The host needs kosmo-agent-helper and a signed-in agent.",
+      "Open a remote agent tab. The host needs kosmo-remote and a signed-in agent.",
       buttons = ["Cancel", "Connect"],
     )
     rows = nimkit.newStackView(nimkit.laVertical)
@@ -1628,7 +1659,7 @@ proc connectAgentProject(frontend: KosmoApplication, root: string) =
   alert.window.frame =
     nimkit.rect(alert.window.frame().origin, nimkit.initSize(500, 186 + height))
   discard alert.rebuildAlertView()
-  discard alert.window.makeFirstResponder(host)
+  discard alert.window.makeFirstResponder(if choice.host.len > 0: folder else: host)
   if frontend.application.runModal(alert) != alert.buttonResponse(1):
     return
   let target = RemoteProject(
@@ -1641,20 +1672,41 @@ proc connectAgentProject(frontend: KosmoApplication, root: string) =
       "Could not connect", "Enter an SSH host and a remote project folder."
     )
     return
-  if not frontend.xWindowManager.isNil:
-    let manager = frontend.xWindowManager{}
-    if remember.state == nimkit.bsOn:
-      manager.config.remoteProjects[root] = target
-    else:
-      manager.config.remoteProjects.del(root)
-    discard manager.config.saveKosmoConfig(manager.configPath)
-  discard frontend.openAgentSessions(root, none(AgentFilter), target)
+  discard frontend.openAgentSessions(
+    root, none(AgentFilter), target, remember.state == nimkit.bsOn
+  )
+
+proc agentRemotePicker(frontend: KosmoApplication, root: string): AgentRemotePicker =
+  when defined(posix):
+    let owner = frontend.xWindowLifecycle.frontend
+    result.destinations = proc(): AgentDestinations =
+      if owner.isNil:
+        return
+      result.hosts = configuredSshHosts()
+      let frontend = owner{}
+      if not frontend.xWindowManager.isNil:
+        result.recent =
+          frontend.xWindowManager{}.config.remoteProjects.getOrDefault(root)
+      # Connection indicators reflect open tabs only. Never probe an alias.
+      for (_, _, panel) in frontend.agentDocuments():
+        let remote = panel.remoteConnection
+        if not remote.isNil and remote.mode in {persistent, direct}:
+          result.connected.add remote.project
+    result.select = proc(project: RemoteProject) =
+      if not owner.isNil:
+        owner{}.connectAgentProject(root, project)
+    result.clearHistory = proc() =
+      if not owner.isNil and not owner{}.xWindowManager.isNil:
+        let manager = owner{}.xWindowManager{}
+        manager.config.remoteProjects.del(root)
+        discard manager.config.saveKosmoConfig(manager.configPath)
 
 proc openAgentSessions(
     frontend: KosmoApplication,
     path: string,
     filter: Option[AgentFilter],
     remote: RemoteProject,
+    remember: bool,
 ): bool =
   ## Show the prompts and edits of a project's agent sessions.
   if frontend.isNil or frontend.dockController.isNil:
@@ -1673,6 +1725,8 @@ proc openAgentSessions(
     let document = group.documentForIdentifier(identifier)
     if not document.isNil and not group.window.isNil and not group.window.isClosed():
       let panel = KosmoAgentPanel(document.contentView)
+      if isRemote:
+        frontend.trackRemoteProject(panel, root, remote, remember)
       if isRemote and panel.remoteConnection.mode == disconnected:
         panel.remoteConnection.project = remote
         panel.reconnect()
@@ -1696,11 +1750,6 @@ proc openAgentSessions(
       if chosen.len > 0 and dirExists(chosen):
         directories[provider] = chosen
   let weakFrontend = frontend.xWindowLifecycle.frontend
-  var connectHandler: proc() {.closure.}
-  when defined(posix):
-    connectHandler = proc() =
-      if not weakFrontend.isNil:
-        weakFrontend{}.connectAgentProject(root)
   let panel = newKosmoAgentPanel(
     (if isRemote: remote.path else: root),
     group.pane.markdownControls.markdownPresentationStyle(KosmoThemeTarget.Markdown),
@@ -1708,8 +1757,10 @@ proc openAgentSessions(
     codexDirectory = directories[apCodex],
     filter = filter.get(afAll),
     remote = remote,
-    connectHandler = connectHandler,
+    remotePicker = frontend.agentRemotePicker(root),
   )
+  if isRemote:
+    frontend.trackRemoteProject(panel, root, remote, remember)
   panel.markdownView.matterGrammarSources = controller.editor.viewerGrammarSources()
   let document = newKosmoPaneDocument(
     identifier,

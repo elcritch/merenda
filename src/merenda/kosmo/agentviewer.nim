@@ -56,7 +56,7 @@ type
   ChatPane = ref object of View
     panel: BackRef[KosmoAgentPanel]
 
-  AgentLinkDelegate = ref object of DynamicAgent
+  AgentPanelDelegate = ref object of DynamicAgent
     panel: BackRef[KosmoAgentPanel]
 
   AgentDiffHandler* = proc(title, rootPath, patch: string): bool {.closure.}
@@ -68,6 +68,15 @@ type
 
   AgentTerminalHandler* = proc(directory, command: string): bool {.closure.}
     ## Run a command in a new terminal tab.
+
+  AgentDestinations* = object
+    hosts*: seq[string]
+    recent*, connected*: seq[RemoteProject]
+
+  AgentRemotePicker* = object
+    destinations*: proc(): AgentDestinations {.closure.}
+    select*: proc(project: RemoteProject) {.closure.}
+    clearHistory*: proc() {.closure.}
 
   AgentProfileHandler* = proc(provider: AgentProvider, directory: string) {.closure.}
     ## Remember the account folder the person chose for a client.
@@ -131,7 +140,8 @@ type
     composerLabel: Label
     client: AgentSessionClient
     remoteProfiles: seq[AgentProfile]
-    connectHandler: proc() {.closure.}
+    remotePicker: AgentRemotePicker
+    onRemoteReady*: proc() {.closure.}
     connectionStatus: string
     composingNew: bool
     liveStatus*: string
@@ -200,7 +210,7 @@ proc sendNext(panel: KosmoAgentPanel)
 proc syncPending(panel: KosmoAgentPanel)
 proc syncActivity(panel: KosmoAgentPanel)
 proc syncSettings(panel: KosmoAgentPanel)
-proc syncProfiles(panel: KosmoAgentPanel)
+proc syncProfiles(panel: KosmoAgentPanel, destinations = AgentDestinations())
 proc pollRemote(panel: KosmoAgentPanel)
 proc reconnect*(panel: KosmoAgentPanel)
 
@@ -1820,7 +1830,8 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
     panel.client.events.disconnect(transcriptsChecked, panel)
     panel.client.close()
   panel.expanded.clear()
-  panel.connectHandler = nil
+  panel.remotePicker = AgentRemotePicker()
+  panel.onRemoteReady = nil
   panel.diffHandler = nil
   panel.openFileHandler = nil
   panel.webLinkHandler = nil
@@ -1919,7 +1930,7 @@ protocol AgentToolbarFocus of ToolbarFocusProtocol:
 
 protocol AgentLinks of TextViewDelegateProtocol:
   method tvClickedLink(
-      delegate: AgentLinkDelegate, textView: TextView, link: string, range: TextRange
+      delegate: AgentPanelDelegate, textView: TextView, link: string, range: TextRange
   ): bool =
     if not delegate.panel.isNil:
       return delegate.panel{}.openLink(link)
@@ -2168,7 +2179,66 @@ proc displayedPath(directory: string): string =
 
 proc selectProfile*(panel: KosmoAgentPanel, provider: AgentProvider, directory: string)
 
-proc syncProfiles(panel: KosmoAgentPanel) =
+proc addDestination(
+    menu: Menu, panel: KosmoAgentPanel, label: string, project: RemoteProject
+) =
+  let item = newMenuItem(label, actionSelector(sig"kosmo.connectAgentHost"))
+  item.validates = false
+  item.target = newActionTarget(item.action, panel, project) do(
+    panel: KosmoAgentPanel, destination: RemoteProject, sender: DynamicAgent
+  ):
+    if not panel.remotePicker.select.isNil:
+      panel.remotePicker.select(destination)
+  discard menu.add(item)
+
+proc addRemoteProjects(
+    menu: Menu, panel: KosmoAgentPanel, destinations: AgentDestinations
+) =
+  if menu.len > 0:
+    menu.addSeparator()
+  if destinations.recent.len > 0:
+    let item = newMenuItem("Recent Remote Projects")
+    let recent = newMenu(item.title())
+    for project in destinations.recent:
+      let connected = destinations.connected.anyIt(
+        it.host == project.host and it.path == project.path
+      )
+      let label =
+        (if connected: "● " else: "○ ") & project.host & " · " & project.path
+      recent.addDestination(panel, label, project)
+    if not panel.remotePicker.clearHistory.isNil:
+      recent.addSeparator()
+      let clear = newMenuItem(
+        "Clear Recent Projects", actionSelector(sig"kosmo.clearRemoteProjects")
+      )
+      clear.validates = false
+      clear.target = newActionTarget(clear.action, panel) do(
+        panel: KosmoAgentPanel, sender: DynamicAgent
+      ):
+        if not panel.remotePicker.clearHistory.isNil:
+          panel.remotePicker.clearHistory()
+      discard recent.add(clear)
+    item.submenu = recent
+    discard menu.add(item)
+  if destinations.hosts.len > 0:
+    let item = newMenuItem("SSH Hosts")
+    let hosts = newMenu(item.title())
+    for host in destinations.hosts:
+      let connected = destinations.connected.anyIt(it.host == host)
+      let label = (if connected: "● " else: "○ ") & host & "…"
+      hosts.addDestination(panel, label, RemoteProject(host: host))
+    item.submenu = hosts
+    discard menu.add(item)
+  menu.addDestination(panel, "Connect via SSH…", RemoteProject())
+
+protocol AgentProfileMenu of MenuDelegateProtocol:
+  method menuWillOpen(delegate: AgentPanelDelegate, menu: DynamicAgent) =
+    if not delegate.panel.isNil:
+      let panel = delegate.panel{}
+      if not panel.remotePicker.destinations.isNil:
+        panel.syncProfiles(panel.remotePicker.destinations())
+
+proc syncProfiles(panel: KosmoAgentPanel, destinations: AgentDestinations) =
   ## History filters never restrict which client can start a new chat.
   let button = panel.profileButton
   let menu = button.menu()
@@ -2204,18 +2274,8 @@ proc syncProfiles(panel: KosmoAgentPanel) =
       ):
         panel.selectProfile(context.provider, context.directory)
       discard menu.add(item)
-  if not panel.connectHandler.isNil:
-    if menu.len > 0:
-      menu.addSeparator()
-    let item =
-      newMenuItem("Connect via SSH…", actionSelector(sig"kosmo.connectAgentHost"))
-    item.validates = false
-    item.target = newActionTarget(item.action, panel) do(
-      panel: KosmoAgentPanel, sender: DynamicAgent
-    ):
-      if not panel.connectHandler.isNil:
-        panel.connectHandler()
-    discard menu.add(item)
+  if not panel.remotePicker.select.isNil:
+    menu.addRemoteProjects(panel, destinations)
 
 proc selectProfile*(
     panel: KosmoAgentPanel, provider: AgentProvider, directory: string
@@ -2565,6 +2625,9 @@ proc welcome(panel: KosmoAgentPanel, hello: RemoteWelcome) =
   panel.query.codexDirectory = hello.directories[apCodex]
   panel.query.claudeDirectory = hello.directories[apClaude]
   panel.remoteProfiles = hello.profiles
+  if not panel.onRemoteReady.isNil:
+    let ready = move panel.onRemoteReady
+    ready()
   panel.syncProfiles()
   panel.chats.setLen(0)
   for state in hello.chats:
@@ -2921,7 +2984,7 @@ proc newKosmoAgentPanel*(
     filter = afAll,
     programs: array[AgentProvider, string] = default(array[AgentProvider, string]),
     remote = RemoteProject(),
-    connectHandler: proc() {.closure.} = nil,
+    remotePicker = AgentRemotePicker(),
 ): KosmoAgentPanel =
   ## Show the agent sessions recorded for `projectPath`. With `reads`
   ## disabled, the panel only displays sessions passed to `applySessions`.
@@ -2962,7 +3025,7 @@ proc newKosmoAgentPanel*(
     refreshButton: newViewerRefreshButton("Refresh chats"),
     workingIndicator: newChatSpinner("kosmo.agent.working"),
     projectPath: projectPath,
-    connectHandler: connectHandler,
+    remotePicker: remotePicker,
     loading: reads,
     switchingChat: reads,
     menuDirty: true,
@@ -3144,8 +3207,10 @@ proc newKosmoAgentPanel*(
   result.filterButton.accessibilityIdentifier = "kosmo.agent.filter"
   for choice in AgentFilter:
     discard result.filterButton.menu().add(newFilterItem(weakPanel, choice))
-  let linkDelegate = AgentLinkDelegate(panel: weakPanel)
+  let linkDelegate = AgentPanelDelegate(panel: weakPanel)
   discard linkDelegate.withProtocol(AgentLinks)
+  discard linkDelegate.withProtocol(AgentProfileMenu)
+  result.profileButton.menu().delegate = linkDelegate
   result.markdownView.textView().delegate = linkDelegate
   result.search = newKosmoViewerSearch(result, "Agent session")
   result.markdownView.connect(markdownDidFinishParsing, result, parsingFinished)

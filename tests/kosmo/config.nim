@@ -363,7 +363,7 @@ suite "Kosmo configuration":
         merendaAutoSaveDefaults: true,
         fileTreeIndentation: 8.0'f32,
         remoteProjects: {
-          root: RemoteProject(host: "work", path: "~/My Project", direct: true)
+          root: @[RemoteProject(host: "work", path: "~/My Project", direct: true)]
         }.toTable(),
         terminalInput: "raw",
       )
@@ -387,8 +387,33 @@ suite "Kosmo configuration":
     check node["merendaAutoSaveDefaults"].getBool()
     check node["fileTreeIndentation"].getFloat() == float(config.fileTreeIndentation)
     check node["terminalInput"].getStr() == "raw"
-    check node["remoteProjects"][root]["host"].getStr() == "work"
+    check node["remoteProjects"][root][0]["host"].getStr() == "work"
     check loadKosmoConfig(path) == config
+
+  test "SSH project history upgrades a single destination and remembers folders per workspace":
+    let root = createTempDir("kosmo-project-history-", "")
+    defer:
+      removeDir(root)
+    let path = root / "config.json"
+    writeFile(
+      path, """{"remoteProjects":{"work":{"host":"dev","path":"~/a","direct":true}}}"""
+    )
+    var config = loadKosmoConfig(path)
+    let first = RemoteProject(host: "dev", path: "~/a")
+    let other = RemoteProject(host: "dev", path: "~/b")
+    require config.remoteProjects.hasKey("work")
+    check config.remoteProjects["work"][0].direct
+    config.recordRemoteProject("work", other)
+    config.recordRemoteProject("work", first)
+    config.recordRemoteProject("personal", other)
+    check config.remoteProjects["work"] == @[first, other]
+    config.recordRemoteProject("work", other, remember = false)
+    check config.remoteProjects["work"] == @[first]
+    check config.remoteProjects["personal"] == @[other]
+    for i in 1 .. RecentRemoteProjectLimit:
+      config.recordRemoteProject("work", RemoteProject(host: "dev", path: $i))
+    check config.remoteProjects["work"].len == RecentRemoteProjectLimit
+    check first notin config.remoteProjects["work"]
 
   test "older and partial configurations retain preferences and default indentation":
     let
