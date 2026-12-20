@@ -900,7 +900,13 @@ suite "Kosmo live chat":
 
   test "Claude streams before exit and reconciles partial text without a duplicate":
     withLocalClients:
-      require panel.newChatButton.menu()[ord(apClaude)].perform(panel)
+      for item in panel.profileButton.menu().items():
+        if item.title() == "Claude Code · claude":
+          require item.perform(panel)
+          break
+      check panel.profileButton.title == "Claude Code · claude"
+      check panel.session.provider == apCodex
+      require panel.newChatButton.sendAction()
       panel.composer.stringValue = "Hello"
       require panel.sendMessage()
       require panel.waitForReply()

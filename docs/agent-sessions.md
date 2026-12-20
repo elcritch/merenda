@@ -12,9 +12,9 @@ open that root's tab directly.
 ## Sending a message
 
 The message box receives keyboard focus when you open the tab.
-Choose **+ New chat** in the top toolbar and pick **Claude Code** or **Codex**,
-or select an existing chat to continue it. In narrow windows, the toolbar
-shows **+**. Check the agent name in the chat selector.
+Choose an agent and profile in the toolbar, then click **New** (**+** in a
+narrow window). The menu offers both Claude Code and Codex even when the
+history is filtered to one agent. Select an existing chat to continue it.
 If the project has no chats, the composer starts with Codex unless you
 filtered to Claude Code.
 
@@ -148,9 +148,8 @@ Right-click a chat in the history to act on it without opening it:
 ## Accounts
 
 Codex reads its account from `CODEX_HOME`, and Claude Code reads its account
-from `CLAUDE_CONFIG_DIR`. If your home folder has more than one, such as
-`~/.codex` for work and `~/.codex-personal` for a personal account, the
-toolbar shows an account menu. Kosmo lists folders named `.codex-NAME` that
+from `CLAUDE_CONFIG_DIR`. The agent menu includes each client's current
+profile. Kosmo also lists folders named `.codex-NAME` that
 contain `config.toml`, `auth.json` or `sessions`, and folders named
 `.claude-NAME` that contain `settings.json`, `.credentials.json` or
 `projects`. To add an account, sign in once from a terminal with the folder

@@ -115,7 +115,8 @@ type
     markdownView*: MarkdownView
     transcriptTheme: ThemeGeneration
     composer*: TextEditor
-    newChatButton*: PopupMenuButton
+    newChatButton*: Button
+    newChatProvider: AgentProvider
     profileButton*: PopupMenuButton
     fiveHourMeter*, weeklyMeter*: RateMeter
     rateLimits: Table[(AgentProvider, string), AgentRateLimits]
@@ -1833,7 +1834,7 @@ proc toggleToolbarFocus*(panel: KosmoAgentPanel, focused: Responder): bool =
   var first: Control
   for control in [
     Control(panel.historyButton), panel.filterButton, panel.sessionButton,
-    panel.newChatButton, panel.profileButton, panel.latestButton, panel.refreshButton,
+    panel.profileButton, panel.newChatButton, panel.latestButton, panel.refreshButton,
     panel.chatFilter, panel.chatList, panel.olderButton, panel.modelButton,
     panel.effortButton, panel.accessButton, panel.priorityButton, panel.queueButton,
     panel.steerButton, panel.sendButton,
@@ -1892,29 +1893,22 @@ protocol AgentLayout of ViewLayoutProtocol:
       filterX = inset + historyButtonWidth + gap
       filterWidth = min(125.0'f32, availableWidth * 0.24'f32)
       sessionX = filterX + filterWidth + gap
-      profileWidth = (
-        if panel.profileButton.isHidden: 0.0'f32
-        else: min(120.0'f32, max(actionsX - 2 * gap - sessionX, 0) * 0.24'f32)
-      )
-      profileSpace = (if profileWidth > 0: profileWidth + gap
-      else: 0.0'f32)
-      spaceForChatControls = max(actionsX - 2 * gap - sessionX - profileSpace, 0)
-      compactNewChat = spaceForChatControls < 300
-      newChatWidth = (
-        if compactNewChat: min(58.0'f32, spaceForChatControls * 0.45'f32)
-        else: 124.0'f32
-      )
-      sessionWidth = spaceForChatControls - newChatWidth
-      newChatX = sessionX + sessionWidth + gap
+      chatWidth = max(actionsX - 3 * gap - sessionX, 0)
+      compactNewChat = chatWidth < 240
+      newChatWidth =
+        (if compactNewChat: min(32.0'f32, chatWidth * 0.24'f32)
+        else: 60.0'f32)
+      profileWidth = min(190.0'f32, (chatWidth - newChatWidth) * 0.55'f32)
+      sessionWidth = chatWidth - newChatWidth - profileWidth
+      profileX = sessionX + sessionWidth + gap
+      newChatX = profileX + profileWidth + gap
     panel.latestButton.hidden = latestWidth == 0
-    panel.newChatButton.title = (if compactNewChat: "+" else: "+ New chat")
+    panel.newChatButton.title = (if compactNewChat: "+" else: "New")
     panel.historyButton.setFrameFromLayout(rect(inset, 8, historyButtonWidth, 28))
     panel.filterButton.setFrameFromLayout(rect(filterX, 8, filterWidth, 28))
     panel.sessionButton.setFrameFromLayout(rect(sessionX, 8, sessionWidth, 28))
     panel.newChatButton.setFrameFromLayout(rect(newChatX, 8, newChatWidth, 28))
-    panel.profileButton.setFrameFromLayout(
-      rect(newChatX + newChatWidth + gap, 8, profileWidth, 28)
-    )
+    panel.profileButton.setFrameFromLayout(rect(profileX, 8, profileWidth, 28))
     panel.latestButton.setFrameFromLayout(rect(latestX, 8, latestWidth, 28))
     panel.refreshButton.setFrameFromLayout(rect(refreshX, 8, refreshWidth, 28))
     panel.layoutHistory(
@@ -2092,7 +2086,9 @@ proc selectProvider*(panel: KosmoAgentPanel, filter: AgentFilter) =
   panel.query.limit = AgentSessionListLimit
   panel.query.selected = AgentSessionSummary()
   panel.filterButton.title = $filter
-  panel.syncProfiles()
+  if filter != afAll:
+    panel.newChatProvider = (if filter == afClaude: apClaude else: apCodex)
+    panel.syncProfiles()
   panel.switchingChat = panel.client.isOpen()
   if not panel.client.isOpen():
     panel.applySessions(@[], AgentSession())
@@ -2107,35 +2103,26 @@ proc displayedPath(directory: string): string =
 proc selectProfile*(panel: KosmoAgentPanel, provider: AgentProvider, directory: string)
 
 proc syncProfiles(panel: KosmoAgentPanel) =
-  ## Offer each client's account folders, such as `~/.codex` and
-  ## `~/.codex-personal`, when it has more than one.
-  let menu = panel.profileButton.menu()
+  ## History filters never restrict which client can start a new chat.
+  let button = panel.profileButton
+  let menu = button.menu()
   menu.clear()
-  var active, described: seq[string]
   for provider in AgentProvider:
-    if not panel.query.filter.includes(provider):
-      continue
-    let
-      current = panel.profileDirectory(provider)
-      profiles = agentProfiles(provider, current = current)
-    if profiles.len < 2:
-      continue
+    let current = panel.profileDirectory(provider)
     if menu.len > 0:
       menu.addSeparator()
-    let header =
-      newMenuItem($provider & " account", actionSelector(sig"kosmo.agentProfiles"))
-    header.validates = false
-    header.enabled = false
-    discard menu.add(header)
-    for profile in profiles:
-      let action = actionSelector(sig"kosmo.chooseAgentProfile")
-      let item =
-        newMenuItem(profile.name & " — " & profile.directory.displayedPath(), action)
+    for profile in agentProfiles(provider, current = current):
+      let
+        action = actionSelector(sig"kosmo.chooseAgentProfile")
+        title = $provider & " · " & profile.name
+        item = newMenuItem(title, action)
       item.validates = false
-      if profile.directory == current:
+      if provider == panel.newChatProvider and
+          profile.directory.normalizedPath() == current.normalizedPath():
         item.state = bsOn
-        active.add profile.name
-        described.add $provider & ": " & profile.directory.displayedPath()
+        button.title = title
+        button.toolTip = "New chat with " & title & "\n" & current.displayedPath()
+        button.accessibilityLabel = "Agent and profile for new chats: " & title
       item.target = newActionTarget(action, panel, (provider, profile.directory)) do(
         panel: KosmoAgentPanel,
         context: tuple[provider: AgentProvider, directory: string],
@@ -2143,20 +2130,17 @@ proc syncProfiles(panel: KosmoAgentPanel) =
       ):
         panel.selectProfile(context.provider, context.directory)
       discard menu.add(item)
-  let hidden = active.len == 0
-  if panel.profileButton.isHidden != hidden:
-    panel.profileButton.hidden = hidden
-    panel.needsLayout = true
-  panel.profileButton.title = active.join(" · ")
-  panel.profileButton.toolTip = "Account folders\n" & described.join("\n")
-  panel.profileButton.accessibilityLabel = "Account: " & active.join(", ")
 
 proc selectProfile*(
     panel: KosmoAgentPanel, provider: AgentProvider, directory: string
 ) =
   ## List the chats of another account folder for `provider` and start new
   ## chats with it. Running chats keep the account they started with.
-  if panel.closed or directory.len == 0 or panel.profileDirectory(provider) == directory:
+  if panel.closed or directory.len == 0:
+    return
+  panel.newChatProvider = provider
+  if panel.profileDirectory(provider) == directory:
+    panel.syncProfiles()
     return
   case provider
   of apClaude:
@@ -2195,6 +2179,9 @@ proc startNewChat*(panel: KosmoAgentPanel, provider: AgentProvider) =
   ## and prompts queued here start after it finishes.
   if not panel.canStartChat():
     return
+  if panel.newChatProvider != provider:
+    panel.newChatProvider = provider
+    panel.syncProfiles()
   panel.composingNew = true
   panel.liveStatus = ""
   panel.sendFailed = false
@@ -2210,14 +2197,6 @@ proc startNewChat*(panel: KosmoAgentPanel, provider: AgentProvider) =
   let owner = panel.window()
   if owner of Window:
     discard Window(owner).makeFirstResponder(panel.composer.textView())
-
-proc newChatItem(panel: BackRef[KosmoAgentPanel], provider: AgentProvider): MenuItem =
-  let action = actionSelector(sig"kosmo.newAgentChat")
-  result = newMenuItem($provider, action)
-  result.validates = false
-  result.target = newActionTarget(action) do(sender: DynamicAgent):
-    if not panel.isNil:
-      panel{}.startNewChat(provider)
 
 proc recoverPrompt(panel: KosmoAgentPanel, chat: LiveChat, draft: Draft) =
   if chat.visible:
@@ -2752,8 +2731,9 @@ proc newKosmoAgentPanel*(
         nil,
     ),
     composer: newTextEditor(richText = false),
-    newChatButton: newPopupMenuButton("+ New chat", newMenu("New chat")),
-    profileButton: newPopupMenuButton("Account", newMenu("Account")),
+    newChatButton: newButton("New"),
+    newChatProvider: (if filter == afClaude: apClaude else: apCodex),
+    profileButton: newPopupMenuButton("Agent", newMenu("Agent and profile")),
     fiveHourMeter: newRateMeter("kosmo.agent.limit.fiveHour"),
     weeklyMeter: newRateMeter("kosmo.agent.limit.weekly"),
     sendButton: newButton("Send"),
@@ -2812,7 +2792,6 @@ proc newKosmoAgentPanel*(
   result.composerLabel.accessibilityIdentifier = "kosmo.agent.progress"
   result.newChatButton.accessibilityIdentifier = "kosmo.agent.new"
   result.profileButton.accessibilityIdentifier = "kosmo.agent.account"
-  result.profileButton.hidden = true
   result.newChatButton.accessibilityLabel = "New chat"
   result.newChatButton.toolTip = "New chat"
   result.sendButton.accessibilityIdentifier = "kosmo.agent.send"
@@ -2882,7 +2861,7 @@ proc newKosmoAgentPanel*(
     composerPane.addSubview(view)
   for view in [
     View(result.historyButton), result.filterButton, result.sessionButton,
-    result.newChatButton, result.profileButton, result.latestButton,
+    result.profileButton, result.newChatButton, result.latestButton,
     result.refreshButton, result.chatSplit,
   ]:
     result.addSubview(view)
@@ -2932,8 +2911,11 @@ proc newKosmoAgentPanel*(
       panel.pending.paused = false
       panel.syncPending()
       panel.sendNext()
-  for provider in AgentProvider:
-    discard result.newChatButton.menu().add(newChatItem(weakPanel, provider))
+  result.newChatButton.action = actionSelector(sig"kosmo.newAgentChat")
+  result.newChatButton.target = newActionTarget(result.newChatButton.action, result) do(
+    panel: KosmoAgentPanel, sender: DynamicAgent
+  ):
+    panel.startNewChat(panel.newChatProvider)
   result.sendButton.action = actionSelector(sig"kosmo.sendAgentMessage")
   result.sendButton.target = newActionTarget(result.sendButton.action) do(
     sender: DynamicAgent
@@ -2998,6 +2980,7 @@ proc newKosmoAgentPanel*(
     panel.reloadCatalogs()
     panel.nextRateRead = MonoTime()
     panel.refresh()
+  result.syncProfiles()
   result.applySessions(@[], AgentSession())
   if reads:
     result.client = initAgentSessionClient(programs)
@@ -3014,5 +2997,4 @@ proc newKosmoAgentPanel*(
     connectThreaded(
       events, sessionsFinished, result, KosmoAgentPanel.sessionsFinished()
     )
-    result.syncProfiles()
     result.refresh()

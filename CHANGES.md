@@ -10,9 +10,10 @@
 - Right-click a chat in Kosmo's history to open it, continue it in a
   terminal, stop its turn or background work, copy its ID, resume command or
   transcript path, or show its transcript in Finder.
-- An account menu switches Agent Sessions tabs between client folders such
-  as `~/.codex` and `~/.codex-personal`. Ring meters show the remaining
-  five-hour and weekly limits of the displayed client's account.
+- Choose Claude Code or Codex and a profile in the toolbar, then click
+  **New** to start a chat. Both agents are available regardless of the
+  history filter. Rings beside Send show the displayed account's remaining
+  five-hour and weekly limits.
   [Agent sessions](docs/agent-sessions.md#accounts)
 - NimKit progress indicators gain a ring style, `pisRing`, and a
   `progressColor` tint.

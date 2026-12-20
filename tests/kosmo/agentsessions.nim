@@ -82,9 +82,7 @@ suite "Agent sessions":
     defer:
       panel.close()
     let button = panel.newChatButton
-    for (width, title) in [
-      (1000.0'f32, "+ New chat"), (340.0'f32, "+"), (1000.0'f32, "+ New chat")
-    ]:
+    for (width, title) in [(1000.0'f32, "New"), (340.0'f32, "+"), (1000.0'f32, "New")]:
       panel.frame = rect(0, 0, width, 560)
       panel.layoutSubtreeIfNeeded()
       let frame = button.frame()
@@ -92,14 +90,20 @@ suite "Agent sessions":
       check button.accessibilityLabel() == "New chat"
       check button.toolTip == "New chat"
       check button.superview() == panel
-      check panel.sessionButton.frame().maxX < frame.minX
+      check panel.sessionButton.frame().maxX < panel.profileButton.frame().minX
+      check panel.profileButton.frame().maxX < frame.minX
+      check panel.profileButton.frame().size.width > 0
       check frame.maxX < panel.refreshButton.frame().minX
       check frame.maxY < panel.chatSplit.frame().minY
       if not panel.latestButton.isHidden:
         check frame.maxX < panel.latestButton.frame().minX
-      require button.menu().len == 2
-      check button.menu()[ord(apClaude)].title() == $apClaude
-      check button.menu()[ord(apCodex)].title() == $apCodex
+    panel.selectProvider(afCodex)
+    var agents: set[AgentProvider]
+    for item in panel.profileButton.menu().items():
+      for provider in AgentProvider:
+        if item.title().startsWith($provider & " · "):
+          agents.incl provider
+    check agents == {apClaude, apCodex}
 
   test "dragging the history split resizes the transcript and composer together":
     let
@@ -1043,7 +1047,14 @@ suite "Agent sessions":
     check panel.session.title == "Chat 0"
     check panel.olderButton.isHidden
     panel.refresh()
-    require panel.newChatButton.menu()[ord(apClaude)].perform(panel)
+    let selectedId = panel.session.id
+    for item in panel.profileButton.menu().items():
+      if item.title() == "Claude Code · " & dir.lastPathPart():
+        require item.perform(panel)
+        break
+    check panel.profileButton.title.startsWith("Claude Code · ")
+    check panel.session.id == selectedId
+    require panel.newChatButton.sendAction()
     require panel.waitForAgentSessions()
     check panel.session.id.len == 0
     check panel.session.provider == apClaude
