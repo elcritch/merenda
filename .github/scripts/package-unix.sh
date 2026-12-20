@@ -2,7 +2,8 @@
 # Check the files from the same directory layout users get after extraction.
 set -euo pipefail
 
-archive="dist/kosmo-${1:?expected linux or freebsd}-${2:?expected amd64 or arm64}.tar.gz"
+package="kosmo-${1:?expected linux or freebsd}-${2:?expected amd64 or arm64}"
+archive="dist/$package.tar.gz"
 stage=build/release
 case "$2" in
   amd64) arch='ELF 64-bit.*x86-64' ;;
@@ -17,16 +18,26 @@ for file in kosmo fixpoint yoggy libmerenda_nimkit.so; do
     exit 1
   fi
 done
-readelf --sections "$stage/kosmo" |
-  awk '/\.debug_info/ { found = 1 } END { exit !found }'
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+if [[ $1 == linux ]]; then
+  # shellcheck source=.github/scripts/split-debug-symbols.sh
+  source .github/scripts/split-debug-symbols.sh
+  split_debug_symbols "" "$scratch/symbols" "$stage"/{kosmo,fixpoint,yoggy}
+  tar -czf "dist/$package-symbols.tar.gz" -C "$scratch/symbols" \
+    kosmo.debug fixpoint.debug yoggy.debug
+else
+  readelf --sections "$stage/kosmo" |
+    awk '/\.debug_info/ { found = 1 } END { exit !found }'
+fi
 nm "$stage/kosmo" |
   awk '$NF == "backtrace_create_state" { found = 1 } END { exit !found }'
 tar -czf "$archive" -C "$stage" \
   kosmo fixpoint yoggy libmerenda_nimkit.so fixpoint-icon.png yoggy-icon.png \
   FONT-LICENSES.md font-licenses text-library-licenses
 
-smoke=$(mktemp -d)
-trap 'rm -rf "$smoke"' EXIT
+smoke="$scratch/extracted"
+mkdir "$smoke"
 tar -xzf "$archive" -C "$smoke"
 test "$("$smoke/kosmo" --version)" = "${KOSMO_RELEASE_VERSION#v}"
 "$smoke/kosmo" --help

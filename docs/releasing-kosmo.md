@@ -8,9 +8,10 @@ The `release-kosmo` GitHub Actions workflow builds these artifacts:
 - `kosmo-macos-amd64.zip` and `kosmo-macos-arm64.zip`
 - `kosmo-windows-amd64.zip`
 - `kosmo-windows-amd64-software.zip`
+- Matching `-symbols` archives for each Linux, macOS and Windows build
 - `SHA256SUMS.txt`
 
-Each archive contains Kosmo, Fixpoint, Yoggy and their matching NimKit shared
+Each app archive contains Kosmo, Fixpoint, Yoggy and their matching NimKit shared
 library. Keep `libmerenda_nimkit.so` beside all three executables on Linux and
 FreeBSD, or `libmerenda_nimkit.dll` beside them on Windows. The installer copies
 Kosmo and its library. Extract the archive to use Fixpoint and Yoggy.
@@ -46,8 +47,8 @@ Kosmo's platform asset cache for Moe's file-based theme loader. Release archives
 do not need a separate `data/contentthemes` directory, and theme discovery does not
 depend on the working directory used to launch Kosmo.
 
-Kosmo release executables retain native debug information and link the `libbacktrace`
-stack-trace override. All release jobs use Nim 2.4.4. Each job builds NimKit
+Kosmo release executables link the `libbacktrace` stack-trace override.
+All release jobs use Nim 2.4.4. Each job builds NimKit
 first, then compiles Kosmo, Fixpoint and Yoggy in separate steps using the
 bindings generated from that library.
 
@@ -81,12 +82,23 @@ Both still run on Linux in a shared matrix. If one fails, GitHub cancels
 the other if it is still queued or running. The Linux and Windows examples
 use a separate fail-fast matrix.
 
-Linux keeps the debug information in the executable. The macOS app
-bundles its matching symbols at
-`Contents/MacOS/kosmo.dSYM`. This is the location libbacktrace checks beside the
-running executable, so release stack traces retain file and line information.
-LLDB can load the same symbols explicitly with
-`target symbols add /path/to/Kosmo.app/Contents/MacOS/kosmo.dSYM`.
+## Debug symbols
+
+Download the `-symbols` archive for the same release, platform, architecture
+and renderer as the app archive. It contains the debug information for Kosmo,
+Fixpoint and Yoggy. Both downloads are listed in `SHA256SUMS.txt`.
+
+- On macOS, use `target symbols add /path/to/kosmo.dSYM` in LLDB after loading
+  the app or attaching to it. Each dSYM matches its binary by UUID.
+- On Linux and Windows, extract the `.debug` files next to their executables.
+  GDB finds them via the executable's GNU debug link. The Windows builds use
+  MinGW DWARF symbols.
+
+Release stack traces may omit file and line information when the debug
+symbols are separate. FreeBSD keeps its existing embedded Kosmo debug
+information.
+
+## Installing and updating
 
 Kosmo checks GitHub for newer stable releases in the background when started
 from an installer-managed release. When an update is available, it asks whether
@@ -112,9 +124,11 @@ an installer that copies only the executable.
 Run `nim install_apps kosmo` from a checkout. See the [source
 install guide](install-apps.md) for supported desktops and toolchains.
 
+## Publishing
+
 Publishing a GitHub release runs all platform builds and uploads the resulting archives
 to that release. Linux, FreeBSD, and macOS publish as soon as those builds finish,
-without waiting for Windows. A separate job adds both Windows archives after
+without waiting for Windows. A separate job adds the Windows apps and symbols after
 the native checks pass and updates `SHA256SUMS.txt` while preserving the other
 checksums. Use a `vX.Y.Z` release tag. The executable and macOS bundle embed
 the version without the `v` prefix.

@@ -263,12 +263,15 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
   var flags = @["c", "--hints:off", "--nimcache:" & cacheDir, "--out:" & binary]
   if forRelease:
     flags.add "--opt:size"
+    if app.command == "kosmo" or not defined(freebsd):
+      flags.add "--debugger:native"
+    else:
+      flags.add "--debugger:off"
     if app.command == "kosmo":
       var version = getEnv("KOSMO_RELEASE_VERSION", "0.0.0")
       version.removePrefix('v')
       let revision = getEnv("GITHUB_SHA")
       flags.add [
-        "--debugger:native",
         "--lineTrace:off",
         "--stackTrace:off",
         "-d:nimStackTraceOverride",
@@ -276,8 +279,6 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
         "-d:KosmoVersion=" & version,
         "-d:KosmoGitHashOverride=" & revision[0 ..< min(revision.len, 12)],
       ]
-    else:
-      flags.add "--debugger:off"
     when defined(macosx):
       let arch = getEnv("MERENDA_MACOS_ARCH")
       if arch.len > 0:

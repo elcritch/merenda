@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 case "${KOSMO_WINDOWS_RENDERER:?}" in
-  standard) archive=kosmo-windows-amd64.zip ;;
-  software) archive=kosmo-windows-amd64-software.zip ;;
+  standard) package=kosmo-windows-amd64 ;;
+  software) package=kosmo-windows-amd64-software ;;
   *) exit 1 ;;
 esac
 
+archive="$PWD/dist/$package.zip"
+symbols_archive="$PWD/dist/$package-symbols.zip"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+# shellcheck source=.github/scripts/split-debug-symbols.sh
+source .github/scripts/split-debug-symbols.sh
+
 cd build/release
 objdump=x86_64-w64-mingw32-objdump
-"$objdump" -h kosmo.exe |
-  awk '/\.debug_info/ { found = 1 } END { exit !found }'
+split_debug_symbols x86_64-w64-mingw32- "$scratch/symbols" kosmo.exe fixpoint.exe yoggy.exe
+(cd "$scratch/symbols" && zip -q "$symbols_archive" kosmo.exe.debug fixpoint.exe.debug yoggy.exe.debug)
 x86_64-w64-mingw32-nm kosmo.exe |
   awk '$NF == "backtrace_create_state" { found = 1 } END { exit !found }'
 for binary in kosmo.exe fixpoint.exe yoggy.exe libmerenda_nimkit.dll; do
@@ -20,14 +27,13 @@ for binary in kosmo.exe fixpoint.exe yoggy.exe libmerenda_nimkit.dll; do
     exit 1
   fi
 done
-zip -qr "../../dist/$archive" \
+zip -qr "$archive" \
   kosmo.exe fixpoint.exe yoggy.exe libmerenda_nimkit.dll \
   FONT-LICENSES.md font-licenses text-library-licenses
 
 # Test the extracted apps without the toolchain's DLLs on the Windows PATH.
-smoke=$(mktemp -d)
-trap 'rm -rf "$smoke"' EXIT
-unzip -q "../../dist/$archive" -d "$smoke"
+smoke="$scratch/extracted"
+unzip -q "$archive" -d "$smoke"
 cd "$smoke"
 export WINEPATH=""
 version=$(/usr/lib/wine/wine64 ./kosmo.exe --version | tr -d '\r')
