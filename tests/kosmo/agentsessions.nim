@@ -78,7 +78,13 @@ suite "Agent sessions":
     check not panel.openLink(AgentPromptLinkPrefix & "2")
 
   test "New chat stays in the toolbar when the history is hidden":
-    let panel = newKosmoAgentPanel("/work", reads = false)
+    var requestedHost = false
+    let panel = newKosmoAgentPanel(
+      "/work",
+      reads = false,
+      connectHandler = proc() =
+        requestedHost = true,
+    )
     defer:
       panel.close()
     let button = panel.newChatButton
@@ -100,10 +106,13 @@ suite "Agent sessions":
     panel.selectProvider(afCodex)
     var agents: set[AgentProvider]
     for item in panel.profileButton.menu().items():
+      if item.title() == "Connect via SSH…":
+        require item.perform(panel)
       for provider in AgentProvider:
         if item.title().startsWith($provider & " · "):
           agents.incl provider
     check agents == {apClaude, apCodex}
+    check requestedHost
 
   test "dragging the history split resizes the transcript and composer together":
     let

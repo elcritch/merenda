@@ -260,9 +260,26 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
     cacheDir = absolutePath("deps/.nimcache" / cacheName)
     binary = cacheDir / addFileExt(app.command, ExeExt)
   createDir(cacheDir)
-  var flags = @["c", "--hints:off", "--nimcache:" & cacheDir, "--out:" & binary]
+  var flags = @["c", "--hints:off"]
   if forRelease:
     flags.add "--opt:size"
+    when defined(macosx):
+      let arch = getEnv("MERENDA_MACOS_ARCH")
+      if arch.len > 0:
+        let cpu = (if arch == "x86_64": "amd64" else: arch)
+        flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
+    when defined(macosx) or defined(linux):
+      if app.command == "kosmo":
+        # The SSH host only needs the standalone helper, without the GUI library.
+        var helperFlags = flags
+        helperFlags.add [
+          "--nimcache:" & cacheDir & "-agent-helper",
+          "--out:" & (buildDir / "kosmo-agent-helper"),
+        ]
+        helperFlags.add [
+          "--debugger:off", "apps/kosmo_agent_helper/kosmo_agent_helper.nim"
+        ]
+        run("nim", helperFlags)
     if app.command == "kosmo" or not defined(freebsd):
       flags.add "--debugger:native"
     else:
@@ -279,17 +296,13 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
         "-d:KosmoVersion=" & version,
         "-d:KosmoGitHashOverride=" & revision[0 ..< min(revision.len, 12)],
       ]
-    when defined(macosx):
-      let arch = getEnv("MERENDA_MACOS_ARCH")
-      if arch.len > 0:
-        let cpu = (if arch == "x86_64": "amd64" else: arch)
-        flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
     when defined(windows):
       # MinGW's C++ linker can switch back to a dynamic pthread runtime after
       # -static-libstdc++. Keep all compiler runtimes static for release builds.
       flags.add "--passL:-static"
       if getEnv("KOSMO_WINDOWS_RENDERER") == "software":
         flags.add "-d:merenda.softwareRenderer"
+  flags.add ["--nimcache:" & cacheDir, "--out:" & binary]
   var library: string
   let builtLibrary = buildDir.parentDir / nimkitLibraryName
   when defined(macosx):

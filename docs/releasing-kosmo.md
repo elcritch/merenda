@@ -15,6 +15,9 @@ Each app archive contains Kosmo, Fixpoint, Yoggy and their matching NimKit share
 library. Keep `libmerenda_nimkit.so` beside all three executables on Linux and
 FreeBSD, or `libmerenda_nimkit.dll` beside them on Windows. The installer copies
 Kosmo and its library. Extract the archive to use Fixpoint and Yoggy.
+The macOS and Linux archives also include the standalone
+[`kosmo-agent-helper`](agent-sessions.md#chats-over-ssh) for SSH hosts.
+It runs without NimKit or a display.
 
 On macOS, `Kosmo.app`, `Fixpoint.app` and `Yoggy.app` each embed a signed
 copy of `libmerenda_nimkit.dylib` in `Contents/Frameworks`. You can move each

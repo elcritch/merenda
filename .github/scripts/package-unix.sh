@@ -10,7 +10,11 @@ case "$2" in
   arm64) arch='ELF 64-bit.*ARM aarch64' ;;
   *) exit 1 ;;
 esac
-for file in kosmo fixpoint yoggy libmerenda_nimkit.so; do
+binaries=(kosmo fixpoint yoggy libmerenda_nimkit.so)
+if [[ $1 == linux ]]; then
+  binaries+=(kosmo-agent-helper)
+fi
+for file in "${binaries[@]}"; do
   file -b "$stage/$file" | grep -E "$arch"
   libraries=$(ldd "$stage/$file")
   if grep -qi 'not found' <<< "$libraries"; then
@@ -33,7 +37,7 @@ fi
 nm "$stage/kosmo" |
   awk '$NF == "backtrace_create_state" { found = 1 } END { exit !found }'
 tar -czf "$archive" -C "$stage" \
-  kosmo fixpoint yoggy libmerenda_nimkit.so fixpoint-icon.png yoggy-icon.png \
+  "${binaries[@]}" fixpoint-icon.png yoggy-icon.png \
   FONT-LICENSES.md font-licenses text-library-licenses
 
 smoke="$scratch/extracted"

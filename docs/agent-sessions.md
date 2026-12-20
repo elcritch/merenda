@@ -9,6 +9,60 @@ file browser, or the root that holds the active tab's file or repository.
 Choose **Agent Sessions** from a root's context menu in the file browser to
 open that root's tab directly.
 
+## Chats over SSH
+
+On macOS and Linux, open the agent and profile menu and choose **Connect via
+SSH…**. Enter an SSH alias or `user@host` and an existing folder on that host,
+such as `~/src/merenda`. Use an alias in `~/.ssh/config` for custom ports,
+keys or jump hosts. Kosmo can remember the destination and connection
+preference for the local workspace. It opens a separate tab labeled with
+the host. Choose a remote agent and profile, then click **New** or open an
+existing conversation.
+
+### Prepare the host
+
+1. Check that `ssh -T -o BatchMode=yes myhost true` succeeds from your
+   desktop. Complete initial host verification and SSH authentication
+   outside Kosmo.
+2. Install and sign in to Codex or Claude Code on the host. The helper
+   uses that machine's profiles, tools, working directory and transcripts.
+   Kosmo adds `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` to
+   the noninteractive SSH command's search path.
+3. Extract `kosmo-agent-helper` from the Kosmo archive matching the **host's**
+   OS and CPU. Run the following on the host from the extracted directory.
+
+   ```sh
+   mkdir -p ~/.local/bin
+   install -m 755 kosmo-agent-helper ~/.local/bin/
+   ```
+
+   To build it from a checkout with Atlas dependencies installed, run
+   `nim c --out:kosmo-agent-helper apps/kosmo_agent_helper/kosmo_agent_helper.nim`
+   before installing. Use the same version as the desktop.
+
+### Disconnecting and reconnecting
+
+- **Persistent** is the default. A helper for the project keeps active turns,
+  background work and unanswered approvals running across SSH disconnects.
+  It accepts one attached tab at a time through a private Unix socket under
+  `~/.kosmo-agent`. It exits after five minutes detached with no work left.
+  Reopen the same host and folder to reattach. A host logout policy or
+  restart can still end the process.
+- **Direct** ties the helper to the SSH connection. Clear **Keep agents
+  running after disconnect when available** to request it. Kosmo also
+  uses it when the host cannot set up persistence, for example when it
+  cannot create a private socket directory. Hover over the connection
+  status for details. Closing a direct connection can interrupt the turn.
+- After an unexpected disconnect, click **Refresh** to reconnect. Kosmo
+  pauses the tab's queue and never automatically resends a prompt. Check the
+  chat before retrying. Drafts and queued prompts stay in the desktop tab
+  and disappear if you close it. SSH authentication failures, a missing
+  helper, and a busy project are reported as errors.
+
+The remote tab shows agent history and recorded diffs. The file browser
+and editor stay local. **Continue in Terminal** runs the remote client
+through SSH.
+
 ## Sending a message
 
 The message box receives keyboard focus when you open the tab.
@@ -388,3 +442,24 @@ concurrently, and each owns one client process.
 - Call `runner.pollChat(chatStop)` to interrupt a running turn. To leave a
   conversation, disconnect your receiver and call `runner.close()`, which
   also ends background work. Call `client.close()` when done.
+
+### Remote project connections
+
+`merenda/services/remote/projects` owns the SSH destination, connection
+lifetime and bounded JSON message stream. A `RemoteProject` pairs an SSH
+host with a path interpreted on that host. Keep both when identifying a
+project. A remote path can also exist on the desktop and refer to different
+files.
+
+The agent service uses the `agents.*` methods on this stream. The helper
+sends a versioned greeting with the resolved folder, connection mode,
+profiles and active chat snapshots. The desktop consumes typed responses
+through `agentEvents()`. Each runner has a handle scoped to the host
+service, so a reconnect can route controls to the original process. The
+host continues polling its workers while detached. Only the desktop owns
+drafts and queued prompts.
+
+Future project services can use their own method prefixes and share the
+transport. Route messages by prefix before passing them to a service
+decoder. File operations and directory listings are outside the current
+protocol.

@@ -1,4 +1,4 @@
-import std/[json, os, strutils, tempfiles, unittest]
+import std/[json, os, strutils, tables, tempfiles, unittest]
 
 import merenda/foundation/backrefs
 import merenda/nimkit
@@ -344,7 +344,7 @@ suite "Kosmo configuration":
 
     check not dirExists(cachePath)
 
-  test "round trips the persisted appearance and file-tree choices as JSON":
+  test "round trips appearance, file-tree and remote project choices as JSON":
     let
       root = createTempDir("merenda-kosmo-config-", "")
       path = root / "config.json"
@@ -362,6 +362,9 @@ suite "Kosmo configuration":
         merendaLcdFiltering: true,
         merendaAutoSaveDefaults: true,
         fileTreeIndentation: 8.0'f32,
+        remoteProjects: {
+          root: RemoteProject(host: "work", path: "~/My Project", direct: true)
+        }.toTable(),
         terminalInput: "raw",
       )
     defer:
@@ -384,6 +387,7 @@ suite "Kosmo configuration":
     check node["merendaAutoSaveDefaults"].getBool()
     check node["fileTreeIndentation"].getFloat() == float(config.fileTreeIndentation)
     check node["terminalInput"].getStr() == "raw"
+    check node["remoteProjects"][root]["host"].getStr() == "work"
     check loadKosmoConfig(path) == config
 
   test "older and partial configurations retain preferences and default indentation":

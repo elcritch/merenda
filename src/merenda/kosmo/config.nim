@@ -1,6 +1,7 @@
 ## Persisted configuration for the standalone Kosmo editor.
 
-import std/[json, jsonutils, os]
+import std/[json, jsonutils, os, tables]
+import ../services/remote/projects
 
 import ../foundation/atomicfiles
 import ./themetargets
@@ -45,6 +46,8 @@ type KosmoConfig* = object ## User choices persisted by the standalone editor.
     ## Horizontal spacing in points for each file-tree level; zero removes indentation.
   justifyMarkdown*: bool
     ## Justify Markdown paragraphs with optimal (Knuth-Plass) line breaking.
+  remoteProjects*: Table[string, RemoteProject]
+    ## Last SSH destination for each local root.
   agentCodexHome*: string
     ## Codex account folder for Agent session tabs, such as `~/.codex-personal`;
     ## empty uses `CODEX_HOME` or `~/.codex`.

@@ -1225,3 +1225,130 @@ suite "Kosmo live chat":
           discard drainMainThreadWork()
           sleep(5)
         check kill(pid, 0) == -1 and errno == ESRCH
+
+when defined(posix):
+  import merenda/services/backgroundprocesses
+  from std/osproc import terminate
+  privateAccess(ProjectConnection)
+
+  template withSshProject(body: untyped) =
+    block:
+      let project {.inject.} = createTempDir("k' ", "", "/tmp")
+      defer:
+        removeDir(project)
+      writeFile(project / "agent-test-project", project)
+      let ssh = project / "ssh"
+      let helper = project / ".local/bin/kosmo-agent-helper"
+      createDir(helper.parentDir())
+      writeFile(
+        helper,
+        "#!/bin/sh\nexec " & quoteShell(getAppFilename()) &
+          " --test-agent-helper \"$@\"\n",
+      )
+      setFilePermissions(helper, {fpUserRead, fpUserWrite, fpUserExec})
+      writeFile(
+        ssh,
+        "#!/bin/sh\nfor command do :; done\nexec env HOME=" & quoteShell(project) &
+          " /bin/sh -c \"$command\"\n",
+      )
+      setFilePermissions(ssh, {fpUserRead, fpUserWrite, fpUserExec})
+      let oldPath = getEnv("PATH")
+      putEnv("PATH", project & ":" & oldPath)
+      defer:
+        putEnv("PATH", oldPath)
+      let destination {.inject.} = RemoteProject(host: "test@fixture", path: project)
+      body
+
+  suite "Kosmo agent sessions over SSH":
+    test "reattach to a pending Codex approval and finish the original turn":
+      withSshProject:
+        var service = startBackgroundProcess(
+          getAppFilename(), ["--test-agent-service", project], ""
+        )
+        defer:
+          releaseProcess(service)
+        let deadline = getMonoTime() + initDuration(seconds = 60)
+        while not fileExists(project / "listening") and getMonoTime() < deadline:
+          sleep(5)
+        require fileExists(project / "listening")
+        let panel = newKosmoAgentPanel(project, remote = destination)
+        defer:
+          panel.close()
+        require panel.waitForAgentSessions()
+        checkpoint panel.remoteConnection.diagnostic
+        require panel.remoteConnection.mode == persistent
+        panel.startNewChat(apCodex)
+        panel.composer.stringValue = "needs approval"
+        require panel.sendMessage()
+        require panel.waitUntil(
+          proc(): bool =
+            panel.approvals.len > 0 or not panel.sending
+        )
+        checkpoint panel.remoteConnection.diagnostic & " " & panel.liveStatus
+        require panel.approvals.len == 1
+        panel.close()
+        let resumed = newKosmoAgentPanel(project, remote = destination)
+        defer:
+          resumed.close()
+        require resumed.waitUntil(
+          proc(): bool =
+            not resumed.loading
+        )
+        checkpoint resumed.remoteConnection.diagnostic
+        require resumed.remoteConnection.mode == persistent
+        require resumed.approvals.len == 1
+        check resumed.session.id == "codex-123"
+        check "First paragraph" in resumed.markdownView.markdown()
+        # A dropped channel must leave the request pending and the local queue
+        # paused. Refresh should attach without resubmitting either prompt.
+        resumed.composer.stringValue = "queue after approval"
+        require resumed.sendMessage(queue = true)
+        resumed.remoteConnection.process.terminate()
+        require resumed.waitUntil(
+          proc(): bool =
+            resumed.remoteConnection.mode == disconnected
+        )
+        check "SSH disconnected" in resumed.markdownView.markdown()
+        require resumed.refreshButton.sendAction()
+        require resumed.waitUntil(
+          proc(): bool =
+            not resumed.loading
+        )
+        require resumed.approvals.len == 1
+        check "Paused" in resumed.pendingButton.title
+        require resumed.answerApproval(resumed.approvals[0].id, adAllow)
+        writeFile(project / "agent-finish", "")
+        require resumed.waitForAgentSessions()
+        check resumed.remoteConnection.mode == persistent
+        check fileExists(project / "approval.json")
+        check "queue after approval" in resumed.pendingButton.title
+        check resumed.session.prompts.len == 1
+        check resumed.session.path.startsWith(project / ".codex")
+
+    test "a non-private socket directory falls back to direct Claude on the remote profile":
+      withSshProject:
+        createDir(project / ".kosmo-agent")
+        setFilePermissions(
+          project / ".kosmo-agent", {fpUserRead, fpUserWrite, fpUserExec, fpGroupRead}
+        )
+        createDir(project / ".claude-work" / "projects")
+        let panel = newKosmoAgentPanel(project, remote = destination)
+        defer:
+          panel.close()
+        require panel.waitForAgentSessions()
+        checkpoint panel.remoteConnection.diagnostic
+        require panel.remoteConnection.mode == direct
+        check "private" in panel.remoteConnection.diagnostic
+        check "Claude Code · work" in menuTitles(panel.profileButton)
+        panel.selectProfile(apClaude, project / ".claude-work")
+        require panel.waitForAgentSessions()
+        panel.startNewChat(apClaude)
+        panel.composer.stringValue = "hello"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        writeFile(project / "agent-finish", "")
+        require panel.waitForAgentSessions()
+        check panel.session.id == "claude-456"
+        check parseFile(project / "request.json")["directory"].getStr() ==
+          project / ".claude-work"
+        check panel.remoteConnection.mode == direct

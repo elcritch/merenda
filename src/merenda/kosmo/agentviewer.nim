@@ -130,6 +130,9 @@ type
     chats: seq[LiveChat] ## Chats with a runner, running or kept for reuse.
     composerLabel: Label
     client: AgentSessionClient
+    remoteProfiles: seq[AgentProfile]
+    connectHandler: proc() {.closure.}
+    connectionStatus: string
     composingNew: bool
     liveStatus*: string
     drafts: Table[AgentKey, tuple[draft: Draft, queue: PromptQueue]]
@@ -198,6 +201,11 @@ proc syncPending(panel: KosmoAgentPanel)
 proc syncActivity(panel: KosmoAgentPanel)
 proc syncSettings(panel: KosmoAgentPanel)
 proc syncProfiles(panel: KosmoAgentPanel)
+proc pollRemote(panel: KosmoAgentPanel)
+proc reconnect*(panel: KosmoAgentPanel)
+
+func remoteConnection*(panel: KosmoAgentPanel): ProjectConnection =
+  panel.client.remote
 
 func live(panel: KosmoAgentPanel): LiveChat =
   ## The displayed chat's runner state, or nil.
@@ -247,8 +255,10 @@ proc syncRateMeters(panel: KosmoAgentPanel) =
 proc closeChat(panel: KosmoAgentPanel, chat: LiveChat) =
   ## End the chat's client process, including any background work.
   if chat.runner.isOpen():
-    chat.runner.events.disconnect(chatProgress, panel)
-    chat.runner.close()
+    if chat.runner.remote.isNil:
+      chat.runner.events.disconnect(chatProgress, panel)
+    if not panel.closed or chat.runner.remote.isNil:
+      chat.runner.close()
   let index = panel.chats.find(chat)
   if index >= 0:
     panel.chats.delete(index)
@@ -304,6 +314,8 @@ func chatChoices(panel: KosmoAgentPanel): seq[AgentSessionSummary] =
       )
 
 func sessionStatus(panel: KosmoAgentPanel): AgentSessionStatus =
+  if not panel.client.remote.isNil and not panel.client.isOpen():
+    return
   result = panel.statuses.getOrDefault(panel.session.key)
   if panel.sending and panel.live.approvals.len > 0:
     result.activity = caWaiting
@@ -332,6 +344,8 @@ func tabTitle*(panel: KosmoAgentPanel): string =
     else: "Codex"
   )
   result = name & " · " & panel.projectPath.lastPathPart()
+  if not panel.client.remote.isNil:
+    result.add " · " & panel.client.remote.project.host
   let activity = panel.sessionStatus().activity
   if activity in {caWorking, caWaiting}:
     result.add " · " & activity.activityTitle()
@@ -620,7 +634,7 @@ proc requestCatalog(panel: KosmoAgentPanel) =
   ## Ask the displayed chat's client for its models once per panel.
   let provider = panel.session.provider
   if provider notin panel.catalogsRequested and panel.client.isOpen() and
-      dirExists(panel.query.project):
+      (not panel.client.remote.isNil or dirExists(panel.query.project)):
     panel.catalogsRequested.incl provider
     panel.client.requestCatalog(panel.query, provider)
 
@@ -791,6 +805,10 @@ proc composerStatus(panel: KosmoAgentPanel): string =
     else: panel.progressText()
   )
 
+  if panel.connectionStatus.len > 0:
+    result = panel.connectionStatus & (if result.len > 0: " · " & result
+    else: "")
+
 proc syncActivity(panel: KosmoAgentPanel) =
   discard panel.refreshTurnIdle()
   let
@@ -954,9 +972,18 @@ proc syncControls(panel: KosmoAgentPanel) =
   panel.priorityButton.enabled = panel.modelButton.enabled
   panel.composerLabel.text = panel.composerStatus()
   panel.composerLabel.toolTip = panel.liveStatus
+  if not panel.client.remote.isNil:
+    panel.composerLabel.toolTip =
+      panel.connectionStatus & " · " & panel.projectPath & "\n" &
+      panel.client.remote.diagnostic & "\n" & panel.liveStatus
   panel.olderButton.enabled = available and not panel.switchingChat
   panel.latestButton.enabled = not panel.closed and panel.positions.len > 0
   panel.refreshButton.enabled = available and not panel.switchingChat
+  if not panel.client.remote.isNil:
+    panel.refreshButton.toolTip = (
+      if panel.client.remote.mode == disconnected: "Reconnect via SSH"
+      else: "Refresh chats"
+    )
   panel.filterButton.enabled = available
   for index, item in panel.filterButton.menu().items():
     item.state = (if index == ord(panel.query.filter): bsOn else: bsOff)
@@ -1067,8 +1094,15 @@ proc documentReady(panel: KosmoAgentPanel) {.slot.} =
 
 proc render(panel: KosmoAgentPanel, scroll: ChatScroll = csKeep, reveal = "") =
   var source =
-    if panel.session.prompts.len == 0 and panel.session.path.len == 0 and
-        panel.session.errorMessage.len == 0:
+    if not panel.client.remote.isNil and not panel.client.isOpen():
+      if panel.client.remote.mode == connecting:
+        "Connecting to " & panel.client.remote.project.host.markdownCode() & "…"
+      else:
+        "**SSH disconnected**\n\n" &
+          panel.client.remote.diagnostic.strip().markdownCode() &
+          "\n\nClick Refresh to reconnect."
+    elif panel.session.prompts.len == 0 and panel.session.path.len == 0 and
+      panel.session.errorMessage.len == 0:
       if panel.loading:
         "Loading chats…"
       else:
@@ -1178,9 +1212,20 @@ proc resumeCommand(panel: KosmoAgentPanel, session: AgentKey): string =
     provider = session.provider
     directory = (if chat.isNil: panel.profileDirectory(provider)
     else: chat.directory)
-  if directory.len > 0 and directory != defaultDirectory(provider):
+  if directory.len > 0 and
+      (not panel.client.remote.isNil or directory != defaultDirectory(provider)):
     let key = (if provider == apClaude: "CLAUDE_CONFIG_DIR" else: "CODEX_HOME")
     result = "env " & key & "=" & quoteShell(directory) & " " & result
+
+  if not panel.client.remote.isNil:
+    let cwd = (
+      if not chat.isNil and chat.session.cwd.len > 0: chat.session.cwd
+      elif panel.session.key == session and panel.session.cwd.len > 0: panel.session.cwd
+      else: panel.projectPath
+    )
+    result = panel.client.remote.project.sshCommand(
+      "cd " & quoteShell(cwd) & " && exec " & result
+    )
 
 proc continueInTerminal(
     panel: KosmoAgentPanel, session: AgentKey, cwd: string
@@ -1188,7 +1233,11 @@ proc continueInTerminal(
   let command = panel.resumeCommand(session)
   if panel.closed or panel.terminalHandler.isNil or command.len == 0:
     return
-  let directory = (if dirExists(cwd): cwd else: panel.projectPath)
+  let directory = (
+    if not panel.client.remote.isNil: getHomeDir()
+    elif dirExists(cwd): cwd
+    else: panel.projectPath
+  )
   let chat = panel.chatFor(session)
   if not chat.isNil and not chat.running and not chat.background and
       session.provider == apClaude:
@@ -1451,6 +1500,8 @@ proc sessionsFinished(
     let selected = panel.query.selected
     let chat: LiveChat = (
       if panel.composingNew: nil
+      elif not panel.live.isNil and panel.live.running and selected.id.len == 0:
+      panel.live
       elif selected.id.len > 0: panel.chatFor(selected.key)
       else: panel.chatFor(session.key)
     )
@@ -1486,7 +1537,11 @@ proc sessionsFinished(
 
 proc refresh*(panel: KosmoAgentPanel) =
   ## Re-read the project's sessions and the displayed transcript.
-  if panel.isNil or panel.closed or not panel.client.isOpen():
+  if panel.isNil or panel.closed:
+    return
+  if not panel.client.isOpen():
+    if not panel.client.remote.isNil and panel.client.remote.mode == disconnected:
+      panel.reconnect()
     return
   panel.refreshPending = false
   panel.checking = false
@@ -1526,6 +1581,8 @@ proc pollTranscripts*(panel: KosmoAgentPanel): bool {.discardable.} =
   ## the transcripts changed on disk. At most one check is in flight.
   if panel.isNil or panel.closed:
     return
+  if not panel.client.remote.isNil:
+    panel.pollRemote()
   if panel.refreshTurnIdle():
     panel.syncControls()
   if not panel.client.isOpen():
@@ -1538,7 +1595,11 @@ proc pollTranscripts*(panel: KosmoAgentPanel): bool {.discardable.} =
   for chat in panel.chats:
     if (chat.running or (chat.background and now >= chat.nextBackgroundPoll)) and
         not chat.pumping:
-      chat.pumping = true
+      if not chat.runner.remote.isNil:
+        # The host polls even while detached. Only send explicit controls.
+        if chat.pendingAction == chatPoll and chat.answers.len == 0:
+          continue
+      chat.pumping = chat.runner.remote.isNil
       # Background work, such as a subagent, reports through the transcript.
       chat.nextBackgroundPoll = now + BackgroundPollInterval
       if chat.externalTurn.len > 0:
@@ -1568,6 +1629,8 @@ proc handleHookEvent*(panel: KosmoAgentPanel, event: AgentHookEvent): bool =
   ## Record a hook event for this project's sessions. Returns whether the
   ## event belongs to this panel's project.
   if panel.isNil or panel.closed:
+    return
+  if not panel.client.remote.isNil:
     return
   let key: AgentKey = (event.provider, event.sessionId)
   # A Codex hook still reports the launch directory after a cross-project cd.
@@ -1748,13 +1811,16 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
     panel.closeChat(panel.chats[^1])
   panel.loading = false
   panel.refreshPending = false
-  if panel.client.isOpen():
+  if not panel.client.remote.isNil:
+    panel.client.close()
+  elif panel.client.isOpen():
     panel.client.catalogs.disconnect(catalogChanged, panel)
     panel.client.catalogs.disconnect(rateLimitsRead, panel)
     panel.client.events.disconnect(sessionsFinished, panel)
     panel.client.events.disconnect(transcriptsChecked, panel)
     panel.client.close()
   panel.expanded.clear()
+  panel.connectHandler = nil
   panel.diffHandler = nil
   panel.openFileHandler = nil
   panel.webLinkHandler = nil
@@ -2111,7 +2177,11 @@ proc syncProfiles(panel: KosmoAgentPanel) =
     let current = panel.profileDirectory(provider)
     if menu.len > 0:
       menu.addSeparator()
-    for profile in agentProfiles(provider, current = current):
+    let profiles = (
+      if panel.client.remote.isNil: agentProfiles(provider, current = current)
+      else: panel.remoteProfiles.filterIt(it.provider == provider)
+    )
+    for profile in profiles:
       let
         action = actionSelector(sig"kosmo.chooseAgentProfile")
         title = $provider & " · " & profile.name
@@ -2121,7 +2191,11 @@ proc syncProfiles(panel: KosmoAgentPanel) =
           profile.directory.normalizedPath() == current.normalizedPath():
         item.state = bsOn
         button.title = title
-        button.toolTip = "New chat with " & title & "\n" & current.displayedPath()
+        button.toolTip =
+          "New chat with " & title & "\n" & (
+            if panel.client.remote.isNil: current.displayedPath()
+            else: panel.client.remote.project.host & ":" & current
+          )
         button.accessibilityLabel = "Agent and profile for new chats: " & title
       item.target = newActionTarget(action, panel, (provider, profile.directory)) do(
         panel: KosmoAgentPanel,
@@ -2130,6 +2204,18 @@ proc syncProfiles(panel: KosmoAgentPanel) =
       ):
         panel.selectProfile(context.provider, context.directory)
       discard menu.add(item)
+  if not panel.connectHandler.isNil:
+    if menu.len > 0:
+      menu.addSeparator()
+    let item =
+      newMenuItem("Connect via SSH…", actionSelector(sig"kosmo.connectAgentHost"))
+    item.validates = false
+    item.target = newActionTarget(item.action, panel) do(
+      panel: KosmoAgentPanel, sender: DynamicAgent
+    ):
+      if not panel.connectHandler.isNil:
+        panel.connectHandler()
+    discard menu.add(item)
 
 proc selectProfile*(
     panel: KosmoAgentPanel, provider: AgentProvider, directory: string
@@ -2313,7 +2399,7 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
     if update.done:
       if live.pendingAction == chatStop:
         live.pendingAction = chatPoll
-        live.pumping = true
+        live.pumping = live.runner.remote.isNil
         live.runner.sendPrompt(
           panel.chatQuery(live),
           live.session.key,
@@ -2432,6 +2518,117 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
     panel.liveStatus = live.status
     panel.syncControls()
 
+proc connectionLost(panel: KosmoAgentPanel) =
+  let remote = panel.client.remote
+  remote.close()
+  panel.connectionStatus = remote.project.host & " · Disconnected"
+  panel.refreshButton.accessibilityLabel = "Reconnect via SSH"
+  panel.loading = false
+  panel.checking = false
+  panel.switchingChat = false
+  panel.refreshPending = false
+  panel.liveStatus = ""
+  panel.sendFailed = false
+  for chat in panel.chats:
+    if chat.steerDraft.text.len > 0:
+      panel.recoverPrompt(chat, move chat.steerDraft)
+  panel.pending.paused = panel.pending.prompts.len > 0
+  panel.syncPending()
+  for saved in panel.drafts.mvalues:
+    if saved.queue.prompts.len > 0:
+      saved.queue.paused = true
+  panel.chats.setLen(0)
+  panel.render()
+
+proc reconnect*(panel: KosmoAgentPanel) =
+  let remote = panel.client.remote
+  if panel.closed or remote.isNil or remote.mode != disconnected:
+    return
+  if panel.chats.len > 0:
+    panel.connectionLost()
+  remote.connect()
+  if remote.mode == disconnected:
+    panel.connectionLost()
+    return
+  panel.connectionStatus = remote.project.host & " · Connecting…"
+  panel.refreshButton.accessibilityLabel = "Refresh chats"
+  panel.loading = true
+  panel.switchingChat = true
+  panel.render()
+
+proc welcome(panel: KosmoAgentPanel, hello: RemoteWelcome) =
+  let remote = panel.client.remote
+  panel.connectionStatus =
+    remote.project.host & (if hello.persistent: " · Persistent" else: " · Direct")
+  panel.projectPath = hello.project
+  panel.query.project = hello.project
+  panel.query.codexDirectory = hello.directories[apCodex]
+  panel.query.claudeDirectory = hello.directories[apClaude]
+  panel.remoteProfiles = hello.profiles
+  panel.syncProfiles()
+  panel.chats.setLen(0)
+  for state in hello.chats:
+    let chat = LiveChat(
+      runner: AgentChatRunner(id: state.id, remote: remote),
+      session: state.session,
+      directory: state.directory,
+      prompt: state.prompt,
+      started: state.started,
+      settings: state.settings,
+      running: state.running,
+      background: state.background,
+      backgroundWork: state.backgroundWork,
+      approvals: state.approvals,
+      status: state.activity,
+      outputTokens: state.outputTokens,
+      promptCount: state.promptCount,
+      externalTurn: state.externalTurn,
+    )
+    panel.chats.add chat
+    if panel.query.selected.id.len == 0 and not panel.composingNew and panel.live.isNil and
+        panel.query.filter.includes(state.session.provider):
+      if state.session.id.len == 0:
+        panel.displayChat(state.session)
+        chat.visible = true
+      panel.query.selected = AgentSessionSummary(
+        provider: state.session.provider,
+        id: state.session.id,
+        title: state.session.title,
+      )
+  panel.catalogsRequested = {}
+  panel.catalogsLoaded = {}
+  panel.nextRateRead = MonoTime()
+  panel.menuDirty = true
+  if panel.composingNew:
+    panel.render()
+  panel.refresh()
+
+proc pollRemote(panel: KosmoAgentPanel) =
+  let remote = panel.client.remote
+  if remote.mode == disconnected:
+    if panel.loading or panel.checking or panel.chats.len > 0:
+      panel.connectionLost()
+    return
+  for event in remote.agentEvents():
+    case event.kind
+    of remoteHello:
+      panel.welcome(event.welcome)
+    of remoteListing:
+      panel.sessionsFinished(
+        event.project, event.sessions, event.session, event.generation
+      )
+      panel.requestCatalog()
+    of remoteCheck:
+      panel.transcriptsChecked(event.changed, event.generation)
+    of remoteLimits:
+      panel.rateLimitsRead(event.directory, event.limits)
+    of remoteCatalog:
+      panel.catalogChanged(event.provider, event.catalog)
+    of remoteUpdate:
+      panel.chatProgress(event.update)
+  if remote.mode == disconnected:
+    panel.connectionLost()
+
 proc openChat(panel: KosmoAgentPanel): LiveChat =
   ## Prepare the displayed chat's runner, kept from an earlier turn or new.
   ## Other chats keep running.
@@ -2441,9 +2638,10 @@ proc openChat(panel: KosmoAgentPanel): LiveChat =
       runner: panel.client.openChatRunner(),
       directory: panel.profileDirectory(panel.session.provider),
     )
-    connectThreaded(
-      result.runner.events, chatProgress, panel, KosmoAgentPanel.chatProgress()
-    )
+    if result.runner.remote.isNil:
+      connectThreaded(
+        result.runner.events, chatProgress, panel, KosmoAgentPanel.chatProgress()
+      )
     panel.chats.add result
   for chat in panel.chats:
     chat.visible = chat == result
@@ -2451,7 +2649,7 @@ proc openChat(panel: KosmoAgentPanel): LiveChat =
   result.started = getTime()
   result.lastUsed = getMonoTime()
   result.running = true
-  result.pumping = true
+  result.pumping = result.runner.remote.isNil
   result.stopping = false
   result.failed = false
   result.awaitingTranscript = false
@@ -2646,7 +2844,9 @@ proc chatMenuActions(
   result.add (cmaCopyResumeCommand, known)
   result.add (cmaCopyTranscriptPath, entry.path.len > 0)
   result.add (
-    cmaRevealTranscript, fileExists(entry.path) and workspace.supports(wfRevealFiles)
+    cmaRevealTranscript,
+    panel.client.remote.isNil and fileExists(entry.path) and
+      workspace.supports(wfRevealFiles),
   )
 
 proc performChatMenuAction*(
@@ -2720,6 +2920,8 @@ proc newKosmoAgentPanel*(
     codexDirectory = codexHome(),
     filter = afAll,
     programs: array[AgentProvider, string] = default(array[AgentProvider, string]),
+    remote = RemoteProject(),
+    connectHandler: proc() {.closure.} = nil,
 ): KosmoAgentPanel =
   ## Show the agent sessions recorded for `projectPath`. With `reads`
   ## disabled, the panel only displays sessions passed to `applySessions`.
@@ -2760,6 +2962,7 @@ proc newKosmoAgentPanel*(
     refreshButton: newViewerRefreshButton("Refresh chats"),
     workingIndicator: newChatSpinner("kosmo.agent.working"),
     projectPath: projectPath,
+    connectHandler: connectHandler,
     loading: reads,
     switchingChat: reads,
     menuDirty: true,
@@ -2980,6 +3183,11 @@ proc newKosmoAgentPanel*(
     panel.reloadCatalogs()
     panel.nextRateRead = MonoTime()
     panel.refresh()
+  if remote.host.len > 0:
+    result.client.remote = ProjectConnection(project: remote)
+    result.syncProfiles()
+    result.reconnect()
+    return
   result.syncProfiles()
   result.applySessions(@[], AgentSession())
   if reads:

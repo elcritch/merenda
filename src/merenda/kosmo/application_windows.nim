@@ -1021,6 +1021,7 @@ proc showGitDiffSnapshot(
     title = "",
     tooltip = "",
     grammarSources = none(seq[nimkit.MatterGrammarSource]),
+    localFiles = true,
 ): bool =
   ## Show a repository diff, a static snapshot, or the output of `command`.
   ## A nonempty `identifier` keeps a static snapshot out of the project's
@@ -1118,7 +1119,8 @@ proc showGitDiffSnapshot(
               weakFrontend{}.gitDiffPanel = candidate
         true,
     )
-  panel.onOpenFile = frontend.gitDiffOpenFileHandler()
+  if localFiles:
+    panel.onOpenFile = frontend.gitDiffOpenFileHandler()
   if command.len > 0:
     panel.displayCommandDiff(command, snapshot.rootPath)
   if controller.openPaneDocument(group, document):
@@ -1536,9 +1538,13 @@ proc agentProjectRoot(frontend: KosmoApplication, path: string): string =
       let document = group.documentForIdentifier(group.selectedTabIdentifier)
       if not document.isNil:
         if document.contentView of KosmoAgentPanel:
-          return KosmoAgentPanel(document.contentView).projectPath
+          let panel = KosmoAgentPanel(document.contentView)
+          if panel.remoteConnection.isNil:
+            return panel.projectPath
         elif document.contentView of KosmoGitDiffPanel:
-          active = KosmoGitDiffPanel(document.contentView).snapshot.rootPath
+          let diff = KosmoGitDiffPanel(document.contentView)
+          if not diff.onOpenFile.isNil:
+            active = diff.snapshot.rootPath
         elif document.contentView of KosmoGitHubPanel:
           active = KosmoGitHubPanel(document.contentView).snapshot.rootPath
   if active.len > 0:
@@ -1561,17 +1567,94 @@ proc showAgentEditDiff(
     frontend: KosmoApplication, title, rootPath, patch: string, panel: KosmoAgentPanel
 ): bool =
   let snapshot = parseGitDiff(patch, rootPath)
+  let remote = panel.remoteConnection
+  let host = (if remote.isNil: "" else: remote.project.host & ":")
   frontend.showGitDiffSnapshot(
     snapshot,
     refreshesRepository = false,
-    identifier = KosmoAgentDiffTabIdentifier,
+    identifier = KosmoAgentDiffTabIdentifier & host,
+    localFiles = remote.isNil,
     grammarSources = some(panel.markdownView.matterGrammarSources()),
-    title = "Agent Diff · " & title,
-    tooltip = "Edits recorded by agents in " & rootPath,
+    title = "Agent Diff · " & host & title,
+    tooltip = "Edits recorded by agents in " & host & rootPath,
   )
 
 proc openAgentSessions(
-    frontend: KosmoApplication, path: string, filter: Option[AgentFilter]
+  frontend: KosmoApplication,
+  path: string,
+  filter: Option[AgentFilter],
+  remote = RemoteProject(),
+): bool
+
+proc connectAgentProject(frontend: KosmoApplication, root: string) =
+  var previous: RemoteProject
+  if not frontend.xWindowManager.isNil:
+    previous = frontend.xWindowManager{}.config.remoteProjects.getOrDefault(root)
+  let
+    alert = nimkit.newAlert(
+      "Connect via SSH",
+      "Open a remote agent tab. The host needs kosmo-agent-helper and a signed-in agent.",
+      buttons = ["Cancel", "Connect"],
+    )
+    rows = nimkit.newStackView(nimkit.laVertical)
+    host = nimkit.newTextField(previous.host)
+    folder = nimkit.newTextField(previous.path)
+    persistentBox =
+      nimkit.newCheckBox("Keep agents running after disconnect when available")
+    remember = nimkit.newCheckBox("Remember this destination for this workspace")
+  defer:
+    alert.window.close()
+  frontend.window.attachDialog(alert.window)
+  rows.spacing = 5
+  rows.alignment = nimkit.svaFill
+  rows.setInheritedAppearance(frontend.window.effectiveAppearance())
+  host.placeholder = "SSH alias or user@host"
+  folder.placeholder = "~/src/" & root.lastPathPart()
+  persistentBox.state = (if previous.direct: nimkit.bsOff else: nimkit.bsOn)
+  remember.state = nimkit.bsOn
+  for view in [
+    nimkit.View(nimkit.newLabel("Host")),
+    host,
+    nimkit.newLabel("Remote project folder"),
+    folder,
+    persistentBox,
+    remember,
+  ]:
+    rows.addArrangedSubview(view)
+  let height = rows.fittingSize().height
+  rows.frame = nimkit.rect(0, 0, 440, height)
+  nimkit.newLayoutConstraint(rows, nimkit.atHeight, constant = height).activate()
+  alert.accessoryView = rows
+  alert.window.frame =
+    nimkit.rect(alert.window.frame().origin, nimkit.initSize(500, 186 + height))
+  discard alert.rebuildAlertView()
+  discard alert.window.makeFirstResponder(host)
+  if frontend.application.runModal(alert) != alert.buttonResponse(1):
+    return
+  let target = RemoteProject(
+    host: strutils.strip(host.text()),
+    path: strutils.strip(folder.text()),
+    direct: persistentBox.state != nimkit.bsOn,
+  )
+  if not target.host.validHost() or target.path.len == 0:
+    frontend.showGitActionError(
+      "Could not connect", "Enter an SSH host and a remote project folder."
+    )
+    return
+  if not frontend.xWindowManager.isNil:
+    let manager = frontend.xWindowManager{}
+    if remember.state == nimkit.bsOn:
+      manager.config.remoteProjects[root] = target
+    else:
+      manager.config.remoteProjects.del(root)
+    discard manager.config.saveKosmoConfig(manager.configPath)
+  discard frontend.openAgentSessions(root, none(AgentFilter), target)
+
+proc openAgentSessions(
+    frontend: KosmoApplication,
+    path: string,
+    filter: Option[AgentFilter],
+    remote: RemoteProject,
 ): bool =
   ## Show the prompts and edits of a project's agent sessions.
   if frontend.isNil or frontend.dockController.isNil:
@@ -1579,12 +1662,21 @@ proc openAgentSessions(
   let
     controller = frontend.dockController
     root = frontend.agentProjectRoot(path)
-    identifier = agentTabIdentifier(root)
+    isRemote = remote.host.len > 0
+    identifier = agentTabIdentifier(
+      if isRemote:
+        "ssh://" & remote.host & "/" & remote.path
+      else:
+        root
+    )
   for group in controller.groups:
     let document = group.documentForIdentifier(identifier)
     if not document.isNil and not group.window.isNil and not group.window.isClosed():
       let panel = KosmoAgentPanel(document.contentView)
-      if filter.isSome and panel.providerFilter != filter.get():
+      if isRemote and panel.remoteConnection.mode == disconnected:
+        panel.remoteConnection.project = remote
+        panel.reconnect()
+      elif filter.isSome and panel.providerFilter != filter.get():
         panel.selectProvider(filter.get())
       else:
         panel.refresh()
@@ -1603,21 +1695,30 @@ proc openAgentSessions(
     ]:
       if chosen.len > 0 and dirExists(chosen):
         directories[provider] = chosen
+  let weakFrontend = frontend.xWindowLifecycle.frontend
+  var connectHandler: proc() {.closure.}
+  when defined(posix):
+    connectHandler = proc() =
+      if not weakFrontend.isNil:
+        weakFrontend{}.connectAgentProject(root)
   let panel = newKosmoAgentPanel(
-    root,
+    (if isRemote: remote.path else: root),
     group.pane.markdownControls.markdownPresentationStyle(KosmoThemeTarget.Markdown),
     configDirectory = directories[apClaude],
     codexDirectory = directories[apCodex],
     filter = filter.get(afAll),
+    remote = remote,
+    connectHandler = connectHandler,
   )
   panel.markdownView.matterGrammarSources = controller.editor.viewerGrammarSources()
-  let weakFrontend = frontend.xWindowLifecycle.frontend
   let document = newKosmoPaneDocument(
     identifier,
     panel.tabTitle(),
     panel,
     preferredFirstResponder = panel.composer.textView(),
-    tooltip = "Agent sessions in " & root,
+    tooltip =
+      "Agent sessions in " & (if isRemote: remote.host & ":" & remote.path
+      else: root),
     onClose = proc(document: KosmoPaneDocument): bool =
       KosmoAgentPanel(document.contentView).close()
       true,
@@ -1627,9 +1728,10 @@ proc openAgentSessions(
   panel.diffHandler = proc(title, rootPath, patch: string): bool =
     if not weakFrontend.isNil and not weakPanel.isNil:
       return weakFrontend{}.showAgentEditDiff(title, rootPath, patch, weakPanel{})
-  panel.openFileHandler = proc(path: string): bool =
-    if not weakFrontend.isNil:
-      return weakFrontend{}.openPath(path)
+  if not isRemote:
+    panel.openFileHandler = proc(path: string): bool =
+      if not weakFrontend.isNil:
+        return weakFrontend{}.openPath(path)
   panel.webLinkHandler = proc(link: string): bool =
     if not weakFrontend.isNil:
       return weakFrontend{}.application.workspace().openUrl(link).succeeded
@@ -1637,6 +1739,8 @@ proc openAgentSessions(
     if not weakFrontend.isNil:
       return weakFrontend{}.openTerminalCommand(directory, command)
   panel.profileHandler = proc(provider: AgentProvider, directory: string) =
+    if isRemote:
+      return
     # New Agent session tabs open with the account chosen last.
     if weakFrontend.isNil or weakFrontend{}.xWindowManager.isNil:
       return

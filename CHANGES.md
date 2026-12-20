@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Kosmo can run Claude Code and Codex [over SSH](docs/agent-sessions.md#chats-over-ssh)
+  on macOS and Linux. Remote chats use the host's profiles and can reconnect
+  to active turns and approvals. Direct mode is available when the host
+  cannot keep a persistent helper running.
+
 - Kosmo runs several chats at once, each with its own client. A Codex chat
   can start while a Claude Code turn runs.
 - Codex subagents and background commands keep running after the turn that
