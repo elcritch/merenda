@@ -210,7 +210,7 @@ suite "Hacker News account":
       "<a id='down_2' class='clicky nosee' href='vote?id=2&amp;how=down&amp;auth=t2'></a>" &
       "<a id='un_2' class='clicky' href='vote?id=2&amp;how=un&amp;auth=t2'>undown</a>" &
       "<a id='up_3' href='vote?id=3&amp;how=up&amp;goto=news'></a>" &
-      "<a id=\"me\" href=\"user?id=ada\">ada</a>"
+      "<a id=\"me\" href=\"user?id=ada\">ada</a> (<span id=\"karma\">1234</span>)"
     let votes = parseVoteLinks(page)
     check votes["1"].up == HnUrl & "vote?id=1&how=up&auth=t1&goto=news"
     check votes["1"].unvote.len == 0
@@ -227,6 +227,8 @@ suite "Hacker News account":
     # Readers who are not signed in see arrows without a token.
     check "3" notin votes
     check page.signedInUser() == "ada"
+    check page.signedInKarma() == "1234"
+    check "<a id='me'>ada</a>".signedInKarma().len == 0
 
   test "restores the original vote choices after unvoting":
     let links = VoteLinks(
@@ -261,11 +263,56 @@ suite "Hacker News account":
       }.toTable
       html = story.commentsHtml(thread, votes)
     check "<a href=\"#hn-vote-unvote-1\">unvote</a>" in html
-    check "<p><small><a href=\"#hn-vote-up-2\">▲</a> " &
-      "<a href=\"#hn-vote-down-2\">▼</a> ada" in html
+    # Em spaces, which do not collapse, keep the arrows apart to click.
+    check "<p><small><a href=\"#hn-vote-up-2\">▲</a>\u2003\u2003" &
+      "<a href=\"#hn-vote-down-2\">▼</a>\u2003\u2003ada" in html
     check "<p><small>grace" in html
+    check "#hn-reply-" notin html
+    let signedIn = story.commentsHtml(thread, votes, replies = true)
+    check "<a href=\"#hn-fold-3\">[–]</a> · <a href=\"#hn-reply-3\">reply</a>" in
+      signedIn
+    check parseReplyHref(replyHref("3")) == "3"
+    check parseReplyHref(foldHref("3")).len == 0
     check parseVoteHref("#hn-vote-down-2") == (vdDown, "2")
     check parseVoteHref("#notes").id.len == 0
+
+  test "posts a reply with the reply page's hidden fields":
+    check replyUrl("22", "11") == HnUrl & "reply?id=22&goto=item%3Fid%3D11%2322"
+    let page =
+      "<form method=\"get\" action=\"//hn.algolia.com/\">" &
+      "<input type=\"hidden\" name=\"q\" value=\"search\"></form>" &
+      "<form action=\"comment\" method=\"post\">" &
+      "<input type=\"hidden\" name=\"parent\" value=\"22\">" &
+      "<input type=\"hidden\" name=\"goto\" value=\"item?id=11#22\">" &
+      "<input type=\"hidden\" name=\"hmac\" value=\"a1&amp;b2\">" &
+      "<textarea name=\"text\"></textarea><input type=\"submit\" value=\"reply\">" &
+      "</form><input type=\"hidden\" name=\"after\" value=\"form\">"
+    let fields = page.replyFormFields()
+    check fields == @[("parent", "22"), ("goto", "item?id=11#22"), ("hmac", "a1&b2")]
+    check fields.replyForm("Yes & no\nmaybe") ==
+      "parent=22&goto=item%3Fid%3D11%2322&hmac=a1%26b2&text=Yes+%26+no%0Amaybe"
+    # A login page in place of the reply page offers no form.
+    check "<form action=\"login\" method=\"post\"></form>".replyFormFields().len == 0
+    check "too fast" in "<html>You're posting too fast.</html>".replyFailure()
+
+  test "keeps blank lines for a reply under the comment answered":
+    let
+      story = Story(id: "1", title: "Post")
+      thread = [
+        Comment(id: "2", user: "ada", html: "<p>First</p>"),
+        Comment(id: "3", user: "grace", depth: 1, html: "<p>Second</p>"),
+      ]
+      html = story.commentsHtml(thread, replyingTo = "2", replyBoxLines = 3)
+      draft = html.find(draftHref("2"))
+    check draftHref("2") notin story.commentsHtml(thread)
+    # The lines follow the comment's text, ahead of its replies.
+    require draft >= 0
+    check html.find("<p>First</p>") < draft
+    check draft < html.find("<dl><dd>")
+    check html.count("<br>") == 2
+    # A folded comment hides its text, so it keeps no lines either.
+    check draftHref("2") notin
+      story.commentsHtml(thread, collapsed = ["2"].toHashSet, replyingTo = "2")
 
 suite "Hacker News stories read":
   test "remembers stories read across launches, forgetting the oldest":

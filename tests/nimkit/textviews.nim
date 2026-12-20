@@ -1,6 +1,6 @@
 import std/[random, sequtils, strutils, unittest]
 
-from figdraw import len, `[]`
+from figdraw import len, `[]`, nkRectangle, flColor
 
 import merenda/nimkit
 import merenda/nimkit/text/textruneutils
@@ -282,6 +282,38 @@ suite "nimkit text views":
     let custom = color(0.2, 0.8, 0.4, 0.5)
     textView.selectionColor = custom
     check textView.selectionColor == custom
+
+  test "a margin bar can mark the selection in place of the highlight":
+    let
+      textView =
+        newTextView("First line\nSecond line\nThird", frame = rect(0, 0, 240, 90))
+      selection = color(0.2, 0.4, 0.9, 0.5)
+    var container = textView.textContainer()
+    container.insets = insets(4, 28)
+    textView.textContainer = container
+    textView.selectionColor = selection
+    textView.selectedRange = initTextRange(11, 11)
+    let lineHeight = textView.characterRect(11).size.height
+
+    proc painted(fillColor: Color): seq[Rect] =
+      for node in buildRenders(textView)[DefaultDrawLevel].nodes:
+        if node.kind == nkRectangle and node.fill.kind == flColor and
+            node.fill.color == fillColor.rgba:
+          result.add rect(
+            node.screenBox.x, node.screenBox.y, node.screenBox.w, node.screenBox.h
+          )
+
+    check painted(selection).len > 0
+    textView.selectionDisplay = tsdMarginBar
+    var bar = selection
+    bar.a = 1
+    let bars = painted(bar)
+    check painted(selection).len == 0
+    require bars.len == 1
+    # The bar sits in the left margin, beside just the selected line.
+    check bars[0].maxX < 28
+    check abs(bars[0].size.height - lineHeight) < 1
+    check bars[0].minY >= lineHeight - 1
 
   test "text view inserts and replaces selected text":
     let textView = newTextView("abcdef", frame = rect(0, 0, 160, 24))

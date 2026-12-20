@@ -1,5 +1,6 @@
 ## Read what a signed-in Hacker News page offers: the session cookie the
-## login sets, who is signed in, and the vote links on stories and comments.
+## login sets, who is signed in and their karma, the vote links on stories
+## and comments, and the form that posts a reply.
 
 import std/[strutils, tables, uri]
 
@@ -7,6 +8,7 @@ import ./frontpage
 
 const
   LoginUrl* = HnUrl & "login"
+  CommentPostUrl* = HnUrl & "comment" ## Where a reply's form posts.
   SessionCookieName = "user"
 
 type
@@ -47,10 +49,16 @@ func attribute(tag, name: string): string =
 func hasClass(tag, name: string): bool =
   name in tag.attribute("class").splitWhitespace()
 
-iterator linkTags(html: string): tuple[tag, text: string] =
-  ## Each `<a>` start tag and the text up to the next tag.
-  var start = html.find("<a ")
-  while start >= 0:
+iterator startTags(
+    html: string, name: string, first = 0, last = -1
+): tuple[tag, text: string] =
+  ## Each `<name …>` start tag from `first` to `last`, or to the end of the
+  ## page when `last` is negative, with the text up to the next tag.
+  let
+    opening = "<" & name & " "
+    limit = (if last < 0: html.len else: last)
+  var start = html.find(opening, first)
+  while start >= 0 and start < limit:
     let stop = html.find('>', start)
     if stop < 0:
       break
@@ -59,7 +67,12 @@ iterator linkTags(html: string): tuple[tag, text: string] =
       html[start .. stop],
       (if textStop < 0: "" else: html[stop + 1 ..< textStop]).strip(),
     )
-    start = html.find("<a ", stop)
+    start = html.find(opening, stop)
+
+iterator linkTags(html: string): tuple[tag, text: string] =
+  ## Each `<a>` start tag and the text up to the next tag.
+  for link in html.startTags("a"):
+    yield link
 
 proc parseVoteLinks*(html: string): Table[string, VoteLinks] =
   ## The vote links of every story or comment on a page, by item id. Only
@@ -123,6 +136,50 @@ func signedInUser*(html: string): string =
   for (tag, text) in html.linkTags():
     if tag.attribute("id") == "me":
       return text
+
+func signedInKarma*(html: string): string =
+  ## The signed-in reader's karma, shown beside their name at the top of a
+  ## page, or empty.
+  for (tag, text) in html.startTags("span"):
+    if tag.attribute("id") == "karma":
+      return text
+
+func replyUrl*(parentId, storyId: string): string =
+  ## The page with the form to reply to comment `parentId` on story `storyId`.
+  HnUrl & "reply?" &
+    encodeQuery({"id": parentId, "goto": "item?id=" & storyId & "#" & parentId})
+
+func replyFormFields*(html: string): seq[(string, string)] =
+  ## The hidden fields of the reply form on a reply page, such as the parent
+  ## comment and the token that lets the reader post. Empty when the page
+  ## offers no form, as when the session has ended.
+  var start = 0
+  for (tag, text) in html.startTags("form"):
+    discard text
+    if tag.attribute("action") == "comment":
+      start = html.find(tag) + tag.len
+      break
+  if start == 0:
+    return
+  let stop = html.find("</form>", start)
+  for (tag, text) in html.startTags("input", start, stop):
+    discard text
+    let name = tag.attribute("name")
+    if tag.attribute("type") == "hidden" and name.len > 0:
+      result.add (name, tag.attribute("value"))
+
+func replyForm*(fields: openArray[(string, string)], text: string): string =
+  ## The body that posts `text` with a reply page's hidden fields.
+  var pairs = @fields
+  pairs.add ("text", text)
+  encodeQuery(pairs)
+
+func replyFailure*(html: string): string =
+  ## Why Hacker News turned down a reply, from the page it answers with.
+  if "too fast" in html.toLowerAscii():
+    "Hacker News says you are posting too fast. Wait a little, then try again."
+  else:
+    "Hacker News did not take the reply."
 
 func sessionCookie*(setCookieHeaders: openArray[string]): string =
   ## The `user=…` pair Hacker News sets on a successful login, ready to send

@@ -85,6 +85,12 @@ type
     bounds*: Rect
     ranges*: seq[TextRange]
 
+  TextSelectionDisplay* = enum
+    tsdHighlight ## Fill the selected text with the selection color.
+    tsdMarginBar
+      ## Mark the selected lines with a bar in the left margin, leaving the
+      ## text unpainted, as a reading cursor.
+
   TextFindIndicator* = object
     range*: TextRange
     rects*: seq[Rect]
@@ -180,6 +186,7 @@ type
     xTextStyleOverride: TextStyle
     xSelectionColor: Color
     xHasSelectionColorOverride: bool
+    xSelectionDisplay: TextSelectionDisplay
     xTypingAttributes: TextAttributes
     xSelectedTextAttributes: TextAttributes
     xHasTextStyleOverride: bool
@@ -219,6 +226,8 @@ const
   TextLineRenderSlotNamespace = 0x544c494e'u32
   TextOverlayRenderSlot* = initRenderSlotId(0x54455854'u32, 2)
   TextViewportRenderSlot* = initRenderSlotId(0x54455854'u32, 3)
+  SelectionMarginBarWidth = 3.0'f32
+  SelectionMarginBarGap = 11.0'f32 ## Between the margin bar and the text.
 
 func textLineRenderSlotId*(line: int): RenderSlotId =
   ## Returns the stable retained-render slot for one visual text line.
@@ -773,6 +782,17 @@ proc clearSelectionColorOverride*(textView: TextView) =
   if not textView.xHasSelectionColorOverride:
     return
   textView.xHasSelectionColorOverride = false
+  textView.setNeedsDisplayInRenderSlot(TextUnderlayRenderSlot)
+
+proc selectionDisplay*(textView: TextView): TextSelectionDisplay =
+  textView.xSelectionDisplay
+
+proc `selectionDisplay=`*(textView: TextView, display: TextSelectionDisplay) =
+  ## Choose how the selection shows: highlighted, or as a bar in the margin
+  ## beside its lines.
+  if textView.xSelectionDisplay == display:
+    return
+  textView.xSelectionDisplay = display
   textView.setNeedsDisplayInRenderSlot(TextUnderlayRenderSlot)
 
 proc selectedTextAttributes*(textView: TextView): TextAttributes =
@@ -3021,6 +3041,41 @@ proc drawLineBackgrounds(textView: TextView, context: DrawContext, visible: Rect
         )
     inc index
 
+proc drawSelection(
+    textView: TextView, context: DrawContext, selected: TextRange, visible: Rect
+) =
+  ## Paint one selected range where it meets `visible`, highlighted or as a
+  ## bar in the margin left of the text that spans its lines.
+  if selected.length <= 0:
+    return
+  let rects = textView.xLayoutManager.selectionRects(selected)
+  case textView.xSelectionDisplay
+  of tsdHighlight:
+    for selectionRect in rects:
+      if not selectionRect.intersection(visible).isEmpty:
+        discard context.addRectangle(selectionRect, textView.selectionColor())
+  of tsdMarginBar:
+    var lines: Rect
+    for selectionRect in rects:
+      lines = (if lines.isEmpty: selectionRect
+      else: lines.union(selectionRect))
+    if lines.isEmpty:
+      return
+    let
+      left = max(
+        textView.textDrawRect().minX - SelectionMarginBarGap - SelectionMarginBarWidth,
+        0.0'f32,
+      )
+      bar = rect(left, lines.minY, SelectionMarginBarWidth, lines.size.height)
+    if not bar.intersection(visible).isEmpty:
+      var barColor = textView.selectionColor()
+      barColor.a = 1.0'f32
+      discard context.addRenderRectangle(
+        context.renderRectFor(bar),
+        fill(barColor),
+        cornerRadius = SelectionMarginBarWidth / 2.0'f32,
+      )
+
 proc drawTextViewUnderlay*(textView: TextView, context: DrawContext) =
   let revision = textView.renderSlotRevision(TextUnderlayRenderSlot)
   if not context.beginRenderSlot(TextUnderlayRenderSlot, revision):
@@ -3037,9 +3092,7 @@ proc drawTextViewUnderlay*(textView: TextView, context: DrawContext) =
       for rect in rects:
         discard context.addRectangle(rect, indicator.color)
   for selected in textView.selectedRanges():
-    if selected.length > 0:
-      for rect in textView.xLayoutManager.selectionRects(selected):
-        discard context.addRectangle(rect, textView.selectionColor())
+    textView.drawSelection(context, selected, textView.bounds)
 
 proc drawTextViewUnderlayInViewport*(
     textView: TextView, context: DrawContext, verticalBufferScreens = 1.0'f32
@@ -3062,10 +3115,7 @@ proc drawTextViewUnderlayInViewport*(
         if not indicatorRect.intersection(visible).isEmpty:
           discard context.addRectangle(indicatorRect, indicator.color)
   for selected in textView.selectedRanges():
-    if selected.length > 0:
-      for selectionRect in textView.xLayoutManager.selectionRects(selected):
-        if not selectionRect.intersection(visible).isEmpty:
-          discard context.addRectangle(selectionRect, textView.selectionColor())
+    textView.drawSelection(context, selected, visible)
 
 proc drawTextViewText*(textView: TextView, context: DrawContext) =
   textView.updateTextContainer()

@@ -10,6 +10,15 @@
   installed. Local transcripts and Git snapshots still power history and diffs.
 - Links in Kosmo chats open local files in the editor and web pages in the
   default browser.
+- Fixpoint marks the paragraph or comment chosen with the keyboard with a
+  bar in the margin instead of highlighting its text. In the comments, right
+  selects a comment and left lets it go.
+- Signed-in Fixpoint readers can reply to a comment in a box that opens under
+  it in the thread, from the comment's "reply" link or `r`. ⌘↩ posts the reply
+  and Esc closes the box, keeping the draft. Readers also see their karma
+  beside the logout button, and the comment vote arrows sit farther apart.
+- `TextView.selectionDisplay` can show a selection as a bar in the left
+  margin instead of a highlight.
 
 ## 0.38.4
 

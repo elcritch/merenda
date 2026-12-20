@@ -300,6 +300,7 @@ suite "Fixpoint reader interaction":
       browser = FixpointApp(
         viewer: newHtmlView(style = readerStyle()),
         comments: newHtmlView(thread, style = threadStyle()),
+        replyBox: newHnReplyBox(),
       )
       controls = browser.readerControls()
       decrease = Button(controls.viewWithIdentifier("decrease-font"))
@@ -371,6 +372,7 @@ suite "Fixpoint reader interaction":
         pageNavigation: newSigil[set[StoryPageChange]]({spNext}),
         status: newSigil("30 stories, updated 14:35"),
         user: newSigil("reader"),
+        karma: newSigil("1234"),
       )
       root = browser.browserContent()
     let heading = Label(root.viewWithIdentifier("title"))
@@ -390,6 +392,7 @@ suite "Fixpoint reader interaction":
         storyList = browser.collection.rectToView(browser.collection.bounds(), root)
         reader = browser.tabs.rectToView(browser.tabs.bounds(), root)
         login = controlRect("login")
+        karma = controlRect("karma")
         themes = controlRect("themes")
         colorMode = controlRect("reader-color-mode")
         increase = controlRect("increase-font")
@@ -398,6 +401,7 @@ suite "Fixpoint reader interaction":
         back = controlRect("previous-page")
         next = controlRect("next-page")
       check login.maxX <= storyList.maxX
+      check karma.size.width > 0 and karma.maxX < login.minX
       check themes.minX >= reader.minX
       check themes.size.width >= 160.0'f32
       check themes.maxX < colorMode.minX
@@ -478,7 +482,7 @@ suite "Fixpoint reader interaction":
     check browser.commentsStoryId == second.id
     check browser.read.contains(second.id)
 
-  test "Enter selects comments, arrows follow the thread and Enter folds":
+  test "Enter or right selects comments, arrows follow the thread and Enter folds":
     let browser = newFixpointApp()
     defer:
       browser.stopArticleLoading()
@@ -505,6 +509,14 @@ suite "Fixpoint reader interaction":
       browser.handleReaderKey(2, KeyEvent(key: key))
 
     check not press(keyArrowDown) # Arrows scroll until Enter selects a comment.
+    check not press(keyArrowLeft) # Left still steps back to the article.
+    require press(keyArrowRight)
+    check browser.selectedComment == "a"
+    # The comment shows as a bar in the margin, not highlighted text.
+    check browser.comments.textView().selectionDisplay == tsdMarginBar
+    require press(keyArrowLeft)
+    check browser.selectedComment.len == 0
+    check browser.comments.textView().selectionDisplay == tsdHighlight
     require press(keyEnter)
     check browser.selectedComment == "a"
     for expected in ["b", "c", "d", "d"]:
@@ -532,6 +544,68 @@ suite "Fixpoint reader interaction":
     check browser.selectedComment.len == 0
     check browser.comments.textView().selectedRange().length == 0
 
+  test "the reply box opens in the thread under its comment and keeps its draft":
+    let browser = newFixpointApp()
+    defer:
+      browser.stopArticleLoading()
+      browser.account.close()
+      browser.loader.close()
+    # Signed in without a request: the test never posts.
+    browser.account.cookie = "user=reader&token"
+    let story = Story(id: "400", title: "Thread")
+    browser.storyData[story.id] = story
+    browser.threadStoryId = story.id
+    for (id, depth) in [("a", 0), ("b", 1), ("c", 0)]:
+      browser.thread.add Comment(
+        id: id, user: "user-" & id, depth: depth, html: "<p>text " & id & "</p>"
+      )
+    browser.comments.frame = rect(0, 0, 600, 800)
+    browser.renderThread()
+    require browser.comments.waitForReader()
+
+    proc textIndex(text: string): int =
+      let shown = browser.comments.textView().textStorage().stringValue()
+      shown[0 ..< shown.find(text)].runeLen
+
+    proc placedBox(): Rect =
+      require browser.comments.waitForReader()
+      browser.comments.layoutSubtreeIfNeeded()
+      browser.replyBox.frame()
+
+    let box = browser.replyBox
+    browser.openReply("b")
+    check box.parentId == "b"
+    check box.superview() == browser.comments.textView()
+    let
+      frame = placedBox()
+      textView = browser.comments.textView()
+      header = textView.characterRect(textIndex("user-b"))
+    check not box.isHidden()
+    # The box lies between the comment's text and the next comment, at the
+    # comment's indent.
+    check frame.minY >= textView.characterRect(textIndex("text b")).maxY
+    check frame.maxY <= textView.characterRect(textIndex("user-c")).minY
+    check abs(frame.minX - header.minX) < 1
+    check frame.size.height >= ReplyBoxHeight * 0.8
+
+    box.editor.stringValue = "Not yet"
+    require browser.handleReplyKey(KeyEvent(key: keyEscape))
+    check box.parentId.len == 0
+    check box.superview().isNil
+    check browser.replyDrafts["b"] == "Not yet"
+    require browser.comments.waitForReader()
+    check browser.draftRange().length == 0
+
+    browser.openReply("b")
+    check box.editor.stringValue == "Not yet"
+    browser.setReplyPosting(true)
+    browser.replyDidFinish("b", story.id, "Hacker News did not take the reply.")
+    check box.editor.editable()
+    check "kept" in browser.status{}
+    browser.replyDidFinish("b", story.id, "")
+    check box.parentId.len == 0
+    check "b" notin browser.replyDrafts
+
   test "Enter selects article blocks, arrows step through them and Enter folds":
     let browser = newFixpointApp()
     defer:
@@ -553,6 +627,7 @@ suite "Fixpoint reader interaction":
     check not press(keyArrowDown)
     require press(keyEnter)
     check "Opening" in selectedText()
+    check textView.selectionDisplay == tsdMarginBar
     require press(keyArrowDown)
     check "First paragraph." in selectedText()
     require press(keyArrowDown)
@@ -568,6 +643,7 @@ suite "Fixpoint reader interaction":
 
     require press(keyEscape)
     check textView.selectedRange().length == 0
+    check textView.selectionDisplay == tsdHighlight
 
   test "the Comments tab ignores an old request for the same story":
     let
@@ -665,6 +741,8 @@ suite "Fixpoint reader interaction":
       loading: newSigil(true),
       status: newSigil(""),
       user: newSigil(""),
+      karma: newSigil(""),
+      replyBox: newHnReplyBox(),
     )
     let page = "<html><body></body></html>"
     writeFile(loader.cachedAssetPath(HnUrl), page)
@@ -687,14 +765,16 @@ suite "Fixpoint reader interaction":
     browser.accountPageDidLoad(
       browser.frontPageRequest,
       HnUrl,
-      page & "<a id='me' href='user?id=ada'>ada</a>",
+      page & "<a id='me' href='user?id=ada'>ada</a> (<span id='karma'>42</span>)",
       "",
     )
     check browser.account.signedIn
     check not browser.loading{}
+    check browser.karma{} == "42"
 
     browser.reload()
     browser.accountPageDidLoad(browser.frontPageRequest, HnUrl, page, "")
     check not browser.account.signedIn
     check browser.user{}.len == 0
+    check browser.karma{}.len == 0
     check not fileExists(session)
