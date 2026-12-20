@@ -37,6 +37,8 @@ const
   MinimumTranscriptHeight = 100.0'f32
   ComposerFooterHeight = 44.0'f32
   ComposerExtraRowHeight = 34.0'f32
+  PendingRowHeight = 26.0'f32
+  MaxVisiblePrompts = 3
   MaxIdleChats = 3 ## Finished chats that keep their client for a quick follow-up.
   BackgroundPollInterval = initDuration(milliseconds = 250)
   RateReadInterval = initDuration(seconds = 30)
@@ -147,7 +149,9 @@ type
     liveStatus*: string
     drafts: Table[AgentKey, tuple[draft: Draft, queue: PromptQueue]]
     pending: PromptQueue
-    pendingButton*: PopupMenuButton
+    pendingTable*: TableView
+    pendingLabel: Label
+    pendingHeight: float32
     queueButton*, editButton*, removeButton*, resumeButton*: Button
     sessionButton*: PopupMenuButton
     chatSplit*, composerSplit*: SplitView
@@ -1335,39 +1339,93 @@ proc restoreDraft(editor: TextEditor, draft: string) =
   editor.stringValue = draft
   editor.syncComposerStyle(restored = true)
 
+protocol PendingPromptSource of TableViewDataSource:
+  method numberOfRows(delegate: AgentPanelDelegate, tableView: TableView): int =
+    if not delegate.panel.isNil:
+      result = delegate.panel{}.pending.prompts.len
+
+  method textForCell(
+      delegate: AgentPanelDelegate, tableView: TableView, row: int, column: TableColumn
+  ): string =
+    if not delegate.panel.isNil:
+      let panel = delegate.panel{}
+      if row in 0 ..< panel.pending.prompts.len:
+        let preview = panel.pending.prompts[row].text.strip().firstLine()
+        result = $(row + 1) & ".  " & preview.truncated(160)
+
+protocol PendingPromptDelegate of TableViewDelegate:
+  method didSelectTableRow(
+      delegate: AgentPanelDelegate, tableView: TableView, row: int
+  ) =
+    if not delegate.panel.isNil:
+      let panel = delegate.panel{}
+      if not panel.pending.editing and row in 0 ..< panel.pending.prompts.len:
+        panel.pending.selected = row
+
+  method shouldEditCell(
+      delegate: AgentPanelDelegate, tableView: TableView, row: int, column: TableColumn
+  ): bool =
+    discard # Editing uses the composer and its model and effort controls.
+
+  method performRowReorder(
+      delegate: AgentPanelDelegate,
+      tableView: TableView,
+      rows: seq[int],
+      target: DraggingDropTarget,
+  ): bool =
+    if delegate.panel.isNil or rows.len != 1:
+      return
+    let panel = delegate.panel{}
+    if panel.closed or panel.pending.editing:
+      return
+    let destination =
+      adjustedReorderInsertionIndex(rows, tableView.insertionIndexForDropTarget(target))
+    let prompt = move panel.pending.prompts[rows[0]]
+    panel.pending.prompts.delete(rows[0])
+    panel.pending.prompts.insert(prompt, destination)
+    panel.pending.selected = destination
+    tableView.reloadData()
+    tableView.selectedIndex = destination
+    true
+
+proc newPendingTable(delegate: AgentPanelDelegate): TableView =
+  result = newTableView()
+  discard delegate.withProtocol(PendingPromptSource)
+  discard delegate.withProtocol(PendingPromptDelegate)
+  result.addColumn(newTableColumn("prompt", "Message", sizingPolicy = tcspFlexible))
+  result.columnSizing = tvcsFill
+  result.showsHeader = false
+  result.rowHeight = PendingRowHeight
+  result.selectionMode = tsmSingle
+  result.accessibilityIdentifier = "kosmo.agent.pending"
+  result.accessibilityLabel = "Queued messages"
+  result.toolTip = "Drag a message to change the send order"
+  result.scrollView.controlScrollMultiplier = KosmoControlScrollMultiplier
+  result.dataSource = delegate
+  result.delegate = delegate
+  result.hidden = true
+
 proc syncPending(panel: KosmoAgentPanel) =
-  # Rebuild only on queue changes. Streaming output must leave an open menu alone.
   let
     count = panel.pending.prompts.len
-    editing = panel.pending.editing
-    menu = panel.pendingButton.menu()
-  menu.clear()
+    table = panel.pendingTable
+  # A turn can finish, or the chat can change, while a row is being dragged.
+  if not table.draggingSession().isNil:
+    table.draggingSession().cancelDraggingSession()
   if count == 0:
     panel.pending = PromptQueue()
   else:
     panel.pending.selected = min(panel.pending.selected, count - 1)
-    let offset = panel.pending.selected
-    let label = (if panel.pending.paused: "Paused " else: "Pending ")
-    panel.pendingButton.title =
-      label & $(offset + 1) & "/" & $count & " · " &
-      panel.pending.prompts[offset].text.strip().firstLine().truncated(80)
-    for i, prompt in panel.pending.prompts:
-      let action = actionSelector(sig"kosmo.selectPendingPrompt")
-      let item = newMenuItem(
-        $(i + 1) & ". " & prompt.text.strip().firstLine().truncated(90), action
-      )
-      item.validates = false
-      item.state = (if i == offset: bsOn else: bsOff)
-      item.target = newActionTarget(action, panel, i) do(
-        panel: KosmoAgentPanel, index: int, sender: DynamicAgent
-      ):
-        if not panel.closed and not panel.pending.editing and
-            index < panel.pending.prompts.len:
-          panel.pending.selected = index
-          panel.syncPending()
-      menu.add(item)
-  panel.pendingButton.hidden = count == 0
-  panel.pendingButton.enabled = not editing
+    panel.pendingLabel.text =
+      (if panel.pending.paused: "Paused" else: "Queued") & " (" & $count & ")"
+  let editing = panel.pending.editing
+  panel.pendingLabel.hidden = count == 0
+  table.hidden = count == 0
+  table.enabled = not editing
+  table.allowsRowReordering = count > 1 and not editing
+  table.reloadData()
+  if count > 0:
+    table.selectedIndex = panel.pending.selected
   panel.editButton.hidden = count == 0
   panel.editButton.title = (if editing: "Cancel" else: "Edit")
   panel.removeButton.hidden = count == 0
@@ -1816,7 +1874,8 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
   panel.closed = true
   panel.drafts.clear()
   panel.pending = PromptQueue()
-  panel.pendingButton.menu().clear()
+  panel.pendingTable.dataSource = DynamicAgent(nil)
+  panel.pendingTable.delegate = DynamicAgent(nil)
   while panel.chats.len > 0:
     panel.closeChat(panel.chats[^1])
   panel.loading = false
@@ -1912,7 +1971,8 @@ proc toggleToolbarFocus*(panel: KosmoAgentPanel, focused: Responder): bool =
   for control in [
     Control(panel.historyButton), panel.filterButton, panel.sessionButton,
     panel.profileButton, panel.newChatButton, panel.latestButton, panel.refreshButton,
-    panel.chatFilter, panel.chatList, panel.olderButton, panel.modelButton,
+    panel.chatFilter, panel.chatList, panel.olderButton, panel.pendingTable,
+    panel.editButton, panel.removeButton, panel.resumeButton, panel.modelButton,
     panel.effortButton, panel.accessButton, panel.priorityButton, panel.queueButton,
     panel.steerButton, panel.sendButton,
   ]:
@@ -2022,8 +2082,20 @@ protocol ChatHistoryLayout of ViewLayoutProtocol:
       rect(0, 42, width, max(0.0'f32, size.height - 42 - footer))
     )
 
-func pendingPromptRowHeight(panel: KosmoAgentPanel): float32 =
-  (if panel.pending.prompts.len > 0: ComposerExtraRowHeight else: 0.0'f32)
+func queueHeight(panel: KosmoAgentPanel, available: float32): float32 =
+  if panel.pending.prompts.len == 0:
+    return
+  let
+    chrome = ComposerExtraRowHeight + ComposerVerticalGap + 2
+      # Actions, gap and table border.
+    space =
+      available - MinimumTranscriptHeight - MinimumComposerHeight - ComposerVerticalGap -
+      ComposerFooterHeight - ComposerExtraRowHeight - chrome
+    rows = min(
+      panel.pending.prompts.len,
+      clamp(int(space / PendingRowHeight), 1, MaxVisiblePrompts),
+    )
+  chrome + float32(rows) * PendingRowHeight
 
 protocol ChatConversationLayout of ViewLayoutProtocol:
   method layoutSubviews(pane: ChatPane) =
@@ -2034,10 +2106,14 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
       split = panel.composerSplit
       bounds = pane.bounds()
       available = max(0.0'f32, bounds.size.height - ComposerDividerThickness)
+      pendingHeight = panel.queueHeight(available)
       reservedHeight =
-        ComposerVerticalGap + ComposerFooterHeight + panel.pendingPromptRowHeight() +
+        ComposerVerticalGap + ComposerFooterHeight + pendingHeight +
         ComposerExtraRowHeight
       minComposer = reservedHeight + MinimumComposerHeight
+      change = pendingHeight - panel.pendingHeight
+      divider = (if change != 0: split.positionOfDivider(0) else: 0.0'f32)
+    panel.pendingHeight = pendingHeight
     split.setPaneSizeLimits(
       0, min(MinimumTranscriptHeight, max(0.0'f32, available - minComposer))
     )
@@ -2051,6 +2127,9 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
       )
       split.setPositionOfDivider(0, available - reservedHeight - initialHeight)
       panel.initialComposerDividerSet = true
+    elif change != 0 and panel.initialComposerDividerSet:
+      # Take the queue's space from the transcript, keeping the editor height.
+      split.setPositionOfDivider(0, divider - change)
 
 protocol ChatComposerLayout of ViewLayoutProtocol:
   method layoutSubviews(pane: ChatPane) =
@@ -2074,7 +2153,7 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
       actionX = right - sendWidth - (if followWidth > 0: followWidth + gap
       else: 0)
       settingsY = rowY - ComposerExtraRowHeight
-      pendingHeight = panel.pendingPromptRowHeight()
+      pendingHeight = panel.pendingHeight
       # Leave room for the focus ring below the clipped pane's divider.
       editorY = ComposerVerticalGap + pendingHeight
       height = max(0.0'f32, settingsY - ComposerVerticalGap - editorY)
@@ -2104,8 +2183,12 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
           x -= width
           button.setFrameFromLayout(rect(x, ComposerVerticalGap, width, 28))
           x -= gap
-      panel.pendingButton.setFrameFromLayout(
+      panel.pendingLabel.setFrameFromLayout(
         rect(inset, ComposerVerticalGap, max(0.0'f32, x - inset), 28)
+      )
+      let tableY = ComposerVerticalGap + ComposerExtraRowHeight
+      panel.pendingTable.setFrameFromLayout(
+        rect(inset, tableY, composerWidth, pendingHeight - tableY)
       )
     panel.composer.setFrameFromLayout(rect(inset, editorY, composerWidth, height))
     # Fit meters beside the actions while keeping the status readable.
@@ -3009,7 +3092,7 @@ proc newKosmoAgentPanel*(
     priorityButton: newPopupMenuButton("Priority", newMenu("Codex priority")),
     catalogs: [fallbackCatalog(apClaude), fallbackCatalog(apCodex)],
     composerLabel: newLabel(),
-    pendingButton: newPopupMenuButton("Pending", newMenu("Pending prompts")),
+    pendingLabel: newLabel(),
     queueButton: newButton("Queue"),
     editButton: newButton("Edit"),
     removeButton: newButton("Remove"),
@@ -3118,9 +3201,11 @@ proc newKosmoAgentPanel*(
   result.chatSplit.addPane(conversation, minSize = 360)
   for view in [View(result.chatFilter), result.chatList, result.olderButton]:
     result.historyPane.addSubview(view)
+  let delegate = AgentPanelDelegate(panel: weakPanel)
+  result.pendingTable = newPendingTable(delegate)
   for view in [
-    View(result.composer), result.composerLabel, result.sendButton,
-    result.pendingButton, result.queueButton, result.steerButton, result.editButton,
+    View(result.composer), result.composerLabel, result.sendButton, result.pendingLabel,
+    result.pendingTable, result.queueButton, result.steerButton, result.editButton,
     result.removeButton, result.resumeButton, result.modelButton, result.effortButton,
     result.accessButton, result.priorityButton, result.fiveHourMeter, result.weeklyMeter,
   ]:
@@ -3134,8 +3219,6 @@ proc newKosmoAgentPanel*(
   discard result.workingIndicator.withProtocol(StopIndicatorHitTesting)
   result.workingIndicator.addStyleClass("button-spinner")
   result.sendButton.addSubview(result.workingIndicator)
-  result.pendingButton.accessibilityIdentifier = "kosmo.agent.pending"
-  result.pendingButton.toolTip = "Select a pending prompt to edit or remove"
   result.queueButton.accessibilityIdentifier = "kosmo.agent.queue"
   result.queueButton.action = actionSelector(sig"kosmo.queuePrompt")
   result.queueButton.target = newActionTarget(result.queueButton.action, result) do(
@@ -3207,11 +3290,10 @@ proc newKosmoAgentPanel*(
   result.filterButton.accessibilityIdentifier = "kosmo.agent.filter"
   for choice in AgentFilter:
     discard result.filterButton.menu().add(newFilterItem(weakPanel, choice))
-  let linkDelegate = AgentPanelDelegate(panel: weakPanel)
-  discard linkDelegate.withProtocol(AgentLinks)
-  discard linkDelegate.withProtocol(AgentProfileMenu)
-  result.profileButton.menu().delegate = linkDelegate
-  result.markdownView.textView().delegate = linkDelegate
+  discard delegate.withProtocol(AgentLinks)
+  discard delegate.withProtocol(AgentProfileMenu)
+  result.profileButton.menu().delegate = delegate
+  result.markdownView.textView().delegate = delegate
   result.search = newKosmoViewerSearch(result, "Agent session")
   result.markdownView.connect(markdownDidFinishParsing, result, parsingFinished)
   result.markdownView.textView().layoutManager().connect(

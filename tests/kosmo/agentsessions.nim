@@ -814,7 +814,7 @@ suite "Agent sessions":
     require panel.session.prompts[0].items.len == 3
     check panel.session.prompts[0].items[2].command.output == "done"
     check panel.session.prompts[0].items[2].command.input == "nim check"
-    check panel.pendingButton.menu().items().len == 1
+    check panel.pendingTable.rowCount == 1
 
   test "Codex chat renders visible messages and expands recorded commands inline":
     let dir = createTempDir("chat-reader-", "")

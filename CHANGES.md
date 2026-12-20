@@ -8,6 +8,8 @@
   cannot keep a persistent helper running. The agent menu lists SSH aliases
   and recent remote projects without polling hosts.
 
+- Drag queued messages in Kosmo to change their send order. Select a row
+  and click **Edit** to change its text or settings in the composer.
 - Kosmo runs several chats at once, each with its own client. A Codex chat
   can start while a Claude Code turn runs.
 - Codex subagents and background commands keep running after the turn that

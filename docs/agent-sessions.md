@@ -240,9 +240,11 @@ at 25% and red at 10%.
 
 ## Pending prompts
 
-- Choose a prompt in **Pending** above the composer. **Edit** loads it into
-  the message box and holds the queue. **Save** keeps its place in line.
-  **Cancel** discards your changes. Both restore your previous draft.
+- The table above the composer shows queued messages in send order. Drag
+  a row to move it. Its model, effort and permissions move with it.
+- Select a row and click **Edit** to load it into the message box. The
+  queue waits while you edit. **Save** keeps the message in its new position.
+  **Cancel** discards your edits. Both restore your previous draft.
 - **Remove** drops the selected prompt. If you stop the turn, it fails, or
   you switch away from a chat with pending prompts, use **Resume** to
   continue that queue. Review failed prompts before retrying.

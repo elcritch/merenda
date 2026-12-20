@@ -190,7 +190,7 @@ suite "Kosmo live chat":
       require panel.openLink(AgentSessionLinkPrefix)
       check shown.count("+during") == 1
 
-  test "a queued turn retains the chosen model and effort independently of the draft":
+  test "reordering keeps the chosen model and effort with each queued message":
     for provider in AgentProvider:
       withLocalClients:
         if provider == apCodex:
@@ -214,6 +214,8 @@ suite "Kosmo live chat":
         panel.composer.stringValue = "initial"
         require panel.sendMessage()
         require panel.waitForReply()
+        panel.composer.stringValue = "remove after reordering"
+        require panel.sendMessage(queue = true)
         require panel.modelButton.menu()[1].perform(panel)
         require panel.effortButton.menu()[1].perform(panel)
         if provider == apCodex:
@@ -225,6 +227,10 @@ suite "Kosmo live chat":
           check panel.priorityButton.isHidden
         panel.composer.stringValue = "next"
         require panel.steerButton.menu()[1].perform(panel)
+        let queue = panel.pendingTable
+        require queue.reorderRows([1], initRowInsertionDropTarget(0, ddpBefore))
+        check queue.selectedIndex == 0
+        check "next" in queue.rowTextForSummary(0)
         require panel.modelButton.menu()[2].perform(panel)
         if provider == apCodex:
           check panel.effortButton.menu()[0].state == bsOn
@@ -233,6 +239,8 @@ suite "Kosmo live chat":
         check panel.effortButton.menu()[1].state == bsOn
         require panel.editButton.sendAction()
         check panel.modelButton.menu()[2].state == bsOn
+        queue.selectedIndex = 1
+        require panel.removeButton.sendAction()
         writeFile(project / "agent-finish", "")
         require panel.waitForAgentSessions()
         let request = parseFile(project / "request.json")
@@ -824,8 +832,8 @@ suite "Kosmo live chat":
         check panel.sendButton.title == "Stop"
         check panel.sendButton.enabled
         check panel.composer.stringValue() == "draft for the live chat"
-        check "Paused" in panel.pendingButton.title
-        check "queued for the live chat" in panel.pendingButton.title
+        check "Paused" in panel.pendingLabel.text
+        check "queued for the live chat" in panel.pendingTable.rowTextForSummary(0)
 
         selectRow("other")
         require panel.waitForAgentSessions()
@@ -843,7 +851,7 @@ suite "Kosmo live chat":
         check panel.session.id == liveId
         check "First paragraph" in panel.markdownView.markdown()
         check panel.composer.stringValue() == "draft for the live chat"
-        check "Paused" in panel.pendingButton.title
+        check "Paused" in panel.pendingLabel.text
 
   test "a live Codex turn becomes recorded history and resumes the same thread":
     withLocalClients:
@@ -1004,7 +1012,7 @@ suite "Kosmo live chat":
         require window.dispatchKeyDown(
           KeyEvent(key: keyEnter, keyCode: keyEnter.ord, modifiers: {nimkit.kmShift})
         )
-        check "later" in panel.pendingButton.title
+        check "later" in panel.pendingTable.rowTextForSummary(0)
         let followUp = "change direction ✓\nsecond line"
         panel.composer.stringValue = followUp
         require window.dispatchKeyDown(KeyEvent(key: keyEnter, keyCode: keyEnter.ord))
@@ -1012,7 +1020,7 @@ suite "Kosmo live chat":
         check panel.session.prompts.len == 2
         check panel.session.prompts[^1].text == followUp
         check panel.session.prompts[^1].items[0].markdown == "Adjusted"
-        check "later" in panel.pendingButton.title
+        check "later" in panel.pendingTable.rowTextForSummary(0)
         let control = parseFile(project / "control.json")
         if provider == apCodex:
           check control["method"].getStr() == "turn/steer"
@@ -1043,16 +1051,22 @@ suite "Kosmo live chat":
       panel.composer.stringValue = "newer draft"
       require panel.waitForReply("turn changed")
       check panel.composer.stringValue == "newer draft"
-      check "follow-up" in panel.pendingButton.title
+      check "follow-up" in panel.pendingTable.rowTextForSummary(0)
       check not panel.resumeButton.isHidden
       require panel.sendButton.sendAction()
       require panel.waitForAgentSessions()
       check panel.liveStatus == "Stopped"
 
-  test "pending prompts wait for edits and resume the same chat in order":
+  test "dragging queued prompts changes send order and keeps the moved message selected for editing":
     for provider in AgentProvider:
       withLocalClients:
+        let window = newWindow("Queued messages", frame = rect(0, 0, 620, 560))
+        defer:
+          window.close()
+        window.setContentView(panel)
         panel.startNewChat(provider)
+        panel.layoutSubtreeIfNeeded()
+        let editorHeight = panel.composer.frame().size.height
         panel.composer.stringValue = "initial"
         require panel.sendMessage()
         check panel.composer.editable
@@ -1063,12 +1077,29 @@ suite "Kosmo live chat":
         require panel.sendMessage(queue = true)
         panel.composer.stringValue = "last"
         require panel.sendMessage(queue = true)
-        require panel.pendingButton.menu()[1].perform(panel)
+        let table = panel.pendingTable
+        require table.rowCount == 3
+        table.selectedIndex = 1
         require panel.removeButton.sendAction()
-        require panel.pendingButton.menu()[0].perform(panel)
+        panel.layoutSubtreeIfNeeded()
+        require table.rowCount == 2
+        check abs(panel.composer.frame().size.height - editorHeight) < 1
+        check table.frame().maxY < panel.composer.frame().minY
+        let first = table.rowItemRect(0)
+        let second = table.rowItemRect(1)
+        let start = table.pointToWindow(initPoint(first.minX + 14, first.minY + 10))
+        let drop = table.pointToWindow(initPoint(second.minX + 14, second.maxY - 2))
+        require window.mouseDownAt(start)
+        require window.mouseDraggedAt(drop)
+        require not table.draggingSession().isNil
+        require window.mouseUpAt(drop)
+        check table.selectedIndex == 1
+        check "last" in table.rowTextForSummary(0)
+        check "original" in table.rowTextForSummary(1)
         panel.composer.stringValue = "unfinished draft"
         require panel.editButton.sendAction()
         check panel.composer.stringValue == "original"
+        check not table.reorderRows([1], initRowInsertionDropTarget(0, ddpBefore))
         panel.composer.stringValue = "edited ✓\nsecond line"
         writeFile(project / "agent-finish", "")
         require panel.waitForAgentSessions()
@@ -1078,9 +1109,11 @@ suite "Kosmo live chat":
         require panel.waitForAgentSessions()
         check panel.composer.stringValue == "unfinished draft"
         require panel.session.prompts.len == 3
-        check panel.session.prompts[1].text == "edited ✓\nsecond line"
-        check panel.session.prompts[2].text == "last"
-        check panel.pendingButton.isHidden
+        check panel.session.prompts[1].text == "last"
+        check panel.session.prompts[2].text == "edited ✓\nsecond line"
+        check panel.pendingTable.isHidden
+        panel.layoutSubtreeIfNeeded()
+        check abs(panel.composer.frame().size.height - editorHeight) < 1
         let args = parseFile(project / "request.json")["args"]
         if provider == apClaude:
           check args[args.len - 1].getStr() == "claude-456"
@@ -1131,7 +1164,7 @@ suite "Kosmo live chat":
       let request = parseFile(project / "request.json")
       check request["resume"].getStr() == "codex-123"
       check request["prompt"].getStr() == "after external"
-      check panel.pendingButton.isHidden
+      check panel.pendingTable.isHidden
 
   test "a failed turn pauses pending prompts without overwriting a newer draft":
     withLocalClients:
@@ -1315,13 +1348,13 @@ when defined(posix):
             not resumed.loading
         )
         require resumed.approvals.len == 1
-        check "Paused" in resumed.pendingButton.title
+        check "Paused" in resumed.pendingLabel.text
         require resumed.answerApproval(resumed.approvals[0].id, adAllow)
         writeFile(project / "agent-finish", "")
         require resumed.waitForAgentSessions()
         check resumed.remoteConnection.mode == persistent
         check fileExists(project / "approval.json")
-        check "queue after approval" in resumed.pendingButton.title
+        check "queue after approval" in resumed.pendingTable.rowTextForSummary(0)
         check resumed.session.prompts.len == 1
         check resumed.session.path.startsWith(project / ".codex")
 
