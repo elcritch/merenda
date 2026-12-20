@@ -45,6 +45,12 @@ type KosmoConfig* = object ## User choices persisted by the standalone editor.
     ## Horizontal spacing in points for each file-tree level; zero removes indentation.
   justifyMarkdown*: bool
     ## Justify Markdown paragraphs with optimal (Knuth-Plass) line breaking.
+  agentCodexHome*: string
+    ## Codex account folder for Agent session tabs, such as `~/.codex-personal`;
+    ## empty uses `CODEX_HOME` or `~/.codex`.
+  agentClaudeDirectory*: string
+    ## Claude Code account folder for Agent session tabs; empty uses
+    ## `CLAUDE_CONFIG_DIR` or `~/.claude`.
 
 proc defaultKosmoConfigPath*(): string =
   ## Return the standalone editor's JSON configuration file path.

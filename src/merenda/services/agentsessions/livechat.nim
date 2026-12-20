@@ -1,13 +1,13 @@
-## Drive one bidirectional chat at a time. The shared agent worker owns the
-## process and services its pipes in bounded passes between other requests.
-import std/[json, monotimes, os, osproc, strutils, sysrand, tables, times]
+## Drive one bidirectional chat. Its chat worker owns the process and services
+## its pipes in bounded passes, so several chats can run side by side.
+import std/[json, monotimes, os, osproc, sets, strutils, sysrand, tables, times]
 when defined(posix):
   import std/posix
 else:
   import std/streams
 import ../../packageversion
 import ../backgroundprocesses
-import ./[types, claudecode, clients, codexproxy, commands]
+import ./[types, claudecode, clients, codexproxy, commands, ratelimits]
 
 const AcpSupported = defined(linux) or defined(macosx) or defined(windows)
 
@@ -56,6 +56,13 @@ type
     changes: seq[LiveChange]
     done*, stopped*, steered*: bool
     controlError*: string
+    background*: bool
+      ## The turn ended, but the client still runs subagents, background
+      ## commands or tasks for this chat. Keep polling until an update clears it.
+    backgroundWork*: string ## What still runs, such as "2 subagents working".
+    runner*: int ## The chat runner that produced this update.
+    rateLimits*: AgentRateLimits
+      ## Account capacity the client reported during this turn, if any.
 
   ChatChild = object
     process: Process
@@ -95,6 +102,13 @@ type
     finishedTokens, messageTokens: int ## Claude's earlier and current messages.
     tokenBase: int ## Codex's thread total before this turn.
     countingTokens: bool
+    background: bool ## The turn ended while work below keeps the client busy.
+    helpers: HashSet[string] ## Other active Codex threads, such as subagents.
+    commands: HashSet[string] ## This chat's Codex commands that still run.
+    adoptedTurn: string ## A turn the client started by itself, in the background.
+    claudeTurnOpen: bool ## Claude continued after the turn's result.
+    controlId: int ## An unanswered steer or interrupt sent in the background.
+    controlAction: ChatAction
 
 proc `=destroy`(child: ChatChild) {.raises: [].} =
   # Also reap if a remote actor is released with a turn in flight.
@@ -199,21 +213,85 @@ proc openThreadParams(request: ChatRequest): JsonNode =
     result["sandbox"] = %sandbox
     result["approvalPolicy"] = %approvals
 
+proc startCodexTurn(turn: var LiveTurn, thread: string) =
+  let params =
+    %*{"threadId": thread, "input": [{"type": "text", "text": turn.request.prompt}]}
+  if turn.request.settings.model.len > 0:
+    params["model"] = %turn.request.settings.model
+  if turn.request.settings.effort.len > 0:
+    params["effort"] = %turn.request.settings.effort
+  case turn.request.settings.serviceTier
+  of "":
+    discard
+  of "default":
+    params["serviceTier"] = newJNull()
+  else:
+    params["serviceTier"] = %turn.request.settings.serviceTier
+  turn.send %*{"id": StartTurn, "method": "turn/start", "params": params}
+  turn.request.prompt = ""
+
+func continues(turn: LiveTurn, request: ChatRequest): bool =
+  ## Whether `request` can reuse the process kept for the same chat. The
+  ## process keeps the chat's working directory.
+  request.provider == turn.provider and request.sessionId.len > 0 and
+    request.sessionId == turn.update.sessionId and
+    request.directory == turn.request.directory and
+    request.program == turn.request.program
+
+func backgroundWork(turn: LiveTurn): string =
+  ## What the kept client still does for this chat after its turn, if anything.
+  if turn.sharedServer or turn.request.external or turn.child.process.isNil:
+    return
+  case turn.provider
+  of apCodex:
+    if turn.adoptedTurn.len > 0 or turn.controlId != 0:
+      "Working"
+    elif turn.helpers.len > 0:
+      $turn.helpers.len & (if turn.helpers.len == 1: " subagent" else: " subagents") &
+        " working"
+    elif turn.commands.len > 0:
+      (
+        if turn.commands.len == 1: "1 background command"
+        else: $turn.commands.len & " background commands"
+      ) & " running"
+    else:
+      ""
+  of apClaude:
+    if turn.claudeTurnOpen:
+      "Working"
+    elif turn.claudeBackgroundTasks:
+      "Background tasks running"
+    else:
+      ""
+
 proc start(turn: var LiveTurn, request: ChatRequest, sharedServer = false) =
-  var child: ChatChild
+  var
+    child: ChatChild
+    helpers, commands: HashSet[string]
+    approvals: seq[PendingApproval]
   # Claude's model, effort, and permissions are set by its launch arguments.
-  if turn.idleClaude and request.provider == apClaude and request.sessionId.len > 0 and
-      request.sessionId == turn.update.sessionId and
-      request.project == turn.request.project and
-      request.directory == turn.request.directory and
-      request.program == turn.request.program and
-      request.settings == turn.request.settings and turn.child.process.running():
+  # A Codex turn sets its own model; the thread keeps its sandbox.
+  let reuse =
+    not sharedServer and not request.external and turn.continues(request) and
+    not turn.child.process.isNil and turn.child.process.running() and (
+      (turn.idleClaude or turn.background) and request.provider == apClaude and
+      request.settings == turn.request.settings or
+      turn.background and request.provider == apCodex and turn.controlId == 0 and
+      request.settings.access == turn.request.settings.access
+    )
+  if reuse:
     child = move turn.child
+    helpers = move turn.helpers
+    commands = move turn.commands
+    approvals = move turn.approvals # Background requests, such as a subagent's.
   turn = LiveTurn(
     child: move child,
     provider: request.provider,
     request: request,
     sharedServer: sharedServer,
+    helpers: move helpers,
+    commands: move commands,
+    approvals: move approvals,
   )
   if request.external:
     if request.provider != apCodex or request.sessionId.len == 0 or
@@ -225,6 +303,7 @@ proc start(turn: var LiveTurn, request: ChatRequest, sharedServer = false) =
     turn.turnId = request.turnId
     turn.deadline = getMonoTime() + ControlTimeout
   turn.update = ChatUpdate(sessionId: request.sessionId, activity: "Working")
+  turn.update.approvalsChanged = turn.approvals.len > 0
   if turn.child.process.isNil:
     turn.child.process = startAgentProcess(
       request.provider,
@@ -237,7 +316,11 @@ proc start(turn: var LiveTurn, request: ChatRequest, sharedServer = false) =
   if sharedServer:
     turn.input = turn.proxy.connect()
   elif turn.provider == apCodex:
-    turn.initializeCodex()
+    if reuse:
+      # The process already initialized and opened this thread.
+      turn.startCodexTurn(request.sessionId)
+    else:
+      turn.initializeCodex()
   else:
     turn.turnId = messageId()
     turn.sendClaude(request.prompt, turn.turnId)
@@ -547,11 +630,52 @@ proc sendControl(turn: var LiveTurn) =
     }
   turn.controlSent = true
 
+proc controlBackground(turn: var LiveTurn, request: ChatRequest) =
+  ## Steer or stop a turn that the kept client started by itself, such as
+  ## after a subagent reported back.
+  if turn.controlId != 0:
+    raise newException(IOError, "Wait for the previous request to finish.")
+  turn.steerRequest = max(InterruptTurn, turn.steerRequest) + 1
+  turn.controlId = turn.steerRequest
+  turn.controlAction = request.action
+  turn.deadline = getMonoTime() + ControlTimeout
+  let thread = turn.update.sessionId
+  if request.action == chatStop:
+    turn.send %*{
+      "method": "turn/interrupt",
+      "id": turn.controlId,
+      "params": {"threadId": thread, "turnId": request.turnId},
+    }
+  else:
+    turn.send %*{
+      "method": "turn/steer",
+      "id": turn.controlId,
+      "params": {
+        "threadId": thread,
+        "expectedTurnId": request.turnId,
+        "input": [{"type": "text", "text": request.prompt}],
+      },
+    }
+
+proc finishControl(turn: var LiveTurn, error = "") =
+  turn.update.done = true
+  if error.len > 0:
+    turn.update.error = error
+  elif turn.controlAction == chatStop:
+    turn.update.stopped = true
+  else:
+    turn.update.steered = true
+  turn.controlId = 0
+
 proc codexResponse(turn: var LiveTurn, event: JsonNode) =
   let
     id = event{"id"}.getInt()
     response = event{"result"}
     thread = turn.update.sessionId
+  if turn.background:
+    if turn.controlId != 0 and id == turn.controlId:
+      turn.finishControl(event{"error", "message"}.getStr())
+    return
   if id > InterruptTurn and (id != turn.steerRequest or turn.steer.len == 0):
     return
   if event{"error"} != nil:
@@ -600,21 +724,7 @@ proc codexResponse(turn: var LiveTurn, event: JsonNode) =
       turn.update.stopped = true
       turn.update.done = true
       return
-    let params =
-      %*{"threadId": opened, "input": [{"type": "text", "text": turn.request.prompt}]}
-    if turn.request.settings.model.len > 0:
-      params["model"] = %turn.request.settings.model
-    if turn.request.settings.effort.len > 0:
-      params["effort"] = %turn.request.settings.effort
-    case turn.request.settings.serviceTier
-    of "":
-      discard
-    of "default":
-      params["serviceTier"] = newJNull()
-    else:
-      params["serviceTier"] = %turn.request.settings.serviceTier
-    turn.send %*{"id": StartTurn, "method": "turn/start", "params": params}
-    turn.request.prompt = ""
+    turn.startCodexTurn(opened)
   of StartTurn:
     turn.turnId = response{"turn", "id"}.getStr()
     if turn.turnId.len == 0:
@@ -660,6 +770,44 @@ proc codexRequest(turn: var LiveTurn, event: JsonNode) =
     return
   turn.addApproval PendingApproval(approval: approval, requestId: event["id"])
 
+proc trackCodexWork(turn: var LiveTurn, name: string, data: JsonNode) =
+  ## Subagents run as other threads in this app server and report their
+  ## status here. Commands can outlive the turn that started them. Ending
+  ## the process would interrupt both.
+  let thread = data{"threadId"}.getStr()
+  if thread.len == 0 or turn.update.sessionId.len == 0:
+    return
+  if thread != turn.update.sessionId:
+    case name
+    of "thread/status/changed":
+      if data{"status", "type"}.getStr() == "active":
+        turn.helpers.incl thread
+      else:
+        turn.helpers.excl thread
+    of "turn/started":
+      turn.helpers.incl thread
+    of "turn/completed":
+      turn.helpers.excl thread
+    else:
+      discard
+  elif name in ["item/started", "item/completed"] and
+      data{"item", "type"}.getStr() == "commandExecution":
+    let id = data{"item", "id"}.getStr()
+    if id.len > 0:
+      if name == "item/started":
+        turn.commands.incl id
+      else:
+        turn.commands.excl id
+  elif turn.background:
+    # The client continues this chat by itself, such as for a subagent's report.
+    case name
+    of "turn/started":
+      turn.adoptedTurn = data{"turn", "id"}.getStr()
+    of "turn/completed":
+      turn.adoptedTurn = ""
+    else:
+      discard
+
 proc codexEvent(turn: var LiveTurn, event: JsonNode) =
   if event.hasKey("id"):
     if not event.hasKey("method"):
@@ -670,6 +818,14 @@ proc codexEvent(turn: var LiveTurn, event: JsonNode) =
   let
     data = event{"params"}
     name = event{"method"}.getStr()
+  if name == "account/rateLimits/updated":
+    # A sparse update: windows it lacks keep their earlier values.
+    turn.update.rateLimits.merge(codexRateLimits(data, getTime().toUnix()))
+    return
+  if not turn.sharedServer and not turn.request.external:
+    turn.trackCodexWork(name, data)
+  if turn.background:
+    return # The transcript shows what happens after the turn.
   if turn.request.external or data{"threadId"}.getStr() != turn.update.sessionId or
       turn.turnId.len == 0 or
       data{"turnId"}.getStr(data{"turn", "id"}.getStr()) != turn.turnId:
@@ -811,6 +967,9 @@ proc answerApproval(turn: var LiveTurn, id: string, decision: AgentApprovalDecis
 
 proc claudeEvent(turn: var LiveTurn, event: JsonNode) =
   let kind = event{"type"}.getStr()
+  if kind == "rate_limit_event":
+    discard turn.update.rateLimits.applyClaudeRateLimitEvent(event, getTime().toUnix())
+    return
   case kind
   of "control_request":
     turn.claudeRequest(event)
@@ -831,6 +990,19 @@ proc claudeEvent(turn: var LiveTurn, event: JsonNode) =
     return
   else:
     discard
+  if turn.background:
+    # The transcript shows anything Claude does after the turn's result.
+    case kind
+    of "system":
+      if event{"subtype"}.getStr() == "background_tasks_changed":
+        turn.claudeBackgroundTasks = event{"tasks"}.getElems().len > 0
+    of "assistant", "stream_event":
+      turn.claudeTurnOpen = true
+    of "result":
+      turn.claudeTurnOpen = false
+    else:
+      discard
+    return
   turn.update.sessionId = event{"session_id"}.getStr(turn.update.sessionId)
   # The CLI can acknowledge input in system/init before replaying the
   # user message. Some versions report the IDs only on a result.
@@ -975,6 +1147,19 @@ proc pump(turn: var LiveTurn) =
     turn.consumeLine()
   if turn.update.done:
     return
+  if turn.background:
+    if drained and exited:
+      # The client finished its remaining work and exited by itself.
+      turn.helpers.clear()
+      turn.commands.clear()
+      turn.adoptedTurn = ""
+      turn.claudeBackgroundTasks = false
+      turn.claudeTurnOpen = false
+      if turn.controlId != 0:
+        turn.finishControl("The client exited before confirming the request.")
+    elif turn.controlId != 0 and getMonoTime() >= turn.deadline:
+      turn.finishControl("The client did not confirm the request in time.")
+    return
   if drained and exited:
     if turn.provider == apClaude and turn.stopping:
       turn.update.stopped = true
@@ -1029,6 +1214,17 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
         turn.writePending()
       turn.update.done = true
       turn.update.stopped = true
+    elif turn.background and request.action != chatStart:
+      case request.action
+      of chatStop, chatSteer:
+        if not request.external or request.turnId.len == 0 or
+            request.sessionId != turn.update.sessionId:
+          raise newException(IOError, "This chat has no running turn.")
+        turn.controlBackground(request)
+      of chatApprove:
+        turn.answerApproval(request.approval, request.decision)
+      else:
+        discard
     elif request.external:
       turn.start(request, sharedServer = true)
     else:
@@ -1058,10 +1254,21 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
         discard
     if not usesAcp and not turn.update.done:
       turn.pump()
+      if turn.background and turn.backgroundWork().len == 0:
+        turn.update.done = true
   except CatchableError as err:
     turn.update.error = err.msg
     turn.update.done = true
-  if turn.update.done and turn.approvals.len > 0:
+  # Subagents and background commands die with the client, so keep it until
+  # they finish. Stopping or closing the chat ends them.
+  let work = (
+    if turn.update.done and request.action != chatClose and not turn.child.process.isNil and
+        turn.child.process.running() and
+        (turn.background or (turn.update.error.len == 0 and not turn.update.stopped)):
+      turn.backgroundWork()
+    else: ""
+  )
+  if turn.update.done and work.len == 0 and turn.approvals.len > 0:
     turn.approvals.setLen(0)
     turn.update.approvalsChanged = true
   when AcpSupported:
@@ -1102,6 +1309,16 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
           not turn.acp.primaryPending and not turn.acp.steeringPending:
         turn.idleAcp = true
         return
+    if work.len > 0:
+      # Later polls report the work until it ends and releases the client.
+      turn.background = true
+      turn.update.done = false
+      turn.update.stopped = false
+      turn.update.error = ""
+      turn.update.activity = work
+      result.background = true
+      result.backgroundWork = work
+      return
     if request.action != chatClose and turn.interruptConfirmed and turn.interruptedResult and
         result.error.len == 0 and result.sessionId.len > 0 and turn.steer.len == 0 and
         not turn.claudeBackgroundTasks and turn.input.len == 0 and
@@ -1109,3 +1326,6 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
       turn.idleClaude = true
     else:
       turn = LiveTurn()
+  elif turn.background:
+    result.background = true
+    result.backgroundWork = turn.backgroundWork()

@@ -1,5 +1,8 @@
 import
-  std/[importutils, json, monotimes, os, strutils, tables, tempfiles, times, unittest]
+  std/[
+    importutils, json, monotimes, os, sequtils, strutils, tables, tempfiles, times,
+    unittest,
+  ]
 when defined(posix):
   from std/posix import kill, Pid, errno, ESRCH
 import sigils/threads
@@ -447,7 +450,7 @@ suite "Kosmo live chat":
       writeFile(project / "agent-finish", "")
       require panel.waitForAgentSessions()
 
-  test "a new chat can be started and queued while another chat's turn runs":
+  test "a new chat runs alongside another chat's turn":
     withLocalClients:
       panel.startNewChat(apClaude)
       panel.composer.stringValue = "initial"
@@ -460,16 +463,265 @@ suite "Kosmo live chat":
       check not panel.sending
       check panel.chatList.hasWorkingRows()
       panel.composer.stringValue = "next chat"
-      check not panel.sendMessage()
-      require panel.sendMessage(queue = true)
+      require panel.sendMessage()
+      check panel.sending
+      require panel.waitUntil(
+        proc(): bool =
+          panel.session.id == "codex-123"
+      )
+      check panel.runningChats == 2
       writeFile(project / "agent-finish", "")
       require panel.waitUntil(
         proc(): bool =
-          panel.sending and panel.session.provider == apCodex
+          panel.runningChats == 0
       )
       require panel.waitForAgentSessions()
-      check parseFile(project / "request.json")["prompt"].getStr() == "next chat"
+      check panel.session.provider == apCodex
       check panel.session.prompts[^1].text == "next chat"
+
+  test "Codex keeps its client for subagents and background commands and reuses it":
+    withLocalClients:
+      panel.startNewChat(apCodex)
+      panel.composer.stringValue = "spawn helper"
+      require panel.sendMessage()
+      require panel.waitUntil(
+        proc(): bool =
+          not panel.sending
+      )
+      check "Spawned a helper" in panel.markdownView.markdown()
+      check panel.backgroundWork == "1 subagent working"
+      check "1 subagent working" in panel.composerLabel.text
+      check panel.chatList.hasWorkingRows()
+      let pid = parseFile(project / "request.json")["pid"].getInt()
+      when defined(posix):
+        check kill(Pid(pid), 0) == 0
+
+      panel.composer.stringValue = "again"
+      require panel.sendMessage()
+      require panel.waitUntil(
+        proc(): bool =
+          not panel.sending and "Still here" in panel.markdownView.markdown()
+      )
+      let reused = parseFile(project / "reused-codex.json")
+      check reused["method"].getStr() == "turn/start"
+      check reused{"params", "threadId"}.getStr() == "codex-123"
+      check reused{"params", "input"}[0]["text"].getStr() == "again"
+      check panel.backgroundWork == "1 subagent working"
+
+      writeFile(project / "helper-finish", "")
+      require panel.waitUntil(
+        proc(): bool =
+          panel.backgroundWork == "1 background command running"
+      )
+      when defined(posix):
+        check kill(Pid(pid), 0) == 0
+      writeFile(project / "command-finish", "")
+      require panel.waitUntil(
+        proc(): bool =
+          panel.backgroundWork.len == 0
+      )
+      when defined(posix):
+        require panel.waitUntil(
+          proc(): bool =
+            kill(Pid(pid), 0) == -1 and errno == ESRCH
+        )
+
+  test "the history menu stops a chat or ends its background work from another chat":
+    withLocalClients:
+      proc enabledTitles(menu: Menu): seq[string] =
+        for item in menu.items:
+          if item.enabled and item.title.len > 0:
+            result.add item.title
+
+      let folder = project / "codex" / "sessions"
+      createDir(folder)
+      writeFile(
+        folder / "other.jsonl",
+        $(%*{"type": "session_meta", "payload": {"id": "other", "cwd": project}}) & "\n" &
+          """{"type":"event_msg","payload":{"type":"user_message","message":"Another conversation"}}""" &
+          "\n",
+      )
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      var other: AgentSessionSummary
+      for entry in panel.chatList.entries:
+        if entry.id == "other":
+          other = entry
+      require other.path.len > 0
+      check "Copy Transcript Path" in panel.chatContextMenu(other).enabledTitles()
+      require panel.performChatMenuAction(other, cmaCopyTranscriptPath)
+      check generalPasteboard().plainText() == other.path
+
+      panel.startNewChat(apCodex)
+      panel.composer.stringValue = "spawn helper"
+      require panel.sendMessage()
+      require panel.waitUntil(
+        proc(): bool =
+          not panel.sending and panel.backgroundWork.len > 0
+      )
+      let
+        codexPid = parseFile(project / "request.json")["pid"].getInt()
+        codex = AgentSessionSummary(provider: apCodex, id: "codex-123")
+
+      panel.startNewChat(apClaude)
+      panel.composer.stringValue = "interrupt Claude in place"
+      require panel.sendMessage()
+      require panel.waitForReply()
+      let claude = AgentSessionSummary(provider: apClaude, id: panel.session.id)
+      require claude.id.len > 0
+
+      # The Claude chat is displayed; the Codex chat only has background work.
+      let menu = panel.chatContextMenu(codex)
+      check menu.enabledTitles() ==
+        @["Open", "End Background Work", "Copy Chat ID", "Copy Resume Command"]
+      require panel.performChatMenuAction(codex, cmaCopyResumeCommand)
+      check generalPasteboard().plainText() == "codex resume codex-123"
+      check not panel.performChatMenuAction(codex, cmaStop)
+      require panel.performChatMenuAction(codex, cmaEndBackgroundWork)
+      when defined(posix):
+        require panel.waitUntil(
+          proc(): bool =
+            kill(Pid(codexPid), 0) == -1 and errno == ESRCH
+        )
+      check "End Background Work" notin panel.chatContextMenu(codex).enabledTitles()
+
+      # Stop the Claude turn while another chat is displayed.
+      require panel.performChatMenuAction(other, cmaOpen)
+      require panel.waitUntil(
+        proc(): bool =
+          panel.session.id == "other"
+      )
+      check panel.runningChats == 1
+      check "Stop" in panel.chatContextMenu(claude).enabledTitles()
+      require panel.performChatMenuAction(claude, cmaStop)
+      require panel.waitUntil(
+        proc(): bool =
+          panel.runningChats == 0
+      )
+      check panel.session.id == "other"
+      check "Another conversation" in panel.markdownView.markdown()
+
+  test "ring meters show the capacity each client reports":
+    withLocalClients:
+      let window = newWindow("Chat", frame = rect(0, 0, 940, 530))
+      defer:
+        window.close()
+      window.setContentView(panel)
+      # Codex records its capacity in rollouts, which Kosmo reads on listing.
+      let day = project / "codex" / "sessions" / "2026" / "12" / "20"
+      createDir(day)
+      writeFile(
+        day / "rollout-recorded.jsonl",
+        $(%*{"type": "session_meta", "payload": {"id": "recorded", "cwd": project}}) &
+          "\n" &
+          $(
+            %*{
+              "timestamp": "2026-12-20T10:00:00Z",
+              "type": "event_msg",
+              "payload": {
+                "type": "token_count",
+                "rate_limits": {
+                  "primary": {
+                    "used_percent": 30.0,
+                    "window_minutes": 10080,
+                    "resets_at": getTime().toUnix() + 86400,
+                  }
+                },
+              },
+            }
+          ) & "\n",
+      )
+      panel.startNewChat(apCodex)
+      require panel.refreshButton.sendAction()
+      require panel.waitUntil(
+        proc(): bool =
+          not panel.weeklyMeter.isHidden
+      )
+      check panel.weeklyMeter.label.text == "wk 70%"
+      check panel.fiveHourMeter.isHidden
+      check "Weekly limit: 70% left" in panel.weeklyMeter.toolTip
+
+      # A live turn reports newer values.
+      panel.composer.stringValue = "report limits"
+      require panel.sendMessage()
+      require panel.waitUntil(
+        proc(): bool =
+          not panel.fiveHourMeter.isHidden
+      )
+      check panel.fiveHourMeter.label.text == "5h 82%"
+      check panel.weeklyMeter.label.text == "wk 94%"
+      panel.layoutSubtreeIfNeeded()
+      check panel.fiveHourMeter.frame.size.width > 0
+      check panel.fiveHourMeter.frame.maxX <= panel.weeklyMeter.frame.minX
+      check panel.priorityButton.frame.maxX <= panel.fiveHourMeter.frame.minX
+      writeFile(project / "agent-finish", "")
+      require panel.waitUntil(
+        proc(): bool =
+          panel.runningChats == 0
+      )
+      removeFile(project / "agent-finish")
+
+      # Claude Code reports one window at a time.
+      panel.startNewChat(apClaude)
+      check panel.fiveHourMeter.isHidden and panel.weeklyMeter.isHidden
+      panel.composer.stringValue = "report limits"
+      require panel.sendMessage()
+      require panel.waitUntil(
+        proc(): bool =
+          not panel.fiveHourMeter.isHidden
+      )
+      check panel.fiveHourMeter.label.text == "5h 60%"
+      check panel.weeklyMeter.isHidden
+      writeFile(project / "agent-finish", "")
+      require panel.waitUntil(
+        proc(): bool =
+          panel.runningChats == 0
+      )
+
+  test "an account folder lists its own chats and starts new chats with it":
+    withLocalClients:
+      let personal = project / "codex-personal"
+      for (home, id, text) in [
+        (project / "codex", "work-chat", "Work conversation"),
+        (personal, "personal-chat", "Personal conversation"),
+      ]:
+        createDir(home / "sessions")
+        writeFile(
+          home / "sessions" / id & ".jsonl",
+          $(%*{"type": "session_meta", "payload": {"id": id, "cwd": project}}) & "\n" &
+            $(
+              %*{
+                "type": "event_msg",
+                "payload": {"type": "user_message", "message": text},
+              }
+            ) & "\n",
+        )
+      panel.refresh()
+      require panel.waitForAgentSessions()
+      check panel.chatList.entries.anyIt(it.id == "work-chat")
+      check not panel.chatList.entries.anyIt(it.id == "personal-chat")
+
+      var chosen: seq[(AgentProvider, string)]
+      panel.profileHandler = proc(provider: AgentProvider, directory: string) =
+        chosen.add (provider, directory)
+      panel.selectProfile(apCodex, personal)
+      check chosen == @[(apCodex, personal)]
+      check panel.profileDirectory(apCodex) == personal
+      require panel.waitUntil(
+        proc(): bool =
+          panel.chatList.entries.anyIt(it.id == "personal-chat")
+      )
+      check not panel.chatList.entries.anyIt(it.id == "work-chat")
+
+      writeFile(project / "agent-finish", "")
+      panel.startNewChat(apCodex)
+      panel.composer.stringValue = "initial"
+      require panel.sendMessage()
+      require panel.waitUntil(
+        proc(): bool =
+          panel.runningChats == 0
+      )
+      check parseFile(project / "request.json")["directory"].getStr() == personal
 
   test "another chat can be read while a local turn keeps running":
     for provider in AgentProvider:
@@ -514,7 +766,8 @@ suite "Kosmo live chat":
         check not panel.sending
         check not panel.workingIndicator.animating
         panel.composer.stringValue = "draft for the other chat"
-        check not panel.sendMessage()
+        # Another chat can start its own turn meanwhile.
+        check panel.sendButton.enabled and panel.sendButton.title == "Send"
 
         selectRow(liveId)
         let returned = getMonoTime() + initDuration(seconds = 60)
@@ -535,13 +788,10 @@ suite "Kosmo live chat":
         selectRow("other")
         require panel.waitForAgentSessions()
         writeFile(project / "agent-finish", "")
-        let deadline = getMonoTime() + initDuration(seconds = 60)
-        while not panel.sendButton.enabled and getMonoTime() < deadline:
-          discard panel.pollTranscripts()
-          discard getCurrentSigilThread().pollAll(NonBlocking)
-          discard drainMainThreadWork()
-          sleep(1)
-        require panel.sendButton.enabled
+        require panel.waitUntil(
+          proc(): bool =
+            panel.runningChats == 0
+        )
         check panel.session.id == "other"
         check panel.composer.stringValue() == "draft for the other chat"
         check "First paragraph" notin panel.markdownView.markdown()

@@ -7,6 +7,7 @@ type
   SessionQuery* = object
     project*, claudeDirectory*, codexDirectory*: string
     workingClaude*: string
+    liveChats*: seq[AgentKey] ## Chats whose turns run in this app's runners.
     filter*: AgentFilter
     selected*: AgentSessionSummary
     limit*: int

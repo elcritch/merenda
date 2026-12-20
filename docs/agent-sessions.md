@@ -104,9 +104,17 @@ only allows queuing, the button shows **Queue**.
   When Claude confirms the interruption and finishes the turn, Kosmo can
   keep the process for the next prompt in the same chat with the same
   settings. Closing the tab releases it.
-- You can open another chat or start a new one while a turn is running.
-  The turn continues in the background. Select its chat again to steer or
-  stop it. Prompts you queue in another chat start after it finishes.
+- Several chats can run at once, including Claude Code and Codex chats
+  side by side. Each chat has its own client process. Open another chat or
+  start a new one while a turn runs. The turn continues, and its row in the
+  history shows a spinner. Select its chat again to steer or stop it.
+  Prompts you queue in a chat run after that chat's turn finishes.
+- Codex subagents and background commands can outlive the turn that started
+  them, and so can Claude Code background tasks. Kosmo keeps the client
+  running until they finish and shows what still runs next to the message
+  box, such as `1 subagent working…`. A follow-up in that chat reuses the
+  same client. Choose **End Background Work** from the chat's menu in the
+  history to end the client early.
 
 For chats started elsewhere, Kosmo can steer or stop a Codex turn when
 the shared local server owns it and Kosmo knows its turn ID. If it is
@@ -121,6 +129,46 @@ the displayed chat in a Kosmo terminal tab with `claude --resume <id>` or
 `codex resume <id>`. Claude Code's `claude --resume` picker doesn't list
 chats that Kosmo started, but resuming by ID works. While the chat runs in
 the terminal, Kosmo follows its transcript and shows its progress.
+
+## Chat history menu
+
+Right-click a chat in the history to act on it without opening it:
+
+- **Open** displays the chat.
+- **Continue in Terminal** resumes it in a Kosmo terminal tab.
+- **Stop** interrupts its running turn and pauses its queue.
+- **End Background Work** ends the client of a finished turn whose
+  subagents or background commands still run.
+- **Copy Chat ID**, **Copy Resume Command** and **Copy Transcript Path**
+  copy text such as `codex resume <id>`.
+- **Show Transcript in Finder** reveals the transcript file on macOS.
+
+## Accounts
+
+Codex reads its account from `CODEX_HOME`, and Claude Code reads its account
+from `CLAUDE_CONFIG_DIR`. If your home folder has more than one, such as
+`~/.codex` for work and `~/.codex-personal` for a personal account, the
+toolbar shows an account menu. Kosmo lists folders named `.codex-NAME` that
+contain `config.toml`, `auth.json` or `sessions`, and folders named
+`.claude-NAME` that contain `settings.json`, `.credentials.json` or
+`projects`. To add an account, sign in once from a terminal with the folder
+set, such as `CODEX_HOME=~/.codex-personal codex login`.
+
+Choosing an account lists its chats and starts new chats with it. Running
+chats keep the account they started with. Kosmo remembers the choice for
+new Agent Sessions tabs in its settings.
+
+## Usage limits
+
+Two small rings next to the chat settings show how much of the displayed
+client's five-hour and weekly limits remains, such as `5h 82%` and
+`wk 94%`. Hover over a ring to see when it resets. A ring turns orange
+at 25% and red at 10%.
+
+- Codex records its limits in its rollouts and reports them during a turn.
+  Kosmo reads the rollouts of the chosen account when it lists chats.
+- Claude Code reports its limits only during a turn, so its rings appear
+  after the first turn in the tab.
 
 ## Pending prompts
 
@@ -294,10 +342,13 @@ over them. Copies share unchanged prompts, so you can keep a snapshot while
 the reader processes later replies, edits, and command results. To change
 your own copy, use history operations such as `prompts.addReply(index, text)`.
 
-For interactive use, call `var client = initAgentSessionClient()` once per conversation.
-Connect to `sessionsFinished`, `transcriptsChecked`, and `chatProgress` on
+For interactive use, call `var client = initAgentSessionClient()` once per
+view. Connect to `sessionsFinished` and `transcriptsChecked` on
 `client.events` with Sigils' `connectThreaded` before sending requests.
-The client runs file and process operations on Merenda’s shared worker pool.
+For each conversation, call `var runner = client.openChatRunner()` and
+connect to `chatProgress` on `runner.events`. The client and its runners run
+file and process operations on Merenda’s shared worker pool. Runners work
+concurrently, and each owns one client process.
 
 - Call `requestSessions(query)` for the listing and selected transcript.
   Ignore results when `client.isCurrent(generation)` is false. Save the
@@ -309,18 +360,29 @@ The client runs file and process operations on Merenda’s shared worker pool.
   default model, effort, and permissions as an `AgentCatalog`.
   `chatSettings(catalog, session.settings)` maps a chat's recorded model and
   effort onto the catalog.
-- Call `sendPrompt(query, session.key, prompt, settings = TurnSettings(...))`
+- Call `runner.sendPrompt(query, session.key, prompt, settings = TurnSettings(...))`
   to start a turn. Omit `settings` to use provider defaults. An empty
   session ID starts a new conversation. Append the provisional prompt to
   your history before applying live replies.
 - For each `chatProgress` update, call `session.prompts.applyChatUpdate(update)`
   on the provisional history. This preserves the order of text and tool
   events, replaces partial paragraphs and matches results to earlier calls.
-  Use `update.hasChanges()` to skip unnecessary rendering. Call `pollChat()`
-  from the event loop after each update until `update.done`, including
-  updates that only report activity.
+  Use `update.hasChanges()` to skip unnecessary rendering. Call
+  `runner.pollChat()` from the event loop after each update until
+  `update.done`, including updates that only report activity.
+- When `update.background` is set, the turn ended but the client still runs
+  subagents or background commands for the chat; `update.backgroundWork`
+  says what. Keep polling, less often, until an update clears it. A later
+  `sendPrompt` in the same chat reuses the process.
 - When `update.approvalsChanged` is set, `update.approvals` lists the
   requests the turn waits on. Answer one with
-  `pollChat(chatApprove, approval = id, decision = adAllow)`.
-- Use `stopChat()` to interrupt a running turn. Disconnect the receiver
-  and call `client.close()` when leaving the conversation.
+  `runner.pollChat(chatApprove, approval = id, decision = adAllow)`.
+- `update.rateLimits` holds the limits the client reported during the
+  turn. Combine snapshots with `merge`. `client.requestRateLimits(directory)`
+  reads the limits recorded in a Codex home. The result arrives through
+  `rateLimitsRead` on `client.catalogs`.
+- `agentProfiles(provider)` lists account folders. Pass one as
+  `query.codexDirectory` or `query.claudeDirectory`.
+- Call `runner.pollChat(chatStop)` to interrupt a running turn. To leave a
+  conversation, disconnect your receiver and call `runner.close()`, which
+  also ends background work. Call `client.close()` when done.

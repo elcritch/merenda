@@ -1,4 +1,4 @@
-import std/unittest
+import std/[math, unittest]
 
 import figdraw
 import sigils/core
@@ -773,6 +773,49 @@ suite "nimkit controls":
     let after = brightestDot()
     # Screen coordinates grow downward, so a clockwise turn has positive cross product.
     check before.x * after.y - before.y * after.x > 0
+
+  test "ring progress draws a clockwise arc from 12 o'clock over its track":
+    # Wider than tall: the ring is a 16pt square centred in the bounds. It is
+    # never animated, so this also covers drawing while stopped.
+    let indicator = newProgressIndicator(value = 0.25, frame = rect(0, 0, 30, 16))
+    indicator.progressIndicatorStyle = pisRing
+    check indicator.intrinsicContentSize().width ==
+      indicator.intrinsicContentSize().height
+
+    proc drawnRing(): tuple[tracks: int, arcs: seq[(Fig, DrawableOp)]] =
+      for node in buildRenders(indicator)[DefaultDrawLevel].resolvedNodes():
+        if node.kind == nkDrawable:
+          for op in node.drawOps:
+            if op.kind == dkCircle:
+              inc result.tracks
+            elif op.kind == dkArc:
+              result.arcs.add (node, op)
+
+    var ring = drawnRing()
+    check ring.tracks == 1
+    check ring.arcs.len == 1
+    let (arcNode, arc) = ring.arcs[0]
+    check arcNode.screenBox.x == 7 and arcNode.screenBox.y == 0
+    check arcNode.screenBox.w == 16 and arcNode.screenBox.h == 16
+    check abs(arc.startAngle + PI / 2) < 1e-5
+    check abs(arc.sweepAngle - PI / 2) < 1e-5
+
+    indicator.value = 0.75
+    check abs(drawnRing().arcs[0][1].sweepAngle - 1.5 * PI) < 1e-5
+
+    indicator.value = 0.0
+    ring = drawnRing()
+    check ring.tracks == 1
+    check ring.arcs.len == 0
+
+    indicator.value = 0.5
+    let
+      themeFill = drawnRing().arcs[0][0].drawStroke.fill
+      tint = color(0.9, 0.2, 0.1, 1.0)
+    indicator.progressColor = tint
+    check drawnRing().arcs[0][0].drawStroke.fill == fill(tint)
+    indicator.progressColor = color(0.0, 0.0, 0.0, 0.0)
+    check drawnRing().arcs[0][0].drawStroke.fill == themeFill
 
   test "control action signal can be used without a target":
     let

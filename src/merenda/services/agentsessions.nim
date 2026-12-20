@@ -1,12 +1,15 @@
 ## Local Claude Code and Codex sessions, independent of Kosmo and NimKit.
 ## Use the synchronous readers for offline parsing. Interactive clients connect
 ## to the signals on `events` and leave file and process I/O to the pool.
-import std/[atomics, os]
+import std/[atomics, os, times]
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import ../foundation/backgroundworkers
-import ./agentsessions/[sessions, livechat, models, turns, catalogs]
-export sessions, models, ChatAction, ChatUpdate, hasChanges, applyChatUpdate
+import
+  ./agentsessions/[sessions, livechat, models, turns, catalogs, profiles, ratelimits]
+export
+  sessions, models, profiles, ratelimits, ChatAction, ChatUpdate, hasChanges,
+  applyChatUpdate
 
 type
   AgentRequestControl = object
@@ -16,11 +19,17 @@ type
     store: SessionStore
     stamps: seq[AgentFileStamp]
     stampGeneration: uint64
-    turn: LiveTurn
     tracker: TurnTracker
 
   CatalogWorker* = ref object of AgentActor
     ## Probes run separately so that a slow client start never delays a chat.
+
+  ChatWorker* = ref object of AgentActor
+    ## Owns one conversation's client process. Chats run in parallel on
+    ## separate workers.
+    id: int
+    turn: LiveTurn
+    local: LocalTurn
 
   AgentSessionClient* = object
     events*: AgentProxy[SessionWorker]
@@ -29,17 +38,43 @@ type
     generation: uint64
     programs: array[AgentProvider, string]
 
-proc driveChat(worker: AgentProxy[SessionWorker], request: ChatRequest) {.signal.}
+  AgentChatRunner* = object
+    ## Run turns of one conversation. Open one per chat that sends prompts.
+    events*: AgentProxy[ChatWorker]
+    id*: int ## Copied to `ChatUpdate.runner` so one receiver can serve many.
+    programs: array[AgentProvider, string]
 
-proc chatProgress*(worker: SessionWorker, update: ChatUpdate) {.signal.}
+proc driveChat(worker: AgentProxy[ChatWorker], request: ChatRequest) {.signal.}
 
-proc driveChat(worker: SessionWorker, request: ChatRequest) {.slot.} =
+proc chatProgress*(worker: ChatWorker, update: ChatUpdate) {.signal.}
+
+proc driveChat(worker: ChatWorker, request: ChatRequest) {.slot.} =
   if request.action == chatStart:
-    worker.tracker.beginTurn(request)
+    worker.local.beginTurn(request)
   var update = worker.turn.advance(request)
   if request.action != chatClose:
-    worker.tracker.progress(update)
+    worker.local.progress(update)
+  update.runner = worker.id
   emit worker.chatProgress(update)
+
+proc recordTurn(
+  worker: AgentProxy[SessionWorker],
+  chat: AgentKey,
+  turnId: string,
+  diff: TurnDiff,
+  prompt: string,
+  started, finished: Time,
+) {.signal.}
+
+proc recordTurn(
+    worker: SessionWorker,
+    chat: AgentKey,
+    turnId: string,
+    diff: TurnDiff,
+    prompt: string,
+    started, finished: Time,
+) {.slot.} =
+  worker.tracker.recordTurn(chat, turnId, diff, prompt, started, finished)
 
 proc readSessions(
   worker: AgentProxy[SessionWorker],
@@ -68,6 +103,16 @@ proc loadCatalog(
     of apCodex:
       probeCodexCatalog(program, project, directory)
   emit worker.catalogChanged(provider, catalog)
+
+# Codex's most recently recorded capacity for the home in `directory`.
+proc rateLimitsRead*(
+  worker: CatalogWorker, directory: string, limits: AgentRateLimits
+) {.signal.}
+
+proc readRateLimits(worker: AgentProxy[CatalogWorker], directory: string) {.signal.}
+
+proc readRateLimits(worker: CatalogWorker, directory: string) {.slot.} =
+  emit worker.rateLimitsRead(directory, readCodexRateLimits(directory))
 
 proc sessionsFinished*(
   worker: SessionWorker,
@@ -151,7 +196,9 @@ proc readSessions(
     if selected.path.len > 0:
       session = worker.store.readSession(selected)
     if not control[].cancelled.load(moAcquire):
-      worker.tracker.observe(query.project, session, query.workingClaude)
+      worker.tracker.observe(
+        query.project, session, query.workingClaude, query.liveChats
+      )
   except CatchableError as error:
     session.path = query.selected.path
     session.errorMessage = error.msg
@@ -163,17 +210,19 @@ proc readSessions(
 proc initAgentSessionClient*(
     programs: array[AgentProvider, string] = default(array[AgentProvider, string])
 ): AgentSessionClient =
-  ## Own one serialized session store and live turn on the shared worker pool.
+  ## Own one serialized session store on the shared worker pool. Chats run on
+  ## runners from `openChatRunner`.
   startLocalThreadDefault()
   var worker = SessionWorker()
   var catalogs = CatalogWorker()
   result.programs = programs
   result.events = worker.moveToThread(backgroundWorkerPool())
   result.catalogs = catalogs.moveToThread(backgroundWorkerPool())
-  connectThreaded(result.events, driveChat, result.events, driveChat)
+  connectThreaded(result.events, recordTurn, result.events, recordTurn)
   connectThreaded(result.events, readSessions, result.events, readSessions)
   connectThreaded(result.events, checkTranscripts, result.events, checkTranscripts)
   connectThreaded(result.catalogs, loadCatalog, result.catalogs, loadCatalog)
+  connectThreaded(result.catalogs, readRateLimits, result.catalogs, readRateLimits)
 
 func isOpen*(client: AgentSessionClient): bool =
   not client.events.isNil
@@ -210,8 +259,37 @@ proc checkForChanges*(
     query, listingGeneration, client.generation, control
   )
 
+proc recordTurn*(
+    client: AgentSessionClient,
+    chat: AgentKey,
+    turnId: string,
+    diff: TurnDiff,
+    prompt: string,
+    started, finished: Time,
+) =
+  ## Keep a finished runner turn's diff, the final `ChatUpdate.diff`, so
+  ## that later transcript reads still show it. `prompt` and the times
+  ## identify ACP turns in the transcript.
+  if client.isOpen() and chat.id.len > 0 and turnId.len > 0:
+    emit client.events.recordTurn(chat, turnId, diff, prompt, started, finished)
+
+var nextChatRunner: int
+
+proc openChatRunner*(client: AgentSessionClient): AgentChatRunner =
+  ## Start a runner for one conversation on the shared worker pool. Connect
+  ## to `chatProgress` on `events` before sending requests.
+  inc nextChatRunner
+  var worker = ChatWorker(id: nextChatRunner)
+  result.id = nextChatRunner
+  result.programs = client.programs
+  result.events = worker.moveToThread(backgroundWorkerPool())
+  connectThreaded(result.events, driveChat, result.events, driveChat)
+
+func isOpen*(runner: AgentChatRunner): bool =
+  not runner.events.isNil
+
 proc sendPrompt*(
-    client: var AgentSessionClient,
+    runner: AgentChatRunner,
     query: SessionQuery,
     session: AgentKey,
     prompt: string,
@@ -223,7 +301,6 @@ proc sendPrompt*(
   ## An empty session ID starts a new conversation with the selected provider
   ## in the query's project. A continued chat runs in `cwd`, the directory it
   ## was started in, while that still exists.
-  client.cancelReads()
   let request = ChatRequest(
     action: action,
     external: action != chatStart,
@@ -232,16 +309,16 @@ proc sendPrompt*(
     provider: session.provider,
     sessionId: session.id,
     prompt: prompt,
-    program: client.programs[session.provider],
+    program: runner.programs[session.provider],
     project: (if session.id.len > 0 and dirExists(cwd): cwd else: query.project),
     directory: (
       if session.provider == apClaude: query.claudeDirectory else: query.codexDirectory
     ),
   )
-  emit client.events.driveChat(request)
+  emit runner.events.driveChat(request)
 
 proc pollChat*(
-    client: AgentSessionClient,
+    runner: AgentChatRunner,
     action = chatPoll,
     prompt = "",
     approval = "",
@@ -249,9 +326,19 @@ proc pollChat*(
 ) =
   ## Request the next bounded pass after receiving chatProgress. Use
   ## `chatApprove` to answer `approval`, an ID from `ChatUpdate.approvals`.
-  emit client.events.driveChat(
+  ## Keep polling while `ChatUpdate.background` is set.
+  emit runner.events.driveChat(
     ChatRequest(action: action, prompt: prompt, approval: approval, decision: decision)
   )
+
+proc close*(runner: var AgentChatRunner) =
+  ## End the conversation's client process, including background work.
+  ## Disconnect your `chatProgress` receiver first.
+  if not runner.isOpen():
+    return
+  runner.pollChat(chatClose)
+  runner.events.disconnect(driveChat, runner.events)
+  runner.events = nil
 
 proc requestCatalog*(
     client: AgentSessionClient, query: SessionQuery, provider: AgentProvider
@@ -265,14 +352,20 @@ proc requestCatalog*(
     (if provider == apClaude: query.claudeDirectory else: query.codexDirectory),
   )
 
+proc requestRateLimits*(client: AgentSessionClient, codexDirectory: string) =
+  ## Read the capacity Codex last recorded in its rollouts. The result arrives
+  ## through `rateLimitsRead` on `client.catalogs`. Claude Code reports its
+  ## capacity only during a turn, through `ChatUpdate.rateLimits`.
+  emit client.catalogs.readRateLimits(codexDirectory)
+
 proc close*(client: var AgentSessionClient) =
   if not client.isOpen():
     return
-  client.pollChat(chatClose)
   client.cancelReads()
-  client.events.disconnect(driveChat, client.events)
+  client.events.disconnect(recordTurn, client.events)
   client.events.disconnect(readSessions, client.events)
   client.events.disconnect(checkTranscripts, client.events)
   client.catalogs.disconnect(loadCatalog, client.catalogs)
+  client.catalogs.disconnect(readRateLimits, client.catalogs)
   client.events = nil
   client.catalogs = nil
