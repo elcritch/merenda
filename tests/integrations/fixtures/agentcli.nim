@@ -332,6 +332,36 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
   if prompt == "fail":
     stderr.write("Please sign in first")
     quit(1)
+  if prompt == "report limits":
+    let hour = getTime().toUnix() + 3600
+    if codex:
+      send(
+        %*{
+          "method": "account/rateLimits/updated",
+          "params": {
+            "rateLimits": {
+              "limitId": "codex",
+              "primary":
+                {"usedPercent": 18, "windowDurationMins": 300, "resetsAt": hour},
+              "secondary": {
+                "usedPercent": 6, "windowDurationMins": 10080, "resetsAt": hour + 86400
+              },
+            }
+          },
+        }
+      )
+    else:
+      send(
+        %*{
+          "type": "rate_limit_event",
+          "rate_limit_info": {
+            "status": "allowed",
+            "rateLimitType": "five_hour",
+            "utilization": 0.4,
+            "resetsAt": hour,
+          },
+        }
+      )
   if prompt == "shell edits":
     writeFile("source.txt", "draft\nnew line\n")
     writeFile("created file.txt", "new file\n")
@@ -525,6 +555,71 @@ if paramCount() >= 1 and paramStr(1) in ["app-server", "-p"] and
     interruptClaude(accepted = false)
     var line: string
     discard stdin.readLine(line)
+    quit(0)
+  if codex and prompt == "spawn helper":
+    # A subagent runs as another thread of this app server and outlives the turn.
+    send(
+      %*{
+        "method": "thread/status/changed",
+        "params":
+          {"threadId": "helper-1", "status": {"type": "active", "activeFlags": []}},
+      }
+    )
+    send(
+      %*{
+        "method": "turn/started",
+        "params": {"threadId": "helper-1", "turn": {"id": "helper-turn"}},
+      }
+    )
+    notify("item/completed", %*{"type": "agentMessage", "text": "Spawned a helper"})
+    send(
+      %*{
+        "method": "turn/completed",
+        "params": {"threadId": thread, "turn": {"id": "begin", "status": "completed"}},
+      }
+    )
+    # A follow-up reuses this process without initializing it again.
+    let next = readMessage(shared)
+    writeFile("reused-codex.json", $next)
+    reply(next, %*{"turn": {"id": "second"}})
+    send(
+      %*{
+        "method": "item/completed",
+        "params": {
+          "threadId": thread,
+          "turnId": "second",
+          "item": {"type": "agentMessage", "text": "Still here"},
+        },
+      }
+    )
+    send(
+      %*{
+        "method": "turn/completed",
+        "params": {"threadId": thread, "turn": {"id": "second", "status": "completed"}},
+      }
+    )
+    waitForFile("helper-finish")
+    send(
+      %*{
+        "method": "turn/completed",
+        "params": {"threadId": "helper-1", "turn": {"id": "helper-turn"}},
+      }
+    )
+    send(
+      %*{
+        "method": "thread/status/changed",
+        "params": {"threadId": "helper-1", "status": {"type": "idle"}},
+      }
+    )
+    # The turn's first command kept running in the background until now.
+    waitForFile("command-finish")
+    notify(
+      "item/completed",
+      %*{"type": "commandExecution", "id": "live", "command": "pwd", "exitCode": 0},
+    )
+    var line: string
+    while stdin.readLine(line):
+      discard
     quit(0)
   waitForFile("agent-finish")
   if codex:

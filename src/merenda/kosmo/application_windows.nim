@@ -1594,9 +1594,20 @@ proc openAgentSessions(
   let group = controller.activePaneGroup()
   if group.isNil:
     return
+  var directories =
+    [apClaude: defaultDirectory(apClaude), apCodex: defaultDirectory(apCodex)]
+  if not frontend.xWindowManager.isNil:
+    let config = frontend.xWindowManager{}.config
+    for (provider, chosen) in [
+      (apClaude, config.agentClaudeDirectory), (apCodex, config.agentCodexHome)
+    ]:
+      if chosen.len > 0 and dirExists(chosen):
+        directories[provider] = chosen
   let panel = newKosmoAgentPanel(
     root,
     group.pane.markdownControls.markdownPresentationStyle(KosmoThemeTarget.Markdown),
+    configDirectory = directories[apClaude],
+    codexDirectory = directories[apCodex],
     filter = filter.get(afAll),
   )
   panel.markdownView.matterGrammarSources = controller.editor.viewerGrammarSources()
@@ -1625,6 +1636,18 @@ proc openAgentSessions(
   panel.terminalHandler = proc(directory, command: string): bool =
     if not weakFrontend.isNil:
       return weakFrontend{}.openTerminalCommand(directory, command)
+  panel.profileHandler = proc(provider: AgentProvider, directory: string) =
+    # New Agent session tabs open with the account chosen last.
+    if weakFrontend.isNil or weakFrontend{}.xWindowManager.isNil:
+      return
+    let manager = weakFrontend{}.xWindowManager{}
+    let chosen = (if directory == defaultDirectory(provider): "" else: directory)
+    case provider
+    of apClaude:
+      manager.config.agentClaudeDirectory = chosen
+    of apCodex:
+      manager.config.agentCodexHome = chosen
+    discard manager.config.saveKosmoConfig(manager.configPath)
   if controller.openPaneDocument(group, document):
     return true
   panel.close()

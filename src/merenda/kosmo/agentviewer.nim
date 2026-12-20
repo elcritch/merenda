@@ -1,6 +1,7 @@
 ## Kosmo chat presentation and interaction for the agent session service.
 
-import std/[monotimes, options, os, sequtils, sets, strutils, tables, times, uri]
+import
+  std/[algorithm, monotimes, options, os, sequtils, sets, strutils, tables, times, uri]
 import sigils/[core, threadProxies, threads]
 import merenda/nimkit/core as nimkitCore
 import merenda/nimkit/tables as nimkitTables
@@ -17,7 +18,7 @@ import ./panehost
 import ../foundation/backrefs
 import ../foundation/urls as urls
 
-import ./[chatdocument, chatlist, github, viewerbuttons, viewersearch]
+import ./[chatdocument, chatlist, github, ratemeters, viewerbuttons, viewersearch]
 from ./gitdiff import parseGitDiff
 
 export agentsessions, chatdocument, chatlist
@@ -36,6 +37,10 @@ const
   MinimumTranscriptHeight = 100.0'f32
   ComposerFooterHeight = 44.0'f32
   ComposerExtraRowHeight = 34.0'f32
+  MaxIdleChats = 3 ## Finished chats that keep their client for a quick follow-up.
+  BackgroundPollInterval = initDuration(milliseconds = 250)
+  RateReadInterval = initDuration(seconds = 30)
+    ## How often a listing rereads Codex's recorded capacity.
 
 type
   ChatScroll = enum
@@ -64,6 +69,9 @@ type
   AgentTerminalHandler* = proc(directory, command: string): bool {.closure.}
     ## Run a command in a new terminal tab.
 
+  AgentProfileHandler* = proc(provider: AgentProvider, directory: string) {.closure.}
+    ## Remember the account folder the person chose for a client.
+
   AgentKeyEquivalentHandler* = proc(event: KeyEvent): bool {.closure.}
 
   Draft = object
@@ -82,15 +90,22 @@ type
     paused, editing: bool
     savedDraft: Draft
 
-  LiveChat = object
+  LiveChat = ref object
+    ## A conversation with its own runner. Several chats can run at once.
+    runner: AgentChatRunner
     session: AgentSession
+    prompt: string ## The prompt that started the current turn.
     started: times.Time
+    lastUsed, nextBackgroundPoll: MonoTime
+    directory: string ## The account folder the chat's client runs with.
     settings: TurnSettings
     pendingAction: ChatAction
     steerDraft: Draft
     externalTurn: string
     promptCount: int
     visible, running, stopping, pumping, awaitingTranscript, failed: bool
+    background: bool ## The client still works for this chat after its turn.
+    backgroundWork: string
     status: string
     outputTokens: int ## Reported by the client during this turn.
     approvals: seq[AgentApproval] ## Requests the turn waits on.
@@ -101,13 +116,17 @@ type
     transcriptTheme: ThemeGeneration
     composer*: TextEditor
     newChatButton*: PopupMenuButton
+    profileButton*: PopupMenuButton
+    fiveHourMeter*, weeklyMeter*: RateMeter
+    rateLimits: array[AgentProvider, AgentRateLimits]
+    nextRateRead: MonoTime
     sendButton*: Button
     steerButton*, modelButton*, effortButton*, accessButton*, priorityButton*:
       PopupMenuButton
     catalogs: array[AgentProvider, AgentCatalog]
     catalogsRequested, catalogsLoaded: set[AgentProvider]
     settings: TurnSettings
-    live: LiveChat
+    chats: seq[LiveChat] ## Chats with a runner, running or kept for reuse.
     composerLabel: Label
     client: AgentSessionClient
     composingNew: bool
@@ -168,6 +187,7 @@ type
     openFileHandler: AgentOpenFileHandler
     webLinkHandler: AgentWebLinkHandler
     terminalHandler: AgentTerminalHandler
+    profileHandler: AgentProfileHandler
     keyEquivalentHandler: AgentKeyEquivalentHandler
     pendingSearchRange: Option[TextRange]
 
@@ -176,28 +196,107 @@ proc sendNext(panel: KosmoAgentPanel)
 proc syncPending(panel: KosmoAgentPanel)
 proc syncActivity(panel: KosmoAgentPanel)
 proc syncSettings(panel: KosmoAgentPanel)
+proc syncProfiles(panel: KosmoAgentPanel)
+
+func live(panel: KosmoAgentPanel): LiveChat =
+  ## The displayed chat's runner state, or nil.
+  for chat in panel.chats:
+    if chat.visible:
+      return chat
+
+func chatFor(panel: KosmoAgentPanel, key: AgentKey): LiveChat =
+  ## The chat with a runner for `key`, or nil. New chats have no ID yet.
+  if key.id.len > 0:
+    for chat in panel.chats:
+      if chat.session.key == key:
+        return chat
+
+func profileDirectory*(panel: KosmoAgentPanel, provider: AgentProvider): string =
+  ## The account folder that the tab lists chats from and starts new ones with.
+  case provider
+  of apClaude: panel.query.claudeDirectory
+  of apCodex: panel.query.codexDirectory
+
+func chatQuery(panel: KosmoAgentPanel, chat: LiveChat): SessionQuery =
+  ## The tab's query with the account folder the chat started with.
+  result = panel.query
+  if chat.directory.len > 0:
+    case chat.session.provider
+    of apClaude:
+      result.claudeDirectory = chat.directory
+    of apCodex:
+      result.codexDirectory = chat.directory
+
+proc syncRateMeters(panel: KosmoAgentPanel) =
+  ## Show the displayed client's remaining five-hour and weekly capacity.
+  let
+    limits = panel.rateLimits[panel.session.provider]
+    now = getTime().toUnix()
+    before = (panel.fiveHourMeter.isHidden, panel.weeklyMeter.isHidden)
+  panel.fiveHourMeter.showWindow("5h", "Five-hour limit", limits.fiveHour, now)
+  panel.weeklyMeter.showWindow("wk", "Weekly limit", limits.weekly, now)
+  if before != (panel.fiveHourMeter.isHidden, panel.weeklyMeter.isHidden) and
+      not panel.fiveHourMeter.superview().isNil:
+    panel.fiveHourMeter.superview().needsLayout = true
+
+proc closeChat(panel: KosmoAgentPanel, chat: LiveChat) =
+  ## End the chat's client process, including any background work.
+  if chat.runner.isOpen():
+    chat.runner.events.disconnect(chatProgress, panel)
+    chat.runner.close()
+  let index = panel.chats.find(chat)
+  if index >= 0:
+    panel.chats.delete(index)
+
+proc trimIdleChats(panel: KosmoAgentPanel) =
+  ## Release the least recently used kept clients beyond a few. Running
+  ## chats, background work and the displayed chat stay.
+  var idle: seq[LiveChat]
+  for chat in panel.chats:
+    if not chat.running and not chat.background and not chat.visible and
+        not chat.awaitingTranscript:
+      idle.add chat
+  if idle.len > MaxIdleChats:
+    idle.sort(
+      proc(a, b: LiveChat): int =
+        cmp(a.lastUsed, b.lastUsed)
+    )
+    for chat in idle[0 ..< idle.len - MaxIdleChats]:
+      panel.closeChat(chat)
 
 func sending*(panel: KosmoAgentPanel): bool =
-  ## Whether the currently displayed chat owns the worker's active request.
-  panel.live.visible and panel.live.running
+  ## Whether the currently displayed chat has a turn running in this tab.
+  let live = panel.live
+  not live.isNil and live.running
 
-func workerBusyElsewhere(panel: KosmoAgentPanel): bool =
-  panel.live.running and not panel.live.visible
+func runningChats*(panel: KosmoAgentPanel): int =
+  ## Turns running in this tab, in any chat.
+  for chat in panel.chats:
+    if chat.running:
+      inc result
+
+func backgroundWork*(panel: KosmoAgentPanel): string =
+  ## What the displayed chat's client still does after its turn, such as
+  ## "1 subagent working", or empty.
+  let live = panel.live
+  if not live.isNil and live.background:
+    result = live.backgroundWork
 
 func chatChoices(panel: KosmoAgentPanel): seq[AgentSessionSummary] =
   result = panel.sessions
-  let session {.cursor.} = panel.live.session
-  if session.id.len > 0 and panel.query.filter.includes(session.provider) and
-      not panel.sessions.anyIt(it.key == session.key):
-    result.insert(
-      AgentSessionSummary(
-        provider: session.provider,
-        id: session.id,
-        title: session.title,
-        modified: panel.live.started,
-      ),
-      0,
-    )
+  for chat in panel.chats:
+    let session {.cursor.} = chat.session
+    if session.id.len > 0 and panel.query.filter.includes(session.provider) and
+        not result.anyIt(it.key == session.key):
+      result.insert(
+        AgentSessionSummary(
+          provider: session.provider,
+          id: session.id,
+          title: session.title,
+          modified: chat.started,
+        ),
+        0,
+      )
 
 func sessionStatus(panel: KosmoAgentPanel): AgentSessionStatus =
   result = panel.statuses.getOrDefault(panel.session.key)
@@ -274,22 +373,19 @@ func busy(panel: KosmoAgentPanel): bool =
   panel.sending or panel.sessionStatus().activity in {caWorking, caWaiting}
 
 proc acceptsPrompt(panel: KosmoAgentPanel): bool =
-  panel.client.isOpen() and not panel.closed and
-    not (panel.live.visible and panel.live.stopping) and not panel.switchingChat and
-    panel.session.errorMessage.len == 0 and
+  let live = panel.live
+  panel.client.isOpen() and not panel.closed and not (not live.isNil and live.stopping) and
+    not panel.switchingChat and panel.session.errorMessage.len == 0 and
     (panel.session.path.len == 0 or panel.session.id.len > 0)
 
 func canStartChat(panel: KosmoAgentPanel): bool =
-  ## A running turn continues in the background, but a new chat without a
+  ## Running turns continue in their own chats, but a new chat without a
   ## session ID yet can't be told apart from another new chat.
   not panel.closed and not panel.switchingChat and panel.client.isOpen() and
-    not (panel.live.running and panel.live.session.id.len == 0)
+    not panel.chats.anyIt(it.running and it.session.id.len == 0)
 
 proc canSend(panel: KosmoAgentPanel, queue = false): bool =
-  ## Queued prompts wait for a turn running in another chat.
-  panel.acceptsPrompt() and
-    (queue or not panel.workerBusyElsewhere() or panel.pending.editing) and
-    panel.composer.stringValue().strip().len > 0
+  panel.acceptsPrompt() and panel.composer.stringValue().strip().len > 0
 
 func externalTurnId(panel: KosmoAgentPanel): string =
   if panel.session.provider == apCodex and panel.session.id.len > 0:
@@ -298,8 +394,9 @@ func externalTurnId(panel: KosmoAgentPanel): string =
       result = panel.sessionStatus().turnId
 
 func canControl(panel: KosmoAgentPanel): bool =
+  let live = panel.live
   panel.client.isOpen() and not panel.closed and not panel.switchingChat and
-    not panel.live.stopping and not panel.workerBusyElsewhere() and
+    not (not live.isNil and live.stopping) and
     (panel.sending or panel.externalTurnId.len > 0)
 
 proc pinChat(panel: KosmoAgentPanel) =
@@ -544,6 +641,13 @@ proc catalogChanged(
     panel.followChatSettings(before)
     panel.syncSettings()
 
+proc rateLimitsRead(
+    panel: KosmoAgentPanel, directory: string, limits: AgentRateLimits
+) {.slot.} =
+  if not panel.closed and directory == panel.query.codexDirectory and
+      panel.rateLimits[apCodex].merge(limits):
+    panel.syncRateMeters()
+
 proc syncSubmission(panel: KosmoAgentPanel) =
   let
     editing = panel.pending.editing
@@ -565,10 +669,7 @@ proc syncSubmission(panel: KosmoAgentPanel) =
   panel.steerButton.toolTip =
     "Steer · " & SendShortcut & "   Queue · " & QueueShortcut
   panel.queueButton.hidden =
-    canSteer or (
-      not busy and not panel.workerBusyElsewhere() and
-      (editing or panel.pending.prompts.len == 0)
-    )
+    canSteer or (not busy and (editing or panel.pending.prompts.len == 0))
   panel.queueButton.title = (if editing: "Save" else: "Queue")
   panel.queueButton.enabled = panel.canSend(queue = not editing)
   panel.queueButton.toolTip = (
@@ -578,9 +679,7 @@ proc syncSubmission(panel: KosmoAgentPanel) =
   panel.sendButton.title = (if busy: "Stop" elif editing: "Save" else: "Send")
   panel.sendButton.enabled = (if busy: available else: enabled)
   panel.sendButton.toolTip = (
-    if panel.workerBusyElsewhere() and not editing:
-      "A turn is running in another chat. Select it to steer or stop."
-    elif not busy:
+    if not busy:
       panel.sendButton.title & " · " & SendShortcut & "   New line · " &
         NewlineShortcut
     elif available or (panel.sending and panel.live.stopping):
@@ -680,6 +779,9 @@ proc composerStatus(panel: KosmoAgentPanel): string =
     elif panel.sending and panel.live.steerDraft.text.len > 0: "Sending follow-up…"
     elif panel.sending and panel.live.approvals.len > 0: "Waiting for approval"
     elif panel.sessionStatus().activity == caWaiting: caWaiting.activityTitle()
+    elif not panel.busy() and panel.liveStatus.len == 0 and not panel.live.isNil and
+      panel.live.background:
+      panel.live.backgroundWork & "…"
     elif not panel.busy(): panel.liveStatus
     else: panel.progressText()
   )
@@ -698,9 +800,11 @@ proc syncActivity(panel: KosmoAgentPanel) =
   if not panel.closed:
     for row, entry in panel.chatList.entries:
       let activity = panel.statuses.getOrDefault(entry.key).activity
+      let chat = panel.chatFor(entry.key)
       let active = (
-        if entry.key == panel.session.key: working
-        elif panel.live.running and entry.key == panel.live.session.key:
+        if entry.key == panel.session.key:
+          working or (not chat.isNil and chat.background)
+        elif not chat.isNil and (chat.running or chat.background):
           activity != caWaiting
         elif activity == caUnknown:
           entry.working and
@@ -828,6 +932,7 @@ proc layoutHistory(panel: KosmoAgentPanel, frame: Rect) =
 
 proc syncControls(panel: KosmoAgentPanel) =
   discard panel.refreshTurnIdle()
+  panel.syncRateMeters()
   let available = not panel.closed
   panel.chatList.enabled = available
   panel.historyButton.enabled = available
@@ -852,7 +957,7 @@ proc syncControls(panel: KosmoAgentPanel) =
     item.state = (if index == ord(panel.query.filter): bsOn else: bsOff)
   panel.sessionButton.enabled =
     available and (
-      panel.sessions.len > 0 or panel.live.session.id.len > 0 or
+      panel.sessions.len > 0 or panel.chats.anyIt(it.session.id.len > 0) or
       panel.query.selected.id.len > 0
     )
   panel.sessionButton.title =
@@ -971,8 +1076,9 @@ proc render(panel: KosmoAgentPanel, scroll: ChatScroll = csKeep, reveal = "") =
       panel.session.chatMarkdown(
         root, panel.positions, panel.expanded, panel.groups, active = panel.busy()
       )
-  if panel.sending and panel.live.approvals.len > 0:
-    source.add approvalMarkdown(panel.session.provider, panel.live.approvals)
+  let live = panel.live
+  if not live.isNil and (live.running or live.background) and live.approvals.len > 0:
+    source.add approvalMarkdown(panel.session.provider, live.approvals)
   if panel.sendFailed:
     source.add "\n\n**" & $panel.session.provider &
       " could not finish this message**\n\n"
@@ -1058,18 +1164,24 @@ func resumeCommand*(session: AgentKey): string =
         of apCodex: "codex resume "
       ) & quoteShell(session.id)
 
+proc continueInTerminal(
+    panel: KosmoAgentPanel, session: AgentKey, cwd: string
+): bool {.discardable.} =
+  let command = session.resumeCommand()
+  if panel.closed or panel.terminalHandler.isNil or command.len == 0:
+    return
+  let directory = (if dirExists(cwd): cwd else: panel.projectPath)
+  let chat = panel.chatFor(session)
+  if not chat.isNil and not chat.running and not chat.background and
+      session.provider == apClaude:
+    # Release a kept Claude process so the terminal can resume the chat.
+    panel.closeChat(chat)
+  panel.terminalHandler(directory, command)
+
 proc continueInTerminal*(panel: KosmoAgentPanel): bool {.discardable.} =
   ## Open the displayed chat in its client's terminal interface, in the
   ## directory the chat started in.
-  let command = panel.session.key.resumeCommand()
-  if panel.closed or panel.terminalHandler.isNil or command.len == 0:
-    return
-  let directory =
-    (if dirExists(panel.session.cwd): panel.session.cwd else: panel.projectPath)
-  if panel.client.isOpen() and not panel.live.running and
-      panel.session.provider == apClaude and panel.live.session.key == panel.session.key:
-    panel.client.pollChat(chatClose)
-  panel.terminalHandler(directory, command)
+  panel.continueInTerminal(panel.session.key, panel.session.cwd)
 
 proc rebuildSessionMenu(panel: KosmoAgentPanel) =
   if not panel.menuDirty and panel.menuSelection == panel.query.selected.key and
@@ -1226,13 +1338,12 @@ proc removePending(panel: KosmoAgentPanel) =
 proc displayChat(panel: KosmoAgentPanel, session: AgentSession) =
   let sameSession = panel.hasSnapshot and panel.session.key == session.key
   let follow = panel.followsLatest()
-  let wasVisible = panel.live.visible
-  panel.live.visible = (
-    (wasVisible and sameSession) or (
-      not panel.composingNew and session.id.len > 0 and
-      session.key == panel.live.session.key
+  for chat in panel.chats:
+    chat.visible = (
+      (chat.visible and sameSession) or (
+        not panel.composingNew and session.id.len > 0 and session.key == chat.session.key
+      )
     )
-  )
   if not sameSession:
     panel.groups.clear()
     panel.expanded.clear()
@@ -1246,9 +1357,10 @@ proc displayChat(panel: KosmoAgentPanel, session: AgentSession) =
       panel.drafts[panel.session.key] = (draft, move panel.pending)
   let before = panel.chatSettings()
   panel.session = session
-  if panel.live.visible:
-    panel.sendFailed = panel.live.failed
-    panel.liveStatus = panel.live.status
+  let live = panel.live
+  if not live.isNil:
+    panel.sendFailed = live.failed
+    panel.liveStatus = live.status
   if not sameSession:
     var saved: tuple[draft: Draft, queue: PromptQueue]
     if not panel.drafts.pop(panel.session.key, saved):
@@ -1312,33 +1424,35 @@ proc sessionsFinished(
   if not panel.closed and panel.client.isCurrent(generation):
     panel.loading = false
     panel.listingGeneration = generation
+    if panel.query.filter.includes(apCodex) and getMonoTime() >= panel.nextRateRead:
+      panel.nextRateRead = getMonoTime() + RateReadInterval
+      panel.client.requestRateLimits(panel.query.codexDirectory)
     panel.query.project = project
     panel.projectPath = project
     panel.updateListing(sessions)
     let selected = panel.query.selected
-    let selectsLive =
-      not panel.composingNew and panel.live.session.id.len > 0 and (
-        selected.key == panel.live.session.key or
-        (selected.id.len == 0 and session.key == panel.live.session.key)
-      )
+    let chat: LiveChat = (
+      if panel.composingNew: nil
+      elif selected.id.len > 0: panel.chatFor(selected.key)
+      else: panel.chatFor(session.key)
+    )
+    let live = panel.live
     if panel.composingNew or
-        (panel.live.visible and panel.live.running and not panel.switchingChat):
+        (not live.isNil and live.running and not panel.switchingChat):
       panel.rebuildSessionMenu()
       panel.updateHistory()
       panel.syncControls()
-    elif selectsLive and (
-      panel.live.running or session.key != panel.live.session.key or (
-        panel.live.awaitingTranscript and
-        not transcriptCaughtUp(session, panel.live.session)
-      )
+    elif not chat.isNil and (
+      chat.running or session.key != chat.session.key or
+      (chat.awaitingTranscript and not transcriptCaughtUp(session, chat.session))
     ):
       # The selected chat may be running before a transcript is discoverable.
-      panel.displayChat(panel.live.session)
+      panel.displayChat(chat.session)
     else:
-      if selectsLive:
-        if panel.live.awaitingTranscript:
+      if not chat.isNil:
+        if chat.awaitingTranscript:
           panel.menuDirty = true
-        panel.live.awaitingTranscript = false
+        chat.awaitingTranscript = false
       if selected.id.len > 0 and session.key == selected.key:
         panel.query.selected.path = session.path
       panel.showRecordedChat(session)
@@ -1366,6 +1480,9 @@ proc refresh*(panel: KosmoAgentPanel) =
   var query = panel.query
   if panel.session.provider == apClaude and panel.busy():
     query.workingClaude = panel.session.id
+  for chat in panel.chats:
+    if chat.running and chat.externalTurn.len == 0 and chat.session.id.len > 0:
+      query.liveChats.add chat.session.key
   panel.client.requestSessions(query)
 
 proc scheduleRefresh*(panel: KosmoAgentPanel) =
@@ -1399,25 +1516,29 @@ proc pollTranscripts*(panel: KosmoAgentPanel): bool {.discardable.} =
     let status = panel.composerStatus()
     if panel.composerLabel.text != status:
       panel.composerLabel.text = status
-  if panel.live.running and not panel.live.pumping:
-    panel.live.pumping = true
-    if panel.live.externalTurn.len > 0:
-      panel.client.pollChat()
-    elif panel.live.pendingAction == chatPoll and panel.live.answers.len > 0:
-      let answer = panel.live.answers[0]
-      panel.live.answers.delete(0)
-      panel.client.pollChat(
-        chatApprove, approval = answer.id, decision = answer.decision
-      )
-    else:
-      let action = panel.live.pendingAction
-      panel.live.pendingAction = chatPoll
-      panel.client.pollChat(
-        action, (if action == chatSteer: panel.live.steerDraft.text else: "")
-      )
+  let now = getMonoTime()
+  for chat in panel.chats:
+    if (chat.running or (chat.background and now >= chat.nextBackgroundPoll)) and
+        not chat.pumping:
+      chat.pumping = true
+      # Background work, such as a subagent, reports through the transcript.
+      chat.nextBackgroundPoll = now + BackgroundPollInterval
+      if chat.externalTurn.len > 0:
+        chat.runner.pollChat()
+      elif chat.pendingAction == chatPoll and chat.answers.len > 0:
+        let answer = chat.answers[0]
+        chat.answers.delete(0)
+        chat.runner.pollChat(
+          chatApprove, approval = answer.id, decision = answer.decision
+        )
+      else:
+        let action = chat.pendingAction
+        chat.pendingAction = chatPoll
+        chat.runner.pollChat(
+          action, (if action == chatSteer: chat.steerDraft.text else: "")
+        )
   if panel.loading or panel.sending:
     return
-  let now = getMonoTime()
   if panel.refreshPending and now >= panel.refreshDeadline:
     panel.refresh()
     return true
@@ -1505,21 +1626,26 @@ proc sessionPatch(panel: KosmoAgentPanel): string =
 proc answerApproval*(
     panel: KosmoAgentPanel, id: string, decision: AgentApprovalDecision
 ): bool {.discardable.} =
-  ## Answer a request that the running turn in the displayed chat waits on.
-  if panel.isNil or panel.closed or not panel.sending:
+  ## Answer a request that the displayed chat's client waits on, during its
+  ## turn or from background work such as a subagent.
+  if panel.isNil or panel.closed:
     return
-  for i, approval in panel.live.approvals:
+  let live = panel.live
+  if live.isNil or not (live.running or live.background):
+    return
+  for i, approval in live.approvals:
     if approval.id == id:
-      panel.live.approvals.delete(i)
-      panel.live.answers.add (id, decision)
+      live.approvals.delete(i)
+      live.answers.add (id, decision)
       panel.render()
       panel.pollTranscripts()
       return true
 
 func approvals*(panel: KosmoAgentPanel): seq[AgentApproval] =
-  ## Requests the displayed chat's running turn waits on.
-  if panel.sending:
-    result = panel.live.approvals
+  ## Requests the displayed chat's client waits on.
+  let live = panel.live
+  if not live.isNil and (live.running or live.background):
+    result = live.approvals
 
 proc openChatReference(panel: KosmoAgentPanel, link: string): bool =
   let url = urls.initUrl(link)
@@ -1600,12 +1726,13 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
   panel.drafts.clear()
   panel.pending = PromptQueue()
   panel.pendingButton.menu().clear()
-  panel.live = LiveChat()
+  while panel.chats.len > 0:
+    panel.closeChat(panel.chats[^1])
   panel.loading = false
   panel.refreshPending = false
   if panel.client.isOpen():
     panel.client.catalogs.disconnect(catalogChanged, panel)
-    panel.client.events.disconnect(chatProgress, panel)
+    panel.client.catalogs.disconnect(rateLimitsRead, panel)
     panel.client.events.disconnect(sessionsFinished, panel)
     panel.client.events.disconnect(transcriptsChecked, panel)
     panel.client.close()
@@ -1664,6 +1791,9 @@ proc `webLinkHandler=`*(panel: KosmoAgentPanel, handler: AgentWebLinkHandler) =
 proc `terminalHandler=`*(panel: KosmoAgentPanel, handler: AgentTerminalHandler) =
   panel.terminalHandler = handler
 
+proc `profileHandler=`*(panel: KosmoAgentPanel, handler: AgentProfileHandler) =
+  panel.profileHandler = handler
+
 proc `keyEquivalentHandler=`*(
     panel: KosmoAgentPanel, handler: AgentKeyEquivalentHandler
 ) =
@@ -1686,10 +1816,10 @@ proc toggleToolbarFocus*(panel: KosmoAgentPanel, focused: Responder): bool =
   var first: Control
   for control in [
     Control(panel.historyButton), panel.filterButton, panel.sessionButton,
-    panel.newChatButton, panel.latestButton, panel.refreshButton, panel.chatFilter,
-    panel.chatList, panel.olderButton, panel.modelButton, panel.effortButton,
-    panel.accessButton, panel.priorityButton, panel.queueButton, panel.steerButton,
-    panel.sendButton,
+    panel.newChatButton, panel.profileButton, panel.latestButton, panel.refreshButton,
+    panel.chatFilter, panel.chatList, panel.olderButton, panel.modelButton,
+    panel.effortButton, panel.accessButton, panel.priorityButton, panel.queueButton,
+    panel.steerButton, panel.sendButton,
   ]:
     if not control.isNil and not control.isHiddenOrHasHiddenAncestor():
       if focused == Responder(control):
@@ -1745,7 +1875,13 @@ protocol AgentLayout of ViewLayoutProtocol:
       filterX = inset + historyButtonWidth + gap
       filterWidth = min(125.0'f32, availableWidth * 0.24'f32)
       sessionX = filterX + filterWidth + gap
-      spaceForChatControls = max(actionsX - 2 * gap - sessionX, 0)
+      profileWidth = (
+        if panel.profileButton.isHidden: 0.0'f32
+        else: min(120.0'f32, max(actionsX - 2 * gap - sessionX, 0) * 0.24'f32)
+      )
+      profileSpace = (if profileWidth > 0: profileWidth + gap
+      else: 0.0'f32)
+      spaceForChatControls = max(actionsX - 2 * gap - sessionX - profileSpace, 0)
       compactNewChat = spaceForChatControls < 300
       newChatWidth = (
         if compactNewChat: min(58.0'f32, spaceForChatControls * 0.45'f32)
@@ -1759,6 +1895,9 @@ protocol AgentLayout of ViewLayoutProtocol:
     panel.filterButton.setFrameFromLayout(rect(filterX, 8, filterWidth, 28))
     panel.sessionButton.setFrameFromLayout(rect(sessionX, 8, sessionWidth, 28))
     panel.newChatButton.setFrameFromLayout(rect(newChatX, 8, newChatWidth, 28))
+    panel.profileButton.setFrameFromLayout(
+      rect(newChatX + newChatWidth + gap, 8, profileWidth, 28)
+    )
     panel.latestButton.setFrameFromLayout(rect(latestX, 8, latestWidth, 28))
     panel.refreshButton.setFrameFromLayout(rect(refreshX, 8, refreshWidth, 28))
     panel.layoutHistory(
@@ -1860,11 +1999,28 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
       ]
       preferredWidths = [178.0'f32, 112.0'f32, 148.0'f32, 104.0'f32]
       lastSetting = (if panel.priorityButton.isHidden: 2 else: 3)
-    var preferred = 0.0'f32
+    var
+      preferred = 0.0'f32
+      metersWidth = 0.0'f32
+      meterX = right
     for index in 0 .. lastSetting:
       preferred += preferredWidths[index]
-    let scale =
-      clamp((composerWidth - float32(lastSetting) * gap) / preferred, 0.0'f32, 1.0'f32)
+    # Capacity meters take the end of the row when it leaves room for settings.
+    for meter in [panel.weeklyMeter, panel.fiveHourMeter]:
+      let width = (
+        if meter.isHidden or composerWidth - metersWidth < 420: 0.0'f32
+        else: RateMeterWidth
+      )
+      meterX -= width
+      meter.setFrameFromLayout(rect(meterX, settingsY, width, 28))
+      if width > 0:
+        metersWidth += width + gap
+        meterX -= gap
+    let scale = clamp(
+      (composerWidth - metersWidth - float32(lastSetting) * gap) / preferred,
+      0.0'f32,
+      1.0'f32,
+    )
     var settingX = inset
     for index in 0 .. lastSetting:
       let width = preferredWidths[index] * scale
@@ -1928,9 +2084,95 @@ proc selectProvider*(panel: KosmoAgentPanel, filter: AgentFilter) =
   panel.query.limit = AgentSessionListLimit
   panel.query.selected = AgentSessionSummary()
   panel.filterButton.title = $filter
+  panel.syncProfiles()
   panel.switchingChat = panel.client.isOpen()
   if not panel.client.isOpen():
     panel.applySessions(@[], AgentSession())
+  panel.refresh()
+
+proc displayedPath(directory: string): string =
+  let home = getHomeDir().normalizedPath()
+  result = directory
+  if directory.startsWith(home & "/"):
+    result = "~" & directory[home.len .. ^1]
+
+proc selectProfile*(panel: KosmoAgentPanel, provider: AgentProvider, directory: string)
+
+proc syncProfiles(panel: KosmoAgentPanel) =
+  ## Offer each client's account folders, such as `~/.codex` and
+  ## `~/.codex-personal`, when it has more than one.
+  let menu = panel.profileButton.menu()
+  menu.clear()
+  var active, described: seq[string]
+  for provider in AgentProvider:
+    if not panel.query.filter.includes(provider):
+      continue
+    let
+      current = panel.profileDirectory(provider)
+      profiles = agentProfiles(provider, current = current)
+    if profiles.len < 2:
+      continue
+    if menu.len > 0:
+      menu.addSeparator()
+    let header =
+      newMenuItem($provider & " account", actionSelector(sig"kosmo.agentProfiles"))
+    header.validates = false
+    header.enabled = false
+    discard menu.add(header)
+    for profile in profiles:
+      let action = actionSelector(sig"kosmo.chooseAgentProfile")
+      let item =
+        newMenuItem(profile.name & " — " & profile.directory.displayedPath(), action)
+      item.validates = false
+      if profile.directory == current:
+        item.state = bsOn
+        active.add profile.name
+        described.add $provider & ": " & profile.directory.displayedPath()
+      item.target = newActionTarget(action, panel, (provider, profile.directory)) do(
+        panel: KosmoAgentPanel,
+        context: tuple[provider: AgentProvider, directory: string],
+        sender: DynamicAgent
+      ):
+        panel.selectProfile(context.provider, context.directory)
+      discard menu.add(item)
+  let hidden = active.len == 0
+  if panel.profileButton.isHidden != hidden:
+    panel.profileButton.hidden = hidden
+    panel.needsLayout = true
+  panel.profileButton.title = active.join(" · ")
+  panel.profileButton.toolTip = "Account folders\n" & described.join("\n")
+  panel.profileButton.accessibilityLabel = "Account: " & active.join(", ")
+
+proc selectProfile*(
+    panel: KosmoAgentPanel, provider: AgentProvider, directory: string
+) =
+  ## List the chats of another account folder for `provider` and start new
+  ## chats with it. Running chats keep the account they started with.
+  if panel.closed or directory.len == 0 or panel.profileDirectory(provider) == directory:
+    return
+  case provider
+  of apClaude:
+    panel.query.claudeDirectory = directory
+  of apCodex:
+    panel.query.codexDirectory = directory
+  panel.rateLimits[provider] = AgentRateLimits()
+  panel.nextRateRead = MonoTime()
+  # Kept idle clients are signed in to the other account.
+  for chat in panel.chats.toSeq():
+    if chat.session.provider == provider and chat.directory != directory and
+        not chat.running and not chat.background and not chat.visible:
+      panel.closeChat(chat)
+  panel.catalogsRequested.excl provider
+  panel.catalogsLoaded.excl provider
+  if not panel.profileHandler.isNil:
+    panel.profileHandler(provider, directory)
+  panel.syncProfiles()
+  panel.syncRateMeters()
+  if panel.session.provider == provider and panel.live.isNil:
+    panel.liveStatus = ""
+    panel.sendFailed = false
+    panel.query.selected = AgentSessionSummary()
+    panel.switchingChat = panel.client.isOpen()
   panel.refresh()
 
 proc composerFocused(panel: KosmoAgentPanel): bool =
@@ -1970,127 +2212,8 @@ proc newChatItem(panel: BackRef[KosmoAgentPanel], provider: AgentProvider): Menu
     if not panel.isNil:
       panel{}.startNewChat(provider)
 
-proc beginPrompt(panel: KosmoAgentPanel, draft: Draft) =
-  let prompt = draft.text
-  panel.checking = false
-  panel.refreshPending = false
-  panel.sendFailed = false
-  panel.loading = false
-  panel.composingNew = false
-  panel.composer.superview().needsLayout = true
-  if panel.session.title.len == 0:
-    panel.session.title = prompt.firstLine().truncated(80)
-  panel.query.selected = panel.currentSummary()
-  panel.session.prompts.add AgentPrompt(
-    text: prompt, timestamp: now().utc().format("yyyy-MM-dd'T'HH:mm:ss'Z'")
-  )
-  panel.live = LiveChat(
-    session: panel.session,
-    started: getTime(),
-    settings: draft.settings,
-    promptCount: 1,
-    visible: true,
-    running: true,
-    pumping: true,
-    status: $panel.session.provider & " · Starting…",
-  )
-  panel.liveStatus = panel.live.status
-  panel.menuDirty = true
-  panel.rebuildSessionMenu()
-  panel.updateHistory()
-  panel.positions = panel.session.chatPositions()
-  panel.render(csArrival)
-  panel.client.sendPrompt(
-    panel.query,
-    panel.session.key,
-    prompt,
-    settings = draft.settings,
-    cwd = panel.session.cwd,
-  )
-
-proc sendNext(panel: KosmoAgentPanel) =
-  if panel.pending.prompts.len == 0 or panel.pending.paused or panel.pending.editing or
-      panel.live.running or panel.busy() or panel.loading or not panel.acceptsPrompt():
-    return
-  let prompt = panel.pending.prompts[0]
-  panel.pending.prompts.delete(0)
-  panel.pending.selected = max(0, panel.pending.selected - 1)
-  panel.syncPending()
-  panel.beginPrompt(prompt)
-
-proc dispatchControl(panel: KosmoAgentPanel, action: ChatAction, draft = Draft()) =
-  panel.sendFailed = false
-  if panel.sending:
-    # Let any outstanding read finish before writing to this turn.
-    panel.live.failed = false
-    if action == chatSteer:
-      panel.live.steerDraft = draft
-    panel.live.pendingAction = action
-    panel.pollTranscripts()
-  else:
-    panel.live = LiveChat(
-      session: panel.session,
-      started: getTime(),
-      externalTurn: panel.externalTurnId(),
-      steerDraft: draft,
-      running: true,
-      visible: true,
-      pumping: true,
-      stopping: action == chatStop,
-    )
-    panel.query.selected = panel.currentSummary()
-    panel.checking = false
-    panel.loading = false
-    panel.refreshPending = false
-    panel.client.sendPrompt(
-      panel.query,
-      panel.session.key,
-      draft.text,
-      action,
-      panel.live.externalTurn,
-      cwd = panel.session.cwd,
-    )
-  panel.syncControls()
-
-proc sendMessage*(panel: KosmoAgentPanel, queue = false): bool =
-  ## Immediate submissions never silently become pending prompts.
-  if not panel.canSend(queue):
-    return
-  let prompt = panel.draft()
-  if panel.pending.editing:
-    panel.pending.prompts[panel.pending.selected] = prompt
-    panel.finishEdit()
-    panel.syncPending()
-    panel.sendNext()
-  elif queue:
-    if not panel.sending:
-      panel.pinChat()
-    panel.composer.stringValue = ""
-    panel.pending.prompts.add prompt
-    panel.syncPending()
-    panel.sendNext()
-  elif panel.busy():
-    if not panel.canControl() or (panel.sending and panel.live.steerDraft.text.len > 0):
-      return
-    panel.composer.stringValue = ""
-    panel.dispatchControl(chatSteer, prompt)
-  else:
-    panel.composer.stringValue = ""
-    panel.beginPrompt(prompt)
-  true
-
-proc stopChat*(panel: KosmoAgentPanel) =
-  if not panel.busy() or not panel.canControl():
-    return
-  if panel.sending:
-    panel.live.stopping = true
-  if panel.pending.prompts.len > 0:
-    panel.pending.paused = true
-    panel.syncPending()
-  panel.dispatchControl(chatStop)
-
-proc recoverPrompt(panel: KosmoAgentPanel, draft: Draft) =
-  if panel.live.visible:
+proc recoverPrompt(panel: KosmoAgentPanel, chat: LiveChat, draft: Draft) =
+  if chat.visible:
     if panel.pending.prompts.len == 0 and panel.composer.stringValue().len == 0:
       panel.restoreDraft(draft)
     else:
@@ -2101,7 +2224,7 @@ proc recoverPrompt(panel: KosmoAgentPanel, draft: Draft) =
       panel.syncPending()
   else:
     let saved = addr panel.drafts.mgetOrPut(
-      panel.live.session.key, default(tuple[draft: Draft, queue: PromptQueue])
+      chat.session.key, default(tuple[draft: Draft, queue: PromptQueue])
     )
     if saved[].draft.text.len == 0 and saved[].queue.prompts.len == 0:
       saved[].draft = draft
@@ -2111,18 +2234,20 @@ proc recoverPrompt(panel: KosmoAgentPanel, draft: Draft) =
         inc saved[].queue.selected
       saved[].queue.paused = true
 
-proc finishLiveChat(panel: KosmoAgentPanel, refreshTranscript = true) =
-  panel.live.running = false
-  panel.live.stopping = false
-  panel.live.approvals.setLen(0)
-  panel.live.answers.setLen(0)
-  panel.live.pendingAction = chatPoll
+proc finishLiveChat(panel: KosmoAgentPanel, chat: LiveChat, refreshTranscript = true) =
+  chat.running = false
+  chat.stopping = false
+  if not chat.background:
+    chat.approvals.setLen(0)
+    chat.answers.setLen(0)
+  chat.pendingAction = chatPoll
+  chat.lastUsed = getMonoTime()
   panel.menuDirty = true
   panel.rebuildSessionMenu()
   panel.updateHistory()
-  if panel.live.visible:
-    panel.liveStatus = panel.live.status
-    panel.sendFailed = panel.live.failed
+  if chat.visible:
+    panel.liveStatus = chat.status
+    panel.sendFailed = chat.failed
     panel.render((if refreshTranscript: csKeep else: csEnd))
   else:
     panel.syncControls()
@@ -2132,19 +2257,59 @@ proc finishLiveChat(panel: KosmoAgentPanel, refreshTranscript = true) =
       panel.scheduleRefresh()
     else:
       panel.refresh()
+  panel.trimIdleChats()
+
+proc backgroundProgress(panel: KosmoAgentPanel, chat: LiveChat, update: ChatUpdate) =
+  ## Report work that outlived the chat's turn, such as Codex subagents.
+  let work = (if update.background: update.backgroundWork else: "")
+  var changed =
+    update.approvalsChanged or work != chat.backgroundWork or
+    chat.background != update.background
+  if update.approvalsChanged:
+    chat.approvals.setLen(0)
+    for approval in update.approvals:
+      if not chat.answers.anyIt(it.id == approval.id):
+        chat.approvals.add approval
+  chat.background = update.background
+  chat.backgroundWork = work
+  if not chat.background:
+    changed = changed or chat.approvals.len > 0
+    chat.approvals.setLen(0)
+    chat.answers.setLen(0)
+    chat.lastUsed = getMonoTime()
+    # The client may have continued the chat by itself. Show what it recorded.
+    panel.scheduleRefresh()
+    panel.trimIdleChats()
+  if changed:
+    if chat.visible:
+      panel.render()
+    else:
+      panel.syncActivity()
 
 proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
-  if panel.closed or not panel.live.running:
+  if panel.closed:
     return
-  template live(): untyped =
-    panel.live
-
+  var live: LiveChat
+  for chat in panel.chats:
+    if chat.runner.id == update.runner:
+      live = chat
+      break
+  if live.isNil:
+    return
   live.pumping = false
+  let provider = live.session.provider
+  if not update.rateLimits.isEmpty and live.directory == panel.profileDirectory(
+    provider
+  ) and panel.rateLimits[provider].merge(update.rateLimits):
+    panel.syncRateMeters()
+  if not live.running:
+    panel.backgroundProgress(live, update)
+    return
   if update.steered:
     live.steerDraft = Draft()
     inc live.promptCount
   elif live.steerDraft.text.len > 0 and (update.done or update.controlError.len > 0):
-    panel.recoverPrompt(move live.steerDraft)
+    panel.recoverPrompt(live, move live.steerDraft)
     if not update.stopped:
       live.failed = true
       live.status = (
@@ -2162,22 +2327,21 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
       if live.pendingAction == chatStop:
         live.pendingAction = chatPoll
         live.pumping = true
-        panel.client.sendPrompt(
-          panel.query,
+        live.runner.sendPrompt(
+          panel.chatQuery(live),
           live.session.key,
           "",
           chatStop,
           live.externalTurn,
           cwd = live.session.cwd,
         )
-        if panel.loading:
-          # Sending cancels pending reads. Restore the outstanding selection.
-          panel.refresh()
         return
       live.externalTurn = ""
       live.failed = update.error.len > 0
       live.status = update.error
-      panel.finishLiveChat()
+      live.background = update.background
+      live.backgroundWork = update.backgroundWork
+      panel.finishLiveChat(live)
     return
   if update.sessionId.len > 0 and live.session.id != update.sessionId:
     let previousKey = live.session.key
@@ -2236,6 +2400,18 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
       panel.positions = panel.session.chatPositions()
       panel.render((if follow: csArrival else: csKeep))
   if update.done:
+    live.background = update.background
+    live.backgroundWork = update.backgroundWork
+    if update.turnId.len > 0 and live.session.id.len > 0:
+      # Later transcript reads still show this turn's diff.
+      panel.client.recordTurn(
+        live.session.key,
+        update.turnId,
+        update.diff,
+        live.prompt,
+        live.started,
+        getTime(),
+      )
     # Cancellation and process errors may arrive without a final Stop hook.
     if panel.statuses.getOrDefault(live.session.key).activity in {caWorking, caWaiting}:
       panel.statuses.del(live.session.key)
@@ -2250,7 +2426,7 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
       )
       if live.session.prompts[^1].items.len == 0 and update.diff.patch.len == 0:
         let draft = live.session.prompts.pop().text
-        panel.recoverPrompt(Draft(text: draft, settings: live.settings))
+        panel.recoverPrompt(live, Draft(text: draft, settings: live.settings))
       if live.visible:
         if panel.pending.prompts.len > 0:
           panel.pending.paused = true
@@ -2264,10 +2440,282 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
     if live.visible:
       panel.session = live.session
       panel.positions = panel.session.chatPositions()
-    panel.finishLiveChat(refreshTranscript = live.awaitingTranscript)
+    panel.finishLiveChat(live, refreshTranscript = live.awaitingTranscript)
   elif live.visible:
     panel.liveStatus = live.status
     panel.syncControls()
+
+proc openChat(panel: KosmoAgentPanel): LiveChat =
+  ## Prepare the displayed chat's runner, kept from an earlier turn or new.
+  ## Other chats keep running.
+  result = panel.chatFor(panel.session.key)
+  if result.isNil:
+    result = LiveChat(
+      runner: panel.client.openChatRunner(),
+      directory: panel.profileDirectory(panel.session.provider),
+    )
+    connectThreaded(
+      result.runner.events, chatProgress, panel, KosmoAgentPanel.chatProgress()
+    )
+    panel.chats.add result
+  for chat in panel.chats:
+    chat.visible = chat == result
+  result.session = panel.session
+  result.started = getTime()
+  result.lastUsed = getMonoTime()
+  result.running = true
+  result.pumping = true
+  result.stopping = false
+  result.failed = false
+  result.awaitingTranscript = false
+  result.pendingAction = chatPoll
+  result.steerDraft = Draft()
+  result.externalTurn = ""
+  result.promptCount = 0
+  result.outputTokens = 0
+  result.status = ""
+
+proc beginPrompt(panel: KosmoAgentPanel, draft: Draft) =
+  let prompt = draft.text
+  panel.refreshPending = false
+  panel.sendFailed = false
+  panel.composingNew = false
+  panel.composer.superview().needsLayout = true
+  if panel.session.title.len == 0:
+    panel.session.title = prompt.firstLine().truncated(80)
+  panel.query.selected = panel.currentSummary()
+  panel.session.prompts.add AgentPrompt(
+    text: prompt, timestamp: now().utc().format("yyyy-MM-dd'T'HH:mm:ss'Z'")
+  )
+  let chat = panel.openChat()
+  chat.prompt = prompt
+  chat.settings = draft.settings
+  chat.promptCount = 1
+  # A new turn reuses the client, and with it any background work.
+  chat.background = false
+  chat.status = $panel.session.provider & " · Starting…"
+  panel.liveStatus = chat.status
+  panel.menuDirty = true
+  panel.rebuildSessionMenu()
+  panel.updateHistory()
+  panel.positions = panel.session.chatPositions()
+  panel.render(csArrival)
+  chat.runner.sendPrompt(
+    panel.chatQuery(chat),
+    panel.session.key,
+    prompt,
+    settings = draft.settings,
+    cwd = panel.session.cwd,
+  )
+
+proc sendNext(panel: KosmoAgentPanel) =
+  if panel.pending.prompts.len == 0 or panel.pending.paused or panel.pending.editing or
+      panel.busy() or panel.loading or not panel.acceptsPrompt():
+    return
+  let prompt = panel.pending.prompts[0]
+  panel.pending.prompts.delete(0)
+  panel.pending.selected = max(0, panel.pending.selected - 1)
+  panel.syncPending()
+  panel.beginPrompt(prompt)
+
+proc dispatchControl(panel: KosmoAgentPanel, action: ChatAction, draft = Draft()) =
+  panel.sendFailed = false
+  if panel.sending:
+    # Let any outstanding read finish before writing to this turn.
+    let live = panel.live
+    live.failed = false
+    if action == chatSteer:
+      live.steerDraft = draft
+    live.pendingAction = action
+    panel.pollTranscripts()
+  else:
+    # A turn running in another client, or one the kept client started by itself.
+    let externalTurn = panel.externalTurnId()
+    let chat = panel.openChat()
+    chat.externalTurn = externalTurn
+    chat.steerDraft = draft
+    chat.stopping = action == chatStop
+    panel.query.selected = panel.currentSummary()
+    panel.refreshPending = false
+    chat.runner.sendPrompt(
+      panel.chatQuery(chat),
+      panel.session.key,
+      draft.text,
+      action,
+      chat.externalTurn,
+      cwd = panel.session.cwd,
+    )
+  panel.syncControls()
+
+proc sendMessage*(panel: KosmoAgentPanel, queue = false): bool =
+  ## Immediate submissions never silently become pending prompts.
+  if not panel.canSend(queue):
+    return
+  let prompt = panel.draft()
+  if panel.pending.editing:
+    panel.pending.prompts[panel.pending.selected] = prompt
+    panel.finishEdit()
+    panel.syncPending()
+    panel.sendNext()
+  elif queue:
+    if not panel.sending:
+      panel.pinChat()
+    panel.composer.stringValue = ""
+    panel.pending.prompts.add prompt
+    panel.syncPending()
+    panel.sendNext()
+  elif panel.busy():
+    if not panel.canControl() or (panel.sending and panel.live.steerDraft.text.len > 0):
+      return
+    panel.composer.stringValue = ""
+    panel.dispatchControl(chatSteer, prompt)
+  else:
+    panel.composer.stringValue = ""
+    panel.beginPrompt(prompt)
+  true
+
+proc stopChat*(panel: KosmoAgentPanel) =
+  if not panel.busy() or not panel.canControl():
+    return
+  if panel.sending:
+    panel.live.stopping = true
+  if panel.pending.prompts.len > 0:
+    panel.pending.paused = true
+    panel.syncPending()
+  panel.dispatchControl(chatStop)
+
+type ChatMenuAction* = enum
+  cmaOpen
+  cmaContinueInTerminal
+  cmaStop
+  cmaEndBackgroundWork
+  cmaCopyId
+  cmaCopyResumeCommand
+  cmaCopyTranscriptPath
+  cmaRevealTranscript
+
+func title(action: ChatMenuAction): string =
+  case action
+  of cmaOpen:
+    "Open"
+  of cmaContinueInTerminal:
+    "Continue in Terminal"
+  of cmaStop:
+    "Stop"
+  of cmaEndBackgroundWork:
+    "End Background Work"
+  of cmaCopyId:
+    "Copy Chat ID"
+  of cmaCopyResumeCommand:
+    "Copy Resume Command"
+  of cmaCopyTranscriptPath:
+    "Copy Transcript Path"
+  of cmaRevealTranscript:
+    (when defined(macosx): "Show Transcript in Finder" else: "Show Transcript")
+
+proc stopChat(panel: KosmoAgentPanel, chat: LiveChat) =
+  ## Stop a chat's running turn, whether or not it is displayed.
+  if chat.visible:
+    panel.stopChat()
+  elif chat.running and not chat.stopping and chat.externalTurn.len == 0:
+    chat.stopping = true
+    chat.pendingAction = chatStop
+    let key = chat.session.key
+    if key in panel.drafts:
+      let queue = addr panel.drafts[key].queue
+      queue[].paused = queue[].prompts.len > 0
+    panel.pollTranscripts()
+
+proc endBackgroundWork(panel: KosmoAgentPanel, chat: LiveChat) =
+  ## End a finished chat's client, and with it the subagents or background
+  ## commands it still runs.
+  if chat.running or not chat.background:
+    return
+  let visible = chat.visible
+  panel.closeChat(chat)
+  panel.syncActivity()
+  if visible:
+    panel.syncControls()
+    panel.scheduleRefresh()
+
+proc chatMenuActions(
+    panel: KosmoAgentPanel, entry: AgentSessionSummary
+): seq[tuple[action: ChatMenuAction, enabled: bool]] =
+  let
+    chat = panel.chatFor(entry.key)
+    known = entry.id.len > 0
+    workspace = sharedApplication().workspace()
+  result.add (cmaOpen, entry.key != panel.session.key)
+  result.add (cmaContinueInTerminal, known and not panel.terminalHandler.isNil)
+  if not chat.isNil and chat.running:
+    result.add (
+      cmaStop,
+      not chat.stopping and
+        (if chat.visible: panel.canControl() else: chat.externalTurn.len == 0),
+    )
+  if not chat.isNil and chat.background:
+    result.add (cmaEndBackgroundWork, true)
+  result.add (cmaCopyId, known)
+  result.add (cmaCopyResumeCommand, known)
+  result.add (cmaCopyTranscriptPath, entry.path.len > 0)
+  result.add (
+    cmaRevealTranscript, fileExists(entry.path) and workspace.supports(wfRevealFiles)
+  )
+
+proc performChatMenuAction*(
+    panel: KosmoAgentPanel, entry: AgentSessionSummary, action: ChatMenuAction
+): bool {.discardable.} =
+  ## Run a chat history menu action. Return whether it was available.
+  if panel.closed:
+    return
+  for (offered, enabled) in panel.chatMenuActions(entry):
+    if offered == action:
+      result = enabled
+  if not result:
+    return
+  let chat = panel.chatFor(entry.key)
+  case action
+  of cmaOpen:
+    panel.chooseChat(entry)
+  of cmaContinueInTerminal:
+    let cwd = (
+      if entry.key == panel.session.key: panel.session.cwd
+      elif not chat.isNil: chat.session.cwd
+      else: ""
+    )
+    result = panel.continueInTerminal(entry.key, cwd)
+  of cmaStop:
+    panel.stopChat(chat)
+  of cmaEndBackgroundWork:
+    panel.endBackgroundWork(chat)
+  of cmaCopyId:
+    result = generalPasteboard().replaceWithPlainText(entry.id)
+  of cmaCopyResumeCommand:
+    result = generalPasteboard().replaceWithPlainText(entry.key.resumeCommand())
+  of cmaCopyTranscriptPath:
+    result = generalPasteboard().replaceWithPlainText(entry.path)
+  of cmaRevealTranscript:
+    result = sharedApplication().workspace().revealFile(entry.path).succeeded
+
+proc chatContextMenu*(panel: KosmoAgentPanel, entry: AgentSessionSummary): Menu =
+  ## Offer actions for a chat in the history, whether or not it is displayed.
+  if panel.closed:
+    return
+  result = newMenu("Chat")
+  for (action, enabled) in panel.chatMenuActions(entry):
+    if action in {cmaStop, cmaCopyId}:
+      result.addSeparator()
+    let selector = actionSelector("kosmo.agentChat." & $action)
+    let item = newMenuItem(action.title, selector)
+    item.validates = false
+    item.enabled = enabled
+    item.target = newActionTarget(selector, panel, (entry, action)) do(
+      panel: KosmoAgentPanel,
+      context: tuple[entry: AgentSessionSummary, action: ChatMenuAction],
+      sender: DynamicAgent
+    ):
+      panel.performChatMenuAction(context.entry, context.action)
+    discard result.add(item)
 
 proc newFilterItem(panel: BackRef[KosmoAgentPanel], choice: AgentFilter): MenuItem =
   let action = actionSelector(sig"kosmo.filterAgentSessions")
@@ -2297,6 +2745,9 @@ proc newKosmoAgentPanel*(
     ),
     composer: newTextEditor(richText = false),
     newChatButton: newPopupMenuButton("+ New chat", newMenu("New chat")),
+    profileButton: newPopupMenuButton("Account", newMenu("Account")),
+    fiveHourMeter: newRateMeter("kosmo.agent.limit.fiveHour"),
+    weeklyMeter: newRateMeter("kosmo.agent.limit.weekly"),
     sendButton: newButton("Send"),
     steerButton: newPopupMenuButton("Steer", newMenu("Send follow-up")),
     modelButton: newPopupMenuButton("Model", newMenu("Model")),
@@ -2352,6 +2803,8 @@ proc newKosmoAgentPanel*(
   result.composer.textView().accessibilityIdentifier = "kosmo.agent.message"
   result.composerLabel.accessibilityIdentifier = "kosmo.agent.progress"
   result.newChatButton.accessibilityIdentifier = "kosmo.agent.new"
+  result.profileButton.accessibilityIdentifier = "kosmo.agent.account"
+  result.profileButton.hidden = true
   result.newChatButton.accessibilityLabel = "New chat"
   result.newChatButton.toolTip = "New chat"
   result.sendButton.accessibilityIdentifier = "kosmo.agent.send"
@@ -2388,6 +2841,9 @@ proc newKosmoAgentPanel*(
     panel.toggleChatHistory()
   var weakPanel: BackRef[KosmoAgentPanel]
   weakPanel.target = result
+  result.chatList.contextMenu = proc(entry: AgentSessionSummary): Menu =
+    if not weakPanel.isNil:
+      result = weakPanel{}.chatContextMenu(entry)
   result.historyPane = ChatPane(panel: weakPanel)
   let
     conversation = ChatPane(panel: weakPanel)
@@ -2413,12 +2869,13 @@ proc newKosmoAgentPanel*(
     View(result.composer), result.composerLabel, result.sendButton,
     result.pendingButton, result.queueButton, result.steerButton, result.editButton,
     result.removeButton, result.resumeButton, result.modelButton, result.effortButton,
-    result.accessButton, result.priorityButton,
+    result.accessButton, result.priorityButton, result.fiveHourMeter, result.weeklyMeter,
   ]:
     composerPane.addSubview(view)
   for view in [
     View(result.historyButton), result.filterButton, result.sessionButton,
-    result.newChatButton, result.latestButton, result.refreshButton, result.chatSplit,
+    result.newChatButton, result.profileButton, result.latestButton,
+    result.refreshButton, result.chatSplit,
   ]:
     result.addSubview(view)
   discard result.workingIndicator.withProtocol(StopIndicatorHitTesting)
@@ -2531,6 +2988,7 @@ proc newKosmoAgentPanel*(
     panel: KosmoAgentPanel, sender: DynamicAgent
   ):
     panel.reloadCatalogs()
+    panel.nextRateRead = MonoTime()
     panel.refresh()
   result.applySessions(@[], AgentSession())
   if reads:
@@ -2539,11 +2997,14 @@ proc newKosmoAgentPanel*(
     connectThreaded(
       result.client.catalogs, catalogChanged, result, KosmoAgentPanel.catalogChanged()
     )
-    connectThreaded(events, chatProgress, result, KosmoAgentPanel.chatProgress())
+    connectThreaded(
+      result.client.catalogs, rateLimitsRead, result, KosmoAgentPanel.rateLimitsRead()
+    )
     connectThreaded(
       events, transcriptsChecked, result, KosmoAgentPanel.transcriptsChecked()
     )
     connectThreaded(
       events, sessionsFinished, result, KosmoAgentPanel.sessionsFinished()
     )
+    result.syncProfiles()
     result.refresh()

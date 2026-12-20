@@ -12,6 +12,8 @@ type
   ChatList* = ref object of TableView
     entries*: seq[AgentSessionSummary]
     updating*: bool
+    contextMenu*: proc(entry: AgentSessionSummary): Menu
+      ## Builds the actions offered when the person right-clicks a chat.
     workingRows: seq[int]
     phase: float32
 
@@ -272,11 +274,22 @@ proc advanceSpinners*(list: ChatList, phase: float32) =
     if not cell.isNil and not ChatRow(cell).spinner.isNil:
       ChatRow(cell).spinner.animationPhase = phase
 
+protocol ChatListEvents of ResponderEventProtocol:
+  method rightMouseDown(list: ChatList, event: MouseEvent): bool =
+    let row = list.rowItemIndexAtPoint(event.location)
+    list.menu = (
+      if row in 0 ..< list.entries.len and not list.contextMenu.isNil:
+        list.contextMenu(list.entries[row])
+      else: nil
+    )
+    list.menu.isNil or not list.menu().popUpContextMenu(list, event).isNil
+
 proc newChatList*(): ChatList =
   result = ChatList()
   result.initTableViewFields()
   discard result.withProtocol(ChatListSource)
   discard result.withProtocol(ChatListCells)
+  discard DynamicAgent(result).pushMethods(ChatListEvents.init())
   result.addColumn(
     newTableColumn(
       "chat", "Chats", width = 220.0, minWidth = 80.0, sizingPolicy = tcspFlexible

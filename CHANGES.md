@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Kosmo runs several chats at once, each with its own client. A Codex chat
+  can start while a Claude Code turn runs.
+- Codex subagents and background commands keep running after the turn that
+  started them ends. Kosmo used to end the client and interrupt them. The
+  composer shows what still runs, and a follow-up reuses the same client.
+- Right-click a chat in Kosmo's history to open it, continue it in a
+  terminal, stop its turn or background work, copy its ID, resume command or
+  transcript path, or show its transcript in Finder.
+- An account menu switches Agent Sessions tabs between client folders such
+  as `~/.codex` and `~/.codex-personal`. Ring meters show the remaining
+  five-hour and weekly limits of the displayed client's account.
+  [Agent sessions](docs/agent-sessions.md#accounts)
+- NimKit progress indicators gain a ring style, `pisRing`, and a
+  `progressColor` tint.
 - Markdown and HTML readers wrap text inside measured table cells and draw
   continuous column dividers and header rules.
 - Kosmo keeps chat settings above the progress and send controls at every
