@@ -11,18 +11,22 @@
 ## Links open in the system browser. The left and right arrows step from the
 ## story list to the article, then to the comments, and back, like Miller
 ## columns; up and down move within the focused one. `h`, `j`, `k` and `l`
-## act as the left, down, up and right arrows. `o` opens the selected story's
-## article in the system browser and `c` opens its Hacker News page; a link
-## above each article opens it too.
+## act as the left, down, up and right arrows. Enter, or right in the
+## comments, puts a reading cursor on a paragraph or comment: a bar in the
+## margin that up and down move. Escape, or left in the comments, takes it
+## away. `o` opens the selected story's article in the system browser and
+## `c` opens its Hacker News page; a link above each article opens it too.
 ##
 ## Opened stories are remembered between launches: their titles dim and
 ## they are marked "read". Each comment's `[–]` folds it and its replies
 ## down to one line, and `[+N]` unfolds it.
 ##
-## Log in to vote: the arrows beside stories and comments, or `u` for the
-## selected story, upvote, and "unvote" takes a vote back. Signed in, the
-## Hacker News pages come through `HnAccount` with the session cookie, so
-## they carry the reader's vote links.
+## Log in to vote and reply: the arrows beside stories and comments, or `u`
+## for the selected story, upvote, and "unvote" takes a vote back. Each
+## comment's "reply" link, or `r` on the comment under the cursor, writes a
+## reply. Signed in, the Hacker News pages come through `HnAccount` with the
+## session cookie, so they carry the reader's vote links, and the toolbar
+## shows the reader's karma.
 ##
 ## Build and run with `nim ic -r apps/fixpoint/fixpoint.nim`.
 ## The Atlas `mermaid` feature enables native diagrams in articles.
@@ -71,6 +75,16 @@ const
   MinimumReaderFontSize = 9.0'f32
   MaximumReaderFontSize = 28.0'f32
   ReaderThemePickerWidth = 180.0'f32
+  KarmaStar = "★"
+  KarmaStarColor = color(0.96'f32, 0.72'f32, 0.16'f32, 1.0'f32)
+  ReplyBoxHeight = 150.0'f32 ## Room the thread keeps under a comment for a reply.
+  ReaderLineHeight = 1.2'f32 ## A reader line's height per point of text, roughly.
+  MinimumReplyBoxLines = 4
+  ReplyHint =
+    when defined(macosx):
+      "⌘↩ posts · Esc cancels"
+    else:
+      "Ctrl+Enter posts · Esc cancels"
 
 type
   StoryPageChange = enum
@@ -92,6 +106,17 @@ type
     spinner: ProgressIndicator
     spinnerAnimation: Animation
 
+  HnReplyBox = ref object of StackView
+    ## Writes a reply to a comment, in the blank lines the thread keeps under
+    ## that comment's text.
+    editor: TextEditor
+    hint: Label
+    post, cancel: Button
+    parentId: string ## The comment answered, or empty while the box is closed.
+    posting: bool
+    revealPending: bool ## Show the box and focus its editor once it is placed.
+    returnsCursor: bool ## Put the reading cursor back on the comment after.
+
   FixpointApp = ref object of Responder
     loader: UrlAssetLoader
     account: HnAccount
@@ -111,6 +136,7 @@ type
     readerThemeSelection: Sigil[ContentTheme]
     status: Sigil[string]
     user: Sigil[string] ## The signed-in account, or empty.
+    karma: Sigil[string] ## The signed-in reader's karma, or empty.
     articleId: string
     article: UrlAssetHandle
     articleWorker: AgentProxy[HnArticleWorker]
@@ -131,6 +157,9 @@ type
     collapsed: HashSet[string] ## Comments folded down to their first line.
     selectedComment: string ## The comment chosen with the keyboard, or empty.
     reselectsComment: bool ## Select `selectedComment` again once the thread redraws.
+    refreshesThread: bool ## Keep the reader's place when the thread next arrives.
+    replyBox: HnReplyBox
+    replyDrafts: Table[string, string] ## Unposted replies, by the comment they answer.
 
   HnLinkHandler = ref object of Responder
     browser: FixpointApp
@@ -279,6 +308,8 @@ proc loadArticle(browser: FixpointApp, url: string) =
     browser.presentArticle(errorHtml(error.msg, url), asFailed)
 
 proc startComments(browser: FixpointApp)
+proc removeReplyBox(browser: FixpointApp)
+proc closeReply(browser: FixpointApp)
 
 proc setStoryPageLoading(browser: FixpointApp, loading: bool) =
   browser.loading <- loading
@@ -329,19 +360,34 @@ proc readVotes(browser: FixpointApp, html: string) =
     browser.frontPageRequest = 0
     browser.votes.clear()
     browser.user <- ""
+    browser.karma <- ""
+    browser.closeReply()
     browser.restartPendingComments()
     browser.setStoryPageLoading(false)
     browser.status <- "The Hacker News session ended. Log in again to vote."
     return
+  let karma = html.signedInKarma()
+  if karma.len > 0:
+    browser.karma <- karma
   for id, links in html.parseVoteLinks():
     browser.votes[id] = links
+
+proc replyBoxLines(browser: FixpointApp): int =
+  ## How many reader lines fill about `ReplyBoxHeight` at the text size shown.
+  let lineHeight = browser.comments.markdownStyle().bodyFontSize * ReaderLineHeight
+  max(MinimumReplyBoxLines, int(ReplyBoxHeight / lineHeight) + 1)
 
 proc renderThread(browser: FixpointApp, keepPlace = false) =
   ## Show the comments, keeping the scroll position when redrawing them.
   if browser.threadStoryId notin browser.storyData:
     return
   let html = browser.storyData[browser.threadStoryId].commentsHtml(
-    browser.thread, browser.votes, browser.collapsed
+    browser.thread,
+    browser.votes,
+    browser.collapsed,
+    replies = browser.account.signedIn,
+    replyingTo = browser.replyBox.parentId,
+    replyBoxLines = browser.replyBoxLines(),
   )
   if keepPlace:
     discard browser.comments.resumeMarkdown(
@@ -360,6 +406,8 @@ proc showComments(browser: FixpointApp, story: Story) =
   browser.commentsUrl = story.id.commentsUrl()
   browser.commentsStoryId = story.id
   browser.selectedComment = ""
+  browser.refreshesThread = false
+  browser.removeReplyBox()
   browser.commentsTab.label = "Comments (" & $story.comments & ")"
   browser.thread.setLen(0)
   browser.threadStoryId = ""
@@ -488,6 +536,8 @@ proc previousStoryPage(browser: FixpointApp) =
 
 proc showThread(browser: FixpointApp, html, error: string, authenticated = false) =
   let id = browser.commentsStoryId
+  defer:
+    browser.refreshesThread = false
   if id notin browser.storyData:
     return
   if error.len > 0:
@@ -499,7 +549,8 @@ proc showThread(browser: FixpointApp, html, error: string, authenticated = false
     if authenticated:
       browser.readVotes(html)
     browser.commentsTab.label = "Comments (" & $browser.thread.len & ")"
-    browser.renderThread()
+    browser.reselectsComment = browser.refreshesThread
+    browser.renderThread(keepPlace = browser.refreshesThread)
   except CatchableError as error:
     browser.comments.html = errorHtml(error.msg, browser.commentsUrl)
 
@@ -661,14 +712,215 @@ proc toggleLogin(browser: FixpointApp) =
     browser.account.logOut()
     browser.votes.clear()
     browser.user <- ""
+    browser.karma <- ""
     browser.status <- "Logged out."
     browser.collection.reloadData()
     browser.restartPendingComments()
+    browser.removeReplyBox()
     browser.renderThread(keepPlace = true)
     if browser.loading{}:
       browser.reload(sessionChanged = true)
   else:
     browser.showLogin()
+
+proc refreshThread(browser: FixpointApp) =
+  ## Fetch the thread shown again, keeping the reader's place in it.
+  let id = browser.commentsStoryId
+  if id != browser.threadStoryId or not browser.account.signedIn or
+      browser.commentsRequest != 0:
+    return
+  browser.refreshesThread = true
+  browser.commentsRequest = browser.account.fetchPage(browser.commentsUrl)
+
+# Replies: a signed-in reader writes a reply in a box under the comment
+# answered. The thread keeps blank lines there, linked to `draftHref`, and the
+# box lies over them, placed again whenever the thread lays out.
+
+proc draftRange(browser: FixpointApp): TextRange =
+  ## The blank lines the thread keeps for the reply box, or an empty range
+  ## while it shows none.
+  let
+    storage = browser.comments.textView().textStorage()
+    total = storage.len()
+    href = browser.replyBox.parentId.draftHref()
+  var
+    index = 0
+    start = -1
+  while index < total:
+    let run = storage.attributeRunAt(index)
+    if run.range.length <= 0:
+      break
+    if run.attributes.link == href:
+      if start < 0:
+        start = int(run.range.location)
+    elif start >= 0:
+      break
+    index = run.range.maxIndex
+  if start >= 0:
+    result = initTextRange(start, index - start)
+
+proc replyBoxFrame(browser: FixpointApp): Rect =
+  ## The reply box's frame in the thread's text view: over its blank lines,
+  ## from their indent to the right edge of the text. Empty until they are
+  ## laid out.
+  let range = browser.draftRange()
+  if range.length <= 0:
+    return
+  let textView = browser.comments.textView()
+  var lines: Rect
+  for line in textView.selectionRects(range):
+    lines = (if lines.isEmpty: line else: lines.union(line))
+  if lines.isEmpty:
+    return
+  let right = textView.bounds().maxX - textView.textContainer().insets.right
+  rect(lines.minX, lines.minY, max(right - lines.minX, 0), lines.size.height)
+
+proc revealReplyBox(browser: FixpointApp) =
+  ## Scroll the placed reply box into view and focus its editor, or wait for
+  ## the next placement while it is hidden.
+  let box = browser.replyBox
+  if box.parentId.len == 0:
+    return
+  if box.isHidden():
+    box.revealPending = true
+    return
+  discard browser.comments.scrollView().scrollRectToVisible(box.frame())
+  let window = box.window()
+  if window of Window:
+    discard Window(window).makeFirstResponder(box.editor.textView())
+
+proc placeReplyBox(browser: FixpointApp) =
+  ## Lay the reply box over its blank lines, or hide it while they are not
+  ## laid out. A box just opened is then revealed once the thread settles.
+  let box = browser.replyBox
+  if box.parentId.len == 0:
+    return
+  let frame = browser.replyBoxFrame()
+  box.setHiddenFromLayout(frame.isEmpty)
+  if frame.isEmpty:
+    return
+  if box.frame() != frame:
+    box.setFrameFromLayout(frame)
+  if box.revealPending:
+    box.revealPending = false
+    let view = browser.comments
+    scheduleMainThreadWork(
+      proc(): bool =
+        if view.isMarkdownRendering() or view.isMarkdownLayoutPending():
+          return true
+        browser.revealReplyBox()
+    )
+
+proc removeReplyBox(browser: FixpointApp) =
+  ## Take the reply box out of the thread, keeping its text as the draft for
+  ## its comment. The thread still keeps room for it until redrawn.
+  let box = browser.replyBox
+  if box.parentId.len == 0:
+    return
+  let text = box.editor.stringValue.strip()
+  if text.len > 0:
+    browser.replyDrafts[box.parentId] = text
+  else:
+    browser.replyDrafts.del(box.parentId)
+  let window = box.window()
+  if window of Window:
+    let focused = Window(window).firstResponder()
+    if focused of View and box.containsView(View(focused)):
+      discard Window(window).makeFirstResponder(browser.comments.textView())
+  box.parentId = ""
+  box.revealPending = false
+  box.removeFromSuperview()
+
+proc closeReply(browser: FixpointApp) =
+  ## Close the reply box and redraw the thread without its room. The reading
+  ## cursor goes back to the comment when the reply started from it.
+  let box = browser.replyBox
+  let id = box.parentId
+  if id.len == 0:
+    return
+  let returnsCursor = box.returnsCursor
+  browser.removeReplyBox()
+  if returnsCursor:
+    browser.selectedComment = id
+    browser.reselectsComment = true
+  browser.renderThread(keepPlace = true)
+
+proc setReplyPosting(browser: FixpointApp, posting: bool) =
+  let box = browser.replyBox
+  box.posting = posting
+  box.editor.editable = not posting
+  box.post.enabled = not posting
+  box.post.title = (if posting: "Posting…" else: "Reply")
+
+proc openReply(browser: FixpointApp, id: string) =
+  ## Open the box that writes a reply under comment `id`, holding the draft
+  ## left for it before, if any.
+  if not browser.account.signedIn:
+    browser.status <- "Log in to reply."
+    return
+  var parentIndex = -1
+  for index, comment in browser.thread:
+    if comment.id == id:
+      parentIndex = index
+      break
+  if parentIndex < 0:
+    return
+  let box = browser.replyBox
+  if box.parentId != id:
+    browser.removeReplyBox()
+    box.parentId = id
+    box.returnsCursor = browser.selectedComment == id
+    box.editor.stringValue = browser.replyDrafts.getOrDefault(id)
+    box.editor.accessibilityLabel = "Reply to " & browser.thread[parentIndex].user
+    browser.setReplyPosting(false)
+    # The box goes under the comment's text, which a folded comment hides.
+    browser.collapsed.excl id
+    box.setHiddenFromLayout(true)
+    browser.comments.textView().addSubview(box)
+    browser.reselectsComment = browser.selectedComment.len > 0
+    browser.renderThread(keepPlace = true)
+  box.revealPending = true
+  browser.comments.textView().setNeedsLayout()
+
+proc postReply(browser: FixpointApp) =
+  ## Post what the reply box holds. It stays open, holding the reply, until
+  ## Hacker News takes it.
+  let box = browser.replyBox
+  if box.parentId.len == 0 or box.posting:
+    return
+  let text = box.editor.stringValue.strip()
+  if text.len == 0:
+    browser.status <- "Write a reply first."
+    return
+  browser.replyDrafts[box.parentId] = text
+  browser.setReplyPosting(true)
+  browser.status <- "Posting reply…"
+  browser.account.reply(box.parentId, browser.threadStoryId, text)
+
+proc replyDidFinish(browser: FixpointApp, parentId, storyId, error: string) {.slot.} =
+  let box = browser.replyBox
+  if error.len > 0:
+    browser.status <- error & " The reply is kept for the next try."
+    if box.parentId == parentId:
+      browser.setReplyPosting(false)
+    return
+  if box.parentId == parentId:
+    box.editor.stringValue = ""
+    browser.closeReply()
+  browser.replyDrafts.del(parentId)
+  browser.status <- "Reply posted."
+  if storyId == browser.threadStoryId:
+    browser.refreshThread()
+
+proc handleReplyKey(browser: FixpointApp, event: KeyEvent): bool =
+  ## In the reply box, Escape closes it and Command-Return, or Control-Enter
+  ## off the Mac, posts it.
+  if event.key == keyEscape and event.modifiers == {}:
+    browser.closeReply()
+    result = true
+  elif event.key == keyEnter and event.modifiers == shortcutModifiers():
+    browser.postReply()
+    result = true
 
 proc openInBrowser(link: string): bool =
   ## Open a web address in the system browser. False for other addresses.
@@ -688,6 +940,10 @@ protocol HnLinks of TextViewDelegateProtocol:
       let commentId = link.parseFoldHref()
       if commentId.len > 0:
         handler.browser.toggleComment(commentId)
+        return true
+      let parentId = link.parseReplyHref()
+      if parentId.len > 0:
+        handler.browser.openReply(parentId)
         return true
     result = link.openInBrowser()
 
@@ -760,9 +1016,15 @@ proc readerTopIndex(view: HtmlView): int =
   let offset = view.scrollView().contentOffset()
   view.textView().textIndexAtPoint(initPoint(0, offset.y + 1))
 
+proc showReaderCursor(view: HtmlView) =
+  ## Mark the keyboard's block with a bar in the margin rather than a
+  ## highlight, which would color the text being read.
+  view.textView().selectionDisplay = tsdMarginBar
+
 proc clearReaderSelection(view: HtmlView) =
   let textView = view.textView()
   textView.selectedRange = initTextRange(int(textView.selectedRange().location), 0)
+  textView.selectionDisplay = tsdHighlight
 
 proc sendMarkdownKey(view: HtmlView, key: Key): bool =
   view.handleMarkdownNavigationKey(KeyEvent(key: key))
@@ -816,6 +1078,7 @@ proc selectedCommentIndex(
 proc selectComment(browser: FixpointApp, id: string, range: TextRange) =
   let view = browser.comments
   browser.selectedComment = id
+  view.showReaderCursor()
   view.scrollView().cancelKeyboardScroll()
   view.selectMarkdownRange(range)
   discard view.scrollView().scrollRectToVisible(
@@ -876,8 +1139,14 @@ proc commentsDidRender(browser: FixpointApp) {.slot.} =
       browser.reselectComment()
   )
 
+proc leaveComments(browser: FixpointApp) =
+  browser.selectedComment = ""
+  browser.comments.clearReaderSelection()
+
 proc handleReaderKey(browser: FixpointApp, pane: int, event: KeyEvent): bool =
   ## Enter, Escape, and up and down in the article (`pane` 1) or thread (2).
+  ## In the thread, right also selects a comment and left lets it go, and
+  ## `r` replies to the comment selected.
   if event.modifiers != {} or pane notin 1 .. 2:
     return
   let step =
@@ -897,6 +1166,8 @@ proc handleReaderKey(browser: FixpointApp, pane: int, event: KeyEvent): bool =
       result = true
     elif selected and step != 0:
       result = browser.viewer.sendMarkdownKey(if step > 0: keyJ else: keyK)
+    if result and event.key != keyEscape:
+      browser.viewer.showReaderCursor()
   else:
     let selected = browser.selectedCommentIndex(browser.commentAnchors()) >= 0
     if event.key == keyEnter:
@@ -907,9 +1178,13 @@ proc handleReaderKey(browser: FixpointApp, pane: int, event: KeyEvent): bool =
         result = true
       else:
         result = browser.enterComments()
-    elif selected and event.key == keyEscape:
-      browser.selectedComment = ""
-      browser.comments.clearReaderSelection()
+    elif not selected and event.key in {keyArrowRight, keyL}:
+      result = browser.enterComments()
+    elif selected and event.key in {keyEscape, keyArrowLeft, keyH}:
+      browser.leaveComments()
+      result = true
+    elif selected and event.key == keyR:
+      browser.openReply(browser.selectedComment)
       result = true
     elif selected and step != 0:
       result = browser.moveCommentSelection(step)
@@ -936,18 +1211,40 @@ proc handleColumnKey(browser: FixpointApp, window: Window, event: KeyEvent): boo
     # Replay `j` and `k` as the arrows, which the column handles itself.
     result = window.dispatchKeyDown(KeyEvent(key: arrow, repeated: event.repeated))
 
-proc handleColumnKeys(browser: FixpointApp, view: View, window: Window) =
-  ## Route column keys pressed in `view` before it handles them. Arrows reach
-  ## `interceptKeyEquivalent` first; typed letters reach `keyDown` first.
+proc routeKeys(view: View, handler: proc(event: KeyEvent): bool) =
+  ## Offer the keys pressed in `view` to `handler` before it handles them.
+  ## Arrows reach `interceptKeyEquivalent` first; typed letters reach `keyDown`
+  ## first.
   for selector in [interceptKeyEquivalent(), keyDown()]:
     capture selector:
       var previous: DynamicMethod
       let keys: DynamicMethod = proc(self: DynamicAgent, invocation: var Invocation) =
-        if browser.handleColumnKey(window, invocation.argsAs(KeyEvent)):
+        if handler(invocation.argsAs(KeyEvent)):
           invocation.setResult(true)
         elif not previous.isNil:
           previous(self, invocation)
       previous = view.replaceMethod(selector, keys)
+
+proc handleColumnKeys(browser: FixpointApp, view: View, window: Window) =
+  ## Route column keys pressed in `view` before it handles them.
+  view.routeKeys(
+    proc(event: KeyEvent): bool =
+      browser.handleColumnKey(window, event)
+  )
+
+proc handleReaderClicks(browser: FixpointApp, view: HtmlView) =
+  ## A click in a reader drops the keyboard's cursor, so text selected with
+  ## the mouse shows as a highlight.
+  var previous: DynamicMethod
+  let clicks: DynamicMethod = proc(self: DynamicAgent, invocation: var Invocation) =
+    if view.textView().selectionDisplay == tsdMarginBar:
+      if view == browser.comments:
+        browser.leaveComments()
+      else:
+        view.clearReaderSelection()
+    if not previous.isNil:
+      previous(self, invocation)
+  previous = view.textView().replaceMethod(mouseDown(), clicks)
 
 # Views
 
@@ -1034,6 +1331,12 @@ proc accountControls(browser: FixpointApp): DirectView =
         this.stringValue = FixpointName
         this.alignment = taLeft
         this.arrangedSizing = svspFillAvailableWidth
+      IconLabel(KarmaStar, "", KarmaStarColor, identifier = "karma"):
+        this.toolTip = "Karma"
+        this.bindValue("karma", browser.karma) do(label: IconLabel, value: string):
+          label.title = value
+          label.hidden = value.len == 0
+          label.accessibilityLabel = value & " karma"
       Button("Log in", identifier = "login", focusable = false):
         this.bindValue("user", browser.user) do(button: Button, value: string):
           button.title = (if value.len > 0: "Log out " & value
@@ -1090,6 +1393,9 @@ proc changeReaderFontSize(browser: FixpointApp, step: float32) =
     for heading in style.headingFontSizes.mitems:
       heading *= scale
     view.markdownStyle = style
+  if browser.replyBox.parentId.len > 0:
+    # Keep the reply box's room about as tall at the new size.
+    browser.renderThread(keepPlace = true)
 
 proc readerTheme(light = false): ContentTheme =
   if light:
@@ -1105,9 +1411,23 @@ func isDarkReaderTheme(theme: ContentTheme): bool =
   0.2126'f32 * background.r + 0.7152'f32 * background.g + 0.0722'f32 * background.b <
     0.5'f32
 
+proc applyReaderTheme(box: HnReplyBox, theme: ContentTheme) =
+  ## Write replies in the reader's colors, on a shade like its code blocks.
+  let
+    paper = theme.palette.background.toColor()
+    ink = theme.palette.foreground.toColor()
+  var faint = ink
+  faint.a = 0.6'f32
+  # Opaque, so the links on the lines kept for the box do not show through.
+  box.backgroundColor = paper
+  box.editor.textView().backgroundColor = codeBlockShade(paper, ink)
+  box.editor.textColor = ink
+  box.hint.textColor = faint
+
 proc setReaderTheme(browser: FixpointApp, theme: ContentTheme) =
   browser.viewer.contentTheme = theme
   browser.comments.contentTheme = theme
+  browser.replyBox.applyReaderTheme(theme)
   browser.readerThemeSelection <- theme
 
 proc readerThemeItem(browser: WeakRef[FixpointApp], theme: ContentTheme): MenuItem =
@@ -1219,6 +1539,73 @@ proc newHnArticlePane(viewer: HtmlView): HnArticlePane =
   result.addSubview(viewer)
   result.addSubview(spinner)
 
+protocol HnReplyBoxClicks of ResponderEventProtocol:
+  method mouseDown(box: HnReplyBox, event: MouseEvent): bool =
+    ## A click beside the editor and buttons goes to the editor, not the
+    ## thread underneath.
+    discard event
+    let window = box.window()
+    if window of Window:
+      discard Window(window).makeFirstResponder(box.editor.textView())
+    true
+
+proc newHnReplyBox(): HnReplyBox =
+  result = HnReplyBox(
+    editor: newTextEditor(richText = false),
+    hint: newLabel(ReplyHint, lsStatus),
+    post: newButton("Reply"),
+    cancel: newButton("Cancel"),
+  )
+  initStackViewFields(result, laVertical)
+  discard result.withProtocol(HnReplyBoxClicks)
+  result.identifier = "reply-box"
+  result.alignment = svaFill
+  result.spacing = 8
+  result.editor.identifier = "reply-editor"
+  result.post.identifier = "post-reply"
+  result.post.toolTip = ReplyHint
+  result.cancel.identifier = "cancel-reply"
+  let
+    row = newStackView(laHorizontal)
+    buttons = newDialogButtonBox()
+  buttons.addButton(result.post, dbrAccept)
+  buttons.addButton(result.cancel, dbrReject)
+  row.alignment = svaCenter
+  row.spacing = 8
+  row.addArrangedSubview(result.hint, svspFillAvailableWidth)
+  row.addArrangedSubview(buttons)
+  result.addArrangedSubview(result.editor, svspFillAvailableSpace)
+  result.addArrangedSubview(row)
+  result.applyReaderTheme(readerTheme())
+
+proc connectReplyBox(browser: FixpointApp) =
+  ## Wire the reply box's buttons and keys, and place it whenever the thread
+  ## lays out. The handlers hold the browser weakly, as it owns the views.
+  let
+    owner = browser.unsafeWeakRef()
+    box = browser.replyBox
+  box.post.action = actionSelector("fixpoint.postReply")
+  box.post.target = newActionTarget(box.post.action) do(sender: DynamicAgent):
+    discard sender
+    if not owner.isNil:
+      owner[].postReply()
+  box.cancel.action = actionSelector("fixpoint.closeReply")
+  box.cancel.target = newActionTarget(box.cancel.action) do(sender: DynamicAgent):
+    discard sender
+    if not owner.isNil:
+      owner[].closeReply()
+  box.editor.textView().routeKeys(
+    proc(event: KeyEvent): bool =
+      not owner.isNil and owner[].handleReplyKey(event)
+  )
+  var previous: DynamicMethod
+  let place: DynamicMethod = proc(self: DynamicAgent, invocation: var Invocation) =
+    if not previous.isNil:
+      previous(self, invocation)
+    if not owner.isNil:
+      owner[].placeReplyBox()
+  previous = browser.comments.textView().replaceMethod(layout(), place)
+
 proc stopArticleLoading(browser: FixpointApp) =
   discard browser.articleGeneration[].fetchAdd(1, moRelaxed)
   browser.article = nil
@@ -1250,9 +1637,12 @@ proc newFixpointApp(
     read: loadReadStories(),
   )
   result.user = newSigil(result.account.user)
+  result.karma = newSigil("")
   result.viewer.defersMedia = true
   result.comments.defersMedia = true
   initResponder(result)
+  result.replyBox = newHnReplyBox()
+  result.connectReplyBox()
   result.articlePane = newHnArticlePane(result.viewer)
   result.tabs.add(newTabViewItem("Article", result.articlePane, "article"))
   result.commentsTab =
@@ -1292,6 +1682,7 @@ proc newFixpointApp(
   result.account.connect(accountDidFetchPage, result, accountPageDidLoad)
   result.account.connect(accountDidVote, result, voteDidFinish)
   result.account.connect(accountDidLogIn, result, loginDidFinish)
+  result.account.connect(accountDidReply, result, replyDidFinish)
   result.stories.selectionController.connect(
     selectionControllerDidChange, result, storySelectionDidChange
   )
@@ -1360,6 +1751,8 @@ when not defined(merendaTests):
     View(browser.collection), browser.viewer.textView(), browser.comments.textView()
   ]:
     browser.handleColumnKeys(view, window)
+  for reader in [browser.viewer, browser.comments]:
+    browser.handleReaderClicks(reader)
 
   window.applyFixpointStyles(app.effectiveAppearance())
   let appearanceObserver = sharedNotificationCenter().observe(

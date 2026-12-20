@@ -1,5 +1,5 @@
-## A Hacker News account: logging in, fetching pages as the signed-in reader
-## and voting. Requests run on a Sigils download queue on its own thread and
+## A Hacker News account: logging in, fetching pages as the signed-in reader,
+## voting and replying to comments. Requests run on a Sigils download queue on its own thread and
 ## report back on the owner's thread through `HnAccount`'s signals.
 ##
 ## Only the session cookie is kept between launches, in a file that only
@@ -39,10 +39,13 @@ type
     rkLogin
     rkPage
     rkVote
+    rkReplyForm ## The reply page, for the form's hidden fields.
+    rkReply
 
   PendingRequest = object
     kind: RequestKind
     url, itemId: string
+    storyId, text: string ## The thread and the text of a reply.
     direction: VoteDirection
     session: uint64
     status: int
@@ -94,6 +97,10 @@ proc accountDidVote*(
   account: HnAccount, id: string, direction: VoteDirection, error: string
 ) {.signal.}
 
+proc accountDidReply*(account: HnAccount, parentId, storyId, error: string) {.signal.}
+  ## A reply to comment `parentId` on story `storyId` was posted, or `error`
+  ## says why not.
+
 proc submitRequest(
   account: HnAccount, id: uint64, url: string, options: DownloadOptions
 ) {.signal.}
@@ -134,6 +141,34 @@ proc finishLogin(account: HnAccount, request: PendingRequest, error: string) =
         error = "Logged in, but could not save the session: " & failure.msg
   emit account.accountDidLogIn(account.user(), error)
 
+proc send(
+  account: HnAccount,
+  request: sink PendingRequest,
+  cookie: string,
+  form = "",
+  reportRedirects = false,
+): uint64 {.discardable.}
+
+proc postReply(account: HnAccount, request: PendingRequest, error: string): string =
+  ## Post the reply with the fields of the reply page `request` fetched.
+  ## The error that stops it, if any.
+  if error.len > 0:
+    return "Could not reach Hacker News: " & error
+  let fields = request.body.replyFormFields()
+  if request.status div 100 != 2 or fields.len == 0:
+    return "Hacker News did not offer a reply form. Log in again to reply."
+  discard account.send(
+    PendingRequest(
+      kind: rkReply,
+      url: CommentPostUrl,
+      itemId: request.itemId,
+      storyId: request.storyId,
+    ),
+    account.cookie,
+    form = fields.replyForm(request.text),
+    reportRedirects = true,
+  )
+
 proc finishRequest(account: HnAccount, id: uint64, error: string) {.slot.} =
   var request: PendingRequest
   if not account.pending.pop(id, request):
@@ -159,6 +194,18 @@ proc finishRequest(account: HnAccount, id: uint64, error: string) {.slot.} =
     elif request.status div 100 != 3 or request.location.startsWith("login"):
       error = "Hacker News did not take the vote."
     emit account.accountDidVote(request.itemId, request.direction, error)
+  of rkReplyForm:
+    let error = account.postReply(request, error)
+    if error.len > 0:
+      emit account.accountDidReply(request.itemId, request.storyId, error)
+  of rkReply:
+    var error = error
+    if error.len > 0:
+      error = "Could not reach Hacker News: " & error
+    # A reply that posts redirects back to the thread, as a vote does.
+    elif request.status div 100 != 3 or request.location.startsWith("login"):
+      error = request.body.replyFailure()
+    emit account.accountDidReply(request.itemId, request.storyId, error)
 
 proc send(
     account: HnAccount,
@@ -244,6 +291,20 @@ proc vote*(account: HnAccount, id, url: string, direction: VoteDirection) =
     PendingRequest(kind: rkVote, url: url, itemId: id, direction: direction),
     account.cookie,
     reportRedirects = true,
+  )
+
+proc reply*(account: HnAccount, parentId, storyId, text: string) =
+  ## Reply to comment `parentId` on story `storyId`. Hacker News wants a
+  ## token from the reply page, so fetch that first, then post the form.
+  account.send(
+    PendingRequest(
+      kind: rkReplyForm,
+      url: replyUrl(parentId, storyId),
+      itemId: parentId,
+      storyId: storyId,
+      text: text,
+    ),
+    account.cookie,
   )
 
 proc close*(account: HnAccount) =

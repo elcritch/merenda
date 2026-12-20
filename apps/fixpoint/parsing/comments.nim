@@ -174,13 +174,17 @@ func parseVoteHref*(link: string): tuple[direction: VoteDirection, id: string] =
     if rest.startsWith(name):
       return (direction, rest[name.len .. ^1])
 
+const VoteSpace = "\xE2\x80\x83\xE2\x80\x83"
+  ## Two em spaces after each arrow keep them apart to click. Unlike plain
+  ## spaces, they do not collapse into one.
+
 func voteControls(votes: Table[string, VoteLinks], id: string): string =
   ## Arrows and "unvote" for item `id`, for a signed-in reader's page.
   let links = votes.getOrDefault(id)
   if links.up.len > 0:
-    result.add "<a href=\"" & vdUp.voteHref(id) & "\">▲</a> "
+    result.add "<a href=\"" & vdUp.voteHref(id) & "\">▲</a>" & VoteSpace
   if links.down.len > 0:
-    result.add "<a href=\"" & vdDown.voteHref(id) & "\">▼</a> "
+    result.add "<a href=\"" & vdDown.voteHref(id) & "\">▼</a>" & VoteSpace
   if links.unvote.len > 0:
     result.add "<a href=\"" & vdUnvote.voteHref(id) & "\">" &
       (if links.undown: "undown" else: "unvote") & "</a> · "
@@ -196,6 +200,35 @@ func parseFoldHref*(link: string): string =
   if link.startsWith(FoldLinkPrefix):
     result = link[FoldLinkPrefix.len .. ^1]
 
+const ReplyLinkPrefix* = "#hn-reply-"
+  ## Starts the in-page links that reply to a comment.
+
+func replyHref*(id: string): string =
+  ReplyLinkPrefix & id
+
+func parseReplyHref*(link: string): string =
+  ## The comment a `replyHref` link replies to, or empty when `link` is not one.
+  if link.startsWith(ReplyLinkPrefix):
+    result = link[ReplyLinkPrefix.len .. ^1]
+
+const
+  DraftLinkPrefix* = "#hn-draft-"
+    ## Marks the blank lines kept under a comment for the reply being written.
+  ReplyBoxLines* = 7 ## Lines kept for the reply box at the reader's text size.
+  FigureSpace = "\xE2\x80\x87"
+    ## Fills each kept line. Lines of plain spaces would collapse.
+
+func draftHref*(id: string): string =
+  DraftLinkPrefix & id
+
+func replyBoxHtml(id: string, lines: int): string =
+  ## Blank lines that keep room under comment `id` for the box that writes a
+  ## reply to it. Their link tells the view where to put the box.
+  result = "<p><a href=\"" & id.draftHref() & "\">" & FigureSpace
+  for line in 1 ..< lines:
+    result.add "<br>" & FigureSpace
+  result.add "</a></p>"
+
 func replyCount(comments: openArray[Comment], index: int): int =
   ## How many replies, at any depth, follow the comment at `index`.
   for next in index + 1 ..< comments.len:
@@ -208,6 +241,9 @@ proc commentsHtml*(
     comments: openArray[Comment],
     votes = initTable[string, VoteLinks](),
     collapsed = initHashSet[string](),
+    replies = false,
+    replyingTo = "",
+    replyBoxLines = ReplyBoxLines,
 ): string =
   ## The thread as HTML: the replies to a comment follow it inside one
   ## definition (`<dd>`), nested up to `MaximumIndent` levels, so a view can
@@ -215,7 +251,9 @@ proc commentsHtml*(
   ## apart from the text commenters quote, which is a `blockquote`. `votes`
   ## adds vote links for a signed-in reader. Each comment ends its first
   ## line with a link that folds it; the comments in `collapsed` show only
-  ## that line, with the number of replies they hide.
+  ## that line, with the number of replies they hide. `replies` adds a link
+  ## to reply to each comment. `replyingTo` keeps `replyBoxLines` blank
+  ## lines under that comment's text for the reply being written.
   result.add "<h2>" & xmltree.escape(story.title) & "</h2>"
   result.add "<p>" & votes.voteControls(story.id) & "<em>" & $story.points &
     " points by " & xmltree.escape(story.user) & " " & xmltree.escape(story.age) &
@@ -241,12 +279,15 @@ proc commentsHtml*(
     result.add "<p><small>" & votes.voteControls(comment.id) &
       xmltree.escape(comment.user) & " · " & xmltree.escape(comment.age) &
       " · <a href=\"" & comment.id.foldHref() & "\">" &
-      (if folded: "[+" & $comments.replyCount(index) & "]" else: "[–]") &
-      "</a></small></p>"
+      (if folded: "[+" & $comments.replyCount(index) & "]" else: "[–]") & "</a>" &
+      (if replies: " · <a href=\"" & comment.id.replyHref() & "\">reply</a>"
+      else: "") & "</small></p>"
     if folded:
       foldedDepth = comment.depth
     else:
       result.add (
         if comment.html.len > 0: comment.html else: "<p><em>[deleted]</em></p>"
       )
+      if replyingTo.len > 0 and comment.id == replyingTo and replyBoxLines > 0:
+        result.add replyBoxHtml(comment.id, replyBoxLines)
   result.add "</dd></dl>".repeat(open)
