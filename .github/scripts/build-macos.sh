@@ -98,3 +98,6 @@ if [[ $arch == "$native_arch" ]]; then
 fi
 ditto -c -k --sequesterRsrc "$stage" "dist/$package.zip"
 ditto -c -k --sequesterRsrc "$symbols" "dist/$package-symbols.zip"
+if [[ $arch == "$native_arch" ]]; then
+  bash .github/scripts/test-remote-install.sh "dist/$package.zip" "$stage/kosmo-remote"
+fi

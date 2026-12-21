@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-case "${KOSMO_WINDOWS_RENDERER:?}" in
-  standard) package=kosmo-windows-amd64 ;;
-  software) package=kosmo-windows-amd64-software ;;
-  *) exit 1 ;;
-esac
+package=kosmo-windows-amd64
 
 archive="$PWD/dist/$package.zip"
 symbols_archive="$PWD/dist/$package-symbols.zip"

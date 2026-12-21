@@ -40,13 +40,19 @@ and profile, then click **New** or open an existing conversation.
    uses that machine's profiles, tools, working directory and transcripts.
    Kosmo adds `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` to
    the noninteractive SSH command's search path.
-3. Extract `kosmo-remote` from the Kosmo archive matching the **host's**
-   OS and CPU. Run the following on the host from the extracted directory.
+3. Run the [remote installer](../install_remote.sh) on the host. It supports
+   Linux and macOS on amd64 and arm64, and FreeBSD on amd64. From a Merenda
+   checkout on your desktop, you can send the script over SSH.
 
    ```sh
-   mkdir -p ~/.local/bin
-   install -m 755 kosmo-remote ~/.local/bin/
+   ssh myhost 'sh -s' < install_remote.sh
    ```
+
+   The script downloads the latest Kosmo archive for the host, verifies
+   its SHA-256 checksum and installs only `~/.local/bin/kosmo-remote`.
+   To match a specific desktop release, use
+   `ssh myhost 'KOSMO_VERSION=v0.38.6 sh -s' < install_remote.sh`.
+   You can also extract `kosmo-remote` from the matching archive manually.
 
    To build it from a checkout with Atlas dependencies installed, run
    `nim c --out:kosmo-remote apps/kosmo_remote/kosmo_remote.nim`

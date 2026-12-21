@@ -7,6 +7,9 @@
   to active turns and approvals. Direct mode is available when the host
   cannot keep a persistent helper running. The agent menu lists SSH aliases
   and recent remote projects without polling hosts.
+- Run `install_remote.sh` on macOS, Linux or FreeBSD to install
+  `kosmo-remote` from the matching release archive.
+- Windows releases now ship a single amd64 app archive and its debug symbols.
 
 - Drag queued messages in Kosmo to change their send order. Select a row
   and click **Edit** to change its text or settings in the composer.

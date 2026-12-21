@@ -3,7 +3,7 @@
 set -euo pipefail
 
 compiler=(nim)
-if [[ -n ${KOSMO_WINDOWS_RENDERER:-} ]]; then
+if [[ ${KOSMO_WINDOWS_BUILD:-} == true ]]; then
   compiler=(/usr/lib/wine/wine64 nim.exe)
 elif [[ $(uname -s) == FreeBSD && -n ${NIM_VERSION:-} ]]; then
   export PATH="$PWD/deps/nim-$NIM_VERSION/bin:/usr/local/bin:$PATH"
@@ -28,9 +28,6 @@ exec /usr/bin/clang "$@"
 CLANG
       chmod +x "$shim/clang"
       export PATH="$shim:$PATH"
-    fi
-    if [[ ${KOSMO_WINDOWS_RENDERER:-} == software ]]; then
-      compiler+=(-d:merenda.softwareRenderer)
     fi
     "${compiler[@]}" buildDynlib
     test -s build/libmerenda_nimkit_bindings/merenda_nimkit_terminal.nim

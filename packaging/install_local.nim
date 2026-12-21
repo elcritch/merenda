@@ -268,10 +268,13 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
       if arch.len > 0:
         let cpu = (if arch == "x86_64": "amd64" else: arch)
         flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
-    when defined(macosx) or defined(linux):
+    when defined(macosx) or defined(linux) or defined(freebsd):
       if app.command == "kosmo":
         # The SSH host only needs the standalone helper, without the GUI library.
         var helperFlags = flags
+        when defined(freebsd):
+          # SSH hosts may have only the base system libraries.
+          helperFlags.add "-d:libbacktraceUseSystemLibs=false"
         helperFlags.add [
           "--nimcache:" & cacheDir & "-remote", "--out:" & (buildDir / "kosmo-remote")
         ]
@@ -297,8 +300,6 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
       # MinGW's C++ linker can switch back to a dynamic pthread runtime after
       # -static-libstdc++. Keep all compiler runtimes static for release builds.
       flags.add "--passL:-static"
-      if getEnv("KOSMO_WINDOWS_RENDERER") == "software":
-        flags.add "-d:merenda.softwareRenderer"
   flags.add ["--nimcache:" & cacheDir, "--out:" & binary]
   var library: string
   let builtLibrary = buildDir.parentDir / nimkitLibraryName

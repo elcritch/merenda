@@ -10,13 +10,14 @@ case "$2" in
   arm64) arch='ELF 64-bit.*ARM aarch64' ;;
   *) exit 1 ;;
 esac
-binaries=(kosmo fixpoint yoggy libmerenda_nimkit.so)
-if [[ $1 == linux ]]; then
-  binaries+=(kosmo-remote)
-fi
+binaries=(kosmo kosmo-remote fixpoint yoggy libmerenda_nimkit.so)
 for file in "${binaries[@]}"; do
   file -b "$stage/$file" | grep -E "$arch"
   libraries=$(ldd "$stage/$file")
+  if [[ $file == kosmo-remote ]] && grep -Eq 'libmerenda_nimkit|libbacktrace\.so' <<< "$libraries"; then
+    echo "kosmo-remote requires an unexpected shared library: $libraries" >&2
+    exit 1
+  fi
   if grep -qi 'not found' <<< "$libraries"; then
     echo "$libraries" >&2
     exit 1
@@ -46,3 +47,4 @@ tar -xzf "$archive" -C "$smoke"
 test "$("$smoke/kosmo" --version)" = "${KOSMO_RELEASE_VERSION#v}"
 "$smoke/kosmo" --help
 "$smoke/yoggy" --version
+bash .github/scripts/test-remote-install.sh "$archive" "$stage/kosmo-remote"

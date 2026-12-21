@@ -7,7 +7,6 @@ The `release-kosmo` GitHub Actions workflow builds these artifacts:
 - `kosmo-freebsd-amd64.tar.gz`
 - `kosmo-macos-amd64.zip` and `kosmo-macos-arm64.zip`
 - `kosmo-windows-amd64.zip`
-- `kosmo-windows-amd64-software.zip`
 - Matching `-symbols` archives for each Linux, macOS and Windows build
 - `SHA256SUMS.txt`
 
@@ -15,7 +14,7 @@ Each app archive contains Kosmo, Fixpoint, Yoggy and their matching NimKit share
 library. Keep `libmerenda_nimkit.so` beside all three executables on Linux and
 FreeBSD, or `libmerenda_nimkit.dll` beside them on Windows. The installer copies
 Kosmo and its library. Extract the archive to use Fixpoint and Yoggy.
-The macOS and Linux archives also include the standalone
+The macOS, Linux and FreeBSD archives also include the standalone
 [`kosmo-remote`](agent-sessions.md#chats-over-ssh) for SSH hosts.
 It runs without NimKit or a display.
 
@@ -55,12 +54,12 @@ All release jobs use Nim 2.4.4. Each job builds NimKit
 first, then compiles Kosmo, Fixpoint and Yoggy in separate steps using the
 bindings generated from that library.
 
-The Windows builds run Windows Nim and [WinLibs MinGW-w64 GCC](https://github.com/brechtsanders/winlibs_mingw/releases/tag/15.2.0posix-14.0.0-ucrt-r7)
+The Windows build runs Windows Nim and [WinLibs MinGW-w64 GCC](https://github.com/brechtsanders/winlibs_mingw/releases/tag/15.2.0posix-14.0.0-ucrt-r7)
 under Wine on Ubuntu. Binny loads the resulting DLL to read the Windows type
 layouts. CI verifies the executable's DWARF data and `libbacktrace` symbols
 and checks all four binaries for static MinGW runtime linkage. A Windows
 runner tests HarfNim shaping, stack traces and worker shutdown, then starts
-Kosmo and Yoggy from each extracted ZIP with only system directories on `PATH`.
+Kosmo and Yoggy from the extracted ZIP with only system directories on `PATH`.
 
 Nim's instrumented stack tracing remains disabled for these builds because
 `libbacktrace` uses the compiler's native debug information without its runtime
@@ -87,8 +86,8 @@ use a separate fail-fast matrix.
 
 ## Debug symbols
 
-Download the `-symbols` archive for the same release, platform, architecture
-and renderer as the app archive. It contains the debug information for Kosmo,
+Download the `-symbols` archive for the same release, platform and architecture
+as the app archive. It contains the debug information for Kosmo,
 Fixpoint and Yoggy. Both downloads are listed in `SHA256SUMS.txt`.
 
 - On macOS, use `target symbols add /path/to/kosmo.dSYM` in LLDB after loading
@@ -102,6 +101,10 @@ symbols are separate. FreeBSD keeps its existing embedded Kosmo debug
 information.
 
 ## Installing and updating
+
+For an SSH host, run `sh install_remote.sh` to install just the helper in
+`~/.local/bin`. The script accepts `KOSMO_VERSION` and `KOSMO_INSTALL_DIR`.
+Run it again to upgrade the helper. See [SSH setup](agent-sessions.md#prepare-the-host).
 
 Kosmo checks GitHub for newer stable releases in the background when started
 from an installer-managed release. When an update is available, it asks whether
