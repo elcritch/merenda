@@ -34,3 +34,4 @@ nimbledeps
 /docs/benchmarks/**/*.txt
 /docs/benchmarks/**/*.log
 /build
+/dist/

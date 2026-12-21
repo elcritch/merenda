@@ -1,0 +1,154 @@
+name: Release NimKit
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release-nimkit.yml
+      - .github/scripts/package-nimkit.sh
+      - .github/scripts/test-relocated-nimkit.py
+      - .github/scripts/setup-windows-nimkit.sh
+      - .github/scripts/setup-freebsd-nim.sh
+
+permissions:
+  contents: read
+
+env:
+  NIM_VERSION: 2.4.4
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+          - os: macos-15
+            platform: macos
+            arch: arm64
+          - os: macos-15-intel
+            platform: macos
+            arch: amd64
+          - os: ubuntu-24.04
+            platform: windows
+            arch: amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      WINEARCH: win64
+      WINEDEBUG: -all
+      WINEDLLOVERRIDES: mscoree,mshtml=
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux libraries
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
+            libx11-xcb-dev libxcb1-dev libxcursor-dev libxkbcommon-dev libxrender-dev \
+            libwayland-dev libwayland-egl-backend-dev libgl-dev libgles-dev libegl-dev
+
+      - name: Install Wine and Windows toolchain
+        if: matrix.platform == 'windows'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wine wine64 xvfb xauth unzip binutils-mingw-w64-x86-64
+          bash .github/scripts/setup-windows-nimkit.sh
+
+      - name: Install Atlas and Nim
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          bash .github/scripts/install-atlas.sh
+          "$HOME/.local/bin/atlas" env "$NIM_VERSION" --binary --github-path
+
+      - name: Install dependencies
+        run: bash .github/scripts/install-deps.sh -tuk --features:terminal,chronos,mermaid
+
+      - name: Build NimKit and bindings
+        run: |
+          if [[ "${{ matrix.platform }}" == windows ]]; then
+            /usr/lib/wine/wine64 nim.exe buildDynlib
+          else
+            nim buildDynlib
+          fi
+
+      - name: Package library and bindings
+        run: bash .github/scripts/package-nimkit.sh ${{ matrix.platform }} ${{ matrix.arch }}
+
+      - name: Check relocated bindings
+        if: matrix.platform == 'linux' && matrix.arch == 'amd64'
+        run: python3 .github/scripts/test-relocated-nimkit.py dist/nimkit-linux-amd64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nimkit-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  freebsd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.1"
+          sync: rsync
+          disable-cache: true
+          cache-after-prepare: true
+          mem: 8192
+          envs: NIM_VERSION
+          prepare: |
+            pkg update -f
+            pkg install -y binutils bash curl file fontconfig git libX11 libXcursor \
+              libXext libXinerama libXrender libbacktrace libxcb libxkbcommon \
+              libglvnd mesa-libs nim pkgconf vulkan-headers vulkan-loader wayland xorgproto
+          run: |
+            set -eu
+            export PATH="/usr/local/nim/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+            export PKG_CONFIG_PATH="/usr/local/libdata/pkgconfig:/usr/local/share/pkgconfig:${PKG_CONFIG_PATH:-}"
+            mkdir -p "$HOME/.local/bin"
+            # The synced checkout and dependencies belong to the runner user.
+            git config --global --add safe.directory '*'
+            bash .github/scripts/install-atlas.sh
+            bash .github/scripts/install-deps.sh -tuk --features:terminal,chronos,mermaid
+            bash .github/scripts/setup-freebsd-nim.sh
+            export PATH="$PWD/deps/nim-$NIM_VERSION/bin:$PATH"
+            nim buildDynlib
+            bash .github/scripts/package-nimkit.sh freebsd amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nimkit-freebsd-amd64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'release'
+    needs: [build, freebsd]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nimkit-*
+          path: dist
+          merge-multiple: true
+      - name: Publish libraries and bindings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cd dist
+          sha256sum nimkit-*.tar.gz > NIMKIT-SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" nimkit-*.tar.gz NIMKIT-SHA256SUMS.txt --clobber
