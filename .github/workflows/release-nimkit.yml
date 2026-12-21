@@ -117,6 +117,8 @@ jobs:
             export PATH="/usr/local/nim/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
             export PKG_CONFIG_PATH="/usr/local/libdata/pkgconfig:/usr/local/share/pkgconfig:${PKG_CONFIG_PATH:-}"
             mkdir -p "$HOME/.local/bin"
+            # The synced checkout and dependencies belong to the runner user.
+            git config --global --add safe.directory '*'
             bash .github/scripts/install-atlas.sh
             bash .github/scripts/install-deps.sh -tuk --features:terminal,chronos,mermaid
             bash .github/scripts/setup-freebsd-nim.sh
