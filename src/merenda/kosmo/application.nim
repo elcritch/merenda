@@ -21,6 +21,8 @@ import merenda/nimkit/[core as nimkitSelectors, mainthread, viewgeometry]
 from merenda/nimkit/text/textruneutils import utf8RunesForText
 import ../services/filesystem/[filesearch, listings, workspacefiles]
 import ../services/git/status as gitstatus
+when defined(posix):
+  import ../services/remote/sshconfig
 import
   ./[
     about, applicationassets, claudeviewer, cliopen, config, contextpanel, dialogs,

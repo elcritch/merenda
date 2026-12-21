@@ -1276,6 +1276,9 @@ proc advance*(turn: var LiveTurn, request: ChatRequest): ChatUpdate =
       turn.acpApprovals.setLen(0)
       turn.update.approvalsChanged = true
   result = turn.update
+  # Only forward fresh windows. Replaying a previous poll can overwrite a
+  # newer reading from another chat on the same account.
+  turn.update.rateLimits = AgentRateLimits()
   result.turnId = turn.turnId
   if result.approvalsChanged:
     for pending in turn.approvals:

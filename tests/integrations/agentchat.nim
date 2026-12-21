@@ -190,7 +190,7 @@ suite "Kosmo live chat":
       require panel.openLink(AgentSessionLinkPrefix)
       check shown.count("+during") == 1
 
-  test "a queued turn retains the chosen model and effort independently of the draft":
+  test "reordering keeps the chosen model and effort with each queued message":
     for provider in AgentProvider:
       withLocalClients:
         if provider == apCodex:
@@ -214,6 +214,8 @@ suite "Kosmo live chat":
         panel.composer.stringValue = "initial"
         require panel.sendMessage()
         require panel.waitForReply()
+        panel.composer.stringValue = "remove after reordering"
+        require panel.sendMessage(queue = true)
         require panel.modelButton.menu()[1].perform(panel)
         require panel.effortButton.menu()[1].perform(panel)
         if provider == apCodex:
@@ -225,6 +227,10 @@ suite "Kosmo live chat":
           check panel.priorityButton.isHidden
         panel.composer.stringValue = "next"
         require panel.steerButton.menu()[1].perform(panel)
+        let queue = panel.pendingTable
+        require queue.reorderRows([1], initRowInsertionDropTarget(0, ddpBefore))
+        check queue.selectedIndex == 0
+        check "next" in queue.rowTextForSummary(0)
         require panel.modelButton.menu()[2].perform(panel)
         if provider == apCodex:
           check panel.effortButton.menu()[0].state == bsOn
@@ -233,6 +239,8 @@ suite "Kosmo live chat":
         check panel.effortButton.menu()[1].state == bsOn
         require panel.editButton.sendAction()
         check panel.modelButton.menu()[2].state == bsOn
+        queue.selectedIndex = 1
+        require panel.removeButton.sendAction()
         writeFile(project / "agent-finish", "")
         require panel.waitForAgentSessions()
         let request = parseFile(project / "request.json")
@@ -575,7 +583,8 @@ suite "Kosmo live chat":
       check menu.enabledTitles() ==
         @["Open", "End Background Work", "Copy Chat ID", "Copy Resume Command"]
       require panel.performChatMenuAction(codex, cmaCopyResumeCommand)
-      check generalPasteboard().plainText() == "codex resume codex-123"
+      check generalPasteboard().plainText() ==
+        "env CODEX_HOME=" & quoteShell(project / "codex") & " codex resume codex-123"
       check not panel.performChatMenuAction(codex, cmaStop)
       require panel.performChatMenuAction(codex, cmaEndBackgroundWork)
       when defined(posix):
@@ -652,14 +661,26 @@ suite "Kosmo live chat":
       check panel.weeklyMeter.label.text == "wk 94%"
       panel.layoutSubtreeIfNeeded()
       check panel.fiveHourMeter.frame.size.width > 0
+      check panel.composerLabel.frame.maxX <= panel.fiveHourMeter.frame.minX
       check panel.fiveHourMeter.frame.maxX <= panel.weeklyMeter.frame.minX
-      check panel.priorityButton.frame.maxX <= panel.fiveHourMeter.frame.minX
+      check panel.fiveHourMeter.frame.minY == panel.sendButton.frame.minY
+      check panel.weeklyMeter.frame.minY == panel.sendButton.frame.minY
+      check panel.weeklyMeter.frame.maxX <= panel.steerButton.frame.minX
+      # Switching profiles leaves the running chat on its original account.
+      let personal = project / "codex-personal"
+      createDir(personal)
+      panel.selectProfile(apCodex, personal)
+      check not panel.weeklyMeter.isHidden
+      check panel.weeklyMeter.label.text == "wk 94%"
       writeFile(project / "agent-finish", "")
       require panel.waitUntil(
         proc(): bool =
           panel.runningChats == 0
       )
       removeFile(project / "agent-finish")
+
+      panel.startNewChat(apCodex)
+      check panel.fiveHourMeter.isHidden and panel.weeklyMeter.isHidden
 
       # Claude Code reports one window at a time.
       panel.startNewChat(apClaude)
@@ -679,49 +700,78 @@ suite "Kosmo live chat":
       )
 
   test "an account folder lists its own chats and starts new chats with it":
-    withLocalClients:
-      let personal = project / "codex-personal"
-      for (home, id, text) in [
-        (project / "codex", "work-chat", "Work conversation"),
-        (personal, "personal-chat", "Personal conversation"),
-      ]:
-        createDir(home / "sessions")
-        writeFile(
-          home / "sessions" / id & ".jsonl",
-          $(%*{"type": "session_meta", "payload": {"id": id, "cwd": project}}) & "\n" &
-            $(
-              %*{
-                "type": "event_msg",
-                "payload": {"type": "user_message", "message": text},
-              }
-            ) & "\n",
+    for provider in AgentProvider:
+      withLocalClients:
+        let
+          client = (if provider == apClaude: "claude" else: "codex")
+          personal = project / (client & "-personal")
+        for (home, id, text) in [
+          (project / client, "work-chat", "Work conversation"),
+          (personal, "personal-chat", "Personal conversation"),
+        ]:
+          if provider == apClaude:
+            let folder = claudeProjectDirectory(project, home)
+            createDir(folder)
+            writeFile(
+              folder / id & ".jsonl",
+              $(
+                %*{
+                  "type": "user",
+                  "uuid": "u1",
+                  "sessionId": id,
+                  "cwd": project,
+                  "timestamp": "2026-12-03T11:02:39.465Z",
+                  "message": {"role": "user", "content": text},
+                }
+              ) & "\n",
+            )
+          else:
+            createDir(home / "sessions")
+            writeFile(
+              home / "sessions" / id & ".jsonl",
+              $(%*{"type": "session_meta", "payload": {"id": id, "cwd": project}}) & "\n" &
+                $(
+                  %*{
+                    "type": "event_msg",
+                    "payload": {"type": "user_message", "message": text},
+                  }
+                ) & "\n",
+            )
+        panel.refresh()
+        require panel.waitForAgentSessions()
+        check panel.chatList.entries.anyIt(it.id == "work-chat")
+        check not panel.chatList.entries.anyIt(it.id == "personal-chat")
+
+        var chosen: seq[(AgentProvider, string)]
+        panel.profileHandler = proc(provider: AgentProvider, directory: string) =
+          chosen.add (provider, directory)
+        panel.selectProfile(provider, personal)
+        check chosen == @[(provider, personal)]
+        check panel.profileDirectory(provider) == personal
+        require panel.waitUntil(
+          proc(): bool =
+            panel.chatList.entries.anyIt(it.id == "personal-chat")
         )
-      panel.refresh()
-      require panel.waitForAgentSessions()
-      check panel.chatList.entries.anyIt(it.id == "work-chat")
-      check not panel.chatList.entries.anyIt(it.id == "personal-chat")
+        check not panel.chatList.entries.anyIt(it.id == "work-chat")
 
-      var chosen: seq[(AgentProvider, string)]
-      panel.profileHandler = proc(provider: AgentProvider, directory: string) =
-        chosen.add (provider, directory)
-      panel.selectProfile(apCodex, personal)
-      check chosen == @[(apCodex, personal)]
-      check panel.profileDirectory(apCodex) == personal
-      require panel.waitUntil(
-        proc(): bool =
-          panel.chatList.entries.anyIt(it.id == "personal-chat")
-      )
-      check not panel.chatList.entries.anyIt(it.id == "work-chat")
-
-      writeFile(project / "agent-finish", "")
-      panel.startNewChat(apCodex)
-      panel.composer.stringValue = "initial"
-      require panel.sendMessage()
-      require panel.waitUntil(
-        proc(): bool =
-          panel.runningChats == 0
-      )
-      check parseFile(project / "request.json")["directory"].getStr() == personal
+        writeFile(project / "agent-finish", "")
+        panel.startNewChat(provider)
+        panel.composer.stringValue = "initial"
+        require panel.sendMessage()
+        require panel.waitUntil(
+          proc(): bool =
+            panel.runningChats == 0
+        )
+        check parseFile(project / "request.json")["directory"].getStr() == personal
+        var resumed: string
+        panel.terminalHandler = proc(directory, command: string): bool =
+          resumed = command
+          true
+        require panel.continueInTerminal()
+        let variable = (if provider == apClaude: "CLAUDE_CONFIG_DIR" else: "CODEX_HOME")
+        check resumed ==
+          "env " & variable & "=" & quoteShell(personal) & " " &
+          panel.session.key.resumeCommand()
 
   test "another chat can be read while a local turn keeps running":
     for provider in AgentProvider:
@@ -782,8 +832,8 @@ suite "Kosmo live chat":
         check panel.sendButton.title == "Stop"
         check panel.sendButton.enabled
         check panel.composer.stringValue() == "draft for the live chat"
-        check "Paused" in panel.pendingButton.title
-        check "queued for the live chat" in panel.pendingButton.title
+        check "Paused" in panel.pendingLabel.text
+        check "queued for the live chat" in panel.pendingTable.rowTextForSummary(0)
 
         selectRow("other")
         require panel.waitForAgentSessions()
@@ -801,7 +851,7 @@ suite "Kosmo live chat":
         check panel.session.id == liveId
         check "First paragraph" in panel.markdownView.markdown()
         check panel.composer.stringValue() == "draft for the live chat"
-        check "Paused" in panel.pendingButton.title
+        check "Paused" in panel.pendingLabel.text
 
   test "a live Codex turn becomes recorded history and resumes the same thread":
     withLocalClients:
@@ -858,7 +908,13 @@ suite "Kosmo live chat":
 
   test "Claude streams before exit and reconciles partial text without a duplicate":
     withLocalClients:
-      require panel.newChatButton.menu()[ord(apClaude)].perform(panel)
+      for item in panel.profileButton.menu().items():
+        if item.title() == "Claude Code · claude":
+          require item.perform(panel)
+          break
+      check panel.profileButton.title == "Claude Code · claude"
+      check panel.session.provider == apCodex
+      require panel.newChatButton.sendAction()
       panel.composer.stringValue = "Hello"
       require panel.sendMessage()
       require panel.waitForReply()
@@ -956,7 +1012,7 @@ suite "Kosmo live chat":
         require window.dispatchKeyDown(
           KeyEvent(key: keyEnter, keyCode: keyEnter.ord, modifiers: {nimkit.kmShift})
         )
-        check "later" in panel.pendingButton.title
+        check "later" in panel.pendingTable.rowTextForSummary(0)
         let followUp = "change direction ✓\nsecond line"
         panel.composer.stringValue = followUp
         require window.dispatchKeyDown(KeyEvent(key: keyEnter, keyCode: keyEnter.ord))
@@ -964,7 +1020,7 @@ suite "Kosmo live chat":
         check panel.session.prompts.len == 2
         check panel.session.prompts[^1].text == followUp
         check panel.session.prompts[^1].items[0].markdown == "Adjusted"
-        check "later" in panel.pendingButton.title
+        check "later" in panel.pendingTable.rowTextForSummary(0)
         let control = parseFile(project / "control.json")
         if provider == apCodex:
           check control["method"].getStr() == "turn/steer"
@@ -995,16 +1051,22 @@ suite "Kosmo live chat":
       panel.composer.stringValue = "newer draft"
       require panel.waitForReply("turn changed")
       check panel.composer.stringValue == "newer draft"
-      check "follow-up" in panel.pendingButton.title
+      check "follow-up" in panel.pendingTable.rowTextForSummary(0)
       check not panel.resumeButton.isHidden
       require panel.sendButton.sendAction()
       require panel.waitForAgentSessions()
       check panel.liveStatus == "Stopped"
 
-  test "pending prompts wait for edits and resume the same chat in order":
+  test "dragging queued prompts changes send order and keeps the moved message selected for editing":
     for provider in AgentProvider:
       withLocalClients:
+        let window = newWindow("Queued messages", frame = rect(0, 0, 620, 560))
+        defer:
+          window.close()
+        window.setContentView(panel)
         panel.startNewChat(provider)
+        panel.layoutSubtreeIfNeeded()
+        let editorHeight = panel.composer.frame().size.height
         panel.composer.stringValue = "initial"
         require panel.sendMessage()
         check panel.composer.editable
@@ -1015,12 +1077,29 @@ suite "Kosmo live chat":
         require panel.sendMessage(queue = true)
         panel.composer.stringValue = "last"
         require panel.sendMessage(queue = true)
-        require panel.pendingButton.menu()[1].perform(panel)
+        let table = panel.pendingTable
+        require table.rowCount == 3
+        table.selectedIndex = 1
         require panel.removeButton.sendAction()
-        require panel.pendingButton.menu()[0].perform(panel)
+        panel.layoutSubtreeIfNeeded()
+        require table.rowCount == 2
+        check abs(panel.composer.frame().size.height - editorHeight) < 1
+        check table.frame().maxY < panel.composer.frame().minY
+        let first = table.rowItemRect(0)
+        let second = table.rowItemRect(1)
+        let start = table.pointToWindow(initPoint(first.minX + 14, first.minY + 10))
+        let drop = table.pointToWindow(initPoint(second.minX + 14, second.maxY - 2))
+        require window.mouseDownAt(start)
+        require window.mouseDraggedAt(drop)
+        require not table.draggingSession().isNil
+        require window.mouseUpAt(drop)
+        check table.selectedIndex == 1
+        check "last" in table.rowTextForSummary(0)
+        check "original" in table.rowTextForSummary(1)
         panel.composer.stringValue = "unfinished draft"
         require panel.editButton.sendAction()
         check panel.composer.stringValue == "original"
+        check not table.reorderRows([1], initRowInsertionDropTarget(0, ddpBefore))
         panel.composer.stringValue = "edited ✓\nsecond line"
         writeFile(project / "agent-finish", "")
         require panel.waitForAgentSessions()
@@ -1030,9 +1109,11 @@ suite "Kosmo live chat":
         require panel.waitForAgentSessions()
         check panel.composer.stringValue == "unfinished draft"
         require panel.session.prompts.len == 3
-        check panel.session.prompts[1].text == "edited ✓\nsecond line"
-        check panel.session.prompts[2].text == "last"
-        check panel.pendingButton.isHidden
+        check panel.session.prompts[1].text == "last"
+        check panel.session.prompts[2].text == "edited ✓\nsecond line"
+        check panel.pendingTable.isHidden
+        panel.layoutSubtreeIfNeeded()
+        check abs(panel.composer.frame().size.height - editorHeight) < 1
         let args = parseFile(project / "request.json")["args"]
         if provider == apClaude:
           check args[args.len - 1].getStr() == "claude-456"
@@ -1083,7 +1164,7 @@ suite "Kosmo live chat":
       let request = parseFile(project / "request.json")
       check request["resume"].getStr() == "codex-123"
       check request["prompt"].getStr() == "after external"
-      check panel.pendingButton.isHidden
+      check panel.pendingTable.isHidden
 
   test "a failed turn pauses pending prompts without overwriting a newer draft":
     withLocalClients:
@@ -1177,3 +1258,130 @@ suite "Kosmo live chat":
           discard drainMainThreadWork()
           sleep(5)
         check kill(pid, 0) == -1 and errno == ESRCH
+
+when defined(posix):
+  import merenda/services/backgroundprocesses
+  from std/osproc import terminate
+  privateAccess(ProjectConnection)
+
+  template withSshProject(body: untyped) =
+    block:
+      let project {.inject.} = createTempDir("k' ", "", "/tmp")
+      defer:
+        removeDir(project)
+      writeFile(project / "agent-test-project", project)
+      let ssh = project / "ssh"
+      let helper = project / ".local/bin/kosmo-remote"
+      createDir(helper.parentDir())
+      writeFile(
+        helper,
+        "#!/bin/sh\nexec " & quoteShell(getAppFilename()) &
+          " --test-kosmo-remote \"$@\"\n",
+      )
+      setFilePermissions(helper, {fpUserRead, fpUserWrite, fpUserExec})
+      writeFile(
+        ssh,
+        "#!/bin/sh\nfor command do :; done\nexec env HOME=" & quoteShell(project) &
+          " /bin/sh -c \"$command\"\n",
+      )
+      setFilePermissions(ssh, {fpUserRead, fpUserWrite, fpUserExec})
+      let oldPath = getEnv("PATH")
+      putEnv("PATH", project & ":" & oldPath)
+      defer:
+        putEnv("PATH", oldPath)
+      let destination {.inject.} = RemoteProject(host: "test@fixture", path: project)
+      body
+
+  suite "Kosmo agent sessions over SSH":
+    test "reattach to a pending Codex approval and finish the original turn":
+      withSshProject:
+        var service = startBackgroundProcess(
+          getAppFilename(), ["--test-agent-service", project], ""
+        )
+        defer:
+          releaseProcess(service)
+        let deadline = getMonoTime() + initDuration(seconds = 60)
+        while not fileExists(project / "listening") and getMonoTime() < deadline:
+          sleep(5)
+        require fileExists(project / "listening")
+        let panel = newKosmoAgentPanel(project, remote = destination)
+        defer:
+          panel.close()
+        require panel.waitForAgentSessions()
+        checkpoint panel.remoteConnection.diagnostic
+        require panel.remoteConnection.mode == persistent
+        panel.startNewChat(apCodex)
+        panel.composer.stringValue = "needs approval"
+        require panel.sendMessage()
+        require panel.waitUntil(
+          proc(): bool =
+            panel.approvals.len > 0 or not panel.sending
+        )
+        checkpoint panel.remoteConnection.diagnostic & " " & panel.liveStatus
+        require panel.approvals.len == 1
+        panel.close()
+        let resumed = newKosmoAgentPanel(project, remote = destination)
+        defer:
+          resumed.close()
+        require resumed.waitUntil(
+          proc(): bool =
+            not resumed.loading
+        )
+        checkpoint resumed.remoteConnection.diagnostic
+        require resumed.remoteConnection.mode == persistent
+        require resumed.approvals.len == 1
+        check resumed.session.id == "codex-123"
+        check "First paragraph" in resumed.markdownView.markdown()
+        # A dropped channel must leave the request pending and the local queue
+        # paused. Refresh should attach without resubmitting either prompt.
+        resumed.composer.stringValue = "queue after approval"
+        require resumed.sendMessage(queue = true)
+        resumed.remoteConnection.process.terminate()
+        require resumed.waitUntil(
+          proc(): bool =
+            resumed.remoteConnection.mode == disconnected
+        )
+        check "SSH disconnected" in resumed.markdownView.markdown()
+        require resumed.refreshButton.sendAction()
+        require resumed.waitUntil(
+          proc(): bool =
+            not resumed.loading
+        )
+        require resumed.approvals.len == 1
+        check "Paused" in resumed.pendingLabel.text
+        require resumed.answerApproval(resumed.approvals[0].id, adAllow)
+        writeFile(project / "agent-finish", "")
+        require resumed.waitForAgentSessions()
+        check resumed.remoteConnection.mode == persistent
+        check fileExists(project / "approval.json")
+        check "queue after approval" in resumed.pendingTable.rowTextForSummary(0)
+        check resumed.session.prompts.len == 1
+        check resumed.session.path.startsWith(project / ".codex")
+
+    test "a non-private socket directory falls back to direct Claude on the remote profile":
+      withSshProject:
+        createDir(project / ".kosmo-agent")
+        setFilePermissions(
+          project / ".kosmo-agent", {fpUserRead, fpUserWrite, fpUserExec, fpGroupRead}
+        )
+        createDir(project / ".claude-work" / "projects")
+        let panel = newKosmoAgentPanel(project, remote = destination)
+        defer:
+          panel.close()
+        require panel.waitForAgentSessions()
+        checkpoint panel.remoteConnection.diagnostic
+        require panel.remoteConnection.mode == direct
+        check "private" in panel.remoteConnection.diagnostic
+        check "Claude Code · work" in menuTitles(panel.profileButton)
+        panel.selectProfile(apClaude, project / ".claude-work")
+        require panel.waitForAgentSessions()
+        panel.startNewChat(apClaude)
+        panel.composer.stringValue = "hello"
+        require panel.sendMessage()
+        require panel.waitForReply()
+        writeFile(project / "agent-finish", "")
+        require panel.waitForAgentSessions()
+        check panel.session.id == "claude-456"
+        check parseFile(project / "request.json")["directory"].getStr() ==
+          project / ".claude-work"
+        check panel.remoteConnection.mode == direct

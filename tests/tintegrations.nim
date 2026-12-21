@@ -5,6 +5,8 @@ import integrations/fixtures/devcontrol
 import integrations/fixtures/atomicsavefailure
 import integrations/fixtures/githubcli
 import integrations/fixtures/agentcli
+when defined(posix):
+  import integrations/fixtures/remotehelper
 import integrations/fixtures/kosmolspexec
 import integrations/fixtures/moefrontendexec
 import integrations/processdescriptors

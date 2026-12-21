@@ -9,12 +9,84 @@ file browser, or the root that holds the active tab's file or repository.
 Choose **Agent Sessions** from a root's context menu in the file browser to
 open that root's tab directly.
 
+## Chats over SSH
+
+On macOS and Linux, open the agent and profile menu.
+
+- **SSH Hosts** lists named `Host` aliases from `~/.ssh/config` and local
+  `Include` files. Choose an alias, enter an existing folder such as
+  `~/src/merenda`, then click **Connect**.
+- **Connect via SSH…** lets you enter an alias or `user@host` manually.
+- **Recent Remote Projects** reopens a host and folder with the saved
+  connection preference. Kosmo remembers up to ten successful connections
+  per local workspace. Uncheck **Remember this destination for this workspace**
+  to omit that project, or choose **Clear Recent Projects** to forget the
+  workspace's list.
+
+Opening the menu never contacts hosts or runs SSH commands. Kosmo skips
+wildcard and negated patterns. A filled circle (●) means a tab in this
+window is connected. A hollow circle (○) means there is no such connection.
+It says nothing about whether the host is reachable.
+
+Kosmo opens a separate tab labeled with the host. Choose a remote agent
+and profile, then click **New** or open an existing conversation.
+
+### Prepare the host
+
+1. Check that `ssh -T -o BatchMode=yes myhost true` succeeds from your
+   desktop. Complete initial host verification and SSH authentication
+   outside Kosmo.
+2. Install and sign in to Codex or Claude Code on the host. The helper
+   uses that machine's profiles, tools, working directory and transcripts.
+   Kosmo adds `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` to
+   the noninteractive SSH command's search path.
+3. Run the [remote installer](../install_remote.sh) on the host. It supports
+   Linux and macOS on amd64 and arm64, and FreeBSD on amd64. From a Merenda
+   checkout on your desktop, you can send the script over SSH.
+
+   ```sh
+   ssh myhost 'sh -s' < install_remote.sh
+   ```
+
+   The script downloads the latest Kosmo archive for the host, verifies
+   its SHA-256 checksum and installs only `~/.local/bin/kosmo-remote`.
+   To match a specific desktop release, use
+   `ssh myhost 'KOSMO_VERSION=v0.38.6 sh -s' < install_remote.sh`.
+   You can also extract `kosmo-remote` from the matching archive manually.
+
+   To build it from a checkout with Atlas dependencies installed, run
+   `nim c --out:kosmo-remote apps/kosmo_remote/kosmo_remote.nim`
+   before installing. Use the same version as the desktop.
+
+### Disconnecting and reconnecting
+
+- **Persistent** is the default. A helper for the project keeps active turns,
+  background work and unanswered approvals running across SSH disconnects.
+  It accepts one attached tab at a time through a private Unix socket under
+  `~/.kosmo-agent`. It exits after five minutes detached with no work left.
+  Reopen the same host and folder to reattach. A host logout policy or
+  restart can still end the process.
+- **Direct** ties the helper to the SSH connection. Clear **Keep agents
+  running after disconnect when available** to request it. Kosmo also
+  uses it when the host cannot set up persistence, for example when it
+  cannot create a private socket directory. Hover over the connection
+  status for details. Closing a direct connection can interrupt the turn.
+- After an unexpected disconnect, click **Refresh** to reconnect. Kosmo
+  pauses the tab's queue and never automatically resends a prompt. Check the
+  chat before retrying. Drafts and queued prompts stay in the desktop tab
+  and disappear if you close it. SSH authentication failures, a missing
+  helper, and a busy project are reported as errors.
+
+The remote tab shows agent history and recorded diffs. The file browser
+and editor stay local. **Continue in Terminal** runs the remote client
+through SSH.
+
 ## Sending a message
 
 The message box receives keyboard focus when you open the tab.
-Choose **+ New chat** in the top toolbar and pick **Claude Code** or **Codex**,
-or select an existing chat to continue it. In narrow windows, the toolbar
-shows **+**. Check the agent name in the chat selector.
+Choose an agent and profile in the toolbar, then click **New** (**+** in a
+narrow window). The menu offers both Claude Code and Codex even when the
+history is filtered to one agent. Select an existing chat to continue it.
 If the project has no chats, the composer starts with Codex unless you
 filtered to Claude Code.
 
@@ -129,6 +201,8 @@ the displayed chat in a Kosmo terminal tab with `claude --resume <id>` or
 `codex resume <id>`. Claude Code's `claude --resume` picker doesn't list
 chats that Kosmo started, but resuming by ID works. While the chat runs in
 the terminal, Kosmo follows its transcript and shows its progress.
+For a nondefault account, both **Continue in Terminal** and **Copy Resume
+Command** include the chat's `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
 
 ## Chat history menu
 
@@ -146,13 +220,13 @@ Right-click a chat in the history to act on it without opening it:
 ## Accounts
 
 Codex reads its account from `CODEX_HOME`, and Claude Code reads its account
-from `CLAUDE_CONFIG_DIR`. If your home folder has more than one, such as
-`~/.codex` for work and `~/.codex-personal` for a personal account, the
-toolbar shows an account menu. Kosmo lists folders named `.codex-NAME` that
+from `CLAUDE_CONFIG_DIR`. The agent menu includes each client's current
+profile. Kosmo also lists folders named `.codex-NAME` that
 contain `config.toml`, `auth.json` or `sessions`, and folders named
 `.claude-NAME` that contain `settings.json`, `.credentials.json` or
 `projects`. To add an account, sign in once from a terminal with the folder
-set, such as `CODEX_HOME=~/.codex-personal codex login`.
+set, such as `CODEX_HOME=~/.codex-personal codex login` or
+`CLAUDE_CONFIG_DIR=~/.claude-work claude`.
 
 Choosing an account lists its chats and starts new chats with it. Running
 chats keep the account they started with. Kosmo remembers the choice for
@@ -160,8 +234,8 @@ new Agent Sessions tabs in its settings.
 
 ## Usage limits
 
-Two small rings next to the chat settings show how much of the displayed
-client's five-hour and weekly limits remains, such as `5h 82%` and
+Two small rings to the left of the send controls show how much of the
+displayed client's five-hour and weekly limits remains, such as `5h 82%` and
 `wk 94%`. Hover over a ring to see when it resets. A ring turns orange
 at 25% and red at 10%.
 
@@ -172,9 +246,11 @@ at 25% and red at 10%.
 
 ## Pending prompts
 
-- Choose a prompt in **Pending** above the composer. **Edit** loads it into
-  the message box and holds the queue. **Save** keeps its place in line.
-  **Cancel** discards your changes. Both restore your previous draft.
+- The table above the composer shows queued messages in send order. Drag
+  a row to move it. Its model, effort and permissions move with it.
+- Select a row and click **Edit** to load it into the message box. The
+  queue waits while you edit. **Save** keeps the message in its new position.
+  **Cancel** discards your edits. Both restore your previous draft.
 - **Remove** drops the selected prompt. If you stop the turn, it fails, or
   you switch away from a chat with pending prompts, use **Resume** to
   continue that queue. Review failed prompts before retrying.
@@ -386,3 +462,24 @@ concurrently, and each owns one client process.
 - Call `runner.pollChat(chatStop)` to interrupt a running turn. To leave a
   conversation, disconnect your receiver and call `runner.close()`, which
   also ends background work. Call `client.close()` when done.
+
+### Remote project connections
+
+`merenda/services/remote/projects` owns the SSH destination, connection
+lifetime and bounded JSON message stream. A `RemoteProject` pairs an SSH
+host with a path interpreted on that host. Keep both when identifying a
+project. A remote path can also exist on the desktop and refer to different
+files.
+
+The agent service uses the `agents.*` methods on this stream. The helper
+sends a versioned greeting with the resolved folder, connection mode,
+profiles and active chat snapshots. The desktop consumes typed responses
+through `agentEvents()`. Each runner has a handle scoped to the host
+service, so a reconnect can route controls to the original process. The
+host continues polling its workers while detached. Only the desktop owns
+drafts and queued prompts.
+
+Future project services can use their own method prefixes and share the
+transport. Route messages by prefix before passing them to a service
+decoder. File operations and directory listings are outside the current
+protocol.

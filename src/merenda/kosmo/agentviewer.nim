@@ -37,6 +37,8 @@ const
   MinimumTranscriptHeight = 100.0'f32
   ComposerFooterHeight = 44.0'f32
   ComposerExtraRowHeight = 34.0'f32
+  PendingRowHeight = 26.0'f32
+  MaxVisiblePrompts = 3
   MaxIdleChats = 3 ## Finished chats that keep their client for a quick follow-up.
   BackgroundPollInterval = initDuration(milliseconds = 250)
   RateReadInterval = initDuration(seconds = 30)
@@ -56,7 +58,7 @@ type
   ChatPane = ref object of View
     panel: BackRef[KosmoAgentPanel]
 
-  AgentLinkDelegate = ref object of DynamicAgent
+  AgentPanelDelegate = ref object of DynamicAgent
     panel: BackRef[KosmoAgentPanel]
 
   AgentDiffHandler* = proc(title, rootPath, patch: string): bool {.closure.}
@@ -68,6 +70,15 @@ type
 
   AgentTerminalHandler* = proc(directory, command: string): bool {.closure.}
     ## Run a command in a new terminal tab.
+
+  AgentDestinations* = object
+    hosts*: seq[string]
+    recent*, connected*: seq[RemoteProject]
+
+  AgentRemotePicker* = object
+    destinations*: proc(): AgentDestinations {.closure.}
+    select*: proc(project: RemoteProject) {.closure.}
+    clearHistory*: proc() {.closure.}
 
   AgentProfileHandler* = proc(provider: AgentProvider, directory: string) {.closure.}
     ## Remember the account folder the person chose for a client.
@@ -115,10 +126,11 @@ type
     markdownView*: MarkdownView
     transcriptTheme: ThemeGeneration
     composer*: TextEditor
-    newChatButton*: PopupMenuButton
+    newChatButton*: Button
+    newChatProvider: AgentProvider
     profileButton*: PopupMenuButton
     fiveHourMeter*, weeklyMeter*: RateMeter
-    rateLimits: array[AgentProvider, AgentRateLimits]
+    rateLimits: Table[(AgentProvider, string), AgentRateLimits]
     nextRateRead: MonoTime
     sendButton*: Button
     steerButton*, modelButton*, effortButton*, accessButton*, priorityButton*:
@@ -129,11 +141,17 @@ type
     chats: seq[LiveChat] ## Chats with a runner, running or kept for reuse.
     composerLabel: Label
     client: AgentSessionClient
+    remoteProfiles: seq[AgentProfile]
+    remotePicker: AgentRemotePicker
+    onRemoteReady*: proc() {.closure.}
+    connectionStatus: string
     composingNew: bool
     liveStatus*: string
     drafts: Table[AgentKey, tuple[draft: Draft, queue: PromptQueue]]
     pending: PromptQueue
-    pendingButton*: PopupMenuButton
+    pendingTable*: TableView
+    pendingLabel: Label
+    pendingHeight: float32
     queueButton*, editButton*, removeButton*, resumeButton*: Button
     sessionButton*: PopupMenuButton
     chatSplit*, composerSplit*: SplitView
@@ -196,7 +214,12 @@ proc sendNext(panel: KosmoAgentPanel)
 proc syncPending(panel: KosmoAgentPanel)
 proc syncActivity(panel: KosmoAgentPanel)
 proc syncSettings(panel: KosmoAgentPanel)
-proc syncProfiles(panel: KosmoAgentPanel)
+proc syncProfiles(panel: KosmoAgentPanel, destinations = AgentDestinations())
+proc pollRemote(panel: KosmoAgentPanel)
+proc reconnect*(panel: KosmoAgentPanel)
+
+func remoteConnection*(panel: KosmoAgentPanel): ProjectConnection =
+  panel.client.remote
 
 func live(panel: KosmoAgentPanel): LiveChat =
   ## The displayed chat's runner state, or nil.
@@ -230,7 +253,11 @@ func chatQuery(panel: KosmoAgentPanel, chat: LiveChat): SessionQuery =
 proc syncRateMeters(panel: KosmoAgentPanel) =
   ## Show the displayed client's remaining five-hour and weekly capacity.
   let
-    limits = panel.rateLimits[panel.session.provider]
+    provider = panel.session.provider
+    chat = panel.live
+    directory = (if chat.isNil: panel.profileDirectory(provider)
+    else: chat.directory)
+    limits = panel.rateLimits.getOrDefault((provider, directory))
     now = getTime().toUnix()
     before = (panel.fiveHourMeter.isHidden, panel.weeklyMeter.isHidden)
   panel.fiveHourMeter.showWindow("5h", "Five-hour limit", limits.fiveHour, now)
@@ -242,8 +269,10 @@ proc syncRateMeters(panel: KosmoAgentPanel) =
 proc closeChat(panel: KosmoAgentPanel, chat: LiveChat) =
   ## End the chat's client process, including any background work.
   if chat.runner.isOpen():
-    chat.runner.events.disconnect(chatProgress, panel)
-    chat.runner.close()
+    if chat.runner.remote.isNil:
+      chat.runner.events.disconnect(chatProgress, panel)
+    if not panel.closed or chat.runner.remote.isNil:
+      chat.runner.close()
   let index = panel.chats.find(chat)
   if index >= 0:
     panel.chats.delete(index)
@@ -299,6 +328,8 @@ func chatChoices(panel: KosmoAgentPanel): seq[AgentSessionSummary] =
       )
 
 func sessionStatus(panel: KosmoAgentPanel): AgentSessionStatus =
+  if not panel.client.remote.isNil and not panel.client.isOpen():
+    return
   result = panel.statuses.getOrDefault(panel.session.key)
   if panel.sending and panel.live.approvals.len > 0:
     result.activity = caWaiting
@@ -327,6 +358,8 @@ func tabTitle*(panel: KosmoAgentPanel): string =
     else: "Codex"
   )
   result = name & " · " & panel.projectPath.lastPathPart()
+  if not panel.client.remote.isNil:
+    result.add " · " & panel.client.remote.project.host
   let activity = panel.sessionStatus().activity
   if activity in {caWorking, caWaiting}:
     result.add " · " & activity.activityTitle()
@@ -615,7 +648,7 @@ proc requestCatalog(panel: KosmoAgentPanel) =
   ## Ask the displayed chat's client for its models once per panel.
   let provider = panel.session.provider
   if provider notin panel.catalogsRequested and panel.client.isOpen() and
-      dirExists(panel.query.project):
+      (not panel.client.remote.isNil or dirExists(panel.query.project)):
     panel.catalogsRequested.incl provider
     panel.client.requestCatalog(panel.query, provider)
 
@@ -645,7 +678,7 @@ proc rateLimitsRead(
     panel: KosmoAgentPanel, directory: string, limits: AgentRateLimits
 ) {.slot.} =
   if not panel.closed and directory == panel.query.codexDirectory and
-      panel.rateLimits[apCodex].merge(limits):
+      panel.rateLimits.mgetOrPut((apCodex, directory), AgentRateLimits()).merge(limits):
     panel.syncRateMeters()
 
 proc syncSubmission(panel: KosmoAgentPanel) =
@@ -785,6 +818,10 @@ proc composerStatus(panel: KosmoAgentPanel): string =
     elif not panel.busy(): panel.liveStatus
     else: panel.progressText()
   )
+
+  if panel.connectionStatus.len > 0:
+    result = panel.connectionStatus & (if result.len > 0: " · " & result
+    else: "")
 
 proc syncActivity(panel: KosmoAgentPanel) =
   discard panel.refreshTurnIdle()
@@ -949,9 +986,18 @@ proc syncControls(panel: KosmoAgentPanel) =
   panel.priorityButton.enabled = panel.modelButton.enabled
   panel.composerLabel.text = panel.composerStatus()
   panel.composerLabel.toolTip = panel.liveStatus
+  if not panel.client.remote.isNil:
+    panel.composerLabel.toolTip =
+      panel.connectionStatus & " · " & panel.projectPath & "\n" &
+      panel.client.remote.diagnostic & "\n" & panel.liveStatus
   panel.olderButton.enabled = available and not panel.switchingChat
   panel.latestButton.enabled = not panel.closed and panel.positions.len > 0
   panel.refreshButton.enabled = available and not panel.switchingChat
+  if not panel.client.remote.isNil:
+    panel.refreshButton.toolTip = (
+      if panel.client.remote.mode == disconnected: "Reconnect via SSH"
+      else: "Refresh chats"
+    )
   panel.filterButton.enabled = available
   for index, item in panel.filterButton.menu().items():
     item.state = (if index == ord(panel.query.filter): bsOn else: bsOff)
@@ -1062,8 +1108,15 @@ proc documentReady(panel: KosmoAgentPanel) {.slot.} =
 
 proc render(panel: KosmoAgentPanel, scroll: ChatScroll = csKeep, reveal = "") =
   var source =
-    if panel.session.prompts.len == 0 and panel.session.path.len == 0 and
-        panel.session.errorMessage.len == 0:
+    if not panel.client.remote.isNil and not panel.client.isOpen():
+      if panel.client.remote.mode == connecting:
+        "Connecting to " & panel.client.remote.project.host.markdownCode() & "…"
+      else:
+        "**SSH disconnected**\n\n" &
+          panel.client.remote.diagnostic.strip().markdownCode() &
+          "\n\nClick Refresh to reconnect."
+    elif panel.session.prompts.len == 0 and panel.session.path.len == 0 and
+      panel.session.errorMessage.len == 0:
       if panel.loading:
         "Loading chats…"
       else:
@@ -1164,13 +1217,41 @@ func resumeCommand*(session: AgentKey): string =
         of apCodex: "codex resume "
       ) & quoteShell(session.id)
 
+proc resumeCommand(panel: KosmoAgentPanel, session: AgentKey): string =
+  result = session.resumeCommand()
+  if result.len == 0:
+    return
+  let
+    chat = panel.chatFor(session)
+    provider = session.provider
+    directory = (if chat.isNil: panel.profileDirectory(provider)
+    else: chat.directory)
+  if directory.len > 0 and
+      (not panel.client.remote.isNil or directory != defaultDirectory(provider)):
+    let key = (if provider == apClaude: "CLAUDE_CONFIG_DIR" else: "CODEX_HOME")
+    result = "env " & key & "=" & quoteShell(directory) & " " & result
+
+  if not panel.client.remote.isNil:
+    let cwd = (
+      if not chat.isNil and chat.session.cwd.len > 0: chat.session.cwd
+      elif panel.session.key == session and panel.session.cwd.len > 0: panel.session.cwd
+      else: panel.projectPath
+    )
+    result = panel.client.remote.project.sshCommand(
+      "cd " & quoteShell(cwd) & " && exec " & result
+    )
+
 proc continueInTerminal(
     panel: KosmoAgentPanel, session: AgentKey, cwd: string
 ): bool {.discardable.} =
-  let command = session.resumeCommand()
+  let command = panel.resumeCommand(session)
   if panel.closed or panel.terminalHandler.isNil or command.len == 0:
     return
-  let directory = (if dirExists(cwd): cwd else: panel.projectPath)
+  let directory = (
+    if not panel.client.remote.isNil: getHomeDir()
+    elif dirExists(cwd): cwd
+    else: panel.projectPath
+  )
   let chat = panel.chatFor(session)
   if not chat.isNil and not chat.running and not chat.background and
       session.provider == apClaude:
@@ -1258,39 +1339,93 @@ proc restoreDraft(editor: TextEditor, draft: string) =
   editor.stringValue = draft
   editor.syncComposerStyle(restored = true)
 
+protocol PendingPromptSource of TableViewDataSource:
+  method numberOfRows(delegate: AgentPanelDelegate, tableView: TableView): int =
+    if not delegate.panel.isNil:
+      result = delegate.panel{}.pending.prompts.len
+
+  method textForCell(
+      delegate: AgentPanelDelegate, tableView: TableView, row: int, column: TableColumn
+  ): string =
+    if not delegate.panel.isNil:
+      let panel = delegate.panel{}
+      if row in 0 ..< panel.pending.prompts.len:
+        let preview = panel.pending.prompts[row].text.strip().firstLine()
+        result = $(row + 1) & ".  " & preview.truncated(160)
+
+protocol PendingPromptDelegate of TableViewDelegate:
+  method didSelectTableRow(
+      delegate: AgentPanelDelegate, tableView: TableView, row: int
+  ) =
+    if not delegate.panel.isNil:
+      let panel = delegate.panel{}
+      if not panel.pending.editing and row in 0 ..< panel.pending.prompts.len:
+        panel.pending.selected = row
+
+  method shouldEditCell(
+      delegate: AgentPanelDelegate, tableView: TableView, row: int, column: TableColumn
+  ): bool =
+    discard # Editing uses the composer and its model and effort controls.
+
+  method performRowReorder(
+      delegate: AgentPanelDelegate,
+      tableView: TableView,
+      rows: seq[int],
+      target: DraggingDropTarget,
+  ): bool =
+    if delegate.panel.isNil or rows.len != 1:
+      return
+    let panel = delegate.panel{}
+    if panel.closed or panel.pending.editing:
+      return
+    let destination =
+      adjustedReorderInsertionIndex(rows, tableView.insertionIndexForDropTarget(target))
+    let prompt = move panel.pending.prompts[rows[0]]
+    panel.pending.prompts.delete(rows[0])
+    panel.pending.prompts.insert(prompt, destination)
+    panel.pending.selected = destination
+    tableView.reloadData()
+    tableView.selectedIndex = destination
+    true
+
+proc newPendingTable(delegate: AgentPanelDelegate): TableView =
+  result = newTableView()
+  discard delegate.withProtocol(PendingPromptSource)
+  discard delegate.withProtocol(PendingPromptDelegate)
+  result.addColumn(newTableColumn("prompt", "Message", sizingPolicy = tcspFlexible))
+  result.columnSizing = tvcsFill
+  result.showsHeader = false
+  result.rowHeight = PendingRowHeight
+  result.selectionMode = tsmSingle
+  result.accessibilityIdentifier = "kosmo.agent.pending"
+  result.accessibilityLabel = "Queued messages"
+  result.toolTip = "Drag a message to change the send order"
+  result.scrollView.controlScrollMultiplier = KosmoControlScrollMultiplier
+  result.dataSource = delegate
+  result.delegate = delegate
+  result.hidden = true
+
 proc syncPending(panel: KosmoAgentPanel) =
-  # Rebuild only on queue changes. Streaming output must leave an open menu alone.
   let
     count = panel.pending.prompts.len
-    editing = panel.pending.editing
-    menu = panel.pendingButton.menu()
-  menu.clear()
+    table = panel.pendingTable
+  # A turn can finish, or the chat can change, while a row is being dragged.
+  if not table.draggingSession().isNil:
+    table.draggingSession().cancelDraggingSession()
   if count == 0:
     panel.pending = PromptQueue()
   else:
     panel.pending.selected = min(panel.pending.selected, count - 1)
-    let offset = panel.pending.selected
-    let label = (if panel.pending.paused: "Paused " else: "Pending ")
-    panel.pendingButton.title =
-      label & $(offset + 1) & "/" & $count & " · " &
-      panel.pending.prompts[offset].text.strip().firstLine().truncated(80)
-    for i, prompt in panel.pending.prompts:
-      let action = actionSelector(sig"kosmo.selectPendingPrompt")
-      let item = newMenuItem(
-        $(i + 1) & ". " & prompt.text.strip().firstLine().truncated(90), action
-      )
-      item.validates = false
-      item.state = (if i == offset: bsOn else: bsOff)
-      item.target = newActionTarget(action, panel, i) do(
-        panel: KosmoAgentPanel, index: int, sender: DynamicAgent
-      ):
-        if not panel.closed and not panel.pending.editing and
-            index < panel.pending.prompts.len:
-          panel.pending.selected = index
-          panel.syncPending()
-      menu.add(item)
-  panel.pendingButton.hidden = count == 0
-  panel.pendingButton.enabled = not editing
+    panel.pendingLabel.text =
+      (if panel.pending.paused: "Paused" else: "Queued") & " (" & $count & ")"
+  let editing = panel.pending.editing
+  panel.pendingLabel.hidden = count == 0
+  table.hidden = count == 0
+  table.enabled = not editing
+  table.allowsRowReordering = count > 1 and not editing
+  table.reloadData()
+  if count > 0:
+    table.selectedIndex = panel.pending.selected
   panel.editButton.hidden = count == 0
   panel.editButton.title = (if editing: "Cancel" else: "Edit")
   panel.removeButton.hidden = count == 0
@@ -1433,6 +1568,8 @@ proc sessionsFinished(
     let selected = panel.query.selected
     let chat: LiveChat = (
       if panel.composingNew: nil
+      elif not panel.live.isNil and panel.live.running and selected.id.len == 0:
+      panel.live
       elif selected.id.len > 0: panel.chatFor(selected.key)
       else: panel.chatFor(session.key)
     )
@@ -1468,7 +1605,11 @@ proc sessionsFinished(
 
 proc refresh*(panel: KosmoAgentPanel) =
   ## Re-read the project's sessions and the displayed transcript.
-  if panel.isNil or panel.closed or not panel.client.isOpen():
+  if panel.isNil or panel.closed:
+    return
+  if not panel.client.isOpen():
+    if not panel.client.remote.isNil and panel.client.remote.mode == disconnected:
+      panel.reconnect()
     return
   panel.refreshPending = false
   panel.checking = false
@@ -1508,6 +1649,8 @@ proc pollTranscripts*(panel: KosmoAgentPanel): bool {.discardable.} =
   ## the transcripts changed on disk. At most one check is in flight.
   if panel.isNil or panel.closed:
     return
+  if not panel.client.remote.isNil:
+    panel.pollRemote()
   if panel.refreshTurnIdle():
     panel.syncControls()
   if not panel.client.isOpen():
@@ -1520,7 +1663,11 @@ proc pollTranscripts*(panel: KosmoAgentPanel): bool {.discardable.} =
   for chat in panel.chats:
     if (chat.running or (chat.background and now >= chat.nextBackgroundPoll)) and
         not chat.pumping:
-      chat.pumping = true
+      if not chat.runner.remote.isNil:
+        # The host polls even while detached. Only send explicit controls.
+        if chat.pendingAction == chatPoll and chat.answers.len == 0:
+          continue
+      chat.pumping = chat.runner.remote.isNil
       # Background work, such as a subagent, reports through the transcript.
       chat.nextBackgroundPoll = now + BackgroundPollInterval
       if chat.externalTurn.len > 0:
@@ -1550,6 +1697,8 @@ proc handleHookEvent*(panel: KosmoAgentPanel, event: AgentHookEvent): bool =
   ## Record a hook event for this project's sessions. Returns whether the
   ## event belongs to this panel's project.
   if panel.isNil or panel.closed:
+    return
+  if not panel.client.remote.isNil:
     return
   let key: AgentKey = (event.provider, event.sessionId)
   # A Codex hook still reports the launch directory after a cross-project cd.
@@ -1725,18 +1874,23 @@ proc close*(panel: KosmoAgentPanel) {.slot.} =
   panel.closed = true
   panel.drafts.clear()
   panel.pending = PromptQueue()
-  panel.pendingButton.menu().clear()
+  panel.pendingTable.dataSource = DynamicAgent(nil)
+  panel.pendingTable.delegate = DynamicAgent(nil)
   while panel.chats.len > 0:
     panel.closeChat(panel.chats[^1])
   panel.loading = false
   panel.refreshPending = false
-  if panel.client.isOpen():
+  if not panel.client.remote.isNil:
+    panel.client.close()
+  elif panel.client.isOpen():
     panel.client.catalogs.disconnect(catalogChanged, panel)
     panel.client.catalogs.disconnect(rateLimitsRead, panel)
     panel.client.events.disconnect(sessionsFinished, panel)
     panel.client.events.disconnect(transcriptsChecked, panel)
     panel.client.close()
   panel.expanded.clear()
+  panel.remotePicker = AgentRemotePicker()
+  panel.onRemoteReady = nil
   panel.diffHandler = nil
   panel.openFileHandler = nil
   panel.webLinkHandler = nil
@@ -1816,8 +1970,9 @@ proc toggleToolbarFocus*(panel: KosmoAgentPanel, focused: Responder): bool =
   var first: Control
   for control in [
     Control(panel.historyButton), panel.filterButton, panel.sessionButton,
-    panel.newChatButton, panel.profileButton, panel.latestButton, panel.refreshButton,
-    panel.chatFilter, panel.chatList, panel.olderButton, panel.modelButton,
+    panel.profileButton, panel.newChatButton, panel.latestButton, panel.refreshButton,
+    panel.chatFilter, panel.chatList, panel.olderButton, panel.pendingTable,
+    panel.editButton, panel.removeButton, panel.resumeButton, panel.modelButton,
     panel.effortButton, panel.accessButton, panel.priorityButton, panel.queueButton,
     panel.steerButton, panel.sendButton,
   ]:
@@ -1835,7 +1990,7 @@ protocol AgentToolbarFocus of ToolbarFocusProtocol:
 
 protocol AgentLinks of TextViewDelegateProtocol:
   method tvClickedLink(
-      delegate: AgentLinkDelegate, textView: TextView, link: string, range: TextRange
+      delegate: AgentPanelDelegate, textView: TextView, link: string, range: TextRange
   ): bool =
     if not delegate.panel.isNil:
       return delegate.panel{}.openLink(link)
@@ -1875,29 +2030,22 @@ protocol AgentLayout of ViewLayoutProtocol:
       filterX = inset + historyButtonWidth + gap
       filterWidth = min(125.0'f32, availableWidth * 0.24'f32)
       sessionX = filterX + filterWidth + gap
-      profileWidth = (
-        if panel.profileButton.isHidden: 0.0'f32
-        else: min(120.0'f32, max(actionsX - 2 * gap - sessionX, 0) * 0.24'f32)
-      )
-      profileSpace = (if profileWidth > 0: profileWidth + gap
-      else: 0.0'f32)
-      spaceForChatControls = max(actionsX - 2 * gap - sessionX - profileSpace, 0)
-      compactNewChat = spaceForChatControls < 300
-      newChatWidth = (
-        if compactNewChat: min(58.0'f32, spaceForChatControls * 0.45'f32)
-        else: 124.0'f32
-      )
-      sessionWidth = spaceForChatControls - newChatWidth
-      newChatX = sessionX + sessionWidth + gap
+      chatWidth = max(actionsX - 3 * gap - sessionX, 0)
+      compactNewChat = chatWidth < 240
+      newChatWidth =
+        (if compactNewChat: min(32.0'f32, chatWidth * 0.24'f32)
+        else: 60.0'f32)
+      profileWidth = min(190.0'f32, (chatWidth - newChatWidth) * 0.55'f32)
+      sessionWidth = chatWidth - newChatWidth - profileWidth
+      profileX = sessionX + sessionWidth + gap
+      newChatX = profileX + profileWidth + gap
     panel.latestButton.hidden = latestWidth == 0
-    panel.newChatButton.title = (if compactNewChat: "+" else: "+ New chat")
+    panel.newChatButton.title = (if compactNewChat: "+" else: "New")
     panel.historyButton.setFrameFromLayout(rect(inset, 8, historyButtonWidth, 28))
     panel.filterButton.setFrameFromLayout(rect(filterX, 8, filterWidth, 28))
     panel.sessionButton.setFrameFromLayout(rect(sessionX, 8, sessionWidth, 28))
     panel.newChatButton.setFrameFromLayout(rect(newChatX, 8, newChatWidth, 28))
-    panel.profileButton.setFrameFromLayout(
-      rect(newChatX + newChatWidth + gap, 8, profileWidth, 28)
-    )
+    panel.profileButton.setFrameFromLayout(rect(profileX, 8, profileWidth, 28))
     panel.latestButton.setFrameFromLayout(rect(latestX, 8, latestWidth, 28))
     panel.refreshButton.setFrameFromLayout(rect(refreshX, 8, refreshWidth, 28))
     panel.layoutHistory(
@@ -1934,8 +2082,20 @@ protocol ChatHistoryLayout of ViewLayoutProtocol:
       rect(0, 42, width, max(0.0'f32, size.height - 42 - footer))
     )
 
-func pendingPromptRowHeight(panel: KosmoAgentPanel): float32 =
-  (if panel.pending.prompts.len > 0: ComposerExtraRowHeight else: 0.0'f32)
+func queueHeight(panel: KosmoAgentPanel, available: float32): float32 =
+  if panel.pending.prompts.len == 0:
+    return
+  let
+    chrome = ComposerExtraRowHeight + ComposerVerticalGap + 2
+      # Actions, gap and table border.
+    space =
+      available - MinimumTranscriptHeight - MinimumComposerHeight - ComposerVerticalGap -
+      ComposerFooterHeight - ComposerExtraRowHeight - chrome
+    rows = min(
+      panel.pending.prompts.len,
+      clamp(int(space / PendingRowHeight), 1, MaxVisiblePrompts),
+    )
+  chrome + float32(rows) * PendingRowHeight
 
 protocol ChatConversationLayout of ViewLayoutProtocol:
   method layoutSubviews(pane: ChatPane) =
@@ -1946,10 +2106,14 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
       split = panel.composerSplit
       bounds = pane.bounds()
       available = max(0.0'f32, bounds.size.height - ComposerDividerThickness)
+      pendingHeight = panel.queueHeight(available)
       reservedHeight =
-        ComposerVerticalGap + ComposerFooterHeight + panel.pendingPromptRowHeight() +
+        ComposerVerticalGap + ComposerFooterHeight + pendingHeight +
         ComposerExtraRowHeight
       minComposer = reservedHeight + MinimumComposerHeight
+      change = pendingHeight - panel.pendingHeight
+      divider = (if change != 0: split.positionOfDivider(0) else: 0.0'f32)
+    panel.pendingHeight = pendingHeight
     split.setPaneSizeLimits(
       0, min(MinimumTranscriptHeight, max(0.0'f32, available - minComposer))
     )
@@ -1963,6 +2127,9 @@ protocol ChatConversationLayout of ViewLayoutProtocol:
       )
       split.setPositionOfDivider(0, available - reservedHeight - initialHeight)
       panel.initialComposerDividerSet = true
+    elif change != 0 and panel.initialComposerDividerSet:
+      # Take the queue's space from the transcript, keeping the editor height.
+      split.setPositionOfDivider(0, divider - change)
 
 protocol ChatComposerLayout of ViewLayoutProtocol:
   method layoutSubviews(pane: ChatPane) =
@@ -1986,8 +2153,7 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
       actionX = right - sendWidth - (if followWidth > 0: followWidth + gap
       else: 0)
       settingsY = rowY - ComposerExtraRowHeight
-      labelWidth = max(0.0'f32, actionX - gap - inset)
-      pendingHeight = panel.pendingPromptRowHeight()
+      pendingHeight = panel.pendingHeight
       # Leave room for the focus ring below the clipped pane's divider.
       editorY = ComposerVerticalGap + pendingHeight
       height = max(0.0'f32, settingsY - ComposerVerticalGap - editorY)
@@ -1999,28 +2165,11 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
       ]
       preferredWidths = [178.0'f32, 112.0'f32, 148.0'f32, 104.0'f32]
       lastSetting = (if panel.priorityButton.isHidden: 2 else: 3)
-    var
-      preferred = 0.0'f32
-      metersWidth = 0.0'f32
-      meterX = right
+    var preferred = 0.0'f32
     for index in 0 .. lastSetting:
       preferred += preferredWidths[index]
-    # Capacity meters take the end of the row when it leaves room for settings.
-    for meter in [panel.weeklyMeter, panel.fiveHourMeter]:
-      let width = (
-        if meter.isHidden or composerWidth - metersWidth < 420: 0.0'f32
-        else: RateMeterWidth
-      )
-      meterX -= width
-      meter.setFrameFromLayout(rect(meterX, settingsY, width, 28))
-      if width > 0:
-        metersWidth += width + gap
-        meterX -= gap
-    let scale = clamp(
-      (composerWidth - metersWidth - float32(lastSetting) * gap) / preferred,
-      0.0'f32,
-      1.0'f32,
-    )
+    let scale =
+      clamp((composerWidth - float32(lastSetting) * gap) / preferred, 0.0'f32, 1.0'f32)
     var settingX = inset
     for index in 0 .. lastSetting:
       let width = preferredWidths[index] * scale
@@ -2034,11 +2183,24 @@ protocol ChatComposerLayout of ViewLayoutProtocol:
           x -= width
           button.setFrameFromLayout(rect(x, ComposerVerticalGap, width, 28))
           x -= gap
-      panel.pendingButton.setFrameFromLayout(
+      panel.pendingLabel.setFrameFromLayout(
         rect(inset, ComposerVerticalGap, max(0.0'f32, x - inset), 28)
       )
+      let tableY = ComposerVerticalGap + ComposerExtraRowHeight
+      panel.pendingTable.setFrameFromLayout(
+        rect(inset, tableY, composerWidth, pendingHeight - tableY)
+      )
     panel.composer.setFrameFromLayout(rect(inset, editorY, composerWidth, height))
-    panel.composerLabel.hidden = labelWidth < 64
+    # Fit meters beside the actions while keeping the status readable.
+    const minLabelWidth = 64.0'f32
+    var labelWidth = max(0.0'f32, actionX - gap - inset)
+    for meter in [panel.weeklyMeter, panel.fiveHourMeter]:
+      var width = 0.0'f32
+      if not meter.isHidden and labelWidth >= minLabelWidth + gap + RateMeterWidth:
+        width = RateMeterWidth
+        labelWidth -= width + gap
+      meter.setFrameFromLayout(rect(inset + labelWidth + gap, rowY, width, 28))
+    panel.composerLabel.hidden = labelWidth < minLabelWidth
     panel.composerLabel.setFrameFromLayout(rect(inset, rowY, labelWidth, 28))
     panel.sendButton.setFrameFromLayout(rect(right - sendWidth, rowY, sendWidth, 28))
     panel.workingIndicator.setFrameFromLayout(rect(6, 6, 16, 16))
@@ -2084,7 +2246,9 @@ proc selectProvider*(panel: KosmoAgentPanel, filter: AgentFilter) =
   panel.query.limit = AgentSessionListLimit
   panel.query.selected = AgentSessionSummary()
   panel.filterButton.title = $filter
-  panel.syncProfiles()
+  if filter != afAll:
+    panel.newChatProvider = (if filter == afClaude: apClaude else: apCodex)
+    panel.syncProfiles()
   panel.switchingChat = panel.client.isOpen()
   if not panel.client.isOpen():
     panel.applySessions(@[], AgentSession())
@@ -2098,36 +2262,94 @@ proc displayedPath(directory: string): string =
 
 proc selectProfile*(panel: KosmoAgentPanel, provider: AgentProvider, directory: string)
 
-proc syncProfiles(panel: KosmoAgentPanel) =
-  ## Offer each client's account folders, such as `~/.codex` and
-  ## `~/.codex-personal`, when it has more than one.
-  let menu = panel.profileButton.menu()
+proc addDestination(
+    menu: Menu, panel: KosmoAgentPanel, label: string, project: RemoteProject
+) =
+  let item = newMenuItem(label, actionSelector(sig"kosmo.connectAgentHost"))
+  item.validates = false
+  item.target = newActionTarget(item.action, panel, project) do(
+    panel: KosmoAgentPanel, destination: RemoteProject, sender: DynamicAgent
+  ):
+    if not panel.remotePicker.select.isNil:
+      panel.remotePicker.select(destination)
+  discard menu.add(item)
+
+proc addRemoteProjects(
+    menu: Menu, panel: KosmoAgentPanel, destinations: AgentDestinations
+) =
+  if menu.len > 0:
+    menu.addSeparator()
+  if destinations.recent.len > 0:
+    let item = newMenuItem("Recent Remote Projects")
+    let recent = newMenu(item.title())
+    for project in destinations.recent:
+      let connected = destinations.connected.anyIt(
+        it.host == project.host and it.path == project.path
+      )
+      let label =
+        (if connected: "● " else: "○ ") & project.host & " · " & project.path
+      recent.addDestination(panel, label, project)
+    if not panel.remotePicker.clearHistory.isNil:
+      recent.addSeparator()
+      let clear = newMenuItem(
+        "Clear Recent Projects", actionSelector(sig"kosmo.clearRemoteProjects")
+      )
+      clear.validates = false
+      clear.target = newActionTarget(clear.action, panel) do(
+        panel: KosmoAgentPanel, sender: DynamicAgent
+      ):
+        if not panel.remotePicker.clearHistory.isNil:
+          panel.remotePicker.clearHistory()
+      discard recent.add(clear)
+    item.submenu = recent
+    discard menu.add(item)
+  if destinations.hosts.len > 0:
+    let item = newMenuItem("SSH Hosts")
+    let hosts = newMenu(item.title())
+    for host in destinations.hosts:
+      let connected = destinations.connected.anyIt(it.host == host)
+      let label = (if connected: "● " else: "○ ") & host & "…"
+      hosts.addDestination(panel, label, RemoteProject(host: host))
+    item.submenu = hosts
+    discard menu.add(item)
+  menu.addDestination(panel, "Connect via SSH…", RemoteProject())
+
+protocol AgentProfileMenu of MenuDelegateProtocol:
+  method menuWillOpen(delegate: AgentPanelDelegate, menu: DynamicAgent) =
+    if not delegate.panel.isNil:
+      let panel = delegate.panel{}
+      if not panel.remotePicker.destinations.isNil:
+        panel.syncProfiles(panel.remotePicker.destinations())
+
+proc syncProfiles(panel: KosmoAgentPanel, destinations: AgentDestinations) =
+  ## History filters never restrict which client can start a new chat.
+  let button = panel.profileButton
+  let menu = button.menu()
   menu.clear()
-  var active, described: seq[string]
   for provider in AgentProvider:
-    if not panel.query.filter.includes(provider):
-      continue
-    let
-      current = panel.profileDirectory(provider)
-      profiles = agentProfiles(provider, current = current)
-    if profiles.len < 2:
-      continue
+    let current = panel.profileDirectory(provider)
     if menu.len > 0:
       menu.addSeparator()
-    let header =
-      newMenuItem($provider & " account", actionSelector(sig"kosmo.agentProfiles"))
-    header.validates = false
-    header.enabled = false
-    discard menu.add(header)
+    let profiles = (
+      if panel.client.remote.isNil: agentProfiles(provider, current = current)
+      else: panel.remoteProfiles.filterIt(it.provider == provider)
+    )
     for profile in profiles:
-      let action = actionSelector(sig"kosmo.chooseAgentProfile")
-      let item =
-        newMenuItem(profile.name & " — " & profile.directory.displayedPath(), action)
+      let
+        action = actionSelector(sig"kosmo.chooseAgentProfile")
+        title = $provider & " · " & profile.name
+        item = newMenuItem(title, action)
       item.validates = false
-      if profile.directory == current:
+      if provider == panel.newChatProvider and
+          profile.directory.normalizedPath() == current.normalizedPath():
         item.state = bsOn
-        active.add profile.name
-        described.add $provider & ": " & profile.directory.displayedPath()
+        button.title = title
+        button.toolTip =
+          "New chat with " & title & "\n" & (
+            if panel.client.remote.isNil: current.displayedPath()
+            else: panel.client.remote.project.host & ":" & current
+          )
+        button.accessibilityLabel = "Agent and profile for new chats: " & title
       item.target = newActionTarget(action, panel, (provider, profile.directory)) do(
         panel: KosmoAgentPanel,
         context: tuple[provider: AgentProvider, directory: string],
@@ -2135,27 +2357,25 @@ proc syncProfiles(panel: KosmoAgentPanel) =
       ):
         panel.selectProfile(context.provider, context.directory)
       discard menu.add(item)
-  let hidden = active.len == 0
-  if panel.profileButton.isHidden != hidden:
-    panel.profileButton.hidden = hidden
-    panel.needsLayout = true
-  panel.profileButton.title = active.join(" · ")
-  panel.profileButton.toolTip = "Account folders\n" & described.join("\n")
-  panel.profileButton.accessibilityLabel = "Account: " & active.join(", ")
+  if not panel.remotePicker.select.isNil:
+    menu.addRemoteProjects(panel, destinations)
 
 proc selectProfile*(
     panel: KosmoAgentPanel, provider: AgentProvider, directory: string
 ) =
   ## List the chats of another account folder for `provider` and start new
   ## chats with it. Running chats keep the account they started with.
-  if panel.closed or directory.len == 0 or panel.profileDirectory(provider) == directory:
+  if panel.closed or directory.len == 0:
+    return
+  panel.newChatProvider = provider
+  if panel.profileDirectory(provider) == directory:
+    panel.syncProfiles()
     return
   case provider
   of apClaude:
     panel.query.claudeDirectory = directory
   of apCodex:
     panel.query.codexDirectory = directory
-  panel.rateLimits[provider] = AgentRateLimits()
   panel.nextRateRead = MonoTime()
   # Kept idle clients are signed in to the other account.
   for chat in panel.chats.toSeq():
@@ -2188,6 +2408,9 @@ proc startNewChat*(panel: KosmoAgentPanel, provider: AgentProvider) =
   ## and prompts queued here start after it finishes.
   if not panel.canStartChat():
     return
+  if panel.newChatProvider != provider:
+    panel.newChatProvider = provider
+    panel.syncProfiles()
   panel.composingNew = true
   panel.liveStatus = ""
   panel.sendFailed = false
@@ -2203,14 +2426,6 @@ proc startNewChat*(panel: KosmoAgentPanel, provider: AgentProvider) =
   let owner = panel.window()
   if owner of Window:
     discard Window(owner).makeFirstResponder(panel.composer.textView())
-
-proc newChatItem(panel: BackRef[KosmoAgentPanel], provider: AgentProvider): MenuItem =
-  let action = actionSelector(sig"kosmo.newAgentChat")
-  result = newMenuItem($provider, action)
-  result.validates = false
-  result.target = newActionTarget(action) do(sender: DynamicAgent):
-    if not panel.isNil:
-      panel{}.startNewChat(provider)
 
 proc recoverPrompt(panel: KosmoAgentPanel, chat: LiveChat, draft: Draft) =
   if chat.visible:
@@ -2298,9 +2513,10 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
     return
   live.pumping = false
   let provider = live.session.provider
-  if not update.rateLimits.isEmpty and live.directory == panel.profileDirectory(
-    provider
-  ) and panel.rateLimits[provider].merge(update.rateLimits):
+  if not update.rateLimits.isEmpty and
+      panel.rateLimits.mgetOrPut((provider, live.directory), AgentRateLimits()).merge(
+        update.rateLimits
+      ):
     panel.syncRateMeters()
   if not live.running:
     panel.backgroundProgress(live, update)
@@ -2326,7 +2542,7 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
     if update.done:
       if live.pendingAction == chatStop:
         live.pendingAction = chatPoll
-        live.pumping = true
+        live.pumping = live.runner.remote.isNil
         live.runner.sendPrompt(
           panel.chatQuery(live),
           live.session.key,
@@ -2445,6 +2661,120 @@ proc chatProgress(panel: KosmoAgentPanel, update: ChatUpdate) {.slot.} =
     panel.liveStatus = live.status
     panel.syncControls()
 
+proc connectionLost(panel: KosmoAgentPanel) =
+  let remote = panel.client.remote
+  remote.close()
+  panel.connectionStatus = remote.project.host & " · Disconnected"
+  panel.refreshButton.accessibilityLabel = "Reconnect via SSH"
+  panel.loading = false
+  panel.checking = false
+  panel.switchingChat = false
+  panel.refreshPending = false
+  panel.liveStatus = ""
+  panel.sendFailed = false
+  for chat in panel.chats:
+    if chat.steerDraft.text.len > 0:
+      panel.recoverPrompt(chat, move chat.steerDraft)
+  panel.pending.paused = panel.pending.prompts.len > 0
+  panel.syncPending()
+  for saved in panel.drafts.mvalues:
+    if saved.queue.prompts.len > 0:
+      saved.queue.paused = true
+  panel.chats.setLen(0)
+  panel.render()
+
+proc reconnect*(panel: KosmoAgentPanel) =
+  let remote = panel.client.remote
+  if panel.closed or remote.isNil or remote.mode != disconnected:
+    return
+  if panel.chats.len > 0:
+    panel.connectionLost()
+  remote.connect()
+  if remote.mode == disconnected:
+    panel.connectionLost()
+    return
+  panel.connectionStatus = remote.project.host & " · Connecting…"
+  panel.refreshButton.accessibilityLabel = "Refresh chats"
+  panel.loading = true
+  panel.switchingChat = true
+  panel.render()
+
+proc welcome(panel: KosmoAgentPanel, hello: RemoteWelcome) =
+  let remote = panel.client.remote
+  panel.connectionStatus =
+    remote.project.host & (if hello.persistent: " · Persistent" else: " · Direct")
+  panel.projectPath = hello.project
+  panel.query.project = hello.project
+  panel.query.codexDirectory = hello.directories[apCodex]
+  panel.query.claudeDirectory = hello.directories[apClaude]
+  panel.remoteProfiles = hello.profiles
+  if not panel.onRemoteReady.isNil:
+    let ready = move panel.onRemoteReady
+    ready()
+  panel.syncProfiles()
+  panel.chats.setLen(0)
+  for state in hello.chats:
+    let chat = LiveChat(
+      runner: AgentChatRunner(id: state.id, remote: remote),
+      session: state.session,
+      directory: state.directory,
+      prompt: state.prompt,
+      started: state.started,
+      settings: state.settings,
+      running: state.running,
+      background: state.background,
+      backgroundWork: state.backgroundWork,
+      approvals: state.approvals,
+      status: state.activity,
+      outputTokens: state.outputTokens,
+      promptCount: state.promptCount,
+      externalTurn: state.externalTurn,
+    )
+    panel.chats.add chat
+    if panel.query.selected.id.len == 0 and not panel.composingNew and panel.live.isNil and
+        panel.query.filter.includes(state.session.provider):
+      if state.session.id.len == 0:
+        panel.displayChat(state.session)
+        chat.visible = true
+      panel.query.selected = AgentSessionSummary(
+        provider: state.session.provider,
+        id: state.session.id,
+        title: state.session.title,
+      )
+  panel.catalogsRequested = {}
+  panel.catalogsLoaded = {}
+  panel.nextRateRead = MonoTime()
+  panel.menuDirty = true
+  if panel.composingNew:
+    panel.render()
+  panel.refresh()
+
+proc pollRemote(panel: KosmoAgentPanel) =
+  let remote = panel.client.remote
+  if remote.mode == disconnected:
+    if panel.loading or panel.checking or panel.chats.len > 0:
+      panel.connectionLost()
+    return
+  for event in remote.agentEvents():
+    case event.kind
+    of remoteHello:
+      panel.welcome(event.welcome)
+    of remoteListing:
+      panel.sessionsFinished(
+        event.project, event.sessions, event.session, event.generation
+      )
+      panel.requestCatalog()
+    of remoteCheck:
+      panel.transcriptsChecked(event.changed, event.generation)
+    of remoteLimits:
+      panel.rateLimitsRead(event.directory, event.limits)
+    of remoteCatalog:
+      panel.catalogChanged(event.provider, event.catalog)
+    of remoteUpdate:
+      panel.chatProgress(event.update)
+  if remote.mode == disconnected:
+    panel.connectionLost()
+
 proc openChat(panel: KosmoAgentPanel): LiveChat =
   ## Prepare the displayed chat's runner, kept from an earlier turn or new.
   ## Other chats keep running.
@@ -2454,9 +2784,10 @@ proc openChat(panel: KosmoAgentPanel): LiveChat =
       runner: panel.client.openChatRunner(),
       directory: panel.profileDirectory(panel.session.provider),
     )
-    connectThreaded(
-      result.runner.events, chatProgress, panel, KosmoAgentPanel.chatProgress()
-    )
+    if result.runner.remote.isNil:
+      connectThreaded(
+        result.runner.events, chatProgress, panel, KosmoAgentPanel.chatProgress()
+      )
     panel.chats.add result
   for chat in panel.chats:
     chat.visible = chat == result
@@ -2464,7 +2795,7 @@ proc openChat(panel: KosmoAgentPanel): LiveChat =
   result.started = getTime()
   result.lastUsed = getMonoTime()
   result.running = true
-  result.pumping = true
+  result.pumping = result.runner.remote.isNil
   result.stopping = false
   result.failed = false
   result.awaitingTranscript = false
@@ -2659,7 +2990,9 @@ proc chatMenuActions(
   result.add (cmaCopyResumeCommand, known)
   result.add (cmaCopyTranscriptPath, entry.path.len > 0)
   result.add (
-    cmaRevealTranscript, fileExists(entry.path) and workspace.supports(wfRevealFiles)
+    cmaRevealTranscript,
+    panel.client.remote.isNil and fileExists(entry.path) and
+      workspace.supports(wfRevealFiles),
   )
 
 proc performChatMenuAction*(
@@ -2691,7 +3024,7 @@ proc performChatMenuAction*(
   of cmaCopyId:
     result = generalPasteboard().replaceWithPlainText(entry.id)
   of cmaCopyResumeCommand:
-    result = generalPasteboard().replaceWithPlainText(entry.key.resumeCommand())
+    result = generalPasteboard().replaceWithPlainText(panel.resumeCommand(entry.key))
   of cmaCopyTranscriptPath:
     result = generalPasteboard().replaceWithPlainText(entry.path)
   of cmaRevealTranscript:
@@ -2733,6 +3066,8 @@ proc newKosmoAgentPanel*(
     codexDirectory = codexHome(),
     filter = afAll,
     programs: array[AgentProvider, string] = default(array[AgentProvider, string]),
+    remote = RemoteProject(),
+    remotePicker = AgentRemotePicker(),
 ): KosmoAgentPanel =
   ## Show the agent sessions recorded for `projectPath`. With `reads`
   ## disabled, the panel only displays sessions passed to `applySessions`.
@@ -2744,8 +3079,9 @@ proc newKosmoAgentPanel*(
         nil,
     ),
     composer: newTextEditor(richText = false),
-    newChatButton: newPopupMenuButton("+ New chat", newMenu("New chat")),
-    profileButton: newPopupMenuButton("Account", newMenu("Account")),
+    newChatButton: newButton("New"),
+    newChatProvider: (if filter == afClaude: apClaude else: apCodex),
+    profileButton: newPopupMenuButton("Agent", newMenu("Agent and profile")),
     fiveHourMeter: newRateMeter("kosmo.agent.limit.fiveHour"),
     weeklyMeter: newRateMeter("kosmo.agent.limit.weekly"),
     sendButton: newButton("Send"),
@@ -2756,7 +3092,7 @@ proc newKosmoAgentPanel*(
     priorityButton: newPopupMenuButton("Priority", newMenu("Codex priority")),
     catalogs: [fallbackCatalog(apClaude), fallbackCatalog(apCodex)],
     composerLabel: newLabel(),
-    pendingButton: newPopupMenuButton("Pending", newMenu("Pending prompts")),
+    pendingLabel: newLabel(),
     queueButton: newButton("Queue"),
     editButton: newButton("Edit"),
     removeButton: newButton("Remove"),
@@ -2772,6 +3108,7 @@ proc newKosmoAgentPanel*(
     refreshButton: newViewerRefreshButton("Refresh chats"),
     workingIndicator: newChatSpinner("kosmo.agent.working"),
     projectPath: projectPath,
+    remotePicker: remotePicker,
     loading: reads,
     switchingChat: reads,
     menuDirty: true,
@@ -2804,7 +3141,6 @@ proc newKosmoAgentPanel*(
   result.composerLabel.accessibilityIdentifier = "kosmo.agent.progress"
   result.newChatButton.accessibilityIdentifier = "kosmo.agent.new"
   result.profileButton.accessibilityIdentifier = "kosmo.agent.account"
-  result.profileButton.hidden = true
   result.newChatButton.accessibilityLabel = "New chat"
   result.newChatButton.toolTip = "New chat"
   result.sendButton.accessibilityIdentifier = "kosmo.agent.send"
@@ -2865,24 +3201,24 @@ proc newKosmoAgentPanel*(
   result.chatSplit.addPane(conversation, minSize = 360)
   for view in [View(result.chatFilter), result.chatList, result.olderButton]:
     result.historyPane.addSubview(view)
+  let delegate = AgentPanelDelegate(panel: weakPanel)
+  result.pendingTable = newPendingTable(delegate)
   for view in [
-    View(result.composer), result.composerLabel, result.sendButton,
-    result.pendingButton, result.queueButton, result.steerButton, result.editButton,
+    View(result.composer), result.composerLabel, result.sendButton, result.pendingLabel,
+    result.pendingTable, result.queueButton, result.steerButton, result.editButton,
     result.removeButton, result.resumeButton, result.modelButton, result.effortButton,
     result.accessButton, result.priorityButton, result.fiveHourMeter, result.weeklyMeter,
   ]:
     composerPane.addSubview(view)
   for view in [
     View(result.historyButton), result.filterButton, result.sessionButton,
-    result.newChatButton, result.profileButton, result.latestButton,
+    result.profileButton, result.newChatButton, result.latestButton,
     result.refreshButton, result.chatSplit,
   ]:
     result.addSubview(view)
   discard result.workingIndicator.withProtocol(StopIndicatorHitTesting)
   result.workingIndicator.addStyleClass("button-spinner")
   result.sendButton.addSubview(result.workingIndicator)
-  result.pendingButton.accessibilityIdentifier = "kosmo.agent.pending"
-  result.pendingButton.toolTip = "Select a pending prompt to edit or remove"
   result.queueButton.accessibilityIdentifier = "kosmo.agent.queue"
   result.queueButton.action = actionSelector(sig"kosmo.queuePrompt")
   result.queueButton.target = newActionTarget(result.queueButton.action, result) do(
@@ -2924,8 +3260,11 @@ proc newKosmoAgentPanel*(
       panel.pending.paused = false
       panel.syncPending()
       panel.sendNext()
-  for provider in AgentProvider:
-    discard result.newChatButton.menu().add(newChatItem(weakPanel, provider))
+  result.newChatButton.action = actionSelector(sig"kosmo.newAgentChat")
+  result.newChatButton.target = newActionTarget(result.newChatButton.action, result) do(
+    panel: KosmoAgentPanel, sender: DynamicAgent
+  ):
+    panel.startNewChat(panel.newChatProvider)
   result.sendButton.action = actionSelector(sig"kosmo.sendAgentMessage")
   result.sendButton.target = newActionTarget(result.sendButton.action) do(
     sender: DynamicAgent
@@ -2951,9 +3290,10 @@ proc newKosmoAgentPanel*(
   result.filterButton.accessibilityIdentifier = "kosmo.agent.filter"
   for choice in AgentFilter:
     discard result.filterButton.menu().add(newFilterItem(weakPanel, choice))
-  let linkDelegate = AgentLinkDelegate(panel: weakPanel)
-  discard linkDelegate.withProtocol(AgentLinks)
-  result.markdownView.textView().delegate = linkDelegate
+  discard delegate.withProtocol(AgentLinks)
+  discard delegate.withProtocol(AgentProfileMenu)
+  result.profileButton.menu().delegate = delegate
+  result.markdownView.textView().delegate = delegate
   result.search = newKosmoViewerSearch(result, "Agent session")
   result.markdownView.connect(markdownDidFinishParsing, result, parsingFinished)
   result.markdownView.textView().layoutManager().connect(
@@ -2990,6 +3330,12 @@ proc newKosmoAgentPanel*(
     panel.reloadCatalogs()
     panel.nextRateRead = MonoTime()
     panel.refresh()
+  if remote.host.len > 0:
+    result.client.remote = ProjectConnection(project: remote)
+    result.syncProfiles()
+    result.reconnect()
+    return
+  result.syncProfiles()
   result.applySessions(@[], AgentSession())
   if reads:
     result.client = initAgentSessionClient(programs)
@@ -3006,5 +3352,4 @@ proc newKosmoAgentPanel*(
     connectThreaded(
       events, sessionsFinished, result, KosmoAgentPanel.sessionsFinished()
     )
-    result.syncProfiles()
     result.refresh()

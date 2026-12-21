@@ -82,9 +82,7 @@ suite "Agent sessions":
     defer:
       panel.close()
     let button = panel.newChatButton
-    for (width, title) in [
-      (1000.0'f32, "+ New chat"), (340.0'f32, "+"), (1000.0'f32, "+ New chat")
-    ]:
+    for (width, title) in [(1000.0'f32, "New"), (340.0'f32, "+"), (1000.0'f32, "New")]:
       panel.frame = rect(0, 0, width, 560)
       panel.layoutSubtreeIfNeeded()
       let frame = button.frame()
@@ -92,14 +90,67 @@ suite "Agent sessions":
       check button.accessibilityLabel() == "New chat"
       check button.toolTip == "New chat"
       check button.superview() == panel
-      check panel.sessionButton.frame().maxX < frame.minX
+      check panel.sessionButton.frame().maxX < panel.profileButton.frame().minX
+      check panel.profileButton.frame().maxX < frame.minX
+      check panel.profileButton.frame().size.width > 0
       check frame.maxX < panel.refreshButton.frame().minX
       check frame.maxY < panel.chatSplit.frame().minY
       if not panel.latestButton.isHidden:
         check frame.maxX < panel.latestButton.frame().minX
-      require button.menu().len == 2
-      check button.menu()[ord(apClaude)].title() == $apClaude
-      check button.menu()[ord(apCodex)].title() == $apCodex
+    panel.selectProvider(afCodex)
+    var agents: set[AgentProvider]
+    for item in panel.profileButton.menu().items():
+      for provider in AgentProvider:
+        if item.title().startsWith($provider & " · "):
+          agents.incl provider
+    check agents == {apClaude, apCodex}
+
+  test "the agent menu refreshes SSH destinations without selecting a host":
+    let project = RemoteProject(host: "work", path: "~/My Project", direct: true)
+    var
+      choices = AgentDestinations(
+        hosts: @["work", "other"], recent: @[project], connected: @[project]
+      )
+      requests: seq[RemoteProject]
+      picker: AgentRemotePicker
+    picker.destinations = proc(): AgentDestinations =
+      choices
+    picker.select = proc(project: RemoteProject) =
+      requests.add project
+    picker.clearHistory = proc() =
+      choices.recent.setLen(0)
+    let panel = newKosmoAgentPanel("/work", reads = false, remotePicker = picker)
+    defer:
+      panel.close()
+    let menu = panel.profileButton.menu()
+    proc find(title: string): MenuItem =
+      for item in menu.items():
+        if item.title() == title:
+          return item
+
+    menu.open()
+    menu.update()
+    menu.close()
+    check requests.len == 0
+    require not find("SSH Hosts").isNil
+    require not find("Recent Remote Projects").isNil
+    let hosts = find("SSH Hosts").submenu()
+    let recent = find("Recent Remote Projects").submenu()
+    require hosts.len == 2 and recent.len == 3
+    check hosts[0].title() == "● work…"
+    check hosts[1].title() == "○ other…"
+    check recent[0].title() == "● work · ~/My Project"
+    require hosts[1].perform(panel)
+    require recent[0].perform(panel)
+    require find("Connect via SSH…").perform(panel)
+    check requests == @[RemoteProject(host: "other"), project, RemoteProject()]
+    require recent[2].perform(panel)
+    choices.hosts = @["new"]
+    menu.open()
+    menu.close()
+    check find("Recent Remote Projects").isNil
+    check find("SSH Hosts").submenu()[0].title() == "○ new…"
+    check requests.len == 3
 
   test "dragging the history split resizes the transcript and composer together":
     let
@@ -763,7 +814,7 @@ suite "Agent sessions":
     require panel.session.prompts[0].items.len == 3
     check panel.session.prompts[0].items[2].command.output == "done"
     check panel.session.prompts[0].items[2].command.input == "nim check"
-    check panel.pendingButton.menu().items().len == 1
+    check panel.pendingTable.rowCount == 1
 
   test "Codex chat renders visible messages and expands recorded commands inline":
     let dir = createTempDir("chat-reader-", "")
@@ -1043,7 +1094,14 @@ suite "Agent sessions":
     check panel.session.title == "Chat 0"
     check panel.olderButton.isHidden
     panel.refresh()
-    require panel.newChatButton.menu()[ord(apClaude)].perform(panel)
+    let selectedId = panel.session.id
+    for item in panel.profileButton.menu().items():
+      if item.title() == "Claude Code · " & dir.lastPathPart():
+        require item.perform(panel)
+        break
+    check panel.profileButton.title.startsWith("Claude Code · ")
+    check panel.session.id == selectedId
+    require panel.newChatButton.sendAction()
     require panel.waitForAgentSessions()
     check panel.session.id.len == 0
     check panel.session.provider == apClaude

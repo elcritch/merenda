@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Kosmo can run Claude Code and Codex [over SSH](docs/agent-sessions.md#chats-over-ssh)
+  on macOS and Linux. Remote chats use the host's profiles and can reconnect
+  to active turns and approvals. Direct mode is available when the host
+  cannot keep a persistent helper running. The agent menu lists SSH aliases
+  and recent remote projects without polling hosts.
+- Run `install_remote.sh` on macOS, Linux or FreeBSD to install
+  `kosmo-remote` from the matching release archive.
+- Windows releases now ship a single amd64 app archive and its debug symbols.
+
+- Drag queued messages in Kosmo to change their send order. Select a row
+  and click **Edit** to change its text or settings in the composer.
 - Kosmo runs several chats at once, each with its own client. A Codex chat
   can start while a Claude Code turn runs.
 - Codex subagents and background commands keep running after the turn that
@@ -10,9 +21,10 @@
 - Right-click a chat in Kosmo's history to open it, continue it in a
   terminal, stop its turn or background work, copy its ID, resume command or
   transcript path, or show its transcript in Finder.
-- An account menu switches Agent Sessions tabs between client folders such
-  as `~/.codex` and `~/.codex-personal`. Ring meters show the remaining
-  five-hour and weekly limits of the displayed client's account.
+- Choose Claude Code or Codex and a profile in the toolbar, then click
+  **New** to start a chat. Both agents are available regardless of the
+  history filter. Rings beside Send show the displayed account's remaining
+  five-hour and weekly limits.
   [Agent sessions](docs/agent-sessions.md#accounts)
 - NimKit progress indicators gain a ring style, `pisRing`, and a
   `progressColor` tint.

@@ -260,15 +260,35 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
     cacheDir = absolutePath("deps/.nimcache" / cacheName)
     binary = cacheDir / addFileExt(app.command, ExeExt)
   createDir(cacheDir)
-  var flags = @["c", "--hints:off", "--nimcache:" & cacheDir, "--out:" & binary]
+  var flags = @["c", "--hints:off"]
   if forRelease:
     flags.add "--opt:size"
+    when defined(macosx):
+      let arch = getEnv("MERENDA_MACOS_ARCH")
+      if arch.len > 0:
+        let cpu = (if arch == "x86_64": "amd64" else: arch)
+        flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
+    when defined(macosx) or defined(linux) or defined(freebsd):
+      if app.command == "kosmo":
+        # The SSH host only needs the standalone helper, without the GUI library.
+        var helperFlags = flags
+        when defined(freebsd):
+          # SSH hosts may have only the base system libraries.
+          helperFlags.add "-d:libbacktraceUseSystemLibs=false"
+        helperFlags.add [
+          "--nimcache:" & cacheDir & "-remote", "--out:" & (buildDir / "kosmo-remote")
+        ]
+        helperFlags.add ["--debugger:off", "apps/kosmo_remote/kosmo_remote.nim"]
+        run("nim", helperFlags)
+    if app.command == "kosmo" or not defined(freebsd):
+      flags.add "--debugger:native"
+    else:
+      flags.add "--debugger:off"
     if app.command == "kosmo":
       var version = getEnv("KOSMO_RELEASE_VERSION", "0.0.0")
       version.removePrefix('v')
       let revision = getEnv("GITHUB_SHA")
       flags.add [
-        "--debugger:native",
         "--lineTrace:off",
         "--stackTrace:off",
         "-d:nimStackTraceOverride",
@@ -276,19 +296,11 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
         "-d:KosmoVersion=" & version,
         "-d:KosmoGitHashOverride=" & revision[0 ..< min(revision.len, 12)],
       ]
-    else:
-      flags.add "--debugger:off"
-    when defined(macosx):
-      let arch = getEnv("MERENDA_MACOS_ARCH")
-      if arch.len > 0:
-        let cpu = (if arch == "x86_64": "amd64" else: arch)
-        flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
     when defined(windows):
       # MinGW's C++ linker can switch back to a dynamic pthread runtime after
       # -static-libstdc++. Keep all compiler runtimes static for release builds.
       flags.add "--passL:-static"
-      if getEnv("KOSMO_WINDOWS_RENDERER") == "software":
-        flags.add "-d:merenda.softwareRenderer"
+  flags.add ["--nimcache:" & cacheDir, "--out:" & binary]
   var library: string
   let builtLibrary = buildDir.parentDir / nimkitLibraryName
   when defined(macosx):

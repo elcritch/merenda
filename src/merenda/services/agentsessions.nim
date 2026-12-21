@@ -1,7 +1,10 @@
-## Local Claude Code and Codex sessions, independent of Kosmo and NimKit.
-## Use the synchronous readers for offline parsing. Interactive clients connect
-## to the signals on `events` and leave file and process I/O to the pool.
-import std/[atomics, os, times]
+## Claude Code and Codex sessions, independent of Kosmo and NimKit.
+## Local clients deliver worker signals. Remote clients send requests to
+## the same workers on an SSH host and consume responses via agentEvents.
+import std/[atomics, json, jsonutils, os, times]
+import ./remote/projects
+import ./agentsessions/remoteprotocol
+export projects, remoteprotocol
 import sigils/[core, threadProxies, threads]
 import threading/smartptrs
 import ../foundation/backgroundworkers
@@ -32,6 +35,7 @@ type
     local: LocalTurn
 
   AgentSessionClient* = object
+    remote*: ProjectConnection
     events*: AgentProxy[SessionWorker]
     catalogs*: AgentProxy[CatalogWorker]
     control: SharedPtr[AgentRequestControl]
@@ -40,6 +44,7 @@ type
 
   AgentChatRunner* = object
     ## Run turns of one conversation. Open one per chat that sends prompts.
+    remote*: ProjectConnection
     events*: AgentProxy[ChatWorker]
     id*: int ## Copied to `ChatUpdate.runner` so one receiver can serve many.
     programs: array[AgentProvider, string]
@@ -225,6 +230,8 @@ proc initAgentSessionClient*(
   connectThreaded(result.catalogs, readRateLimits, result.catalogs, readRateLimits)
 
 func isOpen*(client: AgentSessionClient): bool =
+  if not client.remote.isNil:
+    return client.remote.mode in {persistent, direct}
   not client.events.isNil
 
 proc isCurrent*(client: AgentSessionClient, generation: uint64): bool =
@@ -246,6 +253,13 @@ proc requestControl(client: var AgentSessionClient): SharedPtr[AgentRequestContr
 proc requestSessions*(client: var AgentSessionClient, query: SessionQuery) =
   ## Supersede any pending read and return the selected chat via sessionsFinished.
   client.cancelReads()
+  if not client.remote.isNil:
+    client.remote.send(
+      %*{
+        "method": "agents.list", "query": toJson(query), "generation": client.generation
+      }
+    )
+    return
   let control = client.requestControl()
   emit client.events.readSessions(query, client.generation, control)
 
@@ -254,6 +268,15 @@ proc checkForChanges*(
 ) =
   ## Compare against the last accepted sessionsFinished listing. Cancelling
   ## outstanding requests can advance the client generation independently.
+  if not client.remote.isNil:
+    client.remote.send(
+      %*{
+        "method": "agents.check",
+        "query": toJson(query),
+        "generation": client.generation,
+      }
+    )
+    return
   let control = client.requestControl()
   emit client.events.checkTranscripts(
     query, listingGeneration, client.generation, control
@@ -270,7 +293,7 @@ proc recordTurn*(
   ## Keep a finished runner turn's diff, the final `ChatUpdate.diff`, so
   ## that later transcript reads still show it. `prompt` and the times
   ## identify ACP turns in the transcript.
-  if client.isOpen() and chat.id.len > 0 and turnId.len > 0:
+  if client.remote.isNil and client.isOpen() and chat.id.len > 0 and turnId.len > 0:
     emit client.events.recordTurn(chat, turnId, diff, prompt, started, finished)
 
 var nextChatRunner: int
@@ -278,6 +301,9 @@ var nextChatRunner: int
 proc openChatRunner*(client: AgentSessionClient): AgentChatRunner =
   ## Start a runner for one conversation on the shared worker pool. Connect
   ## to `chatProgress` on `events` before sending requests.
+  if not client.remote.isNil:
+    inc client.remote.lastHandle
+    return AgentChatRunner(id: client.remote.lastHandle, remote: client.remote)
   inc nextChatRunner
   var worker = ChatWorker(id: nextChatRunner)
   result.id = nextChatRunner
@@ -286,7 +312,7 @@ proc openChatRunner*(client: AgentSessionClient): AgentChatRunner =
   connectThreaded(result.events, driveChat, result.events, driveChat)
 
 func isOpen*(runner: AgentChatRunner): bool =
-  not runner.events.isNil
+  not runner.remote.isNil or not runner.events.isNil
 
 proc sendPrompt*(
     runner: AgentChatRunner,
@@ -301,6 +327,21 @@ proc sendPrompt*(
   ## An empty session ID starts a new conversation with the selected provider
   ## in the query's project. A continued chat runs in `cwd`, the directory it
   ## was started in, while that still exists.
+  if not runner.remote.isNil:
+    runner.remote.send(
+      %*{
+        "method": "agents.send",
+        "id": runner.id,
+        "query": toJson(query),
+        "session": toJson(session),
+        "prompt": prompt,
+        "action": ord(action),
+        "turn": turnId,
+        "settings": toJson(settings),
+        "cwd": cwd,
+      }
+    )
+    return
   let request = ChatRequest(
     action: action,
     external: action != chatStart,
@@ -327,6 +368,19 @@ proc pollChat*(
   ## Request the next bounded pass after receiving chatProgress. Use
   ## `chatApprove` to answer `approval`, an ID from `ChatUpdate.approvals`.
   ## Keep polling while `ChatUpdate.background` is set.
+  if not runner.remote.isNil:
+    if action != chatPoll:
+      runner.remote.send(
+        %*{
+          "method": "agents.control",
+          "id": runner.id,
+          "action": ord(action),
+          "prompt": prompt,
+          "approval": approval,
+          "decision": ord(decision),
+        }
+      )
+    return
   emit runner.events.driveChat(
     ChatRequest(action: action, prompt: prompt, approval: approval, decision: decision)
   )
@@ -337,6 +391,9 @@ proc close*(runner: var AgentChatRunner) =
   if not runner.isOpen():
     return
   runner.pollChat(chatClose)
+  if not runner.remote.isNil:
+    runner.remote = nil
+    return
   runner.events.disconnect(driveChat, runner.events)
   runner.events = nil
 
@@ -345,6 +402,11 @@ proc requestCatalog*(
 ) =
   ## Ask the installed client for its models and defaults. The result arrives
   ## through `catalogChanged` on `client.catalogs`.
+  if not client.remote.isNil:
+    client.remote.send(
+      %*{"method": "agents.catalog", "provider": ord(provider), "query": toJson(query)}
+    )
+    return
   emit client.catalogs.loadCatalog(
     provider,
     client.programs[provider],
@@ -356,9 +418,15 @@ proc requestRateLimits*(client: AgentSessionClient, codexDirectory: string) =
   ## Read the capacity Codex last recorded in its rollouts. The result arrives
   ## through `rateLimitsRead` on `client.catalogs`. Claude Code reports its
   ## capacity only during a turn, through `ChatUpdate.rateLimits`.
+  if not client.remote.isNil:
+    client.remote.send(%*{"method": "agents.limits", "directory": codexDirectory})
+    return
   emit client.catalogs.readRateLimits(codexDirectory)
 
 proc close*(client: var AgentSessionClient) =
+  if not client.remote.isNil:
+    client.remote.close()
+    return
   if not client.isOpen():
     return
   client.cancelReads()
