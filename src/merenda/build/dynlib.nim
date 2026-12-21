@@ -32,6 +32,8 @@ proc buildNimkitDynlib*() =
     args.add "-d:merenda.softwareRenderer"
   when defined(merenda.bindingsOnly):
     args.add "-d:merenda.bindingsOnly"
+  when defined(merenda.nimkitDebugInfo):
+    args.add "-d:merenda.nimkitDebugInfo"
   args.addDownloadFlags()
   when terminalEnabled:
     args.add "-d:features.merenda.terminal"
@@ -66,9 +68,14 @@ when isMainModule:
   # Binny matches the Nim C backend's names when it promotes archive symbols.
   # Register Sigils declarations here so Merenda controls the Binny revision.
   config.nimArgs = @[
-    "--mm:arc", "--exceptions:goto", "-d:useMalloc", "--mangle:nim", "--debugger:off",
+    "--mm:arc", "--exceptions:goto", "-d:useMalloc", "--mangle:nim",
     "-d:features.sigils.binny",
   ]
+  # Release archives ship native debug info separately for crash reports.
+  when defined(merenda.nimkitDebugInfo):
+    config.nimArgs.add "--debugger:native"
+  else:
+    config.nimArgs.add "--debugger:off"
   for path in querySettingSeq(MultipleValueSetting.searchPaths):
     config.nimArgs.add "--path:" & path
   when defined(merenda.devControl):
