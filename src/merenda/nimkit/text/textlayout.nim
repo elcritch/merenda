@@ -2,7 +2,7 @@ import std/[algorithm, hashes, isolation, options, sets, unicode]
 
 import sigils/[core, threads]
 from thetos/box import Box, isEmpty, unsafeGet
-import sigils/smartptrs
+import thetos/sharedptr
 
 import figdraw except Hash, TextCaretPosition, parseSomePaint
 

@@ -1,7 +1,7 @@
 import
   std/[atomics, deques, isolation, locks, math, options, os, strutils, tables, times]
 
-import sigils/smartptrs
+import thetos/sharedptr
 import sigils/rchannels
 import pkg/chronicles
 import pkg/vmath

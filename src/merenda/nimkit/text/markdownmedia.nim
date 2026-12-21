@@ -4,7 +4,7 @@ import std/[isolation, math]
 from pkg/pixie import Image, resize
 from figdraw import readPixieImage
 from figdraw/svgs/svgimages import PreparedSvgMtsdfResource, prepareSvgMtsdfResource
-import sigils/smartptrs
+import thetos/sharedptr
 import sigils/[core, threadProxies, threads]
 
 import ../../foundation/backgroundworkers

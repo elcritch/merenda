@@ -7,7 +7,7 @@ import
 
 import faststreams/inputs
 import sigils/[core, threads]
-import sigils/smartptrs
+import thetos/sharedptr
 import ../git/processes
 import ../textsearch
 

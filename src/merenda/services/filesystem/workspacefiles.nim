@@ -2,7 +2,7 @@
 
 import std/[algorithm, isolation, monotimes, os, sets, strutils, times]
 import sigils/[core, threadProxies, threads]
-import sigils/smartptrs
+import thetos/sharedptr
 import ../../foundation/backgroundworkers
 import ../git/processes
 import ./[listings, workspacewatch]

@@ -1,7 +1,7 @@
 ## Yoggy's documentation browser: search on the left, the page on the right.
 
 import std/[algorithm, atomics, os, sequtils, strutils, unicode]
-import threading/smartptrs
+import thetos/sharedptr
 
 import sigils/[core, threadProxies, threads]
 

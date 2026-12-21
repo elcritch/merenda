@@ -23,7 +23,7 @@ from figdraw/extras/systemfonttypes import initSystemTypeface
 from figdraw/common/fonttypes import FontVariation
 from figdraw/common/typefaceinfos import parseTypefaceInfo
 from pkg/vmath import x, y
-import sigils/smartptrs
+import thetos/sharedptr
 
 import sigils/[core, threadProxies, threads]
 from sigils/scheduledselectors import ScheduledSend, cancel, sendAfter

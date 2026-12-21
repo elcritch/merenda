@@ -32,7 +32,7 @@
 ## The Atlas `mermaid` feature enables native diagrams in articles.
 
 import std/[atomics, sets, sugar, tables, times, unicode, xmltree]
-import threading/smartptrs
+import thetos/sharedptr
 
 import sigils/[core, reactive, threadProxies, threads]
 
