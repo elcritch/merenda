@@ -1,4 +1,4 @@
-## Compile-time embedded Matter grammar archives shared by NimKit and Kosmo.
+## Compile-time embedded Matter grammar archives.
 ##
 ## Applications can use the bundled grammars without locating Matter's package
 ## data at runtime. Archive validation and extraction live here so each consumer

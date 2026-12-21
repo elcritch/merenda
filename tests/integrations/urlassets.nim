@@ -55,7 +55,7 @@ proc responseBody(state: ptr TestServerState): string =
   of 2:
     readFile(TestImagePath)
   of 3:
-    readFile(RepositoryRoot / "data" / "kosmo.ico")
+    readFile(RepositoryRoot / "apps" / "fixpoint" / "fixpoint.ico")
   else:
     TestBody
 

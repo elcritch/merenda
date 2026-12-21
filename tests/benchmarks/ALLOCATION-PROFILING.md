@@ -50,7 +50,7 @@ totals, are in [text-edit-allocations-2026-11-06.json](results/text-edit-allocat
 Earlier intermediate-implementation measurements are labeled separately in
 [textundo-allocations-2026-11-06.json](results/textundo-allocations-2026-11-06.json).
 
-For the Kosmo preview gate, compile `kosmomarkdownrefreshmemory.nim` in each
+For the Kosmo preview gate, compile [`kosmomarkdownrefreshmemory.nim`](https://github.com/elcritch/kosmo/blob/main/tests/benchmarks/kosmomarkdownrefreshmemory.nim) in each
 checkout and run `capture_allocations.py preview /tmp/preview-probe
 /tmp/preview-graph 20`. Repeat with zero refreshes to distinguish initial
 preview setup from refresh work. Its large whitespace-only tail keeps rendered
@@ -68,7 +68,7 @@ checked for identical output. The matched source revisions, build commands,
 five case pairs and stack totals are in
 [text-smart-insertion-allocations-2026-11-06.json](results/text-smart-insertion-allocations-2026-11-06.json).
 
-The separate `matterhandoffmemory.nim` fixture measures an 8 MiB oversized
+The separate [`matterhandoffmemory.nim`](https://github.com/elcritch/kosmo/blob/main/tests/benchmarks/matterhandoffmemory.nim) fixture measures an 8 MiB oversized
 line submitted to a standalone Matter worker, retaining one source fixture in
 both versions. Build each variant with Nim IC release/ARC and identical
 dependencies, then run each binary with `8388608` in alternating fresh
@@ -107,14 +107,14 @@ For example, capture a fresh graph with `capture_allocations.py owner
 
 `markdownembeddedmemory.nim` measures the same quoted and overflowing content
 and viewport roundtrip in fresh processes, waiting for observable main and
-child layout work. `markdownpreviewcachememory.nim` compares three Kosmo
+child layout work. [`markdownpreviewcachememory.nim`](https://github.com/elcritch/kosmo/blob/main/tests/benchmarks/markdownpreviewcachememory.nim) compares three Kosmo
 previews with a nonempty isolated installed grammar; build the changed variant
 with `-d:previewBudget -d:markdownPreviewProbe` to select a zero-byte soft
 budget and assert one retained active view. Capture a graph with
 `capture_allocations.py cache /tmp/merenda-cache-after /tmp/cache-after`.
 The budget is an estimated retained-payload policy, not an RSS or native-memory
 cap. Source revisions, build commands, checkpoints, raw paired samples and
-limitations are in [Markdown sharing memory evidence](results/markdown-sharing-memory-2026-11-07.json).
+limitations are in [Markdown sharing memory evidence](https://github.com/elcritch/kosmo/blob/main/tests/benchmarks/results/markdown-sharing-memory-2026-11-07.json).
 
 For the embedded RSS investigation, `markdownembeddedtrace.nim` adds an
 optional checkpoint pause to the same workload, and

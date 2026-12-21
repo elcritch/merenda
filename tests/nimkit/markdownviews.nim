@@ -654,7 +654,7 @@ sibling body
     check viewers == 4
     check nativeLabels == 4
 
-  when defined(features.merenda.mermaid) or defined(features.merenda.kosmo):
+  when defined(features.merenda.mermaid):
     test "Mermaid fences draw native SVG text and unsupported fences keep their source":
       let view = newMarkdownView(
         "Before\n\n```mermaid\nflowchart LR\n" &

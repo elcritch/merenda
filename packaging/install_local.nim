@@ -1,6 +1,6 @@
 ## Build and install a Merenda desktop app for the current user.
 
-import std/[os, osproc, sequtils, strutils, tempfiles]
+import std/[os, osproc, strutils, tempfiles]
 
 when defined(linux) or defined(bsd) or defined(windows):
   import std/sha1
@@ -29,14 +29,6 @@ const apps = [
     icon: "apps/yoggy/yoggy-icon.png",
     features: "yoggy",
     categories: "Development;Documentation;",
-  ),
-  InstallApp(
-    command: "kosmo",
-    name: "Kosmo",
-    source: "src/merenda/kosmo/kosmo.nim",
-    icon: "data/kosmo-icon.png",
-    features: "kosmo,chronos",
-    categories: "Development;TextEditor;",
   ),
 ]
 
@@ -245,10 +237,6 @@ Write-Output ('Installed ' + $link)
 
 proc build(app: InstallApp, buildDir: string, forRelease = false) =
   echo "Building ", app.name
-  when defined(macosx):
-    if app.command == "kosmo" and not forRelease:
-      run("bash", ["packaging/macos/install-local.sh", "build", "--nimkit-dynlib"])
-      return
 
   createDir(buildDir)
   let
@@ -268,34 +256,10 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
       if arch.len > 0:
         let cpu = (if arch == "x86_64": "amd64" else: arch)
         flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
-    when defined(macosx) or defined(linux) or defined(freebsd):
-      if app.command == "kosmo":
-        # The SSH host only needs the standalone helper, without the GUI library.
-        var helperFlags = flags
-        when defined(freebsd):
-          # SSH hosts may have only the base system libraries.
-          helperFlags.add "-d:libbacktraceUseSystemLibs=false"
-        helperFlags.add [
-          "--nimcache:" & cacheDir & "-remote", "--out:" & (buildDir / "kosmo-remote")
-        ]
-        helperFlags.add ["--debugger:off", "apps/kosmo_remote/kosmo_remote.nim"]
-        run("nim", helperFlags)
-    if app.command == "kosmo" or not defined(freebsd):
+    when not defined(freebsd):
       flags.add "--debugger:native"
     else:
       flags.add "--debugger:off"
-    if app.command == "kosmo":
-      var version = getEnv("KOSMO_RELEASE_VERSION", "0.0.0")
-      version.removePrefix('v')
-      let revision = getEnv("GITHUB_SHA")
-      flags.add [
-        "--lineTrace:off",
-        "--stackTrace:off",
-        "-d:nimStackTraceOverride",
-        "-d:moe.embedded",
-        "-d:KosmoVersion=" & version,
-        "-d:KosmoGitHashOverride=" & revision[0 ..< min(revision.len, 12)],
-      ]
     when defined(windows):
       # MinGW's C++ linker can switch back to a dynamic pthread runtime after
       # -static-libstdc++. Keep all compiler runtimes static for release builds.
@@ -330,24 +294,10 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
   run("nim", flags)
 
   when defined(macosx):
-    if app.command == "kosmo":
-      # The release workflow packages Kosmo's plist, debugger symbols and entitlements.
-      moveFile(binary, buildDir / app.command)
-    else:
-      buildMacBundle(app, binary, buildDir, library)
+    buildMacBundle(app, binary, buildDir, library)
   elif defined(linux) or defined(bsd) or defined(windows):
     when defined(linux) or defined(bsd):
       copyFile(app.icon, buildDir / app.icon.extractFilename)
-    if app.command == "kosmo":
-      let docs =
-        if forRelease:
-          buildDir
-        else:
-          buildDir / "notices"
-      createDir(docs / "text-library-licenses")
-      copyFile("data/FONT-LICENSES.md", docs / "FONT-LICENSES.md")
-      copyDir("data/font-licenses", docs / "font-licenses")
-      copyFile("deps/harfnim/LICENSE", docs / "text-library-licenses" / "harfnim.txt")
     let builtBinary = buildDir / binary.extractFilename
     moveFile(binary, builtBinary)
     if library.len > 0 and not forRelease:
@@ -362,10 +312,7 @@ proc install(app: InstallApp, buildDir: string) =
     let builtBundle = buildDir / (app.name & ".app")
     if not dirExists(builtBundle):
       raise newException(IOError, "missing " & builtBundle & "; " & buildFirst)
-    if app.command == "kosmo":
-      run("bash", ["packaging/macos/install-local.sh", "install"])
-    else:
-      installMacBundle(app, builtBundle)
+    installMacBundle(app, builtBundle)
   elif defined(linux) or defined(bsd) or defined(windows):
     let
       binary = buildDir / addFileExt(app.command, ExeExt)
@@ -390,16 +337,6 @@ proc install(app: InstallApp, buildDir: string) =
         installDirectory(app.command.toUpperAscii() & "_INSTALL_DIR", defaultDir)
       installed = installDir / binary.extractFilename
       installedLibrary = installDir / libraryName
-    if app.command == "kosmo":
-      let builtDocs = buildDir / "notices"
-      let docs =
-        installDirectory("KOSMO_DOC_DIR", installDataDirectory() / "doc" / app.command)
-      replaceFile(builtDocs / "FONT-LICENSES.md", docs / "FONT-LICENSES.md")
-      copyDir(builtDocs / "font-licenses", docs / "font-licenses")
-      replaceFile(
-        builtDocs / "text-library-licenses" / "harfnim.txt",
-        docs / "text-library-licenses" / "harfnim.txt",
-      )
     if not fileExists(installedLibrary):
       replaceFile(library, installedLibrary)
     replaceFile(binary, installed)
@@ -455,7 +392,7 @@ proc buildApps(selected: openArray[InstallApp], buildRoot: string, skipAtlas: bo
   if not skipAtlas:
     installDependencies(selected)
 
-  if buildRoot.needsNimkitBuild(selected.anyIt(it.command == "kosmo")):
+  if buildRoot.needsNimkitBuild(needsTerminal = false):
     echo "Building the NimKit shared library"
     run("nim", ["buildDynlib"])
   for app in selected:
@@ -513,7 +450,7 @@ when isMainModule:
         quit(QuitSuccess)
     quit("Unknown release app: " & paramStr(2), QuitFailure)
   const usage =
-    "Usage: install_local build|install fixpoint|yoggy|kosmo [...] [--skip-atlas]" &
+    "Usage: install_local build|install fixpoint|yoggy [...] [--skip-atlas]" &
     " [--skip-build (install only)]"
   if paramCount() < 2 or paramStr(1) notin ["build", "install"]:
     quit(usage, QuitFailure)
@@ -539,9 +476,7 @@ when isMainModule:
           names.add name
           break
       if name notin names:
-        quit(
-          "Unknown app: " & name & ". Choose fixpoint, yoggy, or kosmo.", QuitFailure
-        )
+        quit("Unknown app: " & name & ". Choose fixpoint or yoggy.", QuitFailure)
   if selected.len == 0:
     quit(usage, QuitFailure)
   try:

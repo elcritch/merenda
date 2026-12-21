@@ -101,7 +101,7 @@ proc workingDiff*(before: WorkingSnapshot): string =
         paths.incl path
     if paths.len == 0 or paths.len > 128:
       return
-    let stage = createTempDir("kosmo-turn-", "")
+    let stage = createTempDir("merenda-diff-", "")
     defer:
       removeDir(stage)
     createDir(stage / "a")

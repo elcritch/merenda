@@ -91,7 +91,7 @@ proc nativeWatchesReady(watch: WorkspaceWatch): bool =
           failedDirectories.add dmonInst.watches[index].rootDirUnmod
     if failedDirectories.len > 0:
       watch.fallback = true
-      warn "Kosmo workspace watcher using periodic fallback after FSEvents startup failure",
+      warn "Workspace watcher using periodic fallback after FSEvents startup failure",
         roots = watch.roots, paths = failedDirectories
   watch.nativeReady = true
   result = true
@@ -382,7 +382,7 @@ proc setRoots*(
   for id in watch.handles.values:
     watch.watches.add id
   if watch.fallback and (not wasFallback or coverageChanged):
-    warn "Kosmo workspace watcher using periodic fallback",
+    warn "Workspace watcher using periodic fallback",
       roots = watch.roots,
       reasons = reasons,
       paths = unwatchedDirectories,
@@ -391,7 +391,7 @@ proc setRoots*(
       activeNativeWatches = dmonInst.numWatches,
       nativeWatchLimit = dmonInst.watches.len
   elif wasFallback and not watch.fallback:
-    info "Kosmo workspace watcher registered all native paths", roots = watch.roots
+    info "Workspace watcher registered all native paths", roots = watch.roots
   if coverageChanged or registrationsChanged:
     withLock inboxLock:
       inbox[watch.token] = WorkspaceChanges(rescan: true)

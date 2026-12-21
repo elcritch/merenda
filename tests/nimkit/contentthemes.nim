@@ -39,7 +39,7 @@ suite "NimKit content themes":
     check editor.theme().foreground[stcKeyword] == palette.keyword.toColor()
     check reader.markdownStyle().syntaxTokenColors[stcKeyword] ==
       palette.keyword.toColor()
-    when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
+    when defined(features.merenda.terminal):
       let terminal = newTerminalView()
       defer:
         terminal.close()

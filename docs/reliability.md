@@ -6,7 +6,7 @@ Live terminal processes and native window lifecycles run in `tests/tintegrations
 
 ## Repeated resource lifetimes
 
-`tests/integrations/resourcelifetimes.nim` warms the application infrastructure,
+[Kosmo’s integration runner](https://github.com/elcritch/kosmo/blob/main/tests/integrations/resourcelifetimes.nim) warms the application infrastructure,
 then repeats six cycles of two Kosmo windows, five live terminals, Git queries,
 workspace refreshes, and Markdown parsing/layout. Every cycle closes the manager,
 pumps the owning application loop, and waits for children and descriptors to
@@ -118,11 +118,9 @@ example `nim -d:ssl buildDynlib`.
 Without Merenda's `chronos` feature, NimKit's background timers use Sigils'
 `std/selectors` scheduler. Applications can use this scheduler alongside
 Terminex's Chronos worker. Enable `--feature:terminal` for the interactive
-`TerminalView`, or `--feature:kosmo` for Kosmo's terminal and editor. Both
-features install Chronos for terminal I/O and keep the default selectors timer
-scheduler and stdlib downloads. Kosmo also uses Chronos through its embedded
-Moe editor. The documented `--features:kosmo,chronos` build selects Chronos for
-downloads, timers, and terminal I/O.
+`TerminalView`. This installs Chronos for terminal I/O and keeps the default
+selectors timer scheduler and stdlib downloads. Use `--features:terminal,chronos`
+to select Chronos for downloads, timers and terminal I/O.
 
 The base package exposes Terminex's terminal parser, screen buffer, and
 synchronous sessions through `merenda/nimkit/terminal`.

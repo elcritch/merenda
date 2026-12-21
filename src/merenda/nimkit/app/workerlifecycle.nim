@@ -3,14 +3,12 @@
 from ../../foundation/backgroundworkers import
   registerBackgroundWorkerShutdownHook, shutdownBackgroundWorkers
 
-when not defined(ios) and
-    (defined(features.merenda.terminal) or defined(features.merenda.kosmo)):
+when not defined(ios) and defined(features.merenda.terminal):
   from terminex/workerthreads import shutdownTerminalWorkers
 
 proc shutdownNimkitBackgroundWorkers*() {.noconv.} =
   ## Stop the terminal dispatcher before joining the Foundation workers.
-  when not defined(ios) and
-      (defined(features.merenda.terminal) or defined(features.merenda.kosmo)):
+  when not defined(ios) and defined(features.merenda.terminal):
     registerBackgroundWorkerShutdownHook(shutdownTerminalWorkers)
   shutdownBackgroundWorkers()
 

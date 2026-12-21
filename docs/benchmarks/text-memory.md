@@ -36,7 +36,7 @@ Each row compares a separate change at its own checkpoint.
 | SynEdit, tokenize 8 MiB of spaces | 8.2 MB → 8.2 MB | 16.2 MB → 8.2 MB | 17.6 MB → 9.6 MB |
 | 2,000-row table, compact table cells → compact builder styles | 1.59M → 1.59M | 28.9 MB → 13.7 MB | 276.3 MB → 227.7 MB |
 
-The [Markdown sharing probe](../../tests/benchmarks/results/markdown-sharing-memory-2026-11-07.json)
+The [Markdown sharing probe](https://github.com/elcritch/kosmo/blob/main/tests/benchmarks/results/markdown-sharing-memory-2026-11-07.json)
 measured two 2,883,958-byte structures before rendering or highlighting.
 Median live heap fell from 103,391,168 to 83,827,616 bytes. In a separate
 three-document Kosmo run, setting the soft budget to zero kept only the active

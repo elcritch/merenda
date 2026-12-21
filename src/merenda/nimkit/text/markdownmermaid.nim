@@ -1,7 +1,6 @@
 ## Native Mermaid rendering for Markdown views.
 
-const MarkdownMermaidEnabled* =
-  defined(features.merenda.mermaid) or defined(features.merenda.kosmo)
+const MarkdownMermaidEnabled* = defined(features.merenda.mermaid)
 
 when MarkdownMermaidEnabled:
   import std/[locks, strutils, tables]

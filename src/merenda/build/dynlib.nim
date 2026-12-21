@@ -7,8 +7,7 @@ const
   nimkitDynlibDir* = merendaRoot / "build"
   nimkitBindingsDir* = nimkitDynlibDir / "libmerenda_nimkit_bindings"
   urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
-  terminalEnabled =
-    defined(features.merenda.terminal) or defined(features.merenda.kosmo)
+  terminalEnabled = defined(features.merenda.terminal)
 
 proc addDownloadFlags(args: var seq[string]) =
   when defined(features.merenda.chronos):

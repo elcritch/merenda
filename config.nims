@@ -1,7 +1,7 @@
 when (NimMajor, NimMinor, NimPatch) < (2, 4, 4):
   if getCommand() in [
-    "build_apps", "install_apps", "build_fixpoint", "build_yoggy", "build_kosmo",
-    "install_fixpoint", "install_yoggy", "install_kosmo",
+    "build_apps", "install_apps", "build_fixpoint", "build_yoggy",
+    "install_fixpoint", "install_yoggy",
   ]:
     quit "Merenda app tasks require Nim 2.4.4 or later. Found Nim " & NimVersion & "."
 
@@ -70,10 +70,6 @@ when not defined(ios) and not defined(figdrawTextBackend):
     switch("define", "figdrawTextBackend=harfbuzzy")
   else:
     switch("define", "figdrawTextBackend=harfnim")
-
-when defined(features.merenda.kosmo):
-  switch("define", "moe.embedded")
-  switch("define", "features.moe.matter")
 
 import std/strutils
 import std/os
@@ -206,17 +202,11 @@ task build_fixpoint, "build Fixpoint in build/fixpoint":
 task build_yoggy, "build Yoggy in build/yoggy":
   localAppTask("build", " yoggy")
 
-task build_kosmo, "build Kosmo in build/kosmo":
-  localAppTask("build", " kosmo")
-
 task install_fixpoint, "build and install Fixpoint for the current user":
   localAppTask("install", " fixpoint")
 
 task install_yoggy, "build and install Yoggy for the current user":
   localAppTask("install", " yoggy")
-
-task install_kosmo, "build and install Kosmo for the current user":
-  localAppTask("install", " kosmo")
 
 when defined(nimkitTerminalTrace):
   switch("define", "terminexTrace")

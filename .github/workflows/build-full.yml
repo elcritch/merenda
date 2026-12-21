@@ -49,7 +49,7 @@ jobs:
         bash .github/scripts/install-atlas.sh
 
     - name: Install dependencies
-      run: bash .github/scripts/install-deps.sh -tu --features:kosmo
+      run: bash .github/scripts/install-deps.sh -tu --features:terminal,mermaid
 
     - name: Build NimKit shared library
       run: nim buildDynlib
@@ -64,12 +64,6 @@ jobs:
         atlas-run tests --nimcache:deps/.nimcache/ --backend:c --compile-only --compiler-output \
           examples/controls_showcase.nim -- -d:merenda.nimkitDynlib
 
-    - name: Build and run Kosmo against the shared library
-      run: |
-        nim c --nimcache:deps/.nimcache/ -d:merenda.nimkitDynlib \
-          --out:build/kosmo-dynlib src/merenda/kosmo/kosmo.nim
-        build/kosmo-dynlib --version
-
   tests:
     name: ${{ matrix.suite }} (${{ matrix.os }}, ${{ matrix.nimversion }}, ${{ matrix.display }})
     runs-on: ${{ matrix.os }}
@@ -83,19 +77,13 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          # Both suites temporarily skip macOS on Apple silicon and Intel.
+          # Temporarily skip macOS on Apple silicon and Intel.
           - suite: tests
             os: ubuntu-26.04
             nimversion: '2.2.12'
             display: x11
             nimargs: '-- --opt:none -d:ssl'
-            features: kosmo,nifDemo
-          - suite: Kosmo tests
-            os: ubuntu-26.04
-            nimversion: '2.2.12'
-            display: x11
-            nimargs: ''
-            features: kosmo
+            features: terminal,mermaid,nifDemo
     steps:
     - uses: actions/checkout@v5
 
@@ -261,27 +249,6 @@ jobs:
           "$testExecutable"
         fi
 
-    - name: Compile Kosmo tests
-      if: matrix.suite == 'Kosmo tests'
-      run: |
-        atlas-run tests --nimcache:deps/.nimcache/ --compile-only --compiler-output tkosmo.nim \
-          $ATLAS_TEST_NIM_ARGS
-
-    - name: Run Kosmo tests
-      if: matrix.suite == 'Kosmo tests'
-      # Allow headroom for the expanded GUI suite on hosted runners.
-      timeout-minutes: 35
-      run: |
-        testExecutable=./deps/.nimcache/tests/tkosmo/tkosmo
-        if [[ "$RUNNER_OS" == "Windows" ]]; then
-          testExecutable+=".exe"
-        fi
-        if [[ "$RUNNER_OS" == "Linux" ]]; then
-          xvfb-run -a bash .github/scripts/run-test-suites.sh "$testExecutable"
-        else
-          "$testExecutable"
-        fi
-
     - name: Collect macOS test crash reports
       if: failure() && runner.os == 'macOS'
       run: |
@@ -293,7 +260,7 @@ jobs:
         reportDeadline=$((SECONDS + 30))
         while (( SECONDS < reportDeadline )); do
           for reportDirectory in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-            for report in "$reportDirectory"/{tnimkit,ttekton,tintegrations,tkosmo}*.{ips,crash}; do
+            for report in "$reportDirectory"/{tnimkit,ttekton,tintegrations}*.{ips,crash}; do
               if [[ -f "$report" && -f "$reportBoundary" && "$report" -nt "$reportBoundary" ]]; then
                 cp "$report" "$reportOutput/"
               fi
@@ -365,7 +332,7 @@ jobs:
           libgles2
 
     - name: Install Deps
-      run: bash .github/scripts/install-deps.sh -tu --features:kosmo
+      run: bash .github/scripts/install-deps.sh -tu --features:terminal,mermaid
 
     - name: Check ARC ownership with sanitizers
       timeout-minutes: 10

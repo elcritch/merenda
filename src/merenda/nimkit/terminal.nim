@@ -23,7 +23,6 @@ else:
     import terminex/termsessions
     export termsessions
 
-  when not defined(ios) and
-      (defined(features.merenda.terminal) or defined(features.merenda.kosmo)):
+  when not defined(ios) and defined(features.merenda.terminal):
     import ./terminal/terminalviews
     export terminalviews

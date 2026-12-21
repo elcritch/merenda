@@ -58,7 +58,7 @@ import svg_viewer_demo
 import stepper_demo
 import table_demo
 import tabview_demo
-when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
+when defined(features.merenda.terminal):
   import terminal_demo
 import texteditor_demo
 import textfield_demo

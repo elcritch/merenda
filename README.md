@@ -57,7 +57,7 @@ already have those settings.
 
 Markdown downloads use Nim's standard async HTTP client by default. Build with
 `-d:ssl` and make OpenSSL available at runtime for HTTPS. The Atlas `chronos`
-feature selects Chronos, as in the Kosmo build below. See
+feature selects Chronos, as used by Kosmo. See
 [download backends](docs/reliability.md#download-backends) for build options.
 
 ## A few small apps
@@ -522,34 +522,10 @@ Kitty-style `F6` hints pick text that is visible on screen — press `F6` to
 label every link, `Shift-F6` for file locations, or `Alt-F6` for words, then
 type a marker to open or copy the snippet.
 
-You don't need Nim to use a prebuilt Kosmo release. Run the installer from a
-shell (Git Bash on Windows):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/elcritch/merenda/HEAD/install.sh | bash
-```
-
-The installer adds a `kosmo` command in `~/.local/bin`; make sure that directory
-is on your `PATH`. On macOS, it also installs `Kosmo.app` in `~/Applications`.
-
-Open a project or a file:
-
-```sh
-kosmo .
-kosmo README.md
-```
-
-To build and run Kosmo from your Merenda checkout:
-
-```sh
-atlas install -tuk --features:kosmo,chronos
-nim c -o:kosmo src/merenda/kosmo/kosmo.nim
-./kosmo .
-```
-
-See the [keyboard shortcut guide](src/merenda/kosmo/docs/shortcuts.md),
-run `kosmo --help` for command-line options, or read the
-[installation and release details](docs/releasing-kosmo.md).
+Visit [Kosmo’s repository](https://github.com/elcritch/kosmo) for installation,
+[shortcuts](https://github.com/elcritch/kosmo/blob/main/docs/shortcuts.md),
+and build instructions. Once installed, open a project or a file with
+`kosmo .` or `kosmo README.md`.
 
 ## Yoggy documentation browser
 
@@ -566,13 +542,13 @@ See [Yoggy's guide](docs/yoggy.md) for searching and installing other sets.
 
 ## Build and install the apps from source
 
-Build Kosmo, Yoggy, or Fixpoint in `build/<app>`, or build and install them for
+Build Yoggy or Fixpoint in `build/<app>`, or build and install them for
 the current user. On macOS, an install puts the app in `~/Applications` and its
 command in `~/.local/bin`; on Linux, it adds a desktop launcher.
 
 ```sh
-nim build_apps kosmo
-nim install_apps kosmo yoggy fixpoint
+nim build_apps yoggy
+nim install_apps yoggy fixpoint
 ```
 
 Both commands require Nim 2.4.4 or later and run Atlas to install each app's

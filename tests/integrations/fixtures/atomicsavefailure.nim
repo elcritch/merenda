@@ -3,7 +3,6 @@
 when defined(posix):
   import std/[os, posix, strutils]
 
-  import merenda/kosmo/config
   import merenda/nimkit/app/documents
   import merenda/foundation/atomicfiles
   import merenda/nimkit/resources/resrccore
@@ -29,9 +28,6 @@ when defined(posix):
       except IOError, OSError:
         failed = true
       doAssert failed, "the file-size limit must reject the save"
-    of "config":
-      let config = KosmoConfig(merendaFont: "replacement")
-      doAssert not config.saveKosmoConfig(path)
     of "tekton":
       let originalUrl = path & ".original.cbor"
       let document = newResourceEditorDocument(

@@ -4,8 +4,8 @@
 #include <ImageIO/ImageIO.h>
 
 // The backing bytes remain owned by the caller through CGImageRelease.
-static inline CGImageRef kosmoCreateImage(const unsigned char *bytes,
-                                         size_t length, int64_t maxPixels) {
+static inline CGImageRef merendaCreateImage(const unsigned char *bytes,
+                                           size_t length, int64_t maxPixels) {
   CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, bytes, length, kCFAllocatorNull);
   if (!data) return NULL;
   CGImageSourceRef source = CGImageSourceCreateWithData(data, NULL);
@@ -39,7 +39,7 @@ static inline CGImageRef kosmoCreateImage(const unsigned char *bytes,
   return image;
 }
 
-static inline bool kosmoDrawImage(CGImageRef image, void *pixels) {
+static inline bool merendaDrawImage(CGImageRef image, void *pixels) {
   size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
   CGColorSpaceRef colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
   CGContextRef ctx = CGBitmapContextCreate(pixels, width, height, 8, width * 4,

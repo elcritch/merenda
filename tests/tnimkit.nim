@@ -75,7 +75,6 @@ else:
     import nimkit/nifresources
   import nimkit/iconlabels
   import nimkit/images
-  import nimkit/inputlatency
   import nimkit/itemcollections
   import nimkit/intrinsiccache
   import nimkit/keybindings
@@ -111,7 +110,7 @@ else:
   import nimkit/table_column_resizing
   import nimkit/tableviews
   import nimkit/tabviews
-  when defined(features.merenda.terminal) or defined(features.merenda.kosmo):
+  when defined(features.merenda.terminal):
     import nimkit/terminalgeometry
   import nimkit/terminalfilelinks
   import nimkit/textbackends

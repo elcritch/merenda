@@ -46,7 +46,7 @@ proc importedModules(source, component: string): HashSet[string] =
             result.incl code[nameStart ..< position]
 
 proc missingImports(root: string): seq[string] =
-  for component in ["nimkit", "kosmo", "tekton", "integrations"]:
+  for component in ["nimkit", "tekton", "integrations"]:
     let runner = root / "tests" / ("t" & component & ".nim")
     let imports = importedModules(readFile(runner), component)
     var modules: seq[string]

@@ -17,7 +17,6 @@ generate_icon() {
   iconutil -c icns "$iconset" -o "$temp_dir/$name.icns"
 }
 
-generate_icon Kosmo data/kosmo-icon.png
 generate_icon Fixpoint apps/fixpoint/fixpoint-icon.png
 generate_icon Yoggy apps/yoggy/yoggy-icon.png
-cp "$temp_dir/"{Kosmo,Fixpoint,Yoggy}.icns packaging/macos/
+cp "$temp_dir/"{Fixpoint,Yoggy}.icns packaging/macos/

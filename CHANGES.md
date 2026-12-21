@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-- Kosmo can run Claude Code and Codex [over SSH](docs/agent-sessions.md#chats-over-ssh)
+- The editor, agent sessions, SSH helper, installers, and app releases moved to
+  [Kosmo](https://github.com/elcritch/kosmo). Use `kosmo/services/agentsessions`
+  and `kosmo/services/remote/projects` for those APIs. For standalone NimKit
+  applications, enable `terminal` and `mermaid` in place of the old `kosmo` feature.
+
+## 0.38.6
+
+- Kosmo can run Claude Code and Codex [over SSH](https://github.com/elcritch/kosmo/blob/main/docs/agent-sessions.md#chats-over-ssh)
   on macOS and Linux. Remote chats use the host's profiles and can reconnect
   to active turns and approvals. Direct mode is available when the host
   cannot keep a persistent helper running. The agent menu lists SSH aliases
@@ -25,7 +32,7 @@
   **New** to start a chat. Both agents are available regardless of the
   history filter. Rings beside Send show the displayed account's remaining
   five-hour and weekly limits.
-  [Agent sessions](docs/agent-sessions.md#accounts)
+  [Agent sessions](https://github.com/elcritch/kosmo/blob/main/docs/agent-sessions.md#accounts)
 - NimKit progress indicators gain a ring style, `pisRing`, and a
   `progressColor` tint.
 - Markdown and HTML readers wrap text inside measured table cells and draw
@@ -57,7 +64,7 @@
   menu: Claude Code permission modes or the Codex sandbox. Opening a chat
   selects the model and effort of its latest turn.
 - Claude Code and Codex approval requests appear in the chat with Allow,
-  Allow for this session, and Deny links. [Agent sessions](docs/agent-sessions.md)
+  Allow for this session, and Deny links. [Agent sessions](https://github.com/elcritch/kosmo/blob/main/docs/agent-sessions.md)
 - Stop interrupts Claude Code over its chat connection. The next prompt
   can reuse that process, and withdrawn Claude approvals disappear from the chat.
 - Return sends a chat message and Shift+Return queues it while a turn runs.
@@ -79,7 +86,7 @@
   backends. A covered Metal window can wait for a drawable while other
   windows keep updating. Popups and sheets use their owner's thread.
   `isThreaded` and `rendererThreadId` now take a `Window`.
-  [Input latency measurements](docs/input-latency.md#keeping-other-windows-responsive)
+  [Input latency measurements](https://github.com/elcritch/kosmo/blob/main/docs/input-latency.md#keeping-other-windows-responsive)
 - New windows get a delayed follow-up redraw so panels such as Kosmo's
   About window can recover when the compositor drops their first frame.
 
@@ -87,7 +94,7 @@
 
 - On macOS and iOS, NimKit's renderer thread runs at user-interactive priority.
   This reduces missed frames during scrolling and shortens hover latency under
-  CPU contention. [Kosmo input latency measurements](docs/input-latency.md)
+  CPU contention. [Kosmo input latency measurements](https://github.com/elcritch/kosmo/blob/main/docs/input-latency.md)
 - Pin FigDraw to 0.54.1 for Metal texture upload and screenshot
   readback fixes on Intel Macs and support for caller-supplied drawables.
 
@@ -105,10 +112,10 @@
 
 ## 0.38.0
 
-- Kosmo opens [individual images](docs/kosmo-workspace.md#image-tabs) in
+- Kosmo opens [individual images](https://github.com/elcritch/kosmo/blob/main/docs/kosmo-workspace.md#image-tabs) in
   read-only tabs with zoom, fit, scroll, and reload controls. Click a local
   image in a Markdown preview to open it at full resolution.
-- Kosmo’s [Agent Sessions](docs/agent-sessions.md) tab (`primary-Shift-K`)
+- Kosmo’s [Agent Sessions](https://github.com/elcritch/kosmo/blob/main/docs/agent-sessions.md) tab (`primary-Shift-K`)
   lets you start or resume Claude Code and Codex chats, steer live tasks
   (`primary-Return`), queue editable follow-ups (`primary-Shift-Return`),
   and stop live replies. Spinners mark active chats in the list. Search local
@@ -118,7 +125,7 @@
   and code snippets in prompts and replies. The scrollbar keeps a fixed gutter. Add
   `kosmo --codex-hook` for live Codex activity. Existing Claude hooks and
   shortcut overrides continue to work.
-- Kosmo [sticky notes](docs/kosmo-workspace.md#sticky-notes) support undo,
+- Kosmo [sticky notes](https://github.com/elcritch/kosmo/blob/main/docs/kosmo-workspace.md#sticky-notes) support undo,
   redo, bold, italic, underline, and strikethrough. Formatting survives
   reopening a project. Type `>new sticky` in Quick Open to create a note.
 - NimKit’s `TextView.setTextTint(range, tint)` temporarily multiplies the
@@ -483,7 +490,7 @@
   edited. Select an edit to see its diff in a separate Claude Diff tab, or
   combine a prompt's or the whole session's edits. Add `kosmo --claude-hook`
   as a Claude Code hook to refresh the tab immediately and show whether Claude
-  is working or waiting for input. See [Claude Code sessions](docs/claude-code.md).
+  is working or waiting for input. See [Claude Code sessions](https://github.com/elcritch/kosmo/blob/main/docs/claude-code.md).
 - Nested NimKit submenus, such as Kosmo's **Check Out Remote Branch**, redraw
   when scrolled or hovered. Views drawn outside a parent that does not clip now
   trigger a window redraw at any depth.

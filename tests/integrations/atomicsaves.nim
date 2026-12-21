@@ -1,6 +1,5 @@
 import std/[os, sequtils, tempfiles, unittest]
 
-import merenda/kosmo/config
 import merenda/nimkit/app/documents
 import merenda/foundation/atomicfiles
 import merenda/nimkit/resources/resrccore
@@ -56,17 +55,6 @@ suite "Atomic file saves":
       atomicWriteFile(path, "replacement")
     check readFile(path / "original") == "keep this"
     check toSeq(walkDir(root)) == @[(pcDir, path)]
-
-  test "Kosmo creates parent directories and replaces valid configuration":
-    let root = createTempDir("merenda-atomic-config-", "")
-    defer:
-      removeDir(root)
-    let path = root / "nested" / "config.json"
-    require KosmoConfig(merendaFont: "original").saveKosmoConfig(path)
-    let replacement = KosmoConfig(merendaFont: "replacement", merendaFontSize: 18.0)
-    check replacement.saveKosmoConfig(path)
-    check loadKosmoConfig(path) == replacement
-    check toSeq(walkDir(path.parentDir())) == @[(pcFile, path)]
 
   test "Tekton preserves dirty state and diagnostics when replacement fails":
     let root = createTempDir("merenda-atomic-document-", "")
@@ -171,19 +159,6 @@ suite "Atomic file saves":
       runSaveFailureProbe("buffered", path)
       check not fileExists(path)
       check toSeq(walkDir(root)).len == 0
-
-    test "Kosmo preserves saved JSON when a buffered write fails":
-      let root = createTempDir("merenda-atomic-config-failure-", "")
-      defer:
-        removeDir(root)
-      let path = root / "config.json"
-      let config = KosmoConfig(merendaFont: "original")
-      require config.saveKosmoConfig(path)
-      let contents = readFile(path)
-      runSaveFailureProbe("config", path)
-      check readFile(path) == contents
-      check loadKosmoConfig(path) == config
-      check toSeq(walkDir(root)) == @[(pcFile, path)]
 
     test "Tekton preserves saved CBOR and document state when a partial write fails":
       let root = createTempDir("merenda-atomic-document-failure-", "")

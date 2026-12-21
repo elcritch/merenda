@@ -2,7 +2,7 @@ import std/[os, tempfiles, times, unittest]
 import ../../packaging/install_local
 
 suite "Source app builds":
-  test "Kosmo reuses a current NimKit build with terminal bindings":
+  test "A terminal app reuses a current NimKit build with terminal bindings":
     let
       root = createTempDir("merenda-build-", "")
       src = root / "src" / "merenda"
@@ -25,7 +25,7 @@ suite "Source app builds":
     check not build.needsNimkitBuild(false)
     check build.needsNimkitBuild(true)
     writeFile(terminal, "export views.TerminalView")
-    let app = src / "kosmo.nim"
+    let app = src / "editor.nim"
     writeFile(app, "")
     setLastModificationTime(app, built + initDuration(seconds = 10))
     check not build.needsNimkitBuild(true)

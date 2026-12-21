@@ -1,5 +1,5 @@
 ## Exercise Merenda font setup with optional native text libraries.
-import std/[strutils, unittest]
+import std/unittest
 
 import figdraw
 import pkg/bumpy
@@ -9,13 +9,11 @@ import merenda/nimkit/drawing
 import merenda/nimkit/core/types
 import merenda/nimkit/themes
 import merenda/nimkit/text/texttypes
-import merenda/kosmo/textbackendlogging
 
 when defined(figdrawTestMissingVulkan):
   import figdraw/vulkan/vulkan_dispatch
 
 const merendaTestTextBackend {.strdefine.} = ""
-const merendaTestTextDiagnostic {.strdefine.} = ""
 
 proc layoutSample(): GlyphArrangement =
   let font = TextStyle(fontSize: 16, language: initLanguageTag("en-US")).textFont()
@@ -25,7 +23,7 @@ proc layoutSample(): GlyphArrangement =
     check font.font.language == "en-US"
     check fontFallbackResolver() != nil
   typeset(
-    bumpy.rect(0, 0, 240, 40), font.font, "Kosmo", minContent = false, wrap = false
+    bumpy.rect(0, 0, 240, 40), font.font, "Hello", minContent = false, wrap = false
   )
 
 proc checkRasterization(layout: GlyphArrangement, backend: GlyphRasterBackend) =
@@ -43,16 +41,6 @@ suite "nimkit optional text backends":
     test "an unavailable Vulkan loader raises a catchable error":
       expect LibraryError:
         discard newVulkanDispatch()
-
-  test "backend diagnostics explain library availability":
-    let diagnostic = textBackendDiagnostic()
-    logTextBackend()
-    check diagnostic.backend == textBackend()
-    when runtimeTextBackends:
-      if diagnostic.backend == "harfbuzzy":
-        check diagnostic.detail == "HarfBuzz and FriBidi loaded successfully"
-    when merendaTestTextDiagnostic != "":
-      check merendaTestTextDiagnostic in diagnostic.detail
 
   test "default fonts lay out and rasterize with the discovered backend":
     when merendaTestTextBackend != "":

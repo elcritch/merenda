@@ -47,12 +47,11 @@
 ## Testing Guidelines
 - Framework: `unittest` with descriptive `suite` and `test` names.
 - Review each added or changed test for its long-term value. Identify the behavior or regression it would catch beyond existing coverage. Drop redundant or marginal tests once they have served their purpose as one-time verification.
-- Kosmo tests belong in `tests/kosmo/` and must be imported by the shared `tests/tkosmo.nim` runner.
 - NimKit tests belong in `tests/nimkit/` and must be imported by the shared `tests/tnimkit.nim` runner.
 - Tekton tests belong in `tests/tekton/` and must be imported by the shared `tests/ttekton.nim` runner.
 - App tests belong in `tests/apps/` and must be imported by the shared `tests/tapps.nim` runner.
 - Cross-component tests and tests requiring process isolation belong in `tests/integrations/` and must be imported by the shared `tests/tintegrations.nim` runner.
-- Do not add a separate top-level `tests/t*.nim` runner for an individual Kosmo, NimKit, Tekton, or integration test. Separate runners recompile large dependency graphs and slow focused and full test runs.
+- Do not add a separate top-level `tests/t*.nim` runner for an individual NimKit, Tekton, or integration test. Separate runners recompile large dependency graphs and slow focused and full test runs.
 - Use another top-level test only when it cannot safely share any common runner because it requires conflicting compiler settings, stronger process isolation, or another documented incompatibility.
 - Event-driven and asynchronous tests must wait for an observable condition with an explicit monotonic deadline. Use a cap of about 60 seconds unless the behavior has a documented reason to need longer, and assert the condition after the deadline so timeouts fail visibly.
 - While waiting for GUI, Sigil, watcher, or worker results, pump the owning event loop non-blockingly and use only a short sleep between polls. Establish and assert required subscriptions or readiness before triggering the event. Do not use a fixed sleep as a substitute for readiness.

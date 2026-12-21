@@ -4,24 +4,24 @@ Run `nim install_apps` with one or more app names from the repository root.
 It builds all selected apps before installing any of them for the current user.
 
 ```sh
-nim install_apps fixpoint yoggy kosmo
+nim install_apps fixpoint yoggy
 ```
 
 Builds run `atlas install -tk` with the selected apps' features. If that fails,
 they retry once with `-tuk` to fetch dependency updates.
 
-- Use `nim install_apps kosmo --skip-atlas` to build and install with the
+- Use `nim install_apps fixpoint --skip-atlas` to build and install with the
   dependencies and feature settings already in `deps/` and `nim.cfg`.
-- Use `nim install_apps kosmo --skip-build` to install an existing build
+- Use `nim install_apps fixpoint --skip-build` to install an existing build
   without running Atlas or recompiling the app.
-- Use `nim build_apps kosmo` to build without installing.
+- Use `nim build_apps fixpoint` to build without installing.
 
 Single-app shortcuts also build before installing. To reuse dependencies,
-run `nim -d:skipAtlas install_kosmo`. To reuse the app, run
-`nim -d:skipBuild install_kosmo`.
+run `nim -d:skipAtlas install_fixpoint`. To reuse the app, run
+`nim -d:skipBuild install_fixpoint`.
 
 Pass any subset of the app names to either task. Artifacts stay in
-`build/fixpoint/`, `build/yoggy/`, and `build/kosmo/`. On
+`build/fixpoint/` and `build/yoggy/`. On
 macOS, each folder contains a signed `.app` bundle. On Linux and FreeBSD it
 contains the executable, and on Windows it contains the `.exe`.
 
@@ -31,31 +31,21 @@ contains the executable, and on Windows it contains the `.exe`.
 | Linux and FreeBSD | Executable in `~/.local/bin` and an application menu entry and icon under `$XDG_DATA_HOME` (defaults to `~/.local/share`) |
 | Windows | Executable with its icon in `%LOCALAPPDATA%\Programs\Merenda\bin` and a Start menu shortcut |
 
-Set `FIXPOINT_INSTALL_DIR`, `YOGGY_INSTALL_DIR`, or `KOSMO_INSTALL_DIR` to put the
+Set `FIXPOINT_INSTALL_DIR` or `YOGGY_INSTALL_DIR` to put the
 app in a different directory. On macOS, the corresponding `*_BIN_DIR` variable
-controls where the command symlink goes. On Linux, FreeBSD, and Windows,
-`KOSMO_DOC_DIR` changes the location of Kosmo's font and text library notices.
+controls where the command symlink goes.
 
 The app tasks require Nim 2.4.4 or later and your platform's native build tools.
-Kosmo, Fixpoint and Yoggy share one NimKit build and the generated bindings in
+Fixpoint and Yoggy share one NimKit build and the generated bindings in
 `build/libmerenda_nimkit_bindings/`. You need `nifler`, `nifmake`, the compiler
 sources and, when installing dependencies, Atlas 0.16.1 or later.
 
-`nim build_apps kosmo --skip-atlas` reuses the library and bindings. It builds
-them if they are missing, NimKit sources changed, or Kosmo needs terminal
-bindings missing from a previous build. Run `nim buildDynlib` to refresh them
+`nim build_apps fixpoint --skip-atlas` reuses the library and bindings. It builds
+them if they are missing or NimKit sources changed. Run `nim buildDynlib` to refresh them
 after changing dependencies or compiler flags. Each app installs a copy of
 the library inside its macOS bundle or beside its executable on other platforms.
 
-To compile a shared-library Kosmo executable directly, install dependencies
-with `atlas install -tuk --features:kosmo`, then build the library and app.
-The generated bindings require `nim c` for subclasses of shared NimKit views.
-
-```sh
-nim buildDynlib
-nim c -d:merenda.nimkitDynlib --out:build/kosmo-dynlib src/merenda/kosmo/kosmo.nim
-build/kosmo-dynlib --version
-```
+For the Kosmo editor, see its [installation guide](https://github.com/elcritch/kosmo/blob/main/docs/releasing-kosmo.md).
 
 On macOS, the tasks use the Xcode command line tools and copy the Finder icons
 from `packaging/macos/`. After changing a source PNG, regenerate the Mac icons

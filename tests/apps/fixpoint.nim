@@ -3,7 +3,7 @@ import std/[os, sets, strutils, tables, tempfiles, unittest]
 
 import fixpoint/parsing/[account, articles, comments, frontpage, readstories]
 
-when defined(features.merenda.mermaid) or defined(features.merenda.kosmo):
+when defined(features.merenda.mermaid):
   import merenda/nimkit/text
 
 const FrontPage = """
@@ -100,7 +100,7 @@ xychart-beta
     check "xychart-beta\n  x-axis" in content
     check "After the diagrams." in content
 
-    when defined(features.merenda.mermaid) or defined(features.merenda.kosmo):
+    when defined(features.merenda.mermaid):
       let viewer = newHtmlView(content)
       require viewer.waitForMarkdownParsing()
       var diagrams = 0
