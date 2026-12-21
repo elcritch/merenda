@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.38.7
 
 - The editor, agent sessions, SSH helper, installers, and app releases moved to
   [Kosmo](https://github.com/elcritch/kosmo). Use `kosmo/services/agentsessions`
