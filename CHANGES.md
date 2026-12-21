@@ -1,5 +1,11 @@
 # Changes
 
+## 0.38.9
+
+- Prebuilt NimKit libraries support subclasses and checked casts in consumers
+  whose Sigils sources live in a different checkout. The release smoke test
+  builds a consumer against relocated copies of the dependencies.
+
 ## 0.38.8
 
 - NimKit release archives for macOS and Windows are now `.zip` files. Linux and
