@@ -15,19 +15,16 @@ with tempfile.TemporaryDirectory(prefix="merenda-bindings-test-") as directory:
     with tarfile.open(archive, "r:gz") as package:
         package.extractall(scratch, filter="data")
 
+    # The temporary directory has no .nimble file, so the stand-ins rely on
+    # their packaged markers for the producer package and type identity.
     bindings = scratch / "libmerenda_nimkit_bindings"
-    # Older Binny output uses absolute build paths for imports. Retarget those
-    # paths to the extracted bindings so the runtime identity check can run.
-    pattern = re.compile(r'"[^"]*[/\\](merenda_nimkit_abi_standins[/\\][^"]*)"')
-    for file in bindings.rglob("*.nim"):
-        if file.name.startswith("._"):
-            continue
-        content = file.read_text(encoding="utf-8")
-        content = pattern.sub(
-            lambda match: '"' + str(bindings / match.group(1).replace("\\", "/")) + '"',
-            content,
-        )
-        file.write_text(content, encoding="utf-8")
+    # Absolute imports would still resolve to the build tree on this runner.
+    absolute = re.compile(r'"(?:/|[A-Za-z]:[/\\])[^"]*_standins[/\\]')
+    stale = [str(file.relative_to(bindings)) for file in bindings.rglob("*.nim")
+             if not file.name.startswith("._") and
+             absolute.search(file.read_text(encoding="utf-8"))]
+    if stale:
+        sys.exit("bindings import stand-ins by absolute path: " + ", ".join(stale[:5]))
 
     library = next(scratch.glob("libmerenda_nimkit.*"))
     probe = scratch / "probe.nim"
