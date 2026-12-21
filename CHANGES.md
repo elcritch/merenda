@@ -6,6 +6,9 @@
   [Kosmo](https://github.com/elcritch/kosmo). Use `kosmo/services/agentsessions`
   and `kosmo/services/remote/projects` for those APIs. For standalone NimKit
   applications, enable `terminal` and `mermaid` in place of the old `kosmo` feature.
+- Releases attach prebuilt `libmerenda_nimkit` archives for Linux (amd64, arm64),
+  macOS (arm64, amd64), Windows (amd64) and FreeBSD (amd64). Each archive pairs
+  the library with the Nim bindings generated from the same build.
 
 ## 0.38.6
 
