@@ -1,5 +1,15 @@
 # Changes
 
+## 0.38.8
+
+- NimKit release archives for macOS and Windows are now `.zip` files. Linux and
+  FreeBSD stay `.tar.gz`.
+- Each NimKit release archive has a matching `nimkit-<platform>-<arch>-symbols`
+  file with the library's debug information. The library keeps its symbol table
+  for backtraces and links to the separate debug file (a dSYM on macOS). Build
+  with `nim -d:merenda.nimkitDebugInfo buildDynlib` to include debug information
+  in a local library.
+
 ## 0.38.7
 
 - The editor, agent sessions, SSH helper, installers, and app releases moved to

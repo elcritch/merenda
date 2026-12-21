@@ -11,6 +11,7 @@ on:
       - .github/scripts/test-relocated-nimkit.py
       - .github/scripts/setup-windows-nimkit.sh
       - .github/scripts/setup-freebsd-nim.sh
+      - src/merenda/build/dynlib.nim
 
 permissions:
   contents: read
@@ -60,7 +61,7 @@ jobs:
         if: matrix.platform == 'windows'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends wine wine64 xvfb xauth unzip binutils-mingw-w64-x86-64
+          sudo apt-get install -y --no-install-recommends wine wine64 xvfb xauth zip unzip binutils-mingw-w64-x86-64
           bash .github/scripts/setup-windows-nimkit.sh
 
       - name: Install Atlas and Nim
@@ -76,12 +77,12 @@ jobs:
       - name: Build NimKit and bindings
         run: |
           if [[ "${{ matrix.platform }}" == windows ]]; then
-            /usr/lib/wine/wine64 nim.exe buildDynlib
+            /usr/lib/wine/wine64 nim.exe -d:merenda.nimkitDebugInfo buildDynlib
           else
-            nim buildDynlib
+            nim -d:merenda.nimkitDebugInfo buildDynlib
           fi
 
-      - name: Package library and bindings
+      - name: Package library, bindings and debug symbols
         run: bash .github/scripts/package-nimkit.sh ${{ matrix.platform }} ${{ matrix.arch }}
 
       - name: Check relocated bindings
@@ -91,7 +92,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: nimkit-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/*.tar.gz
+          path: dist/nimkit-*
           if-no-files-found: error
 
   freebsd:
@@ -123,12 +124,12 @@ jobs:
             bash .github/scripts/install-deps.sh -tuk --features:terminal,chronos,mermaid
             bash .github/scripts/setup-freebsd-nim.sh
             export PATH="$PWD/deps/nim-$NIM_VERSION/bin:$PATH"
-            nim buildDynlib
+            nim -d:merenda.nimkitDebugInfo buildDynlib
             bash .github/scripts/package-nimkit.sh freebsd amd64
       - uses: actions/upload-artifact@v4
         with:
           name: nimkit-freebsd-amd64
-          path: dist/*.tar.gz
+          path: dist/nimkit-*
           if-no-files-found: error
 
   publish:
@@ -150,5 +151,5 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           cd dist
-          sha256sum nimkit-*.tar.gz > NIMKIT-SHA256SUMS.txt
-          gh release upload "$RELEASE_TAG" nimkit-*.tar.gz NIMKIT-SHA256SUMS.txt --clobber
+          sha256sum nimkit-* > NIMKIT-SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" nimkit-* NIMKIT-SHA256SUMS.txt --clobber

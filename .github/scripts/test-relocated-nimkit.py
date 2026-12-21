@@ -7,13 +7,18 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 
 archive = Path(sys.argv[1]).resolve()
 root = Path.cwd()
 with tempfile.TemporaryDirectory(prefix="merenda-bindings-test-") as directory:
     scratch = Path(directory)
-    with tarfile.open(archive, "r:gz") as package:
-        package.extractall(scratch, filter="data")
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as package:
+            package.extractall(scratch)
+    else:
+        with tarfile.open(archive, "r:gz") as package:
+            package.extractall(scratch, filter="data")
 
     # The temporary directory has no .nimble file, so the stand-ins rely on
     # their packaged markers for the producer package and type identity.
