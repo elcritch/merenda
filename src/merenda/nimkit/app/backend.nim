@@ -1,7 +1,7 @@
 import
   std/[atomics, deques, isolation, locks, math, options, os, strutils, tables, times]
 
-import threading/smartptrs
+import sigils/smartptrs
 import sigils/rchannels
 import pkg/chronicles
 import pkg/vmath

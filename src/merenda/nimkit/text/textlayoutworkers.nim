@@ -3,7 +3,7 @@
 import std/[isolation, unicode]
 
 import sigils/[core, threads]
-import threading/smartptrs
+import sigils/smartptrs
 
 import figdraw except parseSomePaint
 
