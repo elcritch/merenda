@@ -2,7 +2,7 @@
 
 when isMainModule:
   import std/[atomics, monotimes, os, times]
-  import threading/smartptrs
+  import thetos/sharedptr
   import sigils/[threadChronos, threadPool]
 
   when not defined(windows):

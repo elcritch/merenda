@@ -3,7 +3,7 @@ when defined(posix):
   import ../support/terminalhelpers
   import std/[atomics, monotimes, options, os, strutils, tempfiles, times, unittest]
   import sigils/[core, threads]
-  import threading/smartptrs
+  import thetos/sharedptr
   import terminex
   import merenda/foundation/[backgroundworkers, backrefs, mainthreadwork]
   import merenda/nimkit/app/[animations, diagnostics, windows]

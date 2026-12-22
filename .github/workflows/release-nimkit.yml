@@ -11,6 +11,7 @@ on:
       - .github/scripts/test-relocated-nimkit.py
       - .github/scripts/setup-windows-nimkit.sh
       - .github/scripts/setup-freebsd-nim.sh
+      - merenda.nimble
       - src/merenda/build/dynlib.nim
 
 permissions:
@@ -75,6 +76,8 @@ jobs:
         run: bash .github/scripts/install-deps.sh -tuk --features:terminal,chronos,mermaid
 
       - name: Build NimKit and bindings
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
         run: |
           if [[ "${{ matrix.platform }}" == windows ]]; then
             /usr/lib/wine/wine64 nim.exe -d:merenda.nimkitDebugInfo buildDynlib
@@ -86,8 +89,12 @@ jobs:
         run: bash .github/scripts/package-nimkit.sh ${{ matrix.platform }} ${{ matrix.arch }}
 
       - name: Check relocated bindings
-        if: matrix.platform == 'linux' && matrix.arch == 'amd64'
-        run: python3 .github/scripts/test-relocated-nimkit.py dist/nimkit-linux-amd64.tar.gz
+        if: matrix.platform == 'linux' || matrix.platform == 'macos'
+        run: |
+          format=tar.gz
+          if [[ "${{ matrix.platform }}" == macos ]]; then format=zip; fi
+          python3 .github/scripts/test-relocated-nimkit.py \
+            "dist/nimkit-${{ matrix.platform }}-${{ matrix.arch }}.$format"
 
       - uses: actions/upload-artifact@v4
         with:
