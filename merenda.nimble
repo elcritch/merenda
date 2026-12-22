@@ -1,4 +1,4 @@
-version       = "0.39.0"
+version       = "0.39.1"
 author        = "Jaremy Creechley"
 description   = "Nim-native UI toolkit"
 license       = "BSD-3-Clause"
@@ -21,13 +21,13 @@ requires "kiwiberry ^= 0.6.1"
 requires "cborious"
 requires "unicodedb >= 0.14.0"
 requires "gh:elcritch/matter >= 0.6.2"
-requires "reni#fbf085a"
+requires "reni >= 0.5.0"
 requires "gh:elcritch/terminex == 0.4.3"
 requires "libbacktrace"
 requires "zippy >= 0.10.20"
 requires "stylus == 0.1.5"
 # Builds the NimKit shared library and its Nim bindings.
-requires "gh:elcritch/binny >= 0.14.8"
+requires "gh:elcritch/binny >= 0.14.9"
 
 feature "nifDemo":
   requires "gh:openpeeps/openparser >= 0.4.1"

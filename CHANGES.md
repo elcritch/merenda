@@ -1,5 +1,9 @@
 # Changes
 
+## 0.39.1
+
+- Update Reni to 0.5.0 or later.
+
 ## 0.39.0
 
 - Git services, workspace discovery, and project file search moved to Kosmo.
