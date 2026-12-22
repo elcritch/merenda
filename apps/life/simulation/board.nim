@@ -4,24 +4,27 @@ const
   DefaultColumns* = 48
   DefaultRows* = 32
   MinBoardSize* = 8
-  MaxBoardSize* = 96
+  MaxColumns* = 1024
+  MaxRows* = 124
 
 type
-  BoardSize* = range[MinBoardSize .. MaxBoardSize]
+  BoardColumns* = range[MinBoardSize .. MaxColumns]
+  BoardRows* = range[MinBoardSize .. MaxRows]
   Board* = object
-    columns, rows: BoardSize
+    columns: BoardColumns
+    rows: BoardRows
     cells: seq[bool]
 
   CellPosition* = tuple[x, y: int]
 
 func initBoard*(
-    columns: BoardSize = DefaultColumns, rows: BoardSize = DefaultRows
+    columns: BoardColumns = DefaultColumns, rows: BoardRows = DefaultRows
 ): Board =
   Board(columns: columns, rows: rows, cells: newSeq[bool](columns.int * rows.int))
 
-func columns*(board: Board): BoardSize =
+func columns*(board: Board): BoardColumns =
   board.columns
-func rows*(board: Board): BoardSize =
+func rows*(board: Board): BoardRows =
   board.rows
 
 func `[]`*(board: Board, x, y: int): bool =
@@ -30,7 +33,7 @@ func `[]`*(board: Board, x, y: int): bool =
 func `[]=`*(board: var Board, x, y: int, live: bool) =
   board.cells[y * board.columns + x] = live
 
-func resized*(board: Board, columns, rows: BoardSize): Board =
+func resized*(board: Board, columns: BoardColumns, rows: BoardRows): Board =
   result = initBoard(columns, rows)
   for y in 0 ..< min(board.rows, rows):
     for x in 0 ..< min(board.columns, columns):
@@ -67,7 +70,7 @@ func population*(board: Board): int =
     result += ord(live)
 
 func glider*(
-    columns: BoardSize = DefaultColumns, rows: BoardSize = DefaultRows
+    columns: BoardColumns = DefaultColumns, rows: BoardRows = DefaultRows
 ): Board =
   result = initBoard(columns, rows)
   let

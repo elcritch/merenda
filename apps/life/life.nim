@@ -1,5 +1,7 @@
 import std/[options, random, strutils, times]
 
+from figdraw import newImage, `[]=`
+
 import merenda/foundation/mainthreadwork
 import merenda/nimkit
 
@@ -7,7 +9,11 @@ import sigils/selectors
 
 import ./simulation/board
 
-const GenerationInterval = initDuration(milliseconds = 125)
+const
+  GenerationInterval = initDuration(milliseconds = 125)
+  MaxVectorCells = 8192
+  BoardBackground = color(0.06, 0.10, 0.12)
+  LiveCellColor = color(0.40, 0.88, 0.63)
 
 type LifeView = ref object of View
   board: Board
@@ -77,19 +83,30 @@ protocol LifeDrawing of ViewDrawingProtocol:
       return
 
     let
-      background = fill(color(0.06, 0.10, 0.12))
+      columns = view.board.columns.int
+      rows = view.board.rows.int
+    if pitch < 3 or columns * rows > MaxVectorCells:
+      # Use one pixel per cell to keep dense boards to a single draw node.
+      let pixels = newImage(columns, rows)
+      for y in 0 ..< rows:
+        for x in 0 ..< columns:
+          pixels[x, y] = (if view.board[x, y]: LiveCellColor else: BoardBackground)
+      context.addImage(area, newImageResourceFromPixels(pixels))
+      return
+
+    let
       grid = fill(color(0.14, 0.21, 0.23))
-      live = fill(color(0.40, 0.88, 0.63))
+      live = fill(LiveCellColor)
       lineWidth = min(1.0'f32, pitch / 4)
-    context.addRenderRectangle(context.renderRectFor(area), background)
-    for x in 1 ..< view.board.columns.int:
+    context.addRenderRectangle(context.renderRectFor(area), fill(BoardBackground))
+    for x in 1 ..< columns:
       let line = rect(area.x + x.float32 * pitch, area.y, lineWidth, area.h)
       context.addRenderRectangle(context.renderRectFor(line), grid)
-    for y in 1 ..< view.board.rows.int:
+    for y in 1 ..< rows:
       let line = rect(area.x, area.y + y.float32 * pitch, area.w, lineWidth)
       context.addRenderRectangle(context.renderRectFor(line), grid)
-    for y in 0 ..< view.board.rows.int:
-      for x in 0 ..< view.board.columns.int:
+    for y in 0 ..< rows:
+      for x in 0 ..< columns:
         if view.board[x, y]:
           let cell = rect(
             area.x + x.float32 * pitch + lineWidth,
@@ -135,18 +152,24 @@ proc bindAction(button: Button, name: string, handler: proc() {.closure.}) =
   )
   button.action = action
 
+func dimension(text: string): int =
+  try:
+    result = parseInt(text.strip())
+  except ValueError:
+    discard
+
 proc runLife() =
   let
     app = sharedApplication()
-    window = newWindow("Conway's Game of Life", frame = rect(140, 140, 768, 626))
+    window = newWindow("Conway's Game of Life", frame = rect(140, 140, 940, 575))
     root = newView()
-    toolbar = newStackView(laHorizontal)
+    buttons = newStackView(laVertical)
     play = newButton("Play")
     step = newButton("Step")
     loadGlider = newButton("Glider")
     randomizeBoard = newButton("Randomize")
     clear = newButton("Clear")
-    sizeRow = newStackView(laHorizontal)
+    sizeForm = newFormView()
     columnsLabel = newStatusLabel("Columns")
     rowsLabel = newStatusLabel("Rows")
     columns = newTextField($DefaultColumns)
@@ -164,7 +187,7 @@ proc runLife() =
   view.accessibilityLabel = "Life board"
   columns.accessibilityLabel = "Columns"
   rows.accessibilityLabel = "Rows"
-  window.minSize = initSize(540, 420)
+  window.minSize = initSize(680, 420)
 
   proc updateControls() =
     let playing = view.cancelTick != nil
@@ -187,20 +210,19 @@ proc runLife() =
     replaceBoard(move board)
 
   proc resizeBoard() =
-    try:
-      let
-        width = parseInt(columns.stringValue.strip())
-        height = parseInt(rows.stringValue.strip())
-      if width notin MinBoardSize .. MaxBoardSize or
-          height notin MinBoardSize .. MaxBoardSize:
-        raise newException(ValueError, "Board size out of range")
-      replaceBoard(view.board.resized(BoardSize(width), BoardSize(height)))
-      columns.text = $width
-      rows.text = $height
-      sizeError.text = ""
-    except ValueError:
-      sizeError.text =
-        "Enter whole numbers from " & $MinBoardSize & " to " & $MaxBoardSize & "."
+    let
+      width = columns.stringValue.dimension()
+      height = rows.stringValue.dimension()
+    if width notin MinBoardSize .. MaxColumns:
+      sizeError.text = "Columns must be " & $MinBoardSize & "–" & $MaxColumns & "."
+      return
+    if height notin MinBoardSize .. MaxRows:
+      sizeError.text = "Rows must be " & $MinBoardSize & "–" & $MaxRows & "."
+      return
+    replaceBoard(view.board.resized(BoardColumns(width), BoardRows(height)))
+    columns.text = $width
+    rows.text = $height
+    sizeError.text = ""
 
   play.bindAction(
     "lifeTogglePlayback",
@@ -238,41 +260,39 @@ proc runLife() =
   )
   resize.bindAction("lifeResize", resizeBoard)
 
-  toolbar.spacing = 8
-  toolbar.alignment = svaFill
-  toolbar.distribution = svdFillEqually
-  toolbar.addArrangedSubview(play, step, loadGlider, randomizeBoard, clear)
-  sizeRow.spacing = 8
-  sizeRow.alignment = svaFill
-  sizeRow.addArrangedSubview(
-    columnsLabel,
-    (columns, svspFillAvailableWidth),
-    rowsLabel,
-    (rows, svspFillAvailableWidth),
-    resize,
-  )
+  buttons.spacing = 6
+  buttons.alignment = svaFill
+  buttons.distribution = svdFillEqually
+  buttons.addArrangedSubview(play, step, loadGlider, randomizeBoard, clear)
+  sizeForm.labelAlignment = flaLeading
+  sizeForm.addRow(columnsLabel, columns)
+  sizeForm.addRow(rowsLabel, rows)
   hint.alignment = taRight
-  root.addSubviews(autoNames(toolbar, sizeRow, sizeError, view, status, hint))
+  root.addSubviews(autoNames(buttons, sizeForm, resize, sizeError, view, status, hint))
 
   activateConstraints:
-    toolbar[atLeft] == root[atLeft] + 24
-    toolbar[atRight] == root[atRight] - 24
-    toolbar[atTop] == root[atTop] + 18
-    toolbar[atHeight] == 34
-    view[atLeft] == toolbar[atLeft]
-    view[atRight] == toolbar[atRight]
-    sizeRow[atLeft] == toolbar[atLeft]
-    sizeRow[atTop] == toolbar[atBottom] + 8
-    sizeRow[atWidth] == 292
-    sizeRow[atHeight] == 30
-    sizeError[atLeft] == sizeRow[atRight] + 8
-    sizeError[atRight] == toolbar[atRight]
-    sizeError[atTop] == sizeRow[atTop]
-    sizeError[atBottom] == sizeRow[atBottom]
-    view[atTop] == sizeRow[atBottom] + 12
+    buttons[atLeft] == root[atLeft] + 20
+    buttons[atTop] == root[atTop] + 20
+    buttons[atWidth] == 168
+    buttons[atHeight] == 184
+    sizeForm[atLeft] == buttons[atLeft]
+    sizeForm[atRight] == buttons[atRight]
+    sizeForm[atTop] == buttons[atBottom] + 20
+    sizeForm[atHeight] == 68
+    resize[atLeft] == buttons[atLeft]
+    resize[atRight] == buttons[atRight]
+    resize[atTop] == sizeForm[atBottom] + 6
+    resize[atHeight] == 32
+    sizeError[atLeft] == resize[atLeft]
+    sizeError[atRight] == resize[atRight]
+    sizeError[atTop] == resize[atBottom] + 4
+    sizeError[atHeight] == 26
+    view[atLeft] == buttons[atRight] + 20
+    view[atRight] == root[atRight] - 20
+    view[atTop] == buttons[atTop]
     view[atBottom] == status[atTop] - 8
     status[atLeft] == view[atLeft]
-    status[atRight] == root[atCenterX]
+    status[atRight] == view[atCenterX]
     status[atHeight] == 26
     status[atBottom] == root[atBottom] - 10
     hint[atLeft] == status[atRight]

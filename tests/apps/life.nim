@@ -25,8 +25,8 @@ suite "Conway's Game of Life":
     check horizontal.nextGeneration() == vertical
     check vertical.nextGeneration() == horizontal
 
-  test "a block across all four corners stays alive":
-    var board = initBoard(15, 9)
+  test "a block across all four corners stays alive at the maximum board size":
+    var board = initBoard(MaxColumns, MaxRows)
     board[0, 0] = true
     board[board.columns - 1, 0] = true
     board[0, board.rows - 1] = true

@@ -545,7 +545,7 @@ See [Yoggy's guide](docs/yoggy.md) for searching and installing other sets.
 Start with a glider, randomize the board, or pause and draw your own pattern.
 Click to toggle a cell, or drag to draw or erase a stroke. Step through
 generations or play them continuously on a board with wrapping edges.
-Set the number of columns and rows from 8 to 96 with **Resize**.
+Use **Resize** in the left sidebar to set 8–1,024 columns and 8–124 rows.
 
 ```sh
 nim c -r apps/life/life.nim
