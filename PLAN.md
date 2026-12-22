@@ -16,8 +16,6 @@ and [changelog](CHANGES.md), and measurements in [benchmarks](docs/benchmarks/).
   failures in [native window activation](tests/integrations/nativewindowactivation.nim).
   Check modal windows and context menus. Commit `52a84ee9` also failed locally
   while CI run `36279008824` passed. Keep the ordering assertions intact.
-- [ ] **Linux watches.** Exercise dmon on newly created nested directories,
-  multiple windows, missed events and shutdown before removing forced polling.
 - [ ] **Animation workers.** Preserve dispatcher reuse and the [descriptor
   regression](tests/nimkit/animations.nim). Before changing Chronos teardown
   in Sigils, audit timers, signals, channels, locks and thread ownership.

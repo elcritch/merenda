@@ -1,7 +1,10 @@
 # Changes
 
-## 0.38.10
+## 0.39.0
 
+- Git services, workspace discovery, and project file search moved to Kosmo.
+  Imports now use `kosmo/services/git` or `kosmo/services/filesystem`.
+- Multiline text editors keep the caret in view while typing.
 - Fixpoint uses smaller versions of the story list's flat buttons for comment votes.
 
 ## 0.38.9

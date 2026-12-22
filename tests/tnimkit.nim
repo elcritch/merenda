@@ -56,14 +56,12 @@ else:
   import nimkit/experimentalboundary
   import nimkit/taskdemochecks
   import nimkit/filebrowsers
-  import nimkit/filesearch
   import nimkit/font_layout
   import nimkit/fontpickers
   import nimkit/formviews
   import nimkit/formdrafts
   import nimkit/uploadform
   import nimkit/gaptextbuffers
-  import nimkit/gitstatus
   import nimkit/gridviews
   import nimkit/htmlresources
   import nimkit/htmlviews

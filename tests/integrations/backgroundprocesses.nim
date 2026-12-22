@@ -1,8 +1,7 @@
 ## Keep process termination coverage outside the shared widget/service runner.
-import std/[atomics, monotimes, os, strutils, tempfiles, times, unittest]
+import std/[atomics, monotimes, os, strutils, times, unittest]
 import sigils/threads
 import merenda/services/backgroundprocesses
-import merenda/services/git/processes
 import ./fixtures/backgroundcommand
 import merenda/nimkit/app/diagnostics
 
@@ -24,7 +23,7 @@ proc runConcurrentCommands(state: ptr CommandWorkers) {.thread.} =
       discard state.failures.fetchAdd(1, moRelaxed)
   discard state.finished.fetchAdd(1, moRelease)
 
-suite "Git command lifecycle":
+suite "Background command lifecycle":
   test "concurrent background commands retain both complete output streams":
     var state: CommandWorkers
     var workers: array[3, Thread[ptr CommandWorkers]]
@@ -72,23 +71,3 @@ suite "Git command lifecycle":
     when defined(macosx) or defined(linux):
       check processResourceUsage().childProcesses == before.childProcesses
       check processResourceUsage().fileDescriptors <= before.fileDescriptors + 2
-
-  test "timed out commands are reaped and later commands still work":
-    let root = createTempDir("merenda-git-timeout-", "")
-    defer:
-      removeDir(root)
-    require runGitCommand(root, ["init", "-q"]).exitCode == 0
-    let before = processResourceUsage()
-    for attempt in 0 ..< 3:
-      checkpoint("timeout cycle: " & $attempt)
-      let started = getMonoTime()
-      # Git itself blocks on its input pipe. No shell or orphaned sleep helper
-      # is needed to exercise the timeout and terminate/wait/close path.
-      let timedOut =
-        runGitCommand(root, ["hash-object", "--stdin"], timeoutMilliseconds = 200)
-      check timedOut.exitCode == -1
-      check timedOut.output == "Git workspace command timed out"
-      check getMonoTime() - started < initDuration(seconds = 10)
-      when defined(macosx) or defined(linux):
-        check processResourceUsage().childProcesses == before.childProcesses
-      check runGitCommand(root, ["status", "--short"]).exitCode == 0
