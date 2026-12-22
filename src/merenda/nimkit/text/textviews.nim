@@ -373,6 +373,10 @@ protocol TextViewCheckingProtocol:
     textView: TextView, range: TextRange
   ): seq[TextCheckingResult] {.optional.}
 
+protocol TextViewHitTestingProtocol:
+  method tvAttributeIndexAtPoint*(point: Point, nearestIndex: int): int {.optional.}
+    ## Return the character at the interactive region, or -1 outside it.
+
 proc textDrawRect(textView: TextView): Rect =
   ## Text is laid out in content coordinates, independent of any bounds offset.
   rect(initPoint(0.0'f32, 0.0'f32), textView.bounds.size).inset(
@@ -2200,11 +2204,16 @@ proc linkAtIndex*(
   if attributes.hasLink:
     result = (attributes.link, textView.linkRangeAtIndex(index, attributes.link))
 
-proc attributeIndexAtPoint(textView: TextView, point: Point): int =
+proc attributeIndexAtPoint*(textView: TextView, point: Point): int =
+  ## Hit-test link and attachment attributes independently of caret placement.
   result = textView.textIndexAtPoint(point)
   let manager = textView.xLayoutManager
   if manager.usesBackgroundLayout() and not manager.hasLayoutForCurrentStorage():
     result = -1
+  else:
+    result = textView
+      .trySendLocal(tvAttributeIndexAtPoint(), (point: point, nearestIndex: result))
+      .get(result)
 
 proc linkAtPoint*(
     textView: TextView, point: Point

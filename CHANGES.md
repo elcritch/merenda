@@ -6,6 +6,7 @@
   Imports now use `kosmo/services/git` or `kosmo/services/filesystem`.
 - Multiline text editors keep the caret in view while typing.
 - Fixpoint uses bracketed arrow links for comment votes.
+- Clicks on article links and images in Fixpoint use their rendered bounds.
 - Removed the Glyph Positioning dropdown from Merenda Settings.
 
 ## 0.38.9
