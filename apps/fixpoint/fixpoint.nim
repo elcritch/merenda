@@ -58,20 +58,13 @@ const
   ToolbarVerticalInset = 10.0'f32
   StoryCardClass = "story-card"
   ReadTitleClass = "read"
-  CommentVoteClass = "comment-vote"
-  LightCommentVoteClass = "light-reader"
-  CommentVoteHeight = 16.0'f32
   FixpointCss = """
     view.story-card { background: rgba(var(--compact-button-tint-rgb), 0.12); }
     view.story-card:selected { background: var(--text-field-selection-color); }
     text-field.label.read { color: rgba(58%, 58%, 56%, 1); }
-    button.compact-button.comment-vote {
-      font-size: 10px;
-      -nimkit-text-insets: 0px 2px;
-      color: #e5e5e5;
-    }
-    button.comment-vote.light-reader { color: #252525; }
   """
+    ## Cards and their selection take the theme's colors, and the titles of
+    ## stories already read are dimmed.
   ReaderBackground = ContentThemeColor(red: 30, green: 30, blue: 33)
   LightReaderPalette = staticRead("../../data/contentthemes/gitHub-light.toml")
   FigureSpace = "\xE2\x80\x87" ## A space as wide as a digit.
@@ -135,7 +128,6 @@ type
     viewer: HtmlView
     articlePane: HnArticlePane
     comments: HtmlView
-    commentVoteButtons: Table[string, Button]
     tabs: TabView
     commentsTab: TabViewItem
     loading: Sigil[bool]
@@ -639,109 +631,6 @@ proc vote(browser: FixpointApp, id: string, direction: VoteDirection) =
   if url.len > 0:
     browser.status <- "Voting…"
     browser.account.vote(id, url, direction)
-
-func isDarkReaderBackground(background: Color): bool =
-  0.2126'f32 * background.r + 0.7152'f32 * background.g + 0.0722'f32 * background.b <
-    0.5'f32
-
-proc commentVoteAnchor(
-    manager: TextLayoutManager, line: TextLineFragment, range: TextRange
-): Rect =
-  ## Measure the reserved spaces by visiting only the glyphs on their line.
-  for index in line.glyphRange.location.toInt ..< line.glyphRange.maxIndex:
-    let
-      glyph = initGlyphRange(index, 1)
-      source = manager.textRangeForGlyphRange(glyph)
-    if source.location.int < range.maxIndex and range.location.int < source.maxIndex:
-      let bounds = manager.boundsForGlyphRange(glyph)
-      result = (if result.isEmpty: bounds else: result.union(bounds))
-
-proc newCommentVoteButton(
-    browser: FixpointApp, href, id, title: string, direction: VoteDirection, frame: Rect
-): Button =
-  let owner = browser.unsafeWeakRef()
-  result = newButton(title, frame)
-  result.identifier = href
-  result.focusable = false
-  result.addStyleClass(CompactButtonStyleClass)
-  result.addStyleClass(CommentVoteClass)
-  result.action = actionSelector("fixpoint.voteOnComment")
-  result.target = newActionTarget(result.action) do(sender: DynamicAgent):
-    discard sender
-    if not owner.isNil:
-      owner[].vote(id, direction)
-
-proc placeCommentVoteButtons(browser: FixpointApp) =
-  ## Place compact buttons over the ranges reserved in the comment headers.
-  if browser.votes.len == 0 and browser.commentVoteButtons.len == 0:
-    return
-  let
-    textView = browser.comments.textView()
-    manager = textView.layoutManager()
-  if not manager.hasLayoutForCurrentStorage():
-    for button in browser.commentVoteButtons.values:
-      button.setHiddenFromLayout(true)
-    return
-  let
-    lines = manager.layoutSnapshot().lineFragments
-    darkReader =
-      browser.comments.markdownStyle().backgroundColor.isDarkReaderBackground()
-  var
-    placed: Table[string, Button]
-    line = 0
-  for run in textView.textStorage().attributeRuns():
-    let
-      href = run.attributes.link
-      (direction, id) = href.parseVoteHref(CommentVoteLinkPrefix)
-    if id.len == 0 or href in placed:
-      continue
-    let links = browser.votes.getOrDefault(id)
-    if links.voteUrl(direction).len == 0:
-      continue
-    while line < lines.len and lines[line].textRange.maxIndex <= run.range.location.int:
-      inc line
-    if line == lines.len or lines[line].textRange.maxIndex < run.range.maxIndex:
-      continue
-    let anchor = manager.commentVoteAnchor(lines[line], run.range)
-    if anchor.isEmpty:
-      continue
-    let
-      height = min(anchor.size.height, CommentVoteHeight)
-      preferredWidth = (if direction == vdUnvote: 44.0'f32 else: 20.0'f32)
-      width = min(anchor.size.width, preferredWidth)
-      frame = rect(
-        anchor.minX + (anchor.size.width - width) / 2,
-        anchor.minY + (anchor.size.height - height) / 2,
-        width,
-        height,
-      )
-    let (title, label) = (
-      case direction
-      of vdUp: ("▲", "Upvote")
-      of vdDown: ("▼", "Downvote")
-      of vdUnvote:
-        (if links.undown: ("undown", "Undo downvote")
-        else: ("unvote", "Undo upvote"))
-    )
-    var button = browser.commentVoteButtons.getOrDefault(href)
-    if button.isNil:
-      button = browser.newCommentVoteButton(href, id, title, direction, frame)
-      textView.addSubview(button)
-    else:
-      button.title = title
-      button.setFrameFromLayout(frame)
-    button.accessibilityLabel = label
-    button.toolTip = label
-    if darkReader:
-      button.removeStyleClass(LightCommentVoteClass)
-    else:
-      button.addStyleClass(LightCommentVoteClass)
-    button.setHiddenFromLayout(false)
-    placed[href] = button
-  for href, button in browser.commentVoteButtons:
-    if href notin placed:
-      button.removeFromSuperview()
-  browser.commentVoteButtons = move(placed)
 
 proc voteOnSelectedStory(browser: FixpointApp) =
   ## Upvote the selected story, or take back the reader's vote on it.
@@ -1523,7 +1412,9 @@ proc readerTheme(light = false): ContentTheme =
   initContentTheme("Dark", palette, "reader-dark")
 
 func isDarkReaderTheme(theme: ContentTheme): bool =
-  theme.palette.background.toColor().isDarkReaderBackground()
+  let background = theme.palette.background.toColor()
+  0.2126'f32 * background.r + 0.7152'f32 * background.g + 0.0722'f32 * background.b <
+    0.5'f32
 
 proc applyReaderTheme(box: HnReplyBox, theme: ContentTheme) =
   ## Write replies in the reader's colors, on a shade like its code blocks.
@@ -1627,7 +1518,6 @@ proc threadStyle(): MarkdownStyle =
   ## The reading theme with a line beside each level of replies.
   result = readerStyle()
   result.definitionGuides = true
-  result.mutedLinkPrefix = CommentVoteLinkPrefix
 
 protocol HnArticlePaneLayout of ViewLayoutProtocol:
   method layoutSubviews(pane: HnArticlePane) =
@@ -1693,8 +1583,9 @@ proc newHnReplyBox(): HnReplyBox =
   result.addArrangedSubview(row)
   result.applyReaderTheme(readerTheme())
 
-proc connectThreadControls(browser: FixpointApp) =
-  ## Wire the reply box and place native controls whenever the thread lays out.
+proc connectReplyBox(browser: FixpointApp) =
+  ## Wire the reply box's buttons and keys, and place it whenever the thread
+  ## lays out. The handlers hold the browser weakly, as it owns the views.
   let
     owner = browser.unsafeWeakRef()
     box = browser.replyBox
@@ -1717,7 +1608,6 @@ proc connectThreadControls(browser: FixpointApp) =
     if not previous.isNil:
       previous(self, invocation)
     if not owner.isNil:
-      owner[].placeCommentVoteButtons()
       owner[].placeReplyBox()
   previous = browser.comments.textView().replaceMethod(layout(), place)
 
@@ -1757,7 +1647,7 @@ proc newFixpointApp(
   result.comments.defersMedia = true
   initResponder(result)
   result.replyBox = newHnReplyBox()
-  result.connectThreadControls()
+  result.connectReplyBox()
   result.articlePane = newHnArticlePane(result.viewer)
   result.tabs.add(newTabViewItem("Article", result.articlePane, "article"))
   result.commentsTab =
