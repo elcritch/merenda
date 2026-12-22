@@ -9,7 +9,6 @@ import ./simulation/[board, radiation]
 
 const
   GenerationInterval = initDuration(milliseconds = 125)
-  TrailDuration = initDuration(milliseconds = 250)
   BoardBackground = color(0.06, 0.10, 0.12)
   LiveCellColor = color(0.40, 0.88, 0.63)
 
@@ -22,8 +21,7 @@ type LifeView = ref object of CanvasView
   cancelTick: proc() {.closure, gcsafe.}
   cosmicRays: bool
   rng: Rand
-  nextRay, trailEnd: MonoTime
-  trail: Option[RayTrack]
+  nextRay: MonoTime
 
 func snap(value, scale: float32): float32 =
   round(value * scale) / scale
@@ -112,20 +110,6 @@ proc drawBoard(view: LifeView) =
         liveRects.add rect(left, top, width, height)
   context.fillStyle = LiveCellColor
   context.fillRects(liveRects)
-  if view.trail.isSome:
-    let (start, finish) = view.trail.get()
-    context.strokeStyle = color(0.65, 0.82, 1.0, 0.8)
-    context.lineWidth = 1.5
-    context.beginPath()
-    context.moveTo(
-      area.x + (start.x.float32 + 0.5) * cellWidth,
-      area.y + (start.y.float32 + 0.5) * cellHeight,
-    )
-    context.lineTo(
-      area.x + (finish.x.float32 + 0.5) * cellWidth,
-      area.y + (finish.y.float32 + 0.5) * cellHeight,
-    )
-    context.stroke()
 
 protocol LifeLayout of ViewLayoutProtocol:
   method layoutSubviews(view: LifeView) =
@@ -145,11 +129,8 @@ proc advance(view: LifeView) =
   if view.cosmicRays and view.cancelTick != nil:
     let now = getMonoTime()
     if now >= view.nextRay:
-      view.trail = some(view.board.strike(view.rng))
-      view.trailEnd = now + TrailDuration
+      discard view.board.strike(view.rng)
       view.scheduleRay(now)
-    elif now >= view.trailEnd:
-      view.trail = none(RayTrack)
   view.refreshBoard()
 
 proc scheduleTick(view: LifeView) =
@@ -164,9 +145,6 @@ proc pause(view: LifeView) =
   if view.cancelTick != nil:
     view.cancelTick()
     view.cancelTick = nil
-  if view.trail.isSome:
-    view.trail = none(RayTrack)
-    view.drawBoard()
 
 protocol LifeInput of ResponderEventProtocol:
   method mouseDown(view: LifeView, event: MouseEvent): bool =
@@ -250,7 +228,6 @@ proc runLife() =
 
   proc replaceBoard(board: sink Board) =
     view.lastCell = none(CellPosition)
-    view.trail = none(RayTrack)
     view.board = move board
     view.refreshBoard()
 
@@ -318,9 +295,7 @@ proc runLife() =
     "lifeCosmicRays",
     proc() =
       view.cosmicRays = cosmicSwitch.state == bsOn
-      view.scheduleRay(getMonoTime())
-      view.trail = none(RayTrack)
-      view.drawBoard(),
+      view.scheduleRay(getMonoTime()),
   )
 
   buttons.spacing = 6
