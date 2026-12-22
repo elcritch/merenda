@@ -73,7 +73,12 @@ jobs:
           "$HOME/.local/bin/atlas" env "$NIM_VERSION" --binary --github-path
 
       - name: Install dependencies
-        run: bash .github/scripts/install-deps.sh -tuk --features:terminal,chronos,mermaid
+        run: |
+          features=terminal,chronos,mermaid
+          if [[ "${{ matrix.platform }}" == windows ]]; then
+            features+=,windowsCrossBuild
+          fi
+          bash .github/scripts/install-deps.sh -tuk --features:"$features"
 
       - name: Build NimKit and bindings
         env:

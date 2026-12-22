@@ -4,7 +4,7 @@ import merenda/nimkit
 import merenda/nimkit/app/backend
 import merenda/nimkit/directviews
 import ../../examples/direct_collection_demo
-import ../intrinsic_collection_fixture
+import ../support/intrinsic_collection_fixture
 
 type ClosingObserver = ref object of Responder
   rows: CollectionRows

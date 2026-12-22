@@ -35,6 +35,10 @@ feature "nifDemo":
 feature "uirelays":
   requires "gh:nim-lang/uirelays#688dd44"
 
+feature "windowsCrossBuild":
+  # Siwin selects Winim only when Atlas runs on Windows.
+  requires "winim >= 3.9.4"
+
 feature "chronos":
   requires "gh:status-im/nim-chronos >= 4.4.0"
 

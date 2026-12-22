@@ -3,7 +3,7 @@ import std/[monotimes, times]
 import merenda/nimkit
 import merenda/nimkit/directviews
 import merenda/nimkit/debug/viewprofiling
-import ./intrinsic_collection_fixture
+import ../support/intrinsic_collection_fixture
 
 for cache in [false, true]:
   let demo = newIntrinsicCollectionFixture(5000, cache)

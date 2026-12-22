@@ -5,7 +5,7 @@ import merenda/nimkit
 import merenda/nimkit/directviews
 import merenda/nimkit/debug/viewprofiling
 import merenda/nimkit/debug/intrinsicprofiling
-import ./intrinsic_collection_fixture
+import ../support/intrinsic_collection_fixture
 from merenda/nimkit/view/viewconstraints import solveBlocked
 
 type Key = tuple[operation: string, sample: int]
