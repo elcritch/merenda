@@ -3,34 +3,49 @@ import std/[random, unittest]
 import ../../apps/life/simulation/[board, radiation]
 
 suite "Conway's Game of Life":
-  test "a cosmic ray flips the selected number of distinct cells along its track":
+  test "the chance of a nearby flip halves per cell and stops after three":
     var rng = initRand(42)
-    for hits in RayInteractions.low .. RayInteractions.high:
+    var flips: array[8, int]
+    for i in 0 ..< 4096:
       var board = initBoard(MinBoardSize, MinBoardSize)
-      var ray = board.launchRay(rng, hits)
-      let (start, finish) = (ray.start, ray.finish)
-      check ray.advance(board, MinBoardSize)
-      check (start.x == 0 and finish.x == board.columns - 1) or
-        (start.y == 0 and finish.y == board.rows - 1)
-      check board.population() == hits.int
-      for y in 0 ..< board.rows.int:
-        for x in 0 ..< board.columns.int:
-          if board[x, y]:
-            let dx = finish.x - start.x
-            let dy = finish.y - start.y
-            check 2 * abs((x - start.x) * dy - (y - start.y) * dx) <=
-              max(abs(dx), abs(dy))
+      board.applyHit((0, 0), rng)
+      for x in 0 ..< flips.len:
+        flips[x] += ord(board[x, 0])
+    check flips[0] == 4096
+    check abs(flips[1] - 1024) < 128
+    check abs(flips[2] - 512) < 96
+    check abs(flips[3] - 256) < 72
+    check flips[4 .. 7] == @[0, 0, 0, 0]
+
+  test "falloff controls the outer rings independently of the adjacent ring":
+    var rng = initRand(4)
+    var flatFlips = 0
+    for i in 0 ..< 256:
+      var flat = initBoard()
+      var steep = initBoard()
+      var sameRng = rng
+      flat.applyHit((4, 4), rng, 1.0)
+      steep.applyHit((4, 4), sameRng, 0.0)
+      check flat[5, 4] == steep[5, 4]
+      check not steep[6, 4]
+      check not steep[7, 4]
+      flatFlips += ord(flat[7, 4])
+    check flatFlips in 40 .. 90
 
   test "a ray flips its cells as it travels over multiple generations":
     var rng = initRand(13)
     var board = initBoard(MinBoardSize, MinBoardSize)
     var ray = board.launchRay(rng, RayInteractions.high)
-    check not ray.advance(board, 2)
-    check board.population() == 2
-    check not ray.advance(board, 3)
-    check board.population() == 5
-    check ray.advance(board, 3)
-    check board.population() == 8
+    var fastRay = ray
+    var fastRng = rng
+    var fastBoard = board
+    check fastRay.advance(fastBoard, MinBoardSize, fastRng)
+    check not ray.advance(board, 2, rng)
+    check board.population() > 0
+    check board != fastBoard
+    check not ray.advance(board, 3, rng)
+    check ray.advance(board, 3, rng)
+    check board == fastBoard
 
   test "a drag fills skipped cells and retracing it can erase the stroke":
     var board = initBoard()

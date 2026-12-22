@@ -2,6 +2,10 @@ import std/random
 
 import ./board
 
+const
+  ScatterRadius = 3
+  DefaultFalloff* = 0.5'f32
+
 type
   RayInteractions* = range[1 .. MinBoardSize]
   Ray* = object
@@ -27,11 +31,33 @@ proc launchRay*(board: Board, rng: var Rand, hits: RayInteractions): Ray =
     dy = result.finish.y - result.start.y
   result.length = max(abs(dx), abs(dy))
   let samples = result.length + 1
-  # Pick one cell from each segment so a particle cannot flip a cell twice.
+  # Pick one direct hit from each segment.
   for i in 0 ..< hits:
     result.hitOffsets[i] = rng.rand(i * samples div hits ..< (i + 1) * samples div hits)
 
-proc advance*(ray: var Ray, board: var Board, speed: Positive): bool =
+proc applyHit*(
+    board: var Board, center: CellPosition, rng: var Rand, falloff = DefaultFalloff
+) =
+  ## A direct hit always flips. The first Manhattan ring has a 25% chance.
+  let probabilities =
+    [1.0'f32, 0.25'f32, 0.25'f32 * falloff, 0.25'f32 * falloff * falloff]
+  for y in max(0, center.y - ScatterRadius) ..
+      min(board.rows - 1, center.y + ScatterRadius):
+    let remaining = ScatterRadius - abs(y - center.y)
+    for x in max(0, center.x - remaining) .. min(
+      board.columns - 1, center.x + remaining
+    ):
+      let distance = abs(x - center.x) + abs(y - center.y)
+      if distance == 0 or rng.rand(1.0) < probabilities[distance].float:
+        board[x, y] = not board[x, y]
+
+proc advance*(
+    ray: var Ray,
+    board: var Board,
+    speed: Positive,
+    rng: var Rand,
+    falloff = DefaultFalloff,
+): bool =
   ## Flip the cells reached this generation and return whether the ray has exited.
   let
     dx = ray.finish.x - ray.start.x
@@ -43,6 +69,6 @@ proc advance*(ray: var Ray, board: var Board, speed: Positive): bool =
       offset = ray.hitOffsets[ray.nextHit]
       x = (ray.start.x * length + dx * offset + length div 2) div length
       y = (ray.start.y * length + dy * offset + length div 2) div length
-    board[x, y] = not board[x, y]
+    board.applyHit((x, y), rng, falloff)
     inc ray.nextHit
   ray.travelled > length

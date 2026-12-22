@@ -26,6 +26,7 @@ type LifeView = ref object of CanvasView
   rayRate: float32
   rayInteractions: RayInteractions
   raySpeed: Positive
+  rayFalloff: float32
   rays: seq[Ray]
   rng: Rand
   nextRay: MonoTime
@@ -143,7 +144,7 @@ proc advance(view: LifeView) =
         view.rays.add view.board.launchRay(view.rng, view.rayInteractions)
         view.scheduleRay(view.nextRay)
     for i in countdown(view.rays.high, 0):
-      if view.rays[i].advance(view.board, view.raySpeed):
+      if view.rays[i].advance(view.board, view.raySpeed, view.rng, view.rayFalloff):
         view.rays.delete(i)
   view.refreshBoard()
 
@@ -230,6 +231,8 @@ proc runLife() =
     interactionLabel = newStatusLabel("")
     speed = newSlider(10, 250, DefaultRaySpeed)
     speedLabel = newStatusLabel("")
+    falloff = newSlider(0, 100, DefaultFalloff * 100)
+    falloffLabel = newStatusLabel("")
     sizeError = newStatusLabel("")
     status = newStatusLabel("")
     hint = newStatusLabel("Click or drag to edit · Edges wrap")
@@ -240,6 +243,7 @@ proc runLife() =
       rayRate: DefaultRayRate,
       rayInteractions: DefaultInteractions,
       raySpeed: DefaultRaySpeed,
+      rayFalloff: DefaultFalloff,
     )
 
   view.initCanvasViewFields()
@@ -251,9 +255,10 @@ proc runLife() =
   rows.accessibilityLabel = "Rows"
   cosmicSwitch.accessibilityLabel = "Cosmic rays"
   occurrence.accessibilityLabel = "Occurrence (rays per second)"
-  interaction.accessibilityLabel = "Interaction (cells per ray)"
+  interaction.accessibilityLabel = "Interaction (direct hits per ray)"
   speed.accessibilityLabel = "Travel (cells per generation)"
-  window.minSize = initSize(680, 530)
+  falloff.accessibilityLabel = "Falloff (percent of the previous ring's probability)"
+  window.minSize = initSize(680, 560)
 
   proc updateControls() =
     let playing = view.cancelTick != nil
@@ -336,8 +341,9 @@ proc runLife() =
   )
   proc updateRayLabels() =
     occurrenceLabel.text = "Rays/sec " & formatFloat(view.rayRate, ffDecimal, 1)
-    interactionLabel.text = "Cells/ray " & $view.rayInteractions
+    interactionLabel.text = "Hits/ray " & $view.rayInteractions
     speedLabel.text = "Travel " & $view.raySpeed
+    falloffLabel.text = "Falloff " & $int(round(view.rayFalloff * 100)) & "%"
 
   occurrence.bindAction(
     "lifeRayOccurrence",
@@ -370,6 +376,14 @@ proc runLife() =
       rayBox.hidden = not rayBox.hidden
       rayHeader.title = (if rayBox.hidden: "▸ Cosmic rays" else: "▾ Cosmic rays"),
   )
+  falloff.bindAction(
+    "lifeRayFalloff",
+    proc() =
+      let percent = round(falloff.value / 5) * 5
+      falloff.value = percent
+      view.rayFalloff = percent / 100
+      updateRayLabels(),
+  )
   updateRayLabels()
 
   buttons.spacing = 6
@@ -384,6 +398,7 @@ proc runLife() =
   rayForm.addRow(occurrenceLabel, occurrence)
   rayForm.addRow(interactionLabel, interaction)
   rayForm.addRow(speedLabel, speed)
+  rayForm.addRow(falloffLabel, falloff)
   rayBox.contentView = rayForm
   hint.alignment = taRight
   root.addSubviews(
@@ -410,7 +425,7 @@ proc runLife() =
     rayBox[atLeft] == rayHeader[atLeft]
     rayBox[atRight] == rayHeader[atRight]
     rayBox[atTop] == rayHeader[atBottom] + 6
-    rayBox[atHeight] == 144
+    rayBox[atHeight] == 176
     view[atLeft] == buttons[atRight] + 20
     view[atRight] == root[atRight] - 20
     view[atTop] == buttons[atTop]
@@ -430,7 +445,7 @@ proc runLife() =
     view.pause()
     for control in [
       Control(play), step, loadGlider, randomizeBoard, clear, columns, rows,
-      cosmicSwitch, occurrence, interaction, speed, rayHeader,
+      cosmicSwitch, occurrence, interaction, speed, falloff, rayHeader,
     ]:
       control.target = nil
   app.runWindow(window, root)
