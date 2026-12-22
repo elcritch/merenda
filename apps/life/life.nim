@@ -10,7 +10,7 @@ import ./simulation/[board, radiation]
 const
   GenerationInterval = initDuration(milliseconds = 125)
   DefaultRayRate = 1.5'f32
-  DefaultInteractions = RayInteractions(2)
+  DefaultHitRate = RayHitRate(5)
   DefaultRaySpeed = 100
   BoardBackground = color(0.06, 0.10, 0.12)
   LiveCellColor = color(0.40, 0.88, 0.63)
@@ -24,7 +24,7 @@ type LifeView = ref object of CanvasView
   cancelTick: proc() {.closure, gcsafe.}
   cosmicRays: bool
   rayRate: float32
-  rayInteractions: RayInteractions
+  rayHitRate: RayHitRate
   raySpeed: Positive
   rayFalloff: float32
   rays: seq[Ray]
@@ -141,10 +141,12 @@ proc advance(view: LifeView) =
       # Limit catch-up to one tick after the event loop stalls.
       view.nextRay = max(view.nextRay, now - GenerationInterval)
       while now >= view.nextRay:
-        view.rays.add view.board.launchRay(view.rng, view.rayInteractions)
+        view.rays.add view.board.launchRay(view.rng)
         view.scheduleRay(view.nextRay)
     for i in countdown(view.rays.high, 0):
-      if view.rays[i].advance(view.board, view.raySpeed, view.rng, view.rayFalloff):
+      if view.rays[i].advance(
+        view.board, view.raySpeed, view.rng, view.rayHitRate, view.rayFalloff
+      ):
         view.rays.delete(i)
   view.refreshBoard()
 
@@ -226,8 +228,7 @@ proc runLife() =
     cosmicSwitch = newSwitchButton()
     occurrence = newSlider(0.5, 6, DefaultRayRate)
     occurrenceLabel = newStatusLabel("")
-    interaction =
-      newSlider(1, RayInteractions.high.float32, DefaultInteractions.float32)
+    interaction = newSlider(0, 100, DefaultHitRate.float32)
     interactionLabel = newStatusLabel("")
     speed = newSlider(10, 250, DefaultRaySpeed)
     speedLabel = newStatusLabel("")
@@ -241,7 +242,7 @@ proc runLife() =
       status: status,
       rng: initRand(),
       rayRate: DefaultRayRate,
-      rayInteractions: DefaultInteractions,
+      rayHitRate: DefaultHitRate,
       raySpeed: DefaultRaySpeed,
       rayFalloff: DefaultFalloff,
     )
@@ -255,7 +256,7 @@ proc runLife() =
   rows.accessibilityLabel = "Rows"
   cosmicSwitch.accessibilityLabel = "Cosmic rays"
   occurrence.accessibilityLabel = "Occurrence (rays per second)"
-  interaction.accessibilityLabel = "Interaction (direct hits per ray)"
+  interaction.accessibilityLabel = "Interaction (direct hit probability)"
   speed.accessibilityLabel = "Travel (cells per generation)"
   falloff.accessibilityLabel = "Falloff (percent of the previous ring's probability)"
   window.minSize = initSize(680, 560)
@@ -341,7 +342,7 @@ proc runLife() =
   )
   proc updateRayLabels() =
     occurrenceLabel.text = "Rays/sec " & formatFloat(view.rayRate, ffDecimal, 1)
-    interactionLabel.text = "Hits/ray " & $view.rayInteractions
+    interactionLabel.text = "Hit rate " & $view.rayHitRate & "%"
     speedLabel.text = "Travel " & $view.raySpeed
     falloffLabel.text = "Falloff " & $int(round(view.rayFalloff * 100)) & "%"
 
@@ -359,8 +360,8 @@ proc runLife() =
   interaction.bindAction(
     "lifeRayInteraction",
     proc() =
-      view.rayInteractions = RayInteractions(round(interaction.value).int)
-      interaction.value = view.rayInteractions.float32
+      view.rayHitRate = RayHitRate(round(interaction.value).int)
+      interaction.value = view.rayHitRate.float32
       updateRayLabels(),
   )
   speed.bindAction(

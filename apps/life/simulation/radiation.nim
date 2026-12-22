@@ -7,15 +7,12 @@ const
   DefaultFalloff* = 0.5'f32
 
 type
-  RayInteractions* = range[1 .. MinBoardSize]
+  RayHitRate* = range[0 .. 100]
   Ray* = object
     start*, finish*: CellPosition
-    length, travelled, nextHit: int
-    hitOffsets: array[MinBoardSize, int]
-    hits: RayInteractions
+    length, travelled: int
 
-proc launchRay*(board: Board, rng: var Rand, hits: RayInteractions): Ray =
-  result = Ray(hits: hits)
+proc launchRay*(board: Board, rng: var Rand): Ray =
   let
     right = board.columns.int - 1
     bottom = board.rows.int - 1
@@ -30,13 +27,33 @@ proc launchRay*(board: Board, rng: var Rand, hits: RayInteractions): Ray =
     dx = result.finish.x - result.start.x
     dy = result.finish.y - result.start.y
   result.length = max(abs(dx), abs(dy))
-  let samples = result.length + 1
-  # Pick one direct hit from each segment.
-  for i in 0 ..< hits:
-    result.hitOffsets[i] = rng.rand(i * samples div hits ..< (i + 1) * samples div hits)
+
+func cellAt(ray: Ray, offset: int): CellPosition =
+  let length = ray.length
+  (
+    (ray.start.x * (length - offset) + ray.finish.x * offset + length div 2) div length,
+    (ray.start.y * (length - offset) + ray.finish.y * offset + length div 2) div length,
+  )
+
+func crosses(ray: Ray, cell: CellPosition): bool =
+  if ray.length == 0:
+    return false
+  let
+    dx = ray.finish.x - ray.start.x
+    dy = ray.finish.y - ray.start.y
+    offset =
+      if abs(dx) == ray.length:
+        (cell.x - ray.start.x) * (dx div ray.length)
+      else:
+        (cell.y - ray.start.y) * (dy div ray.length)
+  offset in 0 .. ray.length and ray.cellAt(offset) == cell
 
 proc applyHit*(
-    board: var Board, center: CellPosition, rng: var Rand, falloff = DefaultFalloff
+    board: var Board,
+    center: CellPosition,
+    rng: var Rand,
+    falloff = DefaultFalloff,
+    ray = Ray(),
 ) =
   ## A direct hit always flips. The first Manhattan ring has a 25% chance.
   let probabilities =
@@ -48,7 +65,8 @@ proc applyHit*(
       board.columns - 1, center.x + remaining
     ):
       let distance = abs(x - center.x) + abs(y - center.y)
-      if distance == 0 or rng.rand(1.0) < probabilities[distance].float:
+      if distance == 0 or
+          (not ray.crosses((x, y)) and rng.rand(1.0) < probabilities[distance].float):
         board[x, y] = not board[x, y]
 
 proc advance*(
@@ -56,19 +74,13 @@ proc advance*(
     board: var Board,
     speed: Positive,
     rng: var Rand,
+    hitRate: RayHitRate,
     falloff = DefaultFalloff,
 ): bool =
   ## Flip the cells reached this generation and return whether the ray has exited.
-  let
-    dx = ray.finish.x - ray.start.x
-    dy = ray.finish.y - ray.start.y
-    length = ray.length
-  ray.travelled += speed
-  while ray.nextHit < ray.hits and ray.hitOffsets[ray.nextHit] < ray.travelled:
-    let
-      offset = ray.hitOffsets[ray.nextHit]
-      x = (ray.start.x * length + dx * offset + length div 2) div length
-      y = (ray.start.y * length + dy * offset + length div 2) div length
-    board.applyHit((x, y), rng, falloff)
-    inc ray.nextHit
-  ray.travelled > length
+  let stop = min(ray.travelled + speed, ray.length + 1)
+  for offset in ray.travelled ..< stop:
+    if hitRate == 100 or (hitRate > 0 and rng.rand(99) < hitRate):
+      board.applyHit(ray.cellAt(offset), rng, falloff, ray)
+  ray.travelled = stop
+  stop > ray.length
