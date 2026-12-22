@@ -1,8 +1,23 @@
-import std/unittest
+import std/[random, unittest]
 
-import ../../apps/life/simulation/board
+import ../../apps/life/simulation/[board, radiation]
 
 suite "Conway's Game of Life":
+  test "a cosmic ray crosses the board and flips a few cells along its track":
+    var rng = initRand(42)
+    for i in 0 ..< 20:
+      var board = initBoard(15, 9)
+      let (start, finish) = board.strike(rng)
+      check (start.x == 0 and finish.x == 14) or (start.y == 0 and finish.y == 8)
+      check board.population() in 1 .. 3
+      for y in 0 ..< board.rows.int:
+        for x in 0 ..< board.columns.int:
+          if board[x, y]:
+            let dx = finish.x - start.x
+            let dy = finish.y - start.y
+            check 2 * abs((x - start.x) * dy - (y - start.y) * dx) <=
+              max(abs(dx), abs(dy))
+
   test "a drag fills skipped cells and retracing it can erase the stroke":
     var board = initBoard()
     var expected = initBoard()

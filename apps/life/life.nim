@@ -1,14 +1,15 @@
-import std/[math, options, random, strutils, times]
+import std/[math, monotimes, options, random, strutils, times]
 
 import merenda/foundation/mainthreadwork
 import merenda/nimkit
 
 import sigils/selectors
 
-import ./simulation/board
+import ./simulation/[board, radiation]
 
 const
   GenerationInterval = initDuration(milliseconds = 125)
+  TrailDuration = initDuration(milliseconds = 250)
   BoardBackground = color(0.06, 0.10, 0.12)
   LiveCellColor = color(0.40, 0.88, 0.63)
 
@@ -19,6 +20,10 @@ type LifeView = ref object of CanvasView
   lastCell: Option[CellPosition]
   brush: bool
   cancelTick: proc() {.closure, gcsafe.}
+  cosmicRays: bool
+  rng: Rand
+  nextRay, trailEnd: MonoTime
+  trail: Option[RayTrack]
 
 func snap(value, scale: float32): float32 =
   round(value * scale) / scale
@@ -107,6 +112,20 @@ proc drawBoard(view: LifeView) =
         liveRects.add rect(left, top, width, height)
   context.fillStyle = LiveCellColor
   context.fillRects(liveRects)
+  if view.trail.isSome:
+    let (start, finish) = view.trail.get()
+    context.strokeStyle = color(0.65, 0.82, 1.0, 0.8)
+    context.lineWidth = 1.5
+    context.beginPath()
+    context.moveTo(
+      area.x + (start.x.float32 + 0.5) * cellWidth,
+      area.y + (start.y.float32 + 0.5) * cellHeight,
+    )
+    context.lineTo(
+      area.x + (finish.x.float32 + 0.5) * cellWidth,
+      area.y + (finish.y.float32 + 0.5) * cellHeight,
+    )
+    context.stroke()
 
 protocol LifeLayout of ViewLayoutProtocol:
   method layoutSubviews(view: LifeView) =
@@ -117,9 +136,20 @@ proc refreshBoard(view: LifeView) =
     "Generation " & $view.generation & "  ·  Population " & $view.board.population()
   view.drawBoard()
 
+proc scheduleRay(view: LifeView, now: MonoTime) =
+  view.nextRay = now + initDuration(milliseconds = view.rng.rand(350 .. 950))
+
 proc advance(view: LifeView) =
   view.board = view.board.nextGeneration()
   inc view.generation
+  if view.cosmicRays and view.cancelTick != nil:
+    let now = getMonoTime()
+    if now >= view.nextRay:
+      view.trail = some(view.board.strike(view.rng))
+      view.trailEnd = now + TrailDuration
+      view.scheduleRay(now)
+    elif now >= view.trailEnd:
+      view.trail = none(RayTrack)
   view.refreshBoard()
 
 proc scheduleTick(view: LifeView) =
@@ -134,10 +164,13 @@ proc pause(view: LifeView) =
   if view.cancelTick != nil:
     view.cancelTick()
     view.cancelTick = nil
+  if view.trail.isSome:
+    view.trail = none(RayTrack)
+    view.drawBoard()
 
 protocol LifeInput of ResponderEventProtocol:
   method mouseDown(view: LifeView, event: MouseEvent): bool =
-    if event.button != mbPrimary or view.cancelTick != nil:
+    if event.button != mbPrimary:
       return false
     view.lastCell = view.cellAt(event.location)
     if view.lastCell.isSome:
@@ -162,14 +195,14 @@ protocol LifeInput of ResponderEventProtocol:
       view.lastCell = none(CellPosition)
       return true
 
-proc bindAction(button: Button, name: string, handler: proc() {.closure.}) =
+proc bindAction(control: Control, name: string, handler: proc() {.closure.}) =
   let action = actionSelector(name)
-  button.target = newActionTarget(
+  control.target = newActionTarget(
     action,
     proc(sender: DynamicAgent) =
       handler(),
   )
-  button.action = action
+  control.action = action
 
 func dimension(text: string): int =
   try:
@@ -193,12 +226,12 @@ proc runLife() =
     rowsLabel = newStatusLabel("Rows")
     columns = newTextField($DefaultColumns)
     rows = newTextField($DefaultRows)
-    resize = newButton("Resize")
+    rayLabel = newStatusLabel("Cosmic rays")
+    cosmicSwitch = newSwitchButton()
     sizeError = newStatusLabel("")
     status = newStatusLabel("")
-    hint = newStatusLabel("")
-    view = LifeView(board: glider(), status: status)
-  var rng = initRand()
+    hint = newStatusLabel("Click or drag to edit · Edges wrap")
+    view = LifeView(board: glider(), status: status, rng: initRand())
 
   view.initCanvasViewFields()
   view.backgroundColor = color(0, 0, 0, 0)
@@ -207,27 +240,25 @@ proc runLife() =
   view.accessibilityLabel = "Life board"
   columns.accessibilityLabel = "Columns"
   rows.accessibilityLabel = "Rows"
+  cosmicSwitch.accessibilityLabel = "Cosmic rays"
   window.minSize = initSize(680, 420)
 
   proc updateControls() =
     let playing = view.cancelTick != nil
     play.title = (if playing: "Pause" else: "Play")
     step.enabled = not playing
-    hint.text = (
-      if playing: "Pause to edit · Edges wrap"
-      else: "Click or drag to edit · Edges wrap"
-    )
 
   proc replaceBoard(board: sink Board) =
-    view.pause()
     view.lastCell = none(CellPosition)
+    view.trail = none(RayTrack)
     view.board = move board
     view.refreshBoard()
-    updateControls()
 
   proc load(board: sink Board) =
+    view.pause()
     view.generation = 0
     replaceBoard(move board)
+    updateControls()
 
   proc resizeBoard() =
     let
@@ -239,7 +270,8 @@ proc runLife() =
     if height notin MinBoardSize .. MaxRows:
       sizeError.text = "Rows must be " & $MinBoardSize & "–" & $MaxRows & "."
       return
-    replaceBoard(view.board.resized(BoardColumns(width), BoardRows(height)))
+    if width != view.board.columns or height != view.board.rows:
+      replaceBoard(view.board.resized(BoardColumns(width), BoardRows(height)))
     columns.text = $width
     rows.text = $height
     sizeError.text = ""
@@ -248,7 +280,7 @@ proc runLife() =
     "lifeTogglePlayback",
     proc() =
       if view.cancelTick == nil:
-        view.lastCell = none(CellPosition)
+        view.scheduleRay(getMonoTime())
         view.scheduleTick()
       else:
         view.pause()
@@ -275,10 +307,21 @@ proc runLife() =
       var board = initBoard(view.board.columns, view.board.rows)
       for y in 0 ..< board.rows.int:
         for x in 0 ..< board.columns.int:
-          board[x, y] = rng.rand(3) == 0
+          board[x, y] = view.rng.rand(3) == 0
       load(move board),
   )
-  resize.bindAction("lifeResize", resizeBoard)
+  columns.textFieldCell().sendsActionOnEndEditing = true
+  rows.textFieldCell().sendsActionOnEndEditing = true
+  columns.bindAction("lifeCommitColumns", resizeBoard)
+  rows.bindAction("lifeCommitRows", resizeBoard)
+  cosmicSwitch.bindAction(
+    "lifeCosmicRays",
+    proc() =
+      view.cosmicRays = cosmicSwitch.state == bsOn
+      view.scheduleRay(getMonoTime())
+      view.trail = none(RayTrack)
+      view.drawBoard(),
+  )
 
   buttons.spacing = 6
   buttons.alignment = svaFill
@@ -287,8 +330,9 @@ proc runLife() =
   sizeForm.labelAlignment = flaLeading
   sizeForm.addRow(columnsLabel, columns)
   sizeForm.addRow(rowsLabel, rows)
+  sizeForm.addRow(rayLabel, cosmicSwitch)
   hint.alignment = taRight
-  root.addSubviews(autoNames(buttons, sizeForm, resize, sizeError, view, status, hint))
+  root.addSubviews(autoNames(buttons, sizeForm, sizeError, view, status, hint))
 
   activateConstraints:
     buttons[atLeft] == root[atLeft] + 20
@@ -298,14 +342,10 @@ proc runLife() =
     sizeForm[atLeft] == buttons[atLeft]
     sizeForm[atRight] == buttons[atRight]
     sizeForm[atTop] == buttons[atBottom] + 20
-    sizeForm[atHeight] == 68
-    resize[atLeft] == buttons[atLeft]
-    resize[atRight] == buttons[atRight]
-    resize[atTop] == sizeForm[atBottom] + 6
-    resize[atHeight] == 32
-    sizeError[atLeft] == resize[atLeft]
-    sizeError[atRight] == resize[atRight]
-    sizeError[atTop] == resize[atBottom] + 4
+    sizeForm[atHeight] == 100
+    sizeError[atLeft] == sizeForm[atLeft]
+    sizeError[atRight] == sizeForm[atRight]
+    sizeError[atTop] == sizeForm[atBottom] + 4
     sizeError[atHeight] == 26
     view[atLeft] == buttons[atRight] + 20
     view[atRight] == root[atRight] - 20
@@ -324,8 +364,11 @@ proc runLife() =
   updateControls()
   defer:
     view.pause()
-    for button in [play, step, loadGlider, randomizeBoard, clear, resize]:
-      button.target = nil
+    for control in [
+      Control(play), step, loadGlider, randomizeBoard, clear, columns, rows,
+      cosmicSwitch,
+    ]:
+      control.target = nil
   app.runWindow(window, root)
 
 when isMainModule:

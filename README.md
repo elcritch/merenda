@@ -542,10 +542,12 @@ See [Yoggy's guide](docs/yoggy.md) for searching and installing other sets.
 
 ## Conway's Game of Life
 
-Start with a glider, randomize the board, or pause and draw your own pattern.
+Start with a glider, randomize the board, or draw your own pattern during playback.
 Click to toggle a cell, or drag to draw or erase a stroke. Step through
 generations or play them continuously on a board with wrapping edges.
-Use **Resize** in the left sidebar to set 8–1,024 columns and rows independently.
+Enter 8–1,024 columns and rows in the sidebar and press Return or leave the field
+to apply the size. Turn on **Cosmic rays** to show occasional particle tracks
+that flip cells during playback.
 
 ```sh
 nim c -r apps/life/life.nim
