@@ -3170,6 +3170,63 @@ proc imageRect(
     return
   rect(anchor.origin.x, anchor.origin.y, drawSize.width, drawSize.height)
 
+func bitmapImageRect(presentation: MarkdownImagePresentation, frame: Rect): Rect =
+  if frame.isEmpty or presentation.deferredSource.len == 0:
+    return frame
+  let size = presentation.image.size().scaledDown(frame.size)
+  rect(
+    frame.minX + (frame.size.width - size.width) / 2,
+    frame.minY + (frame.size.height - size.height) / 2,
+    size.width,
+    size.height,
+  )
+
+proc glyphTextIndexAtPoint(textView: TextView, point: Point): int =
+  let
+    manager = textView.layoutManager()
+    glyph = manager.glyphIndexAtPoint(point)
+  if glyph.isSome:
+    let range = manager.textRangeForGlyphRange(initGlyphRange(glyph.get().toInt, 1))
+    if range.length > 0:
+      return int(range.location)
+  -1
+
+protocol MarkdownEmbeddedTextHitTesting of TextViewHitTestingProtocol:
+  method tvAttributeIndexAtPoint(
+      textView: TextView, point: Point, nearestIndex: int
+  ): int =
+    textView.glyphTextIndexAtPoint(point)
+
+protocol MarkdownTextViewHitTesting of TextViewHitTestingProtocol:
+  method tvAttributeIndexAtPoint(
+      textView: MarkdownTextView, point: Point, nearestIndex: int
+  ): int =
+    # The image lives on the line occupied by a single space. That line can
+    # resolve to the caret on either side of the space.
+    for candidate in [nearestIndex, nearestIndex - 1]:
+      let attachment = textView.attachmentAtIndex(candidate)
+      if attachment.range.length == 0:
+        continue
+      for presentation in textView.markdownImages:
+        if presentation.range != attachment.range:
+          continue
+        let frame =
+          if not presentation.image.isNil:
+            presentation.bitmapImageRect(textView.imageRect(presentation))
+          elif not presentation.svgView.isNil and
+            presentation.svgView.superviewBacklink() == textView:
+            presentation.svgView.frame()
+          else:
+            Rect()
+        if not frame.isEmpty and frame.contains(point):
+          return int(attachment.range.location)
+        break
+
+    let index = textView.glyphTextIndexAtPoint(point)
+    if index >= 0 and not textView.textStorage().attributesAt(index).hasAttachment:
+      return index
+    -1
+
 func verticallyBuffered(source: Rect, screens = 1.0'f32): Rect =
   let padding = source.size.height * max(screens, 0.0'f32)
   rect(
@@ -3277,6 +3334,7 @@ proc configureMarkdownEmbeddedTextView(
     storage: TextStorage, backgroundColor: Color, accessibilityLabel: string
 ): tuple[scrollView: ScrollView, textView: TextView] =
   result.textView = newTextView()
+  discard result.textView.withProtocol(MarkdownEmbeddedTextHitTesting)
   result.scrollView = newScrollView(documentView = result.textView)
   result.textView.propagatesIntrinsicContentSizeChanges = false
   result.textView.richText = true
@@ -3618,6 +3676,7 @@ proc layoutGridCells(
     if not existing.isNil:
       continue
     let view = newTextView(frame = cell.frame)
+    discard view.withProtocol(MarkdownEmbeddedTextHitTesting)
     view.textStorage = cell.storage
     view.textContainer = initTextContainer(
       size = cell.frame.size,
@@ -4054,18 +4113,9 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
         ) and presentation.range.textRangeIntersectsRect(snapshot, bufferedVisible):
           let imageRect = textView.imageRect(presentation)
           if not imageRect.isEmpty:
-            if presentation.deferredSource.len == 0:
-              discard context.addImage(imageRect, presentation.image)
-            elif not presentation.image.isNil:
-              let size = presentation.image.size().scaledDown(imageRect.size)
+            if not presentation.image.isNil:
               discard context.addImage(
-                rect(
-                  imageRect.origin.x + (imageRect.size.width - size.width) / 2,
-                  imageRect.origin.y + (imageRect.size.height - size.height) / 2,
-                  size.width,
-                  size.height,
-                ),
-                presentation.image,
+                presentation.bitmapImageRect(imageRect), presentation.image
               )
             else:
               discard context.addRenderRectangle(
@@ -5975,6 +6025,7 @@ proc initMarkdownViewFields*(
   textView.markdownHeadingButtons = initTable[string, MarkdownHeadingDisclosureButton]()
   discard textView.withProtocol(MarkdownTextViewLayout)
   discard textView.withProtocol(MarkdownTextViewDrawing)
+  discard textView.withProtocol(MarkdownTextViewHitTesting)
   initTextEditorFields(
     view, frame = frame, richText = true, wraps = true, textView = textView
   )

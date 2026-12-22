@@ -1,7 +1,7 @@
 ## Measures terminal scrollback navigation separately from frame construction.
 ##
 ## Run with:
-##   nim r -d:release tests/benchmark_terminal_scrollback.nim
+##   nim r -d:release tests/benchmarks/terminal_scrollback.nim
 ##
 ## This is a diagnostic benchmark. It intentionally has no timing threshold so
 ## machine load and CI hardware cannot turn performance noise into test failures.
@@ -9,7 +9,7 @@
 import std/[monotimes, strformat, times]
 
 import merenda/nimkit
-import support/terminalhelpers
+import ../support/terminalhelpers
 
 const
   Columns = 120

@@ -1,4 +1,4 @@
-version       = "0.38.9"
+version       = "0.39.0"
 author        = "Jaremy Creechley"
 description   = "Nim-native UI toolkit"
 license       = "BSD-3-Clause"
@@ -20,13 +20,11 @@ requires "gh:elcritch/thetos >= 0.17.3"
 requires "kiwiberry ^= 0.6.1"
 requires "cborious"
 requires "unicodedb >= 0.14.0"
-requires "faststreams >= 0.5.1"
 requires "gh:elcritch/matter >= 0.6.2"
 requires "reni#fbf085a"
 requires "gh:elcritch/terminex == 0.4.3"
 requires "libbacktrace"
 requires "zippy >= 0.10.20"
-requires "gh:elcritch/dmon-nim >= 0.5.2"
 requires "stylus == 0.1.5"
 # Builds the NimKit shared library and its Nim bindings.
 requires "gh:elcritch/binny >= 0.14.8"
@@ -36,6 +34,10 @@ feature "nifDemo":
 
 feature "uirelays":
   requires "gh:nim-lang/uirelays#688dd44"
+
+feature "windowsCrossBuild":
+  # Siwin selects Winim only when Atlas runs on Windows.
+  requires "winim >= 3.9.4"
 
 feature "chronos":
   requires "gh:status-im/nim-chronos >= 4.4.0"

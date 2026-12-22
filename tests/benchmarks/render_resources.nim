@@ -1,5 +1,5 @@
 ## Time scene reconciliation and renderer update creation with live image IDs.
-## Run with `nim ic -r tests/benchmark_render_resources.nim`.
+## Run with `nim ic -r tests/benchmarks/render_resources.nim`.
 import std/[algorithm, monotimes, strformat, times]
 
 import figdraw

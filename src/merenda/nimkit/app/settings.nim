@@ -124,10 +124,8 @@ type
     fontSizeStepper: Stepper
     uiScaleValue: Label
     uiScaleStepper: Stepper
-    glyphPositioningPicker: ComboBox
     hintingPicker: ComboBox
     lcdFilteringButton: Button
-    glyphPositioningDetail: Label
     textRenderingDisplay: Label
     fontRoleButtons: array[FontRole, Button]
     onlyMonospaceFontsCheckbox: Button
@@ -710,40 +708,20 @@ proc `uiScale=`*(settings: MerendaSettingsController, scale: float32) =
     settings.uiScaleValue.text = boundedScale.uiScaleTitle()
   settings.updateTextRenderingDisplay()
 
-func detail(positioning: GlyphPositioning): string =
-  case positioning
-  of gpAutomatic:
-    when AutomaticUsesSubpixelGlyphs:
-      "Subpixel glyphs below 1.5x scale, standard positioning above."
-    else:
-      "Standard positioning at every scale."
-  of gpStandard:
-    "Smooth fractional placement; best on high-resolution displays."
-  of gpSubpixelShift:
-    "Aligns glyphs to pixels and shifts the remainder on the GPU."
-  of gpSubpixelGlyphs:
-    "Aligns glyphs to pixels; sharpest on low-resolution displays."
-
 proc textRenderingStatus*(
     rendering: TextRenderingSettings, scale: float32, supported: bool
 ): string =
   ## Describe the glyph rendering in effect at `scale` for the settings panel.
   if not supported:
-    return "Glyph positioning and LCD filtering apply only to OpenGL and Vulkan."
+    return "LCD filtering is available only on OpenGL and Vulkan."
   "Using " & rendering.resolve(scale).summary() & " at " & uiScaleTitle(scale) &
     " scale (" & scale.resolutionTitle() & ")."
 
 proc updateTextRenderingDisplay(settings: MerendaSettingsController) =
-  ## Show the selected mode's effect and what it resolves to on this display,
-  ## and enable the controls only while the renderer honors them.
+  ## Show the active glyph rendering mode and enable LCD filtering when supported.
   let supported = textRenderingSupported()
-  if not settings.glyphPositioningPicker.isNil:
-    settings.glyphPositioningPicker.enabled = supported
   if not settings.lcdFilteringButton.isNil:
     settings.lcdFilteringButton.enabled = supported
-  if not settings.glyphPositioningDetail.isNil:
-    settings.glyphPositioningDetail.text =
-      settings.appliedTextRendering.positioning.detail()
   if settings.textRenderingDisplay.isNil:
     return
   settings.textRenderingDisplay.text = settings.appliedTextRendering.textRenderingStatus(
@@ -751,7 +729,7 @@ proc updateTextRenderingDisplay(settings: MerendaSettingsController) =
   )
 
 proc textRendering*(settings: MerendaSettingsController): TextRenderingSettings =
-  ## Return the glyph rendering options selected in the settings panel.
+  ## Return the settings panel's current glyph rendering options.
   if settings.isNil:
     return defaultTextRenderingSettings()
   settings.appliedTextRendering
@@ -763,8 +741,6 @@ proc `textRendering=`*(
   if settings.isNil:
     return
   settings.appliedTextRendering = rendering
-  if not settings.glyphPositioningPicker.isNil:
-    settings.glyphPositioningPicker.selectedIndex = rendering.positioning.ord
   if not settings.hintingPicker.isNil:
     settings.hintingPicker.selectedIndex = rendering.hinting.ord
   if not settings.lcdFilteringButton.isNil:
@@ -939,16 +915,6 @@ proc commitTextRendering(
   if not settings.textRenderingHandler.isNil:
     settings.textRenderingHandler(rendering)
   settings.noteSessionChange()
-
-proc glyphPositioningDidChange(
-    settings: MerendaSettingsController, sender: DynamicAgent
-) =
-  if sender of ComboBox:
-    let index = ComboBox(sender).selectedIndex()
-    if index in GlyphPositioning.low.ord .. GlyphPositioning.high.ord:
-      var rendering = settings.appliedTextRendering
-      rendering.positioning = GlyphPositioning(index)
-      settings.commitTextRendering(rendering)
 
 proc textHintingDidChange(settings: MerendaSettingsController, sender: DynamicAgent) =
   if sender of ComboBox:
@@ -1210,15 +1176,7 @@ proc initMerendaSettingsController(
       increment = 0.1,
     )
     invertScrollingButton = newCheckBox("Invert scrolling direction")
-    textRenderingLabel = newFormLabel("Glyph Positioning")
     textRenderingOptions = newStackView(laVertical)
-    glyphPositioningTitles = block:
-      var titles: seq[string]
-      for positioning in GlyphPositioning:
-        titles.add positioning.title()
-      titles
-    glyphPositioningPicker = newComboBox(glyphPositioningTitles)
-    glyphPositioningDetail = newStatusLabel()
     lcdFilteringButton = newCheckBox("Soften edges with LCD filter")
     textRenderingDisplay = newStatusLabel()
     autoSaveDefaultsButton = newCheckBox("Remember changes for future launches")
@@ -1232,7 +1190,6 @@ proc initMerendaSettingsController(
     refreshTheme = actionSelector(sig"refreshTheme")
     uiScaleChanged = actionSelector(sig"uiScaleChanged")
     invertScrollingChanged = actionSelector(sig"invertScrollingChanged")
-    glyphPositioningChanged = actionSelector(sig"glyphPositioningChanged")
     lcdFilteringChanged = actionSelector(sig"lcdFilteringChanged")
     autoSaveDefaultsChanged = actionSelector(sig"autoSaveDefaultsChanged")
 
@@ -1250,9 +1207,7 @@ proc initMerendaSettingsController(
   result.onlyDisplayableFontsCheckbox = onlyDisplayableFontsCheckbox
   result.invertScrollingButton = invertScrollingButton
   if includesTextRendering:
-    result.glyphPositioningPicker = glyphPositioningPicker
     result.lcdFilteringButton = lcdFilteringButton
-    result.glyphPositioningDetail = glyphPositioningDetail
     result.textRenderingDisplay = textRenderingDisplay
   result.themePicker = themePicker
   result.autoSaveDefaultsButton = autoSaveDefaultsButton
@@ -1384,15 +1339,6 @@ proc initMerendaSettingsController(
   )
   invertScrollingButton.action = invertScrollingChanged
 
-  glyphPositioningPicker.identifier = SettingsGlyphPositioningIdentifier
-  glyphPositioningPicker.accessibilityLabel = "Glyph positioning"
-  glyphPositioningPicker.selectedIndex = result.appliedTextRendering.positioning.ord
-  glyphPositioningPicker.target = newActionTarget(
-    glyphPositioningChanged,
-    proc(sender: DynamicAgent) =
-      settings.glyphPositioningDidChange(sender),
-  )
-  glyphPositioningPicker.action = glyphPositioningChanged
   lcdFilteringButton.identifier = SettingsLcdFilteringIdentifier
   lcdFilteringButton.accessibilityLabel = "Soften edges with LCD filter"
   lcdFilteringButton.state =
@@ -1406,9 +1352,7 @@ proc initMerendaSettingsController(
   textRenderingDisplay.identifier = SettingsTextRenderingDisplayIdentifier
   textRenderingOptions.spacing = 6.0
   textRenderingOptions.alignment = svaLeading
-  textRenderingOptions.addArrangedSubview(
-    glyphPositioningDetail, lcdFilteringButton, textRenderingDisplay
-  )
+  textRenderingOptions.addArrangedSubview(lcdFilteringButton, textRenderingDisplay)
 
   autoSaveDefaultsButton.identifier = SettingsAutoSaveDefaultsIdentifier
   autoSaveDefaultsButton.accessibilityLabel = "Remember changes for future launches"
@@ -1440,9 +1384,6 @@ proc initMerendaSettingsController(
       )
       hintingPicker.action = hintingChanged
       appearanceForm.addRow(newFormLabel("Font Hinting"), hintingPicker)
-    # The options sit in a label-less row so the form label stays centered on
-    # the picker, like the Theme row.
-    appearanceForm.addRow(textRenderingLabel, glyphPositioningPicker)
     appearanceForm.addRow(nil, textRenderingOptions)
   appearancePage.stack.addArrangedSubview(
     newHeadingLabel("Appearance"), newLabel(appearanceSummary), appearanceForm

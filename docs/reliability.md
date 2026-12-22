@@ -30,7 +30,7 @@ uses native APIs or `/proc`, without starting diagnostic subprocesses.
 Run a standalone memory workload with:
 
 ```sh
-nim r tests/benchmark_memory.nim
+nim r tests/benchmarks/memory.nim
 ```
 
 It prints checkpoints for UTF-8 gap storage, repeated edits, four Markdown views,
@@ -58,7 +58,7 @@ compare repeated warmed runs and resource counts before calling that a leak.
 
 ## Streamed Markdown syntax coloring
 
-`tests/benchmark_markdown_styling.nim` measures application of 64-line syntax
+`tests/benchmarks/markdown_styling.nim` measures application of 64-line syntax
 color batches to a text storage containing 8,000–32,000 lines. Construction and
 tokenization are outside the timed section. Each figure below is the median of
 five runs after one warmup on macOS/arm64 with Nim 2.2.12 in release mode:

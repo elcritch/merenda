@@ -7,7 +7,7 @@ import integrations/atomicsaves
 import integrations/application_sigils
 import integrations/carethittesting
 import integrations/figdraw_text_offsets
-import integrations/gitprocesslifecycle
+import integrations/backgroundprocesses
 import integrations/nativewindowactivation
 import integrations/nativecomposition
 import integrations/nativeeventloop

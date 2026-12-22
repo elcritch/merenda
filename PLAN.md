@@ -16,8 +16,6 @@ and [changelog](CHANGES.md), and measurements in [benchmarks](docs/benchmarks/).
   failures in [native window activation](tests/integrations/nativewindowactivation.nim).
   Check modal windows and context menus. Commit `52a84ee9` also failed locally
   while CI run `36279008824` passed. Keep the ordering assertions intact.
-- [ ] **Linux watches.** Exercise dmon on newly created nested directories,
-  multiple windows, missed events and shutdown before removing forced polling.
 - [ ] **Animation workers.** Preserve dispatcher reuse and the [descriptor
   regression](tests/nimkit/animations.nim). Before changing Chronos teardown
   in Sigils, audit timers, signals, channels, locks and thread ownership.
@@ -27,7 +25,7 @@ and [changelog](CHANGES.md), and measurements in [benchmarks](docs/benchmarks/).
 ## Memory and responsiveness
 
 Use the [reliability guide](docs/reliability.md), [text measurements](docs/benchmarks/text-memory.md)
-and [workspace probe](tests/benchmark_memory.nim). Measure live bytes, peak
+and [workspace probe](tests/benchmarks/memory.nim). Measure live bytes, peak
 overlap, allocation traffic and process RSS separately. Record workload,
 revision, backend and timing endpoints.
 
@@ -50,8 +48,8 @@ revision, backend and timing endpoints.
   for 32k rows and 496 ms for 64k. Record any required Moe changes here for
   separate review. Do not modify Moe or open a Moe PR for this work.
 - [ ] **Text layout.** Profile width-only reflows, gap edits and scrolling
-  with [fragments](tests/benchmark_render_fragments.nim) and
-  [snapshots](tests/benchmark_render_snapshots.nim). Check both font backends
+  with [fragments](tests/benchmarks/render_fragments.nim) and
+  [snapshots](tests/benchmarks/render_snapshots.nim). Check both font backends
   and partial fallback. Revisit source reuse only with a measured benefit.
   Preserve request coalescing and generation checks. Viewport-only layout
   needs height estimation, navigation, selection and offscreen invalidation.

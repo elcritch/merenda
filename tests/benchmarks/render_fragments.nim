@@ -4,7 +4,7 @@
 ## Run a release build so bounds checks and debug diagnostics do not dominate:
 ##
 ##   nim c -d:release -o:/tmp/benchmark_render_fragments \
-##     tests/benchmark_render_fragments.nim
+##     tests/benchmarks/render_fragments.nim
 ##   /tmp/benchmark_render_fragments
 ##
 ## This is a diagnostic benchmark. It intentionally has no timing threshold so

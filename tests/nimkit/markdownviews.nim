@@ -549,6 +549,61 @@ sibling body
     check action.foregroundColor == style.mutedColor
     check storage.attributesFor("docs").underlineStyle == tldsSingle
 
+  test "HTML link clicks use glyph and rendered image bounds":
+    const
+      TextUrl = "https://example.test/article"
+      ImageUrl = "https://example.test/image.png"
+    let
+      image = newImageResourceFromFile(TestImagePath)
+      view = newHtmlView(
+        frame = rect(0, 0, 420, 300),
+        imageLoader = proc(url: string): ImageResource =
+          image,
+      )
+      textView = view.textView()
+      spy = MarkdownLinkSpy()
+    discard spy.withProtocol(MarkdownLinkSpyMethods)
+    textView.delegate = spy
+    view.defersMedia = true
+    view.html =
+      "<p><a href=\"" & TextUrl & "\">Linked text</a></p>" & "<img src=\"" & ImageUrl &
+      "\" width=\"180\" height=\"100\">"
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+
+    let
+      textRect = textView.characterRect(0)
+      textY = textRect.minY + textRect.size.height / 2
+      textHit = initPoint(textRect.minX + textRect.size.width / 2, textY)
+      textMiss = initPoint(textRect.minX - 2, textY)
+    check textView.linkAtPoint(textHit).link == TextUrl
+    check textView.clickTextAtPoint(textHit)
+    check not textView.clickTextAtPoint(textMiss)
+    check textView.textContextMenuRequest(textMiss).link.len == 0
+
+    let renders = buildRenders(view)
+    var images: seq[Rect]
+    for node in renders[DefaultDrawLevel].nodes:
+      if node.kind == nkImage:
+        images.add rect(
+          textView.pointFromView(initPoint(node.screenBox.x, node.screenBox.y), view),
+          initSize(node.screenBox.w, node.screenBox.h),
+        )
+    require images.len == 1
+    let
+      frame = images[0]
+      imageY = frame.minY + frame.size.height / 2
+      imageHit = initPoint(frame.maxX - 2, imageY)
+      placeholderHit = initPoint(frame.minX - 2, imageY)
+      imageMiss = initPoint(frame.maxX + 2, imageY)
+    check textView.linkAtPoint(imageHit).link == ImageUrl
+    check textView.attachmentAtPoint(imageHit).attachment.fileUrl == ImageUrl
+    check textView.clickTextAtPoint(imageHit)
+    check not textView.clickTextAtPoint(placeholderHit)
+    check not textView.clickTextAtPoint(imageMiss)
+    check textView.textContextMenuRequest(imageMiss).link.len == 0
+    check spy.links == @[TextUrl, ImageUrl]
+
   test "inline and reference images render linked, styled alt text":
     let
       style = initMarkdownStyle()
@@ -2357,6 +2412,13 @@ Press <kbd>Enter</kbd>.
       tableTextView = TextView(tableScrollView.documentView())
       linkIndex = tableTextView.textStorage().stringValue().runeIndexOf("A")
     require linkIndex >= 0
+    let
+      linkRect = tableTextView.characterRect(linkIndex)
+      linkY = linkRect.minY + linkRect.size.height / 2
+    check tableTextView.linkAtPoint(
+      initPoint(linkRect.minX + linkRect.size.width / 2, linkY)
+    ).link == link
+    check tableTextView.linkAtPoint(initPoint(linkRect.minX - 2, linkY)).link.len == 0
     check tableTextView.openLinkAtIndex(linkIndex)
     check linkSpy.links == @[link]
     check tableScrollView.hasHorizontalScroller

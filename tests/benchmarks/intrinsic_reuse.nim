@@ -2,7 +2,7 @@
 ## Run the profiled and unprofiled builds separately; detailed counts require
 ## -d:merendaProfile. No native window or GPU is involved.
 import std/[hashes, monotimes, os, tables, times]
-include "../examples/direct_views_demo.nim"
+include "../../examples/direct_views_demo.nim"
 import merenda/foundation/mainthreadwork
 import merenda/nimkit/debug/viewprofiling
 import merenda/nimkit/debug/intrinsicprofiling

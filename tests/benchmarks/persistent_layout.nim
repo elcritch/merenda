@@ -1,7 +1,7 @@
 ## Compare opt-in persistent solves with fresh solves for fixed live trees and
 ## the unmodified DirectView task demo. Run the two builds sequentially.
 import std/[hashes, monotimes, os, times]
-include "../examples/direct_views_demo.nim"
+include "../../examples/direct_views_demo.nim"
 import merenda/foundation/mainthreadwork
 import merenda/nimkit/debug/viewprofiling
 import merenda/nimkit/view/viewbase

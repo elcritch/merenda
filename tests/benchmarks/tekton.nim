@@ -1,5 +1,5 @@
 ## Repeatable editor workloads; timings are diagnostic rather than CI thresholds.
-## Run: nim r tests/benchmark_tekton.nim
+## Run: nim r tests/benchmarks/tekton.nim
 import std/[monotimes, strformat, times]
 import merenda/nimkit
 import merenda/tekton
@@ -16,14 +16,13 @@ proc measure(count: int) =
         resourceProperty("frame", resourceValue(rect(10, index.float32 * 35, 140, 30))),
       ],
     )
-  bundle.views =
-    @[
-      initViewNodeResource(
-        resourceId("root"),
-        properties = [resourceProperty("frame", resourceValue(rect(0, 0, 600, 600)))],
-        children = children,
-      )
-    ]
+  bundle.views = @[
+    initViewNodeResource(
+      resourceId("root"),
+      properties = [resourceProperty("frame", resourceValue(rect(0, 0, 600, 600)))],
+      children = children,
+    )
+  ]
   let start = getMonoTime()
   let document = newResourceEditorDocument(bundle)
   let editor = newResourceEditor(document)

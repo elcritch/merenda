@@ -8,7 +8,7 @@ under test: `3ffd44d8`; the harnesses and raw results accompany this report.
 
 ## Binding notification workload
 
-`tests/benchmark_collection_sigils.nim` compares the previous collection-wide
+`tests/benchmarks/collection_sigils.nim` compares the previous collection-wide
 Sigil/linear getter idiom with a keyed collection/item observation. Each row has
 its own BindingScope; a publication changes item 0 and drains the real main-thread
 queue. This includes snapshot copying, validation/indexing, notification, getters,
@@ -29,7 +29,7 @@ O(n + observed identities), including single-item assignment in this prototype.
 
 ## Actual direct demo
 
-`tests/benchmark_direct_demo.nim` uses the actual demo commands and undo history.
+`tests/benchmarks/direct_demo.nim` uses the actual demo commands and undo history.
 `-d:directDemoSigilBaseline` loads the snapshot-Sigil demo from `61bfa142`; both
 variants use the current shared runtime and natural StackView distributions.
 The current demo also has view-owned components and the shared domain controller,
@@ -68,9 +68,9 @@ was run during this cleanup.
 ## Reproduce
 
 ```sh
-nim ic --nimcache:deps/.nimcache/ -d:release -o:deps/benchmark_collection_sigils tests/benchmark_collection_sigils.nim
-nim ic --nimcache:deps/.nimcache/ -d:release -d:directDemoSigilBaseline -o:deps/benchmark_direct_demo_sigil tests/benchmark_direct_demo.nim
-nim ic --nimcache:deps/.nimcache/ -d:release -o:deps/benchmark_direct_demo_collection tests/benchmark_direct_demo.nim
+nim ic --nimcache:deps/.nimcache/ -d:release -o:deps/benchmark_collection_sigils tests/benchmarks/collection_sigils.nim
+nim ic --nimcache:deps/.nimcache/ -d:release -d:directDemoSigilBaseline -o:deps/benchmark_direct_demo_sigil tests/benchmarks/direct_demo.nim
+nim ic --nimcache:deps/.nimcache/ -d:release -o:deps/benchmark_direct_demo_collection tests/benchmarks/direct_demo.nim
 ./deps/benchmark_collection_sigils /tmp/bindings.csv
 ./deps/benchmark_direct_demo_sigil /tmp/demo-sigil.csv
 ./deps/benchmark_direct_demo_collection /tmp/demo-collection.csv

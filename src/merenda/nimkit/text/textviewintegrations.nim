@@ -32,7 +32,7 @@ proc textContextMenuRequest*(
     if point.hasAutoMetric:
       int(textView.selectedRange().location)
     else:
-      textView.textIndexAtPoint(point)
+      textView.attributeIndexAtPoint(point)
   let
     link = textView.linkAtIndex(index)
     attachment = textView.attachmentAtIndex(index)

@@ -253,7 +253,7 @@ suite "Hacker News account":
     check loginForm("ada", "p&w=1") == "acct=ada&pw=p%26w%3D1&goto=news"
     check "wrong" in loginFailure("<html>Bad login.</html>")
 
-  test "puts vote links beside the story and each comment":
+  test "puts vote links beside the story and boxed arrows beside each comment":
     let
       story = Story(id: "1", title: "Post")
       thread = [Comment(id: "2", user: "ada"), Comment(id: "3", user: "grace")]
@@ -263,9 +263,8 @@ suite "Hacker News account":
       }.toTable
       html = story.commentsHtml(thread, votes)
     check "<a href=\"#hn-vote-unvote-1\">unvote</a>" in html
-    # Em spaces, which do not collapse, keep the arrows apart to click.
-    check "<p><small><a href=\"#hn-vote-up-2\">▲</a>\u2003\u2003" &
-      "<a href=\"#hn-vote-down-2\">▼</a>\u2003\u2003ada" in html
+    check "<p><small><a href=\"#hn-vote-up-2\">[▲]</a>\u2002" &
+      "<a href=\"#hn-vote-down-2\">[▼]</a>\u2002ada" in html
     check "<p><small>grace" in html
     check "#hn-reply-" notin html
     let signedIn = story.commentsHtml(thread, votes, replies = true)

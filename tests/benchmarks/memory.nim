@@ -1,5 +1,5 @@
 ## Diagnostic memory checkpoints; no machine-dependent RSS threshold.
-## Run: nim r tests/benchmark_memory.nim
+## Run: nim r tests/benchmarks/memory.nim
 import std/[strformat, strutils]
 import merenda/nimkit
 import merenda/nimkit/app/diagnostics

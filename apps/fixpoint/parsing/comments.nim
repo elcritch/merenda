@@ -178,13 +178,19 @@ const VoteSpace = "\xE2\x80\x83\xE2\x80\x83"
   ## Two em spaces after each arrow keep them apart to click. Unlike plain
   ## spaces, they do not collapse into one.
 
-func voteControls(votes: Table[string, VoteLinks], id: string): string =
+func voteControls(
+    votes: Table[string, VoteLinks], id: string, boxedArrows = false
+): string =
   ## Arrows and "unvote" for item `id`, for a signed-in reader's page.
-  let links = votes.getOrDefault(id)
+  let
+    links = votes.getOrDefault(id)
+    spacing = (if boxedArrows: "\u2002" else: VoteSpace)
   if links.up.len > 0:
-    result.add "<a href=\"" & vdUp.voteHref(id) & "\">▲</a>" & VoteSpace
+    let arrow = (if boxedArrows: "[▲]" else: "▲")
+    result.add "<a href=\"" & vdUp.voteHref(id) & "\">" & arrow & "</a>" & spacing
   if links.down.len > 0:
-    result.add "<a href=\"" & vdDown.voteHref(id) & "\">▼</a>" & VoteSpace
+    let arrow = (if boxedArrows: "[▼]" else: "▼")
+    result.add "<a href=\"" & vdDown.voteHref(id) & "\">" & arrow & "</a>" & spacing
   if links.unvote.len > 0:
     result.add "<a href=\"" & vdUnvote.voteHref(id) & "\">" &
       (if links.undown: "undown" else: "unvote") & "</a> · "
@@ -276,7 +282,7 @@ proc commentsHtml*(
       result.add "<dl><dd>"
       inc open
     let folded = comment.id in collapsed
-    result.add "<p><small>" & votes.voteControls(comment.id) &
+    result.add "<p><small>" & votes.voteControls(comment.id, boxedArrows = true) &
       xmltree.escape(comment.user) & " · " & xmltree.escape(comment.age) &
       " · <a href=\"" & comment.id.foldHref() & "\">" &
       (if folded: "[+" & $comments.replyCount(index) & "]" else: "[–]") & "</a>" &

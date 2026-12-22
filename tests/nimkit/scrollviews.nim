@@ -566,6 +566,78 @@ suite "nimkit scroll views":
     check not clip.autoscroll(MouseEvent(location: point))
     check scroller.scrollerKnobRect().isEmpty
 
+  test "multiline edits scroll only when the insertion point leaves the viewport":
+    let
+      window = newWindow("Typing in a scrolled editor", frame = rect(0, 0, 220, 100))
+      editor = newTextEditor(richText = false)
+      text = editor.textView()
+      scroll = editor.scrollView()
+    defer:
+      window.close()
+    window.setContentView(editor)
+    editor.layoutSubtreeIfNeeded()
+    require window.makeFirstResponder(text)
+    editor.minimumDocumentSize = initSize(0, 0)
+    editor.textInsets = insets(10, 12)
+    scroll.reservesVerticalScrollerSpace = true
+    text.insertTextValue("row text\n".repeat(60) & "last")
+    require scroll.contentOffset().y > 0
+    text.setCursor(0)
+    let top = scroll.contentOffset()
+    require window.dispatchTextInput("first")
+    for target in [Responder(text), Responder(editor)]:
+      require window.makeFirstResponder(target)
+      # Native backends deliver the physical key and text commit separately.
+      discard window.dispatchKeyDown(KeyEvent(key: keySpace, keyCode: keySpace.ord))
+      discard window.animationScheduler().tick(70.ms)
+      check scroll.contentOffset() == top
+      require window.dispatchTextInput(" ")
+      require window.dispatchTextInput("a")
+      discard window.animationScheduler().tick(140.ms)
+      check scroll.contentOffset() == top
+    require window.makeFirstResponder(text)
+    let newline = KeyEvent(key: keyEnter, keyCode: keyEnter.ord)
+    require window.dispatchKeyDown(newline)
+    discard window.animationScheduler().tick(140.ms)
+    check scroll.contentOffset() == top
+    check editor.stringValue().startsWith("first a a\nrow text")
+
+    text.moveToEndOfDocumentText()
+    let bottom = scroll.contentOffset().y
+    require bottom > top.y
+    require window.dispatchKeyDown(newline)
+    check scroll.contentOffset().y > bottom
+    check text.layoutManager().caretRect(text.insertionPoint()).maxY <=
+      scroll.clipView().documentVisibleRect().maxY + 1
+
+    text.setCursor(0)
+    editor.editable = false
+    require window.dispatchKeyDown(KeyEvent(key: keySpace, keyCode: keySpace.ord))
+    discard window.animationScheduler().tick(140.ms)
+    check scroll.contentOffset().y > top.y
+
+  test "editing interrupts an in-flight keyboard scroll":
+    let
+      window = newWindow("Interrupt keyboard scroll", frame = rect(0, 0, 220, 100))
+      editor = newTextEditor("row text\n".repeat(60))
+      text = editor.textView()
+      scroll = editor.scrollView()
+    defer:
+      window.close()
+    window.setContentView(editor)
+    editor.layoutSubtreeIfNeeded()
+    require window.makeFirstResponder(text)
+    text.setCursor(3)
+    let top = scroll.contentOffset()
+    require window.dispatchKeyDown(KeyEvent(key: keyPageDown))
+    discard window.animationScheduler().tick(70.ms)
+    require scroll.contentOffset().y > top.y
+    require window.dispatchTextInput("a")
+    let afterEdit = scroll.contentOffset()
+    check afterEdit.y <= text.layoutManager().caretRect(text.insertionPoint()).minY
+    discard window.animationScheduler().tick(140.ms)
+    check scroll.contentOffset() == afterEdit
+
   test "reading arrows preserve selection and editable text keeps cursor movement":
     let
       window = newWindow("Reading and editing arrows", frame = rect(0, 0, 220, 100))

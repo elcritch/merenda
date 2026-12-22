@@ -4,7 +4,7 @@ import std/[monotimes, os, strutils, times]
 import merenda/nimkit
 import merenda/nimkit/directviews
 import merenda/nimkit/app/backend
-import ./intrinsic_collection_fixture
+import ../support/intrinsic_collection_fixture
 
 proc waitForRender(app: Application, window: Window, previous: Natural): bool =
   let deadline = getMonoTime() + initDuration(seconds = 10)

@@ -3,7 +3,7 @@
 ## thread.
 ##
 ## Run with:
-##   nim r tests/benchmark_render_snapshots.nim
+##   nim r tests/benchmarks/render_snapshots.nim
 ##
 ## This is a diagnostic benchmark. It intentionally has no timing threshold so
 ## machine load and CI hardware cannot turn performance noise into test failures.

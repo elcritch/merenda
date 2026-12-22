@@ -81,8 +81,8 @@ A/B comparison. Raw sample files are not tracked.
 ## Reproduce
 
 ```sh
-nim ic --nimcache:deps/.nimcache/ -d:release -o:deps/benchmark_intrinsic_plain tests/benchmark_intrinsic_reuse.nim
-nim ic --nimcache:deps/.nimcache/ -d:release -d:merendaProfile -o:deps/benchmark_intrinsic_profile tests/benchmark_intrinsic_reuse.nim
+nim ic --nimcache:deps/.nimcache/ -d:release -o:deps/benchmark_intrinsic_plain tests/benchmarks/intrinsic_reuse.nim
+nim ic --nimcache:deps/.nimcache/ -d:release -d:merendaProfile -o:deps/benchmark_intrinsic_profile tests/benchmarks/intrinsic_reuse.nim
 ./deps/benchmark_intrinsic_plain /tmp/intrinsic-plain-1
 ./deps/benchmark_intrinsic_profile /tmp/intrinsic-profile-1
 ./deps/benchmark_intrinsic_plain /tmp/intrinsic-plain-2

@@ -68,7 +68,7 @@ The README load times are medians of four samples on macOS arm64 with release/AR
 | Shared layout before borrow fix | 75.1 ms | 4,863.8 ms | 3.1 ms |
 | Shared layout with borrowed accessor | 76.0 ms | 128.0 ms | 3.3 ms |
 
-The standalone benchmark is [benchmark_markdown_load.nim](../../tests/benchmark_markdown_load.nim).
+The standalone benchmark is [markdown_load.nim](../../tests/benchmarks/markdown_load.nim).
 The recorded run loaded the README (14,237 runes and 393 visual lines) and separated
 construction, parse/apply, layout, and first render. A stack sample traced the
 regression to deep copies of the full `GlyphArrangement` while computing line

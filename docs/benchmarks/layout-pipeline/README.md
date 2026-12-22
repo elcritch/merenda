@@ -162,8 +162,8 @@ From the repository root, build both versions before measuring, then run them
 sequentially. `nim.cfg` supplies ARC, threads, release and `useMalloc`.
 
 ```sh
-nim ic --nimcache:deps/.nimcache/ -d:release -o:deps/benchmark_layout_pipeline_plain tests/benchmark_layout_pipeline.nim
-nim ic --nimcache:deps/.nimcache/ -d:release -d:merendaProfile -o:deps/benchmark_layout_pipeline_profile tests/benchmark_layout_pipeline.nim
+nim ic --nimcache:deps/.nimcache/ -d:release -o:deps/benchmark_layout_pipeline_plain tests/benchmarks/layout_pipeline.nim
+nim ic --nimcache:deps/.nimcache/ -d:release -d:merendaProfile -o:deps/benchmark_layout_pipeline_profile tests/benchmarks/layout_pipeline.nim
 ./deps/benchmark_layout_pipeline_plain /tmp/layout-plain-1.csv
 ./deps/benchmark_layout_pipeline_profile /tmp/layout-profile-1.csv
 ./deps/benchmark_layout_pipeline_plain /tmp/layout-plain-2.csv

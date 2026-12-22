@@ -8,7 +8,7 @@ when defined(macosx):
   import merenda/nimkit
   import merenda/nimkit/directviews
   import ../../examples/direct_collection_demo
-  import ../intrinsic_collection_fixture
+  import ../support/intrinsic_collection_fixture
 
   proc setNativeMarkedText(
     view: NSView, text: NSString, selected, replacement: NSRange
