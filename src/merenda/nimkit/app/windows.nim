@@ -2870,6 +2870,10 @@ proc dispatchKeyDown*(window: Window, event: events.KeyEvent): bool =
   if not dispatchTextFirst and
       window.dispatchKeyEventInChain(target, event, keyDown()).handled:
     return true
+  # Native input delivers Space separately from its text commit. Readers
+  # already had a chance to scroll in performKeyEquivalent.
+  if event.key == keySpace and target.respondsTo(insertText()):
+    return false
   target.performScrollKeyInChain(event)
 
 proc dispatchKeyUp*(window: Window, event: events.KeyEvent): bool =

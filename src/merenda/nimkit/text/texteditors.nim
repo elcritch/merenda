@@ -65,6 +65,8 @@ proc revealCaret(editor: TextEditor) =
   if not textView.editable():
     editor.xRevealCaret = false
     return
+  # A pending keyboard scroll can move even an already visible caret away.
+  editor.xScrollView.cancelKeyboardScroll()
   let
     manager = textView.layoutManager()
     viewport = editor.xScrollView.viewportSize()
