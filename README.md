@@ -540,6 +540,17 @@ nim c -o:yoggy apps/yoggy/yoggy.nim
 
 See [Yoggy's guide](docs/yoggy.md) for searching and installing other sets.
 
+## Conway's Game of Life
+
+Start with a glider, randomize the board, or pause and draw your own pattern.
+Click to toggle a cell, or drag to draw or erase a stroke. Step through
+generations or play them continuously on a board with wrapping edges.
+Use **Resize** in the left sidebar to set 8–1,024 columns and rows independently.
+
+```sh
+nim c -r apps/life/life.nim
+```
+
 ## Build and install the apps from source
 
 Build Yoggy or Fixpoint in `build/<app>`, or build and install them for
