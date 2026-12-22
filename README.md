@@ -540,6 +540,15 @@ nim c -o:yoggy apps/yoggy/yoggy.nim
 
 See [Yoggy's guide](docs/yoggy.md) for searching and installing other sets.
 
+## Conway's Game of Life
+
+Start with a glider, randomize the board, or click and drag to draw your own
+pattern. Step through generations or play them continuously. The edges wrap.
+
+```sh
+nim c -r apps/life/life.nim
+```
+
 ## Build and install the apps from source
 
 Build Yoggy or Fixpoint in `build/<app>`, or build and install them for
