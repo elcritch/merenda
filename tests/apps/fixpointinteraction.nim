@@ -445,6 +445,63 @@ suite "Fixpoint reader interaction":
     check browser.account.pending.len == 1
     check "101" in browser.collapsed
 
+  test "comment vote buttons fit the header and become an undo button after voting":
+    let
+      root = createTempDir("merenda-hn-vote-buttons-", "")
+      loader = newUrlAssetLoader("hn-vote-buttons-test", cacheDirectory = root)
+      browser = newFixpointApp(loader)
+      textView = browser.comments.textView()
+      upId = CommentVoteLinkPrefix & "up-2"
+      downId = CommentVoteLinkPrefix & "down-2"
+      undoId = CommentVoteLinkPrefix & "unvote-2"
+    defer:
+      browser.stopArticleLoading()
+      browser.account.close()
+      loader.close()
+      removeDir(root)
+    browser.account.close()
+    browser.account = HnAccount()
+    privateAccess(typeof(browser.account.pending[1'u64]))
+    browser.storyData["1"] = Story(id: "1", title: "Post")
+    browser.threadStoryId = "1"
+    browser.thread = @[Comment(id: "2", user: "ada", age: "1 hour ago")]
+    browser.votes["2"] = VoteLinks(
+      up: HnUrl & "vote?id=2&how=up&auth=t", down: HnUrl & "vote?id=2&how=down&auth=t"
+    )
+    browser.comments.frame = rect(0, 0, 600, 400)
+    browser.renderThread()
+    require browser.comments.waitForReader()
+    browser.comments.layoutSubtreeIfNeeded()
+    let
+      up = textView.viewWithIdentifier(upId)
+      down = textView.viewWithIdentifier(downId)
+    require up of Button and down of Button
+    check CompactButtonStyleClass in up.styleClasses()
+    check up.frame().size.height <= 16
+    check up.frame().maxX < down.frame().minX
+    check down.accessibilityLabel() == "Downvote"
+
+    discard up.sendAction()
+    discard down.sendAction()
+    require browser.account.pending.len == 2
+    check browser.account.pending[1].direction == vdUp
+    check browser.account.pending[2].direction == vdDown
+    check browser.account.pending[2].itemId == "2"
+    browser.voteDidFinish("2", vdDown, "")
+    require browser.comments.waitForReader()
+    browser.comments.layoutSubtreeIfNeeded()
+    check up.superview().isNil
+    check down.superview().isNil
+    let undo = textView.viewWithIdentifier(undoId)
+    require undo of Button
+    check undo.accessibilityLabel() == "Undo downvote"
+    check LightCommentVoteClass notin undo.styleClasses()
+
+    browser.comments.contentTheme = readerTheme(light = true)
+    require browser.comments.waitForReader()
+    browser.comments.layoutSubtreeIfNeeded()
+    check LightCommentVoteClass in undo.styleClasses()
+
   test "Enter or a click opens a story, while moving the selection does not":
     let
       root = createTempDir("merenda-hn-activation-", "")

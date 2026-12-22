@@ -8,6 +8,7 @@ import ./[account, frontpage, htmlnodes]
 const
   MaximumIndent = 8 ## Deeper replies stop indenting so text keeps its width.
   CommentRowStart = "<tr class=\"athing comtr\""
+  FigureSpace = "\xE2\x80\x87" ## A nonbreaking space as wide as a digit.
 
 type Comment* = object ## One comment, in thread order.
   id*, user*, age*: string
@@ -152,8 +153,11 @@ proc parseComments*(html: string): seq[Comment] =
         result.add row.readComment()
         break
 
-const VoteLinkPrefix* = "#hn-vote-"
-  ## Starts the in-page links that vote, such as `#hn-vote-up-123`.
+const
+  VoteLinkPrefix* = "#hn-vote-"
+    ## Starts the in-page links that vote, such as `#hn-vote-up-123`.
+  CommentVoteLinkPrefix* = "#hn-comment-vote-"
+    ## Marks the spaces reserved for vote buttons in comment headers.
 
 func linkName(direction: VoteDirection): string =
   case direction
@@ -164,11 +168,13 @@ func linkName(direction: VoteDirection): string =
 func voteHref*(direction: VoteDirection, id: string): string =
   VoteLinkPrefix & direction.linkName & "-" & id
 
-func parseVoteHref*(link: string): tuple[direction: VoteDirection, id: string] =
-  ## The vote a `voteHref` link asks for; an empty id when `link` is not one.
-  if not link.startsWith(VoteLinkPrefix):
+func parseVoteHref*(
+    link: string, prefix = VoteLinkPrefix
+): tuple[direction: VoteDirection, id: string] =
+  ## Read the direction and item ID from a vote link with the given prefix.
+  if not link.startsWith(prefix):
     return
-  let rest = link[VoteLinkPrefix.len .. ^1]
+  let rest = link[prefix.len .. ^1]
   for direction in VoteDirection:
     let name = direction.linkName & "-"
     if rest.startsWith(name):
@@ -188,6 +194,15 @@ func voteControls(votes: Table[string, VoteLinks], id: string): string =
   if links.unvote.len > 0:
     result.add "<a href=\"" & vdUnvote.voteHref(id) & "\">" &
       (if links.undown: "undown" else: "unvote") & "</a> · "
+
+func commentVoteControls(votes: Table[string, VoteLinks], id: string): string =
+  ## Figure spaces reserve a single unbroken range for each native button.
+  let links = votes.getOrDefault(id)
+  for direction in VoteDirection:
+    if links.voteUrl(direction).len > 0:
+      let width = (if direction == vdUnvote: 8 else: 3)
+      result.add "<a href=\"" & CommentVoteLinkPrefix & direction.linkName & "-" & id &
+        "\">" & FigureSpace.repeat(width) & "</a> "
 
 const FoldLinkPrefix* = "#hn-fold-"
   ## Starts the in-page links that collapse or expand a comment.
@@ -215,8 +230,6 @@ const
   DraftLinkPrefix* = "#hn-draft-"
     ## Marks the blank lines kept under a comment for the reply being written.
   ReplyBoxLines* = 7 ## Lines kept for the reply box at the reader's text size.
-  FigureSpace = "\xE2\x80\x87"
-    ## Fills each kept line. Lines of plain spaces would collapse.
 
 func draftHref*(id: string): string =
   DraftLinkPrefix & id
@@ -276,7 +289,7 @@ proc commentsHtml*(
       result.add "<dl><dd>"
       inc open
     let folded = comment.id in collapsed
-    result.add "<p><small>" & votes.voteControls(comment.id) &
+    result.add "<p><small>" & votes.commentVoteControls(comment.id) &
       xmltree.escape(comment.user) & " · " & xmltree.escape(comment.age) &
       " · <a href=\"" & comment.id.foldHref() & "\">" &
       (if folded: "[+" & $comments.replyCount(index) & "]" else: "[–]") & "</a>" &

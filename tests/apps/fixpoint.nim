@@ -253,7 +253,7 @@ suite "Hacker News account":
     check loginForm("ada", "p&w=1") == "acct=ada&pw=p%26w%3D1&goto=news"
     check "wrong" in loginFailure("<html>Bad login.</html>")
 
-  test "puts vote links beside the story and each comment":
+  test "puts a vote link beside the story and reserves vote button space in comments":
     let
       story = Story(id: "1", title: "Post")
       thread = [Comment(id: "2", user: "ada"), Comment(id: "3", user: "grace")]
@@ -263,9 +263,8 @@ suite "Hacker News account":
       }.toTable
       html = story.commentsHtml(thread, votes)
     check "<a href=\"#hn-vote-unvote-1\">unvote</a>" in html
-    # Em spaces, which do not collapse, keep the arrows apart to click.
-    check "<p><small><a href=\"#hn-vote-up-2\">▲</a>\u2003\u2003" &
-      "<a href=\"#hn-vote-down-2\">▼</a>\u2003\u2003ada" in html
+    check "<p><small><a href=\"#hn-comment-vote-up-2\">\u2007\u2007\u2007</a> " &
+      "<a href=\"#hn-comment-vote-down-2\">\u2007\u2007\u2007</a> ada" in html
     check "<p><small>grace" in html
     check "#hn-reply-" notin html
     let signedIn = story.commentsHtml(thread, votes, replies = true)
@@ -274,6 +273,8 @@ suite "Hacker News account":
     check parseReplyHref(replyHref("3")) == "3"
     check parseReplyHref(foldHref("3")).len == 0
     check parseVoteHref("#hn-vote-down-2") == (vdDown, "2")
+    check parseVoteHref("#hn-comment-vote-down-2", CommentVoteLinkPrefix) ==
+      (vdDown, "2")
     check parseVoteHref("#notes").id.len == 0
 
   test "posts a reply with the reply page's hidden fields":

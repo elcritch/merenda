@@ -1,5 +1,9 @@
 # Changes
 
+## 0.38.10
+
+- Fixpoint uses smaller versions of the story list's flat buttons for comment votes.
+
 ## 0.38.9
 
 - Prebuilt NimKit libraries support subclasses and checked casts in consumers
