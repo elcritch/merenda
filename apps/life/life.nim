@@ -9,8 +9,8 @@ import ./simulation/[board, radiation]
 
 const
   GenerationInterval = initDuration(milliseconds = 125)
-  DefaultRayRate = 1.5'f32
-  DefaultHitRate = RayHitRate(5)
+  DefaultRayRate = 15
+  DefaultHitRate = RayHitRate(45)
   DefaultRaySpeed = 100
   BoardBackground = color(0.06, 0.10, 0.12)
   LiveCellColor = color(0.40, 0.88, 0.63)
@@ -23,7 +23,7 @@ type LifeView = ref object of CanvasView
   brush: bool
   cancelTick: proc() {.closure, gcsafe.}
   cosmicRays: bool
-  rayRate: float32
+  rayRate: int
   rayHitRate: RayHitRate
   raySpeed: Positive
   rayFalloff: float32
@@ -129,8 +129,11 @@ proc refreshBoard(view: LifeView) =
   view.drawBoard()
 
 proc scheduleRay(view: LifeView, now: MonoTime) =
-  let milliseconds = round(float32(view.rng.rand(0.6 .. 1.4)) * 1000 / view.rayRate)
-  view.nextRay = now + initDuration(milliseconds = milliseconds.int)
+  if view.rayRate == 0:
+    view.nextRay = MonoTime.high
+  else:
+    let milliseconds = view.rng.rand(6000 .. 14000) div view.rayRate
+    view.nextRay = now + initDuration(milliseconds = milliseconds)
 
 proc advance(view: LifeView) =
   view.board = view.board.nextGeneration()
@@ -226,7 +229,7 @@ proc runLife() =
     rows = newTextField($DefaultRows)
     rayLabel = newStatusLabel("Enabled")
     cosmicSwitch = newSwitchButton()
-    occurrence = newSlider(0.5, 6, DefaultRayRate)
+    occurrence = newSlider(0, 100, DefaultRayRate.float32)
     occurrenceLabel = newStatusLabel("")
     interaction = newSlider(0, 100, DefaultHitRate.float32)
     interactionLabel = newStatusLabel("")
@@ -255,7 +258,7 @@ proc runLife() =
   columns.accessibilityLabel = "Columns"
   rows.accessibilityLabel = "Rows"
   cosmicSwitch.accessibilityLabel = "Cosmic rays"
-  occurrence.accessibilityLabel = "Occurrence (rays per second)"
+  occurrence.accessibilityLabel = "Occurrence (rays per 10 seconds)"
   interaction.accessibilityLabel = "Interaction (direct hit probability)"
   speed.accessibilityLabel = "Travel (cells per generation)"
   falloff.accessibilityLabel = "Falloff (percent of the previous ring's probability)"
@@ -341,7 +344,7 @@ proc runLife() =
       view.scheduleRay(getMonoTime()),
   )
   proc updateRayLabels() =
-    occurrenceLabel.text = "Rays/sec " & formatFloat(view.rayRate, ffDecimal, 1)
+    occurrenceLabel.text = "Rays/10s " & $view.rayRate
     interactionLabel.text = "Hit rate " & $view.rayHitRate & "%"
     speedLabel.text = "Travel " & $view.raySpeed
     falloffLabel.text = "Falloff " & $int(round(view.rayFalloff * 100)) & "%"
@@ -349,8 +352,8 @@ proc runLife() =
   occurrence.bindAction(
     "lifeRayOccurrence",
     proc() =
-      let rate = round(occurrence.value * 2) / 2
-      occurrence.value = rate
+      let rate = round(occurrence.value).int
+      occurrence.value = rate.float32
       if rate != view.rayRate:
         view.rayRate = rate
         view.scheduleRay(getMonoTime())
