@@ -832,14 +832,22 @@ proc roundRect*(
 proc rect*(context: CanvasRenderingContext2D, x, y, width, height: float32) =
   context.roundRect(x, y, width, height, 0.0'f32)
 
-proc fillRect*(context: CanvasRenderingContext2D, x, y, width, height: float32) =
-  let value = normalizedRect(x, y, width, height)
+proc fillRects*(context: CanvasRenderingContext2D, rectangles: openArray[Rect]) =
+  ## Fill rectangles in order with the current fill style and alpha.
+  ## The context records one operation for the batch.
+  var drawOps = newSeqOfCap[fd.DrawableOp](rectangles.len)
+  for rectangle in rectangles:
+    let value = normalizedRect(rectangle.x, rectangle.y, rectangle.w, rectangle.h)
+    drawOps.add drawableRectangle(value, 0.0'f32)
   context.addDrawable(
-    @[drawableRectangle(value, 0.0'f32)],
+    move drawOps,
     context.xState.fillStyle.withGlobalAlpha(context.xState.globalAlpha),
     CanvasTransparent,
     0.0'f32,
   )
+
+proc fillRect*(context: CanvasRenderingContext2D, x, y, width, height: float32) =
+  context.fillRects([rect(x, y, width, height)])
 
 proc strokeRect*(context: CanvasRenderingContext2D, x, y, width, height: float32) =
   let value = normalizedRect(x, y, width, height)

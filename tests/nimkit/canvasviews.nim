@@ -56,6 +56,24 @@ suite "canvas views":
     check context[1].hasKind(dkRectangle)
     check context[1].drawableLineWidth == 3.0
 
+  test "a rectangle batch renders in one drawable and honors the fill state":
+    let
+      canvas = newCanvasView(rect(0, 0, 320, 200))
+      context = canvas.getContext2D()
+    context.fillStyle = color(0.4, 0.6, 0.8, 1)
+    context.globalAlpha = 0.5
+    context.fillRects([rect(12, 18, 8, 4), rect(40, 35, -6, -5)])
+
+    check context.len == 1
+    check context[0].drawableFill.a == 0.5
+    let renders = buildRenders(canvas)[DefaultDrawLevel]
+    let drawables = renders.nodes.filterIt(it.kind == nkDrawable)
+    require drawables.len == 1
+    let ops = drawables[0].drawOps
+    require ops.len == 2
+    check ops[0].box == figdraw.rect(12, 18, 8, 4)
+    check ops[1].box == figdraw.rect(34, 30, 6, 5)
+
   test "stroked paths preserve FigDraw line curve and arc operations":
     let context = newCanvasView(rect(0, 0, 320, 200)).getContext2D()
 

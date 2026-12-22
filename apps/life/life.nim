@@ -1,7 +1,5 @@
 import std/[math, options, random, strutils, times]
 
-from figdraw import newImage
-
 import merenda/foundation/mainthreadwork
 import merenda/nimkit
 
@@ -11,7 +9,6 @@ import ./simulation/board
 
 const
   GenerationInterval = initDuration(milliseconds = 125)
-  MaxVectorCells = 8192
   BoardBackground = color(0.06, 0.10, 0.12)
   LiveCellColor = color(0.40, 0.88, 0.63)
 
@@ -56,6 +53,11 @@ proc cellAt(view: LifeView, point: Point): Option[CellPosition] =
   else:
     none(CellPosition)
 
+func cellEdges(origin, extent: float32, count: int, scale: float32): seq[float32] =
+  result = newSeq[float32](count + 1)
+  for i in 0 .. count:
+    result[i] = snap(origin + i.float32 * extent / count.float32, scale)
+
 proc drawBoard(view: LifeView) =
   let
     context = view.getContext2D()
@@ -68,47 +70,43 @@ proc drawBoard(view: LifeView) =
   if cellWidth <= 0 or cellHeight <= 0:
     return
 
-  if min(cellWidth, cellHeight) < 3 or columns * rows > MaxVectorCells:
-    # Sample cells at backing-pixel centers before handing the image to the canvas.
-    let
-      width = int(round(area.w * scale))
-      height = int(round(area.h * scale))
-      pixels = newImage(width, height)
-      live = LiveCellColor.rgbx()
-      dead = BoardBackground.rgbx()
-    var columnAt = newSeq[int](width)
-    for x in 0 ..< width:
-      columnAt[x] = ((2 * x + 1) * columns) div (2 * width)
-    for y in 0 ..< height:
-      let row = ((2 * y + 1) * rows) div (2 * height)
-      for x, column in columnAt:
-        pixels.data[y * width + x] = (if view.board[column, row]: live else: dead)
-    context.drawImage(
-      newImageResourceFromPixels(pixels), area.x, area.y, area.w, area.h
-    )
-    return
-
-  let lineWidth = max(1.0'f32, round(scale)) / scale
+  let
+    xEdges = cellEdges(area.x, area.w, columns, scale)
+    yEdges = cellEdges(area.y, area.h, rows, scale)
+    showGrid = min(cellWidth, cellHeight) >= 3
+    lineWidth = (if showGrid: max(1.0'f32, round(scale)) / scale else: 0.0'f32)
   context.fillStyle = BoardBackground
   context.fillRect(area.x, area.y, area.w, area.h)
-  context.fillStyle = color(0.14, 0.21, 0.23)
-  for x in 1 ..< columns:
-    let left = snap(area.x + x.float32 * cellWidth, scale)
-    context.fillRect(left, area.y, lineWidth, area.h)
-  for y in 1 ..< rows:
-    let top = snap(area.y + y.float32 * cellHeight, scale)
-    context.fillRect(area.x, top, area.w, lineWidth)
-  context.fillStyle = LiveCellColor
+  if showGrid:
+    var lines = newSeqOfCap[Rect](columns + rows - 2)
+    for x in 1 ..< columns:
+      lines.add rect(xEdges[x], area.y, lineWidth, area.h)
+    for y in 1 ..< rows:
+      lines.add rect(area.x, yEdges[y], area.w, lineWidth)
+    context.fillStyle = color(0.14, 0.21, 0.23)
+    context.fillRects(lines)
+
+  var liveRects: seq[Rect]
   for y in 0 ..< rows:
-    let
-      top = snap(area.y + y.float32 * cellHeight, scale) + lineWidth
-      bottom = snap(area.y + (y + 1).float32 * cellHeight, scale)
-    for x in 0 ..< columns:
-      if view.board[x, y]:
-        let
-          left = snap(area.x + x.float32 * cellWidth, scale) + lineWidth
-          right = snap(area.x + (x + 1).float32 * cellWidth, scale)
-        context.fillRect(left, top, right - left, bottom - top)
+    let top = yEdges[y] + lineWidth
+    let height = yEdges[y + 1] - top
+    if height <= 0:
+      continue
+    var x = 0
+    while x < columns:
+      if not view.board[x, y]:
+        inc x
+        continue
+      let left = xEdges[x] + lineWidth
+      inc x
+      if not showGrid:
+        while x < columns and view.board[x, y]:
+          inc x
+      let width = xEdges[x] - left
+      if width > 0:
+        liveRects.add rect(left, top, width, height)
+  context.fillStyle = LiveCellColor
+  context.fillRects(liveRects)
 
 protocol LifeLayout of ViewLayoutProtocol:
   method layoutSubviews(view: LifeView) =
