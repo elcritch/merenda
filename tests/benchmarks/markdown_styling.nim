@@ -1,5 +1,5 @@
 ## Measures owner-thread attribute application for streamed syntax highlighting.
-## nim c -d:release -o:/tmp/markdown-styling tests/benchmark_markdown_styling.nim
+## nim c -d:release -o:/tmp/markdown-styling tests/benchmarks/markdown_styling.nim
 ## /tmp/markdown-styling
 ##
 ## Construction and tokenization are outside the timed section. Each batch uses

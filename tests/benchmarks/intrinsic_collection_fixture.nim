@@ -1,7 +1,7 @@
 ## Cache policy for paired measurements of the editable collection demo.
 import merenda/nimkit
 import merenda/nimkit/directviews
-import ../examples/direct_collection_demo
+import ../../examples/direct_collection_demo
 
 proc newIntrinsicCollectionFixture*(
     count: int, cache: bool

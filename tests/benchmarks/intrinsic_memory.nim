@@ -1,7 +1,7 @@
 ## Compare process peak memory with and without compiled-in intrinsic cache fields.
 import merenda/nimkit
 import merenda/nimkit/directviews
-import ../examples/direct_collection_demo
+import ../../examples/direct_collection_demo
 
 proc treeCount(view: View): int =
   result = 1

@@ -1,13 +1,13 @@
 ## Time README Markdown view setup on one process and report its major phases.
 ## Build in each worktree with `nim c -d:release -o:/tmp/markdown-load
-## tests/benchmark_markdown_load.nim`, then run the binary from that worktree.
+## tests/benchmarks/markdown_load.nim`, then run the binary from that worktree.
 
 import std/[algorithm, monotimes, os, sequtils, strformat, times]
 
 import merenda/nimkit
 
 const
-  RepositoryReadme = currentSourcePath().parentDir.parentDir / "README.md"
+  RepositoryReadme = currentSourcePath().parentDir.parentDir.parentDir / "README.md"
   SampleCount = 4
 
 proc unavailableMarkdownImage(url: string): ImageResource =

@@ -27,7 +27,7 @@ its identity maps so the preview does not retain an unused second view graph.
 
 ## Measurements
 
-`nim r tests/benchmark_tekton.nim` creates a document, selects 40 widgets, performs
+`nim r tests/benchmarks/tekton.nim` creates a document, selects 40 widgets, performs
 10 title edits, and synchronizes an unchanged document 40 times. These are model and
 editor timings, without a native window or GPU rendering. Measured on macOS arm64,
 Nim 2.2.12, release ARC, using the same Atlas dependencies for both revisions.

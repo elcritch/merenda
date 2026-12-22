@@ -48,7 +48,7 @@ machine, resolving the already-cached root 1,000 times took:
 This synthetic tree uses plain views with trivial intrinsic measurement; it
 isolates repeated cache-hit overhead, excludes the cost of updating counts when
 the hierarchy or policy changes, and is a single sample. The current harness
-is `tests/benchmark_intrinsic_depth.nim`; the recursive-check comparison was
+is `tests/benchmarks/intrinsic_depth.nim`; the recursive-check comparison was
 measured from the earlier implementation.
 
 ## Earlier opt-in implementation
@@ -124,10 +124,10 @@ count excludes any detached reusable hosts.
 Build first, then run each executable sequentially without concurrent builds:
 
 ```sh
-nim ic -d:release -o:deps/intrinsic-buffered tests/benchmark_intrinsic_buffered.nim
-nim ic -d:release -d:merendaProfile -o:deps/intrinsic-buffered-profile tests/benchmark_intrinsic_buffered.nim
-nim ic -d:release -o:deps/intrinsic-native tests/benchmark_intrinsic_native.nim
-nim ic -d:release -o:deps/intrinsic-memory-on tests/benchmark_intrinsic_memory.nim
+nim ic -d:release -o:deps/intrinsic-buffered tests/benchmarks/intrinsic_buffered.nim
+nim ic -d:release -d:merendaProfile -o:deps/intrinsic-buffered-profile tests/benchmarks/intrinsic_buffered.nim
+nim ic -d:release -o:deps/intrinsic-native tests/benchmarks/intrinsic_native.nim
+nim ic -d:release -o:deps/intrinsic-memory-on tests/benchmarks/intrinsic_memory.nim
 ./deps/intrinsic-buffered
 ./deps/intrinsic-buffered reverse
 ./deps/intrinsic-buffered reverse

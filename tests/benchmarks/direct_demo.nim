@@ -37,7 +37,7 @@ when defined(directDemoBaseline) or defined(directDemoSigilBaseline):
 
   previousDemo()
 else:
-  include "../examples/direct_views_demo.nim"
+  include "../../examples/direct_views_demo.nim"
 
 import merenda/foundation/mainthreadwork
 

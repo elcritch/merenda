@@ -1,7 +1,7 @@
 ## Profile actual DirectView demo updates and live rendering without a native window.
 ## Build once with -d:merendaProfile and once without it to estimate instrumentation cost.
 import std/[hashes, monotimes, os, strutils, times]
-include "../examples/direct_views_demo.nim"
+include "../../examples/direct_views_demo.nim"
 import merenda/foundation/mainthreadwork
 import merenda/nimkit/debug/viewprofiling
 from merenda/nimkit/view/viewconstraints import solveBlocked

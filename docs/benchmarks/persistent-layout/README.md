@@ -131,8 +131,8 @@ parallel. The second pair reverses the order. `nim.cfg` supplies ARC, threads,
 release and `useMalloc`.
 
 ```sh
-nim ic --nimcache:deps/.nimcache/ -d:release -d:merendaProfile -o:deps/benchmark_persistent_off tests/benchmark_persistent_layout.nim
-nim ic --nimcache:deps/.nimcache/ -d:release -d:merendaProfile -d:merendaPersistentLayout -o:deps/benchmark_persistent_on tests/benchmark_persistent_layout.nim
+nim ic --nimcache:deps/.nimcache/ -d:release -d:merendaProfile -o:deps/benchmark_persistent_off tests/benchmarks/persistent_layout.nim
+nim ic --nimcache:deps/.nimcache/ -d:release -d:merendaProfile -d:merendaPersistentLayout -o:deps/benchmark_persistent_on tests/benchmarks/persistent_layout.nim
 ./deps/benchmark_persistent_off docs/benchmarks/persistent-layout/off-1.csv
 ./deps/benchmark_persistent_on docs/benchmarks/persistent-layout/on-1.csv
 ./deps/benchmark_persistent_on docs/benchmarks/persistent-layout/on-2.csv

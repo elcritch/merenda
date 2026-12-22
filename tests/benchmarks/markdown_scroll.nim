@@ -3,7 +3,7 @@
 ## Build the retained-renderer benchmark with:
 ##
 ##   nim ic --nimcache:deps/.nimcache/ -d:fragmentNativeProfile \
-##     -d:ProfileFrames=1200 -o:deps/benchmark_markdown_scroll tests/benchmark_markdown_scroll.nim
+##     -d:ProfileFrames=1200 -o:deps/benchmark_markdown_scroll tests/benchmarks/markdown_scroll.nim
 ##   ./deps/benchmark_markdown_scroll
 ##
 ## Omit `fragmentNativeProfile` for the legacy monolithic comparison.
@@ -23,7 +23,7 @@ when defined(fragmentNativeProfile):
   import merenda/nimkit/drawing/renderscenes as retainedScenes
 
 const
-  RepositoryRoot = currentSourcePath().parentDir.parentDir
+  RepositoryRoot = currentSourcePath().parentDir.parentDir.parentDir
   RepositoryReadme = RepositoryRoot / "README.md"
   WarmupFrames {.intdefine.} = 20
   ProfileFrames {.intdefine.} = 240

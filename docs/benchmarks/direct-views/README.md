@@ -9,8 +9,8 @@ ran twice in sequence with five calibrated batches per case per run. The results
 below are medians of the ten batch means. No other tests or builds ran during
 measurement.
 
-The ViewSpec benchmark was removed. Both benchmark runners are available at
-revision `9295fbd0` for reproducing these measurements.
+The ViewSpec benchmark was removed. Run these commands from revision
+`9295fbd0` to reproduce the measurements with both original runners.
 
 ```sh
 nim ic -d:release -o:deps/benchmark_declarative_views tests/benchmark_declarative_views.nim
@@ -69,7 +69,7 @@ before choosing it as the final public DSL.
 
 ## Actual demo: before and after the Sigil simplification
 
-`tests/benchmark_direct_demo.nim` exercises the example's actual controller commands,
+`tests/benchmarks/direct_demo.nim` exercises the example's actual controller commands,
 undo registration, bindings and queued preview refresh. The baseline option loads
 `1cfc3247` and normalizes its stack distribution to the current demo; the current
 version is `42fe54d3`. This compares MVC coordination with equal stack policies,
@@ -77,8 +77,8 @@ not the earlier visually stretched layout. Raw results are the `demo-before` and
 `demo-sigil` CSV files alongside the microbenchmarks.
 
 ```sh
-nim ic -d:release -d:directDemoBaseline -o:deps/benchmark_direct_demo_before tests/benchmark_direct_demo.nim
-nim ic -d:release -o:deps/benchmark_direct_demo tests/benchmark_direct_demo.nim
+nim ic -d:release -d:directDemoBaseline -o:deps/benchmark_direct_demo_before tests/benchmarks/direct_demo.nim
+nim ic -d:release -o:deps/benchmark_direct_demo tests/benchmarks/direct_demo.nim
 ./deps/benchmark_direct_demo_before /tmp/demo-before.csv
 ./deps/benchmark_direct_demo /tmp/demo-sigil.csv
 ```
@@ -145,6 +145,6 @@ once.
 
 ```sh
 source deps/nim-bif-symlink-dedup/activate.sh
-nim ic -d:release -o:deps/benchmark_direct_views tests/benchmark_direct_views.nim
+nim ic -d:release -o:deps/benchmark_direct_views tests/benchmarks/direct_views.nim
 ./deps/benchmark_direct_views --setup-only --rows:10,100,300 --samples:15 --csv:/tmp/direct-setup.csv
 ```

@@ -1,5 +1,5 @@
 ## Model collection workloads; timings are diagnostic, not CI thresholds.
-## Run with `nim ic -r tests/benchmark_itemcollections.nim`.
+## Run with `nim ic -r tests/benchmarks/itemcollections.nim`.
 ## Add `-d:nimAllocStats` to collect allocation counts in a separate run.
 import std/[monotimes, times, options]
 import merenda/nimkit/app/modelcontrollers

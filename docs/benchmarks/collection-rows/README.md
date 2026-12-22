@@ -45,6 +45,6 @@ reload reconciliation still scans model identities.
 Reproduce from the repository root:
 
 ```sh
-nim ic --nimcache:deps/.nimcache/ -d:release -d:merendaProfile -o:deps/benchmark_collection_rows tests/benchmark_collection_rows.nim
+nim ic --nimcache:deps/.nimcache/ -d:release -d:merendaProfile -o:deps/benchmark_collection_rows tests/benchmarks/collection_rows.nim
 ./deps/benchmark_collection_rows
 ```
