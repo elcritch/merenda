@@ -1,6 +1,6 @@
-import std/[options, random, strutils, times]
+import std/[math, options, random, strutils, times]
 
-from figdraw import newImage, `[]=`
+from figdraw import newImage
 
 import merenda/foundation/mainthreadwork
 import merenda/nimkit
@@ -15,7 +15,7 @@ const
   BoardBackground = color(0.06, 0.10, 0.12)
   LiveCellColor = color(0.40, 0.88, 0.63)
 
-type LifeView = ref object of View
+type LifeView = ref object of CanvasView
   board: Board
   generation: int
   status: Label
@@ -23,10 +23,101 @@ type LifeView = ref object of View
   brush: bool
   cancelTick: proc() {.closure, gcsafe.}
 
+func snap(value, scale: float32): float32 =
+  round(value * scale) / scale
+
+proc gridFrame(view: LifeView): tuple[area: Rect, scale: float32] =
+  let
+    bounds = view.bounds()
+    board = view.board
+    owner = view.window()
+    scale = (if owner of Window: Window(owner).uiScale() else: 1.0'f32)
+    pitch = min(bounds.w / board.columns.float32, bounds.h / board.rows.float32)
+    width = pitch * board.columns.float32
+    height = pitch * board.rows.float32
+    x = bounds.x + (bounds.w - width) / 2
+    y = bounds.y + (bounds.h - height) / 2
+    left = snap(x, scale)
+    top = snap(y, scale)
+  (rect(left, top, snap(x + width, scale) - left, snap(y + height, scale) - top), scale)
+
+proc cellAt(view: LifeView, point: Point): Option[CellPosition] =
+  let
+    (area, _) = view.gridFrame()
+    x = point.x - area.x
+    y = point.y - area.y
+  if x >= 0 and y >= 0 and x < area.w and y < area.h:
+    some(
+      (
+        min(int(x * view.board.columns.float32 / area.w), view.board.columns - 1),
+        min(int(y * view.board.rows.float32 / area.h), view.board.rows - 1),
+      )
+    )
+  else:
+    none(CellPosition)
+
+proc drawBoard(view: LifeView) =
+  let
+    context = view.getContext2D()
+    (area, scale) = view.gridFrame()
+    columns = view.board.columns.int
+    rows = view.board.rows.int
+    cellWidth = area.w / columns.float32
+    cellHeight = area.h / rows.float32
+  context.clear()
+  if cellWidth <= 0 or cellHeight <= 0:
+    return
+
+  if min(cellWidth, cellHeight) < 3 or columns * rows > MaxVectorCells:
+    # Sample cells at backing-pixel centers before handing the image to the canvas.
+    let
+      width = int(round(area.w * scale))
+      height = int(round(area.h * scale))
+      pixels = newImage(width, height)
+      live = LiveCellColor.rgbx()
+      dead = BoardBackground.rgbx()
+    var columnAt = newSeq[int](width)
+    for x in 0 ..< width:
+      columnAt[x] = ((2 * x + 1) * columns) div (2 * width)
+    for y in 0 ..< height:
+      let row = ((2 * y + 1) * rows) div (2 * height)
+      for x, column in columnAt:
+        pixels.data[y * width + x] = (if view.board[column, row]: live else: dead)
+    context.drawImage(
+      newImageResourceFromPixels(pixels), area.x, area.y, area.w, area.h
+    )
+    return
+
+  let lineWidth = max(1.0'f32, round(scale)) / scale
+  context.fillStyle = BoardBackground
+  context.fillRect(area.x, area.y, area.w, area.h)
+  context.fillStyle = color(0.14, 0.21, 0.23)
+  for x in 1 ..< columns:
+    let left = snap(area.x + x.float32 * cellWidth, scale)
+    context.fillRect(left, area.y, lineWidth, area.h)
+  for y in 1 ..< rows:
+    let top = snap(area.y + y.float32 * cellHeight, scale)
+    context.fillRect(area.x, top, area.w, lineWidth)
+  context.fillStyle = LiveCellColor
+  for y in 0 ..< rows:
+    let
+      top = snap(area.y + y.float32 * cellHeight, scale) + lineWidth
+      bottom = snap(area.y + (y + 1).float32 * cellHeight, scale)
+    for x in 0 ..< columns:
+      if view.board[x, y]:
+        let
+          left = snap(area.x + x.float32 * cellWidth, scale) + lineWidth
+          right = snap(area.x + (x + 1).float32 * cellWidth, scale)
+        context.fillRect(left, top, right - left, bottom - top)
+
+protocol LifeLayout of ViewLayoutProtocol:
+  method layoutSubviews(view: LifeView) =
+    view.drawBoard()
+
 proc refreshBoard(view: LifeView) =
   view.status.text =
     "Generation " & $view.generation & "  ·  Population " & $view.board.population()
-  view.needsDisplay = true
+  view.drawBoard()
 
 proc advance(view: LifeView) =
   view.board = view.board.nextGeneration()
@@ -45,76 +136,6 @@ proc pause(view: LifeView) =
   if view.cancelTick != nil:
     view.cancelTick()
     view.cancelTick = nil
-
-func gridFrame(board: Board, bounds: Rect): tuple[area: Rect, pitch: float32] =
-  let
-    pitch = min(bounds.w / board.columns.float32, bounds.h / board.rows.float32)
-    width = pitch * board.columns.float32
-    height = pitch * board.rows.float32
-  (
-    rect(
-      bounds.x + (bounds.w - width) / 2,
-      bounds.y + (bounds.h - height) / 2,
-      width,
-      height,
-    ),
-    pitch,
-  )
-
-proc cellAt(view: LifeView, point: Point): Option[CellPosition] =
-  let
-    (area, pitch) = view.board.gridFrame(view.bounds())
-    x = point.x - area.x
-    y = point.y - area.y
-  if pitch > 0 and x >= 0 and y >= 0 and x < area.w and y < area.h:
-    some(
-      (
-        min(int(x / pitch), view.board.columns - 1),
-        min(int(y / pitch), view.board.rows - 1),
-      )
-    )
-  else:
-    none(CellPosition)
-
-protocol LifeDrawing of ViewDrawingProtocol:
-  method draw(view: LifeView, context: DrawContext) =
-    let (area, pitch) = view.board.gridFrame(context.bounds())
-    if pitch <= 0:
-      return
-
-    let
-      columns = view.board.columns.int
-      rows = view.board.rows.int
-    if pitch < 3 or columns * rows > MaxVectorCells:
-      # Use one pixel per cell to keep dense boards to a single draw node.
-      let pixels = newImage(columns, rows)
-      for y in 0 ..< rows:
-        for x in 0 ..< columns:
-          pixels[x, y] = (if view.board[x, y]: LiveCellColor else: BoardBackground)
-      context.addImage(area, newImageResourceFromPixels(pixels))
-      return
-
-    let
-      grid = fill(color(0.14, 0.21, 0.23))
-      live = fill(LiveCellColor)
-      lineWidth = min(1.0'f32, pitch / 4)
-    context.addRenderRectangle(context.renderRectFor(area), fill(BoardBackground))
-    for x in 1 ..< columns:
-      let line = rect(area.x + x.float32 * pitch, area.y, lineWidth, area.h)
-      context.addRenderRectangle(context.renderRectFor(line), grid)
-    for y in 1 ..< rows:
-      let line = rect(area.x, area.y + y.float32 * pitch, area.w, lineWidth)
-      context.addRenderRectangle(context.renderRectFor(line), grid)
-    for y in 0 ..< rows:
-      for x in 0 ..< columns:
-        if view.board[x, y]:
-          let cell = rect(
-            area.x + x.float32 * pitch + lineWidth,
-            area.y + y.float32 * pitch + lineWidth,
-            pitch - lineWidth,
-            pitch - lineWidth,
-          )
-          context.addRenderRectangle(context.renderRectFor(cell), live)
 
 protocol LifeInput of ResponderEventProtocol:
   method mouseDown(view: LifeView, event: MouseEvent): bool =
@@ -181,8 +202,9 @@ proc runLife() =
     view = LifeView(board: glider(), status: status)
   var rng = initRand()
 
-  initViewFields(view)
-  discard view.withProtocol(LifeDrawing)
+  view.initCanvasViewFields()
+  view.backgroundColor = color(0, 0, 0, 0)
+  discard view.withProtocol(LifeLayout)
   discard view.withProtocol(LifeInput)
   view.accessibilityLabel = "Life board"
   columns.accessibilityLabel = "Columns"

@@ -5,7 +5,7 @@ const
   DefaultRows* = 32
   MinBoardSize* = 8
   MaxColumns* = 1024
-  MaxRows* = 124
+  MaxRows* = 1024
 
 type
   BoardColumns* = range[MinBoardSize .. MaxColumns]
