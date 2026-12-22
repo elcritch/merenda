@@ -996,8 +996,12 @@ suite "nimkit settings":
         controlStyle(srView), fill(color(0, 0, 0, 0)), StyleBackgroundFill
       )
 
-  test "text rendering controls apply, sync silently and reset to saved defaults":
-    let standard = TextRenderingSettings(positioning: gpStandard)
+  test "LCD filtering preserves glyph positioning and resets to saved defaults":
+    let
+      originallySupported = textRenderingSupported()
+      standard = TextRenderingSettings(positioning: gpStandard)
+    defer:
+      recordTextRenderingSupport(originallySupported)
     var applied: seq[TextRenderingSettings]
     let settings = newMerendaSettingsWindow(
       initialTextRendering = standard,
@@ -1015,54 +1019,42 @@ suite "nimkit settings":
     require tabsView of TabView
     let tabs = TabView(tabsView)
     require window.clickTab(tabs, "appearance")
+    check settings
+      .contentView()
+      .viewWithIdentifier(SettingsGlyphPositioningIdentifier).isNil
     let
-      pickerView =
-        settings.contentView().viewWithIdentifier(SettingsGlyphPositioningIdentifier)
       lcdView =
         settings.contentView().viewWithIdentifier(SettingsLcdFilteringIdentifier)
       displayView = settings.contentView().viewWithIdentifier(
           SettingsTextRenderingDisplayIdentifier
         )
-    require pickerView of ComboBox
     require lcdView of Button
     require displayView of Label
     let
-      picker = ComboBox(pickerView)
       lcdButton = Button(lcdView)
       display = Label(displayView)
-    check picker.stringValue == "Standard"
+    recordTextRenderingSupport(true)
+    settings.textRendering = standard
     check lcdButton.state == bsOff
+    check display.stringValue ==
+      "Using standard glyph positioning at 1.0x scale (low resolution)."
+    settings.textRendering = TextRenderingSettings(positioning: gpSubpixelShift)
+    check applied.len == 0
+    require window.clickView(lcdButton)
+    let shiftWithLcd =
+      TextRenderingSettings(positioning: gpSubpixelShift, lcdFiltering: true)
+    check applied == @[shiftWithLcd]
+    check settings.textRendering == shiftWithLcd
+    check display.stringValue ==
+      "Using subpixel shift with LCD filter at 1.0x scale (low resolution)."
 
-    if not textRenderingSupported():
-      check not picker.enabled
-      check not lcdButton.enabled
-      check display.stringValue ==
-        "Glyph positioning and LCD filtering apply only to OpenGL and Vulkan."
-    else:
-      check display.stringValue ==
-        "Using standard glyph positioning at 1.0x scale (low resolution)."
-      require window.chooseItem(picker, "Subpixel shift")
-      check applied == @[TextRenderingSettings(positioning: gpSubpixelShift)]
-      require window.clickView(lcdButton)
-      let shiftWithLcd =
-        TextRenderingSettings(positioning: gpSubpixelShift, lcdFiltering: true)
-      check applied == @[applied[0], shiftWithLcd]
-      check settings.textRendering == shiftWithLcd
-      check display.stringValue ==
-        "Using subpixel shift with LCD filter at 1.0x scale (low resolution)."
-
-      settings.textRendering = TextRenderingSettings(positioning: gpSubpixelGlyphs)
-      check applied.len == 2
-      check picker.stringValue == "Subpixel glyphs"
-      check lcdButton.state == bsOff
-
-      require window.clickTab(tabs, SettingsBehaviorTabIdentifier)
-      let resetView = settings.contentView().viewWithIdentifier(SettingsResetIdentifier)
-      require resetView of Button
-      require window.clickView(Button(resetView))
-      check settings.textRendering == standard
-      check applied[^1] == standard
-      check picker.stringValue == "Standard"
+    require window.clickTab(tabs, SettingsBehaviorTabIdentifier)
+    let resetView = settings.contentView().viewWithIdentifier(SettingsResetIdentifier)
+    require resetView of Button
+    require window.clickView(Button(resetView))
+    check settings.textRendering == standard
+    check applied[^1] == standard
+    check lcdButton.state == bsOff
 
   test "font hinting follows HarfNim support independently of the drawing renderer":
     let originallySupported = textRenderingSupported()
@@ -1123,7 +1115,7 @@ suite "nimkit settings":
       .view()
       .viewWithIdentifier(SettingsUiScaleIdentifier).isNil
 
-  test "text rendering controls follow the drawing renderer's support":
+  test "LCD filtering follows the drawing renderer's support":
     let originallySupported = textRenderingSupported()
     defer:
       recordTextRenderingSupport(originallySupported)
@@ -1132,31 +1124,24 @@ suite "nimkit settings":
       settings.window().close()
     settings.window().setContentView(settings.contentView())
     let
-      pickerView =
-        settings.contentView().viewWithIdentifier(SettingsGlyphPositioningIdentifier)
       lcdView =
         settings.contentView().viewWithIdentifier(SettingsLcdFilteringIdentifier)
       displayView = settings.contentView().viewWithIdentifier(
           SettingsTextRenderingDisplayIdentifier
         )
-    require pickerView of ComboBox
     require lcdView of Button
     require displayView of Label
     let
-      picker = ComboBox(pickerView)
       lcdButton = Button(lcdView)
       display = Label(displayView)
 
     # A renderer can fall back to software after the panel was created.
     recordTextRenderingSupport(false)
     settings.resetSelections()
-    check not picker.enabled
     check not lcdButton.enabled
-    check display.stringValue ==
-      "Glyph positioning and LCD filtering apply only to OpenGL and Vulkan."
+    check display.stringValue == "LCD filtering is available only on OpenGL and Vulkan."
 
     recordTextRenderingSupport(true)
     settings.resetSelections()
-    check picker.enabled
     check lcdButton.enabled
     check display.stringValue.startsWith("Using ")

@@ -6,6 +6,7 @@
   Imports now use `kosmo/services/git` or `kosmo/services/filesystem`.
 - Multiline text editors keep the caret in view while typing.
 - Fixpoint uses smaller versions of the story list's flat buttons for comment votes.
+- Removed the Glyph Positioning dropdown from Merenda Settings.
 
 ## 0.38.9
 
