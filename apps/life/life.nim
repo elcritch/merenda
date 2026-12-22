@@ -9,6 +9,9 @@ import ./simulation/[board, radiation]
 
 const
   GenerationInterval = initDuration(milliseconds = 125)
+  DefaultRayRate = 1.5'f32
+  DefaultInteractions = RayInteractions(2)
+  DefaultRaySpeed = 100
   BoardBackground = color(0.06, 0.10, 0.12)
   LiveCellColor = color(0.40, 0.88, 0.63)
 
@@ -20,6 +23,10 @@ type LifeView = ref object of CanvasView
   brush: bool
   cancelTick: proc() {.closure, gcsafe.}
   cosmicRays: bool
+  rayRate: float32
+  rayInteractions: RayInteractions
+  raySpeed: Positive
+  rays: seq[Ray]
   rng: Rand
   nextRay: MonoTime
 
@@ -121,16 +128,23 @@ proc refreshBoard(view: LifeView) =
   view.drawBoard()
 
 proc scheduleRay(view: LifeView, now: MonoTime) =
-  view.nextRay = now + initDuration(milliseconds = view.rng.rand(350 .. 950))
+  let milliseconds = round(float32(view.rng.rand(0.6 .. 1.4)) * 1000 / view.rayRate)
+  view.nextRay = now + initDuration(milliseconds = milliseconds.int)
 
 proc advance(view: LifeView) =
   view.board = view.board.nextGeneration()
   inc view.generation
-  if view.cosmicRays and view.cancelTick != nil:
-    let now = getMonoTime()
-    if now >= view.nextRay:
-      discard view.board.strike(view.rng)
-      view.scheduleRay(now)
+  if view.cosmicRays:
+    if view.cancelTick != nil:
+      let now = getMonoTime()
+      # Limit catch-up to one tick after the event loop stalls.
+      view.nextRay = max(view.nextRay, now - GenerationInterval)
+      while now >= view.nextRay:
+        view.rays.add view.board.launchRay(view.rng, view.rayInteractions)
+        view.scheduleRay(view.nextRay)
+    for i in countdown(view.rays.high, 0):
+      if view.rays[i].advance(view.board, view.raySpeed):
+        view.rays.delete(i)
   view.refreshBoard()
 
 proc scheduleTick(view: LifeView) =
@@ -200,16 +214,33 @@ proc runLife() =
     randomizeBoard = newButton("Randomize")
     clear = newButton("Clear")
     sizeForm = newFormView()
+    rayHeader = newButton("▾ Cosmic rays")
+    rayBox = newBox()
+    rayForm = newFormView()
     columnsLabel = newStatusLabel("Columns")
     rowsLabel = newStatusLabel("Rows")
     columns = newTextField($DefaultColumns)
     rows = newTextField($DefaultRows)
-    rayLabel = newStatusLabel("Cosmic rays")
+    rayLabel = newStatusLabel("Enabled")
     cosmicSwitch = newSwitchButton()
+    occurrence = newSlider(0.5, 6, DefaultRayRate)
+    occurrenceLabel = newStatusLabel("")
+    interaction =
+      newSlider(1, RayInteractions.high.float32, DefaultInteractions.float32)
+    interactionLabel = newStatusLabel("")
+    speed = newSlider(10, 250, DefaultRaySpeed)
+    speedLabel = newStatusLabel("")
     sizeError = newStatusLabel("")
     status = newStatusLabel("")
     hint = newStatusLabel("Click or drag to edit · Edges wrap")
-    view = LifeView(board: glider(), status: status, rng: initRand())
+    view = LifeView(
+      board: glider(),
+      status: status,
+      rng: initRand(),
+      rayRate: DefaultRayRate,
+      rayInteractions: DefaultInteractions,
+      raySpeed: DefaultRaySpeed,
+    )
 
   view.initCanvasViewFields()
   view.backgroundColor = color(0, 0, 0, 0)
@@ -219,7 +250,10 @@ proc runLife() =
   columns.accessibilityLabel = "Columns"
   rows.accessibilityLabel = "Rows"
   cosmicSwitch.accessibilityLabel = "Cosmic rays"
-  window.minSize = initSize(680, 420)
+  occurrence.accessibilityLabel = "Occurrence (rays per second)"
+  interaction.accessibilityLabel = "Interaction (cells per ray)"
+  speed.accessibilityLabel = "Travel (cells per generation)"
+  window.minSize = initSize(680, 530)
 
   proc updateControls() =
     let playing = view.cancelTick != nil
@@ -228,6 +262,7 @@ proc runLife() =
 
   proc replaceBoard(board: sink Board) =
     view.lastCell = none(CellPosition)
+    view.rays.setLen(0)
     view.board = move board
     view.refreshBoard()
 
@@ -295,8 +330,47 @@ proc runLife() =
     "lifeCosmicRays",
     proc() =
       view.cosmicRays = cosmicSwitch.state == bsOn
+      if not view.cosmicRays:
+        view.rays.setLen(0)
       view.scheduleRay(getMonoTime()),
   )
+  proc updateRayLabels() =
+    occurrenceLabel.text = "Rays/sec " & formatFloat(view.rayRate, ffDecimal, 1)
+    interactionLabel.text = "Cells/ray " & $view.rayInteractions
+    speedLabel.text = "Travel " & $view.raySpeed
+
+  occurrence.bindAction(
+    "lifeRayOccurrence",
+    proc() =
+      let rate = round(occurrence.value * 2) / 2
+      occurrence.value = rate
+      if rate != view.rayRate:
+        view.rayRate = rate
+        view.scheduleRay(getMonoTime())
+        updateRayLabels()
+    ,
+  )
+  interaction.bindAction(
+    "lifeRayInteraction",
+    proc() =
+      view.rayInteractions = RayInteractions(round(interaction.value).int)
+      interaction.value = view.rayInteractions.float32
+      updateRayLabels(),
+  )
+  speed.bindAction(
+    "lifeRaySpeed",
+    proc() =
+      view.raySpeed = Positive(round(speed.value / 10).int * 10)
+      speed.value = view.raySpeed.float32
+      updateRayLabels(),
+  )
+  rayHeader.bindAction(
+    "lifeRayPanel",
+    proc() =
+      rayBox.hidden = not rayBox.hidden
+      rayHeader.title = (if rayBox.hidden: "▸ Cosmic rays" else: "▾ Cosmic rays"),
+  )
+  updateRayLabels()
 
   buttons.spacing = 6
   buttons.alignment = svaFill
@@ -305,9 +379,16 @@ proc runLife() =
   sizeForm.labelAlignment = flaLeading
   sizeForm.addRow(columnsLabel, columns)
   sizeForm.addRow(rowsLabel, rows)
-  sizeForm.addRow(rayLabel, cosmicSwitch)
+  rayForm.labelAlignment = flaLeading
+  rayForm.addRow(rayLabel, cosmicSwitch)
+  rayForm.addRow(occurrenceLabel, occurrence)
+  rayForm.addRow(interactionLabel, interaction)
+  rayForm.addRow(speedLabel, speed)
+  rayBox.contentView = rayForm
   hint.alignment = taRight
-  root.addSubviews(autoNames(buttons, sizeForm, sizeError, view, status, hint))
+  root.addSubviews(
+    autoNames(buttons, sizeForm, sizeError, rayHeader, rayBox, view, status, hint)
+  )
 
   activateConstraints:
     buttons[atLeft] == root[atLeft] + 20
@@ -317,11 +398,19 @@ proc runLife() =
     sizeForm[atLeft] == buttons[atLeft]
     sizeForm[atRight] == buttons[atRight]
     sizeForm[atTop] == buttons[atBottom] + 20
-    sizeForm[atHeight] == 100
+    sizeForm[atHeight] == 68
     sizeError[atLeft] == sizeForm[atLeft]
     sizeError[atRight] == sizeForm[atRight]
     sizeError[atTop] == sizeForm[atBottom] + 4
     sizeError[atHeight] == 26
+    rayHeader[atLeft] == buttons[atLeft]
+    rayHeader[atRight] == buttons[atRight]
+    rayHeader[atTop] == sizeError[atBottom] + 8
+    rayHeader[atHeight] == 32
+    rayBox[atLeft] == rayHeader[atLeft]
+    rayBox[atRight] == rayHeader[atRight]
+    rayBox[atTop] == rayHeader[atBottom] + 6
+    rayBox[atHeight] == 144
     view[atLeft] == buttons[atRight] + 20
     view[atRight] == root[atRight] - 20
     view[atTop] == buttons[atTop]
@@ -341,7 +430,7 @@ proc runLife() =
     view.pause()
     for control in [
       Control(play), step, loadGlider, randomizeBoard, clear, columns, rows,
-      cosmicSwitch,
+      cosmicSwitch, occurrence, interaction, speed, rayHeader,
     ]:
       control.target = nil
   app.runWindow(window, root)

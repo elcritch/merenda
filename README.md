@@ -546,8 +546,9 @@ Start with a glider, randomize the board, or draw your own pattern during playba
 Click to toggle a cell, or drag to draw or erase a stroke. Step through
 generations or play them continuously on a board with wrapping edges.
 Enter 8–1,024 columns and rows in the sidebar and press Return or leave the field
-to apply the size. Turn on **Cosmic rays** to flip occasional cells during
-playback.
+to apply the size. In the **Cosmic rays** panel, turn on radiation to flip cells
+during playback. Set how often rays arrive, how many cells each flips, and how
+many cells each ray travels per generation.
 
 ```sh
 nim c -r apps/life/life.nim

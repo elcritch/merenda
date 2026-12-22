@@ -3,13 +3,16 @@ import std/[random, unittest]
 import ../../apps/life/simulation/[board, radiation]
 
 suite "Conway's Game of Life":
-  test "a cosmic ray crosses the board and flips a few cells along its track":
+  test "a cosmic ray flips the selected number of distinct cells along its track":
     var rng = initRand(42)
-    for i in 0 ..< 20:
-      var board = initBoard(15, 9)
-      let (start, finish) = board.strike(rng)
-      check (start.x == 0 and finish.x == 14) or (start.y == 0 and finish.y == 8)
-      check board.population() in 1 .. 3
+    for hits in RayInteractions.low .. RayInteractions.high:
+      var board = initBoard(MinBoardSize, MinBoardSize)
+      var ray = board.launchRay(rng, hits)
+      let (start, finish) = (ray.start, ray.finish)
+      check ray.advance(board, MinBoardSize)
+      check (start.x == 0 and finish.x == board.columns - 1) or
+        (start.y == 0 and finish.y == board.rows - 1)
+      check board.population() == hits.int
       for y in 0 ..< board.rows.int:
         for x in 0 ..< board.columns.int:
           if board[x, y]:
@@ -17,6 +20,17 @@ suite "Conway's Game of Life":
             let dy = finish.y - start.y
             check 2 * abs((x - start.x) * dy - (y - start.y) * dx) <=
               max(abs(dx), abs(dy))
+
+  test "a ray flips its cells as it travels over multiple generations":
+    var rng = initRand(13)
+    var board = initBoard(MinBoardSize, MinBoardSize)
+    var ray = board.launchRay(rng, RayInteractions.high)
+    check not ray.advance(board, 2)
+    check board.population() == 2
+    check not ray.advance(board, 3)
+    check board.population() == 5
+    check ray.advance(board, 3)
+    check board.population() == 8
 
   test "a drag fills skipped cells and retracing it can erase the stroke":
     var board = initBoard()
