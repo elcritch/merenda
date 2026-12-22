@@ -6,6 +6,7 @@ import ./fixtures/rendergeometry
 
 import merenda/foundation/backrefs
 import merenda/nimkit
+import merenda/nimkit/core as nimkitSelectors
 import merenda/nimkit/core/types as nimkitTypes
 
 type ScrollResizeFixture = object
@@ -629,7 +630,7 @@ suite "nimkit scroll views":
       let event = invocation.argsAs(KeyEvent)
       inc handlerCalls
       invocation.setResult(claimsArrow and event.key == keyArrowDown)
-    discard host.replaceMethod(selectors.performKeyEquivalent(), handler)
+    discard host.replaceMethod(nimkitSelectors.performKeyEquivalent(), handler)
     require window.makeFirstResponder(text)
     require window.dispatchKeyDown(KeyEvent(key: keyArrowDown))
     check handlerCalls == 1
@@ -657,7 +658,7 @@ suite "nimkit scroll views":
       invocation.setResult(
         claimsArrow and invocation.argsAs(KeyEvent).key == keyArrowDown
       )
-    discard host.replaceMethod(selectors.keyDown(), handler)
+    discard host.replaceMethod(nimkitSelectors.keyDown(), handler)
     require window.makeFirstResponder(document)
     require window.dispatchKeyDown(KeyEvent(key: keyArrowDown))
     check scroll.contentOffset().y == 0
