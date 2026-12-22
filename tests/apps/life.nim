@@ -1,36 +1,52 @@
 import std/unittest
 
-import ../../apps/life/board
+import ../../apps/life/simulation/board
 
 suite "Conway's Game of Life":
   test "a drag fills skipped cells and retracing it can erase the stroke":
-    var board, expected: Board
+    var board = initBoard()
+    var expected = initBoard()
     for (x, y) in [(1, 1), (2, 2), (3, 2), (4, 3), (5, 3)]:
-      expected[y][x] = true
+      expected[x, y] = true
 
     board.paintLine((1, 1), (5, 3), true)
     check board == expected
 
     board.paintLine((5, 3), (1, 1), false)
-    check board == default(Board)
+    check board == initBoard()
 
   test "a blinker alternates between horizontal and vertical generations":
-    var horizontal, vertical: Board
+    var horizontal = initBoard()
+    var vertical = initBoard()
     for i in 2 .. 4:
-      horizontal[3][i] = true
-      vertical[i][3] = true
+      horizontal[i, 3] = true
+      vertical[3, i] = true
 
     check horizontal.nextGeneration() == vertical
     check vertical.nextGeneration() == horizontal
 
   test "a block across all four corners stays alive":
-    var board: Board
-    board[0][0] = true
-    board[0][BoardWidth - 1] = true
-    board[BoardHeight - 1][0] = true
-    board[BoardHeight - 1][BoardWidth - 1] = true
+    var board = initBoard(15, 9)
+    board[0, 0] = true
+    board[board.columns - 1, 0] = true
+    board[0, board.rows - 1] = true
+    board[board.columns - 1, board.rows - 1] = true
 
     check board.nextGeneration() == board
+
+  test "resizing preserves the cells that fit and discards cropped cells":
+    var original = initBoard(12, 10)
+    original[1, 2] = true
+    original[11, 0] = true
+    original[0, 9] = true
+
+    var cropped = initBoard(8, 8)
+    cropped[1, 2] = true
+    check original.resized(8, 8) == cropped
+
+    var grown = initBoard(20, 15)
+    grown[1, 2] = true
+    check cropped.resized(20, 15) == grown
 
   test "a glider moves one cell diagonally in four generations":
     let start = glider()
@@ -38,9 +54,9 @@ suite "Conway's Game of Life":
     for i in 1 .. 4:
       board = board.nextGeneration()
 
-    var shifted: Board
-    for y in 0 ..< BoardHeight - 1:
-      for x in 0 ..< BoardWidth - 1:
-        shifted[y + 1][x + 1] = start[y][x]
+    var shifted = initBoard()
+    for y in 0 ..< start.rows - 1:
+      for x in 0 ..< start.columns - 1:
+        shifted[x + 1, y + 1] = start[x, y]
     check start.population() == 5
     check board == shifted

@@ -1,11 +1,11 @@
-import std/[options, random, times]
+import std/[options, random, strutils, times]
 
 import merenda/foundation/mainthreadwork
 import merenda/nimkit
 
 import sigils/selectors
 
-import ./board
+import ./simulation/board
 
 const GenerationInterval = initDuration(milliseconds = 125)
 
@@ -13,7 +13,7 @@ type LifeView = ref object of View
   board: Board
   generation: int
   status: Label
-  lastCell: Option[Cell]
+  lastCell: Option[CellPosition]
   brush: bool
   cancelTick: proc() {.closure, gcsafe.}
 
@@ -40,11 +40,11 @@ proc pause(view: LifeView) =
     view.cancelTick()
     view.cancelTick = nil
 
-func gridFrame(bounds: Rect): tuple[area: Rect, pitch: float32] =
+func gridFrame(board: Board, bounds: Rect): tuple[area: Rect, pitch: float32] =
   let
-    pitch = min(bounds.w / BoardWidth.float32, bounds.h / BoardHeight.float32)
-    width = pitch * BoardWidth.float32
-    height = pitch * BoardHeight.float32
+    pitch = min(bounds.w / board.columns.float32, bounds.h / board.rows.float32)
+    width = pitch * board.columns.float32
+    height = pitch * board.rows.float32
   (
     rect(
       bounds.x + (bounds.w - width) / 2,
@@ -55,19 +55,24 @@ func gridFrame(bounds: Rect): tuple[area: Rect, pitch: float32] =
     pitch,
   )
 
-proc cellAt(view: LifeView, point: Point): Option[Cell] =
+proc cellAt(view: LifeView, point: Point): Option[CellPosition] =
   let
-    (area, pitch) = gridFrame(view.bounds())
+    (area, pitch) = view.board.gridFrame(view.bounds())
     x = point.x - area.x
     y = point.y - area.y
   if pitch > 0 and x >= 0 and y >= 0 and x < area.w and y < area.h:
-    some((min(int(x / pitch), BoardWidth - 1), min(int(y / pitch), BoardHeight - 1)))
+    some(
+      (
+        min(int(x / pitch), view.board.columns - 1),
+        min(int(y / pitch), view.board.rows - 1),
+      )
+    )
   else:
-    none(Cell)
+    none(CellPosition)
 
 protocol LifeDrawing of ViewDrawingProtocol:
   method draw(view: LifeView, context: DrawContext) =
-    let (area, pitch) = gridFrame(context.bounds())
+    let (area, pitch) = view.board.gridFrame(context.bounds())
     if pitch <= 0:
       return
 
@@ -77,15 +82,15 @@ protocol LifeDrawing of ViewDrawingProtocol:
       live = fill(color(0.40, 0.88, 0.63))
       lineWidth = min(1.0'f32, pitch / 4)
     context.addRenderRectangle(context.renderRectFor(area), background)
-    for x in 1 ..< BoardWidth:
+    for x in 1 ..< view.board.columns.int:
       let line = rect(area.x + x.float32 * pitch, area.y, lineWidth, area.h)
       context.addRenderRectangle(context.renderRectFor(line), grid)
-    for y in 1 ..< BoardHeight:
+    for y in 1 ..< view.board.rows.int:
       let line = rect(area.x, area.y + y.float32 * pitch, area.w, lineWidth)
       context.addRenderRectangle(context.renderRectFor(line), grid)
-    for y, row in view.board:
-      for x, alive in row:
-        if alive:
+    for y in 0 ..< view.board.rows.int:
+      for x in 0 ..< view.board.columns.int:
+        if view.board[x, y]:
           let cell = rect(
             area.x + x.float32 * pitch + lineWidth,
             area.y + y.float32 * pitch + lineWidth,
@@ -101,8 +106,8 @@ protocol LifeInput of ResponderEventProtocol:
     view.lastCell = view.cellAt(event.location)
     if view.lastCell.isSome:
       let (x, y) = view.lastCell.get()
-      view.brush = not view.board[y][x]
-      view.board[y][x] = view.brush
+      view.brush = not view.board[x, y]
+      view.board[x, y] = view.brush
       view.refreshBoard()
       return true
 
@@ -118,7 +123,7 @@ protocol LifeInput of ResponderEventProtocol:
 
   method mouseUp(view: LifeView, event: MouseEvent): bool =
     if event.button == mbPrimary and view.lastCell.isSome:
-      view.lastCell = none(Cell)
+      view.lastCell = none(CellPosition)
       return true
 
 proc bindAction(button: Button, name: string, handler: proc() {.closure.}) =
@@ -133,7 +138,7 @@ proc bindAction(button: Button, name: string, handler: proc() {.closure.}) =
 proc runLife() =
   let
     app = sharedApplication()
-    window = newWindow("Conway's Game of Life", frame = rect(140, 140, 768, 588))
+    window = newWindow("Conway's Game of Life", frame = rect(140, 140, 768, 626))
     root = newView()
     toolbar = newStackView(laHorizontal)
     play = newButton("Play")
@@ -141,6 +146,13 @@ proc runLife() =
     loadGlider = newButton("Glider")
     randomizeBoard = newButton("Randomize")
     clear = newButton("Clear")
+    sizeRow = newStackView(laHorizontal)
+    columnsLabel = newStatusLabel("Columns")
+    rowsLabel = newStatusLabel("Rows")
+    columns = newTextField($DefaultColumns)
+    rows = newTextField($DefaultRows)
+    resize = newButton("Resize")
+    sizeError = newStatusLabel("")
     status = newStatusLabel("")
     hint = newStatusLabel("")
     view = LifeView(board: glider(), status: status)
@@ -150,6 +162,8 @@ proc runLife() =
   discard view.withProtocol(LifeDrawing)
   discard view.withProtocol(LifeInput)
   view.accessibilityLabel = "Life board"
+  columns.accessibilityLabel = "Columns"
+  rows.accessibilityLabel = "Rows"
   window.minSize = initSize(540, 420)
 
   proc updateControls() =
@@ -161,19 +175,38 @@ proc runLife() =
       else: "Click or drag to edit · Edges wrap"
     )
 
-  proc load(board: Board) =
+  proc replaceBoard(board: sink Board) =
     view.pause()
-    view.lastCell = none(Cell)
-    view.board = board
-    view.generation = 0
+    view.lastCell = none(CellPosition)
+    view.board = move board
     view.refreshBoard()
     updateControls()
+
+  proc load(board: sink Board) =
+    view.generation = 0
+    replaceBoard(move board)
+
+  proc resizeBoard() =
+    try:
+      let
+        width = parseInt(columns.stringValue.strip())
+        height = parseInt(rows.stringValue.strip())
+      if width notin MinBoardSize .. MaxBoardSize or
+          height notin MinBoardSize .. MaxBoardSize:
+        raise newException(ValueError, "Board size out of range")
+      replaceBoard(view.board.resized(BoardSize(width), BoardSize(height)))
+      columns.text = $width
+      rows.text = $height
+      sizeError.text = ""
+    except ValueError:
+      sizeError.text =
+        "Enter whole numbers from " & $MinBoardSize & " to " & $MaxBoardSize & "."
 
   play.bindAction(
     "lifeTogglePlayback",
     proc() =
       if view.cancelTick == nil:
-        view.lastCell = none(Cell)
+        view.lastCell = none(CellPosition)
         view.scheduleTick()
       else:
         view.pause()
@@ -187,29 +220,39 @@ proc runLife() =
   loadGlider.bindAction(
     "lifeGlider",
     proc() =
-      load(glider()),
+      load(glider(view.board.columns, view.board.rows)),
   )
   clear.bindAction(
     "lifeClear",
     proc() =
-      load(default(Board)),
+      load(initBoard(view.board.columns, view.board.rows)),
   )
   randomizeBoard.bindAction(
     "lifeRandomize",
     proc() =
-      var board: Board
-      for row in board.mitems:
-        for cell in row.mitems:
-          cell = rng.rand(3) == 0
-      load(board),
+      var board = initBoard(view.board.columns, view.board.rows)
+      for y in 0 ..< board.rows.int:
+        for x in 0 ..< board.columns.int:
+          board[x, y] = rng.rand(3) == 0
+      load(move board),
   )
+  resize.bindAction("lifeResize", resizeBoard)
 
   toolbar.spacing = 8
   toolbar.alignment = svaFill
   toolbar.distribution = svdFillEqually
   toolbar.addArrangedSubview(play, step, loadGlider, randomizeBoard, clear)
+  sizeRow.spacing = 8
+  sizeRow.alignment = svaFill
+  sizeRow.addArrangedSubview(
+    columnsLabel,
+    (columns, svspFillAvailableWidth),
+    rowsLabel,
+    (rows, svspFillAvailableWidth),
+    resize,
+  )
   hint.alignment = taRight
-  root.addSubviews(autoNames(toolbar, view, status, hint))
+  root.addSubviews(autoNames(toolbar, sizeRow, sizeError, view, status, hint))
 
   activateConstraints:
     toolbar[atLeft] == root[atLeft] + 24
@@ -218,7 +261,15 @@ proc runLife() =
     toolbar[atHeight] == 34
     view[atLeft] == toolbar[atLeft]
     view[atRight] == toolbar[atRight]
-    view[atTop] == toolbar[atBottom] + 12
+    sizeRow[atLeft] == toolbar[atLeft]
+    sizeRow[atTop] == toolbar[atBottom] + 8
+    sizeRow[atWidth] == 292
+    sizeRow[atHeight] == 30
+    sizeError[atLeft] == sizeRow[atRight] + 8
+    sizeError[atRight] == toolbar[atRight]
+    sizeError[atTop] == sizeRow[atTop]
+    sizeError[atBottom] == sizeRow[atBottom]
+    view[atTop] == sizeRow[atBottom] + 12
     view[atBottom] == status[atTop] - 8
     status[atLeft] == view[atLeft]
     status[atRight] == root[atCenterX]
@@ -233,7 +284,7 @@ proc runLife() =
   updateControls()
   defer:
     view.pause()
-    for button in [play, step, loadGlider, randomizeBoard, clear]:
+    for button in [play, step, loadGlider, randomizeBoard, clear, resize]:
       button.target = nil
   app.runWindow(window, root)
 

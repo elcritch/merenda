@@ -542,8 +542,10 @@ See [Yoggy's guide](docs/yoggy.md) for searching and installing other sets.
 
 ## Conway's Game of Life
 
-Start with a glider, randomize the board, or click and drag to draw your own
-pattern. Step through generations or play them continuously. The edges wrap.
+Start with a glider, randomize the board, or pause and draw your own pattern.
+Click to toggle a cell, or drag to draw or erase a stroke. Step through
+generations or play them continuously on a board with wrapping edges.
+Set the number of columns and rows from 8 to 96 with **Resize**.
 
 ```sh
 nim c -r apps/life/life.nim
