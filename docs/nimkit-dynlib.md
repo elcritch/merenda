@@ -1,42 +1,37 @@
 # Using the NimKit shared library
 
-Projects can opt in to NimKit's shared library with Merenda's `dynlib` Atlas
-feature. Add the feature to the Merenda requirement in the project's Nimble
-file:
+Add the `dynlib` feature to the Merenda requirement in your project's Nimble
+file and run `atlas install -tuk`:
 
 ```nim
-requires "https://github.com/elcritch/merenda [dynlib]"
+requires "https://github.com/elcritch/merenda >= 0.40.1 [dynlib]"
 ```
 
-Run `atlas install -tuk` from the project root. Add Merenda's build tasks to the
-project's `config.nims`, adjusting the path if Atlas uses another dependency
-directory:
-
-```nim
-include "deps/merenda/src/merenda/build/tasks.nims"
-```
-
-Build the library and generated bindings before compiling the application:
+Compile with ARC and the C allocator, which must match the shared library's ABI:
 
 ```sh
-nim buildDynlib
-nim c myapp.nim
+nim c --mm:arc -d:useMalloc myapp.nim
 ```
 
-The feature selects the shared bindings and the compiler settings required by
-their ABI. It does not build or download the library automatically. Building
-requires Nim 2.4.4, `nifler`, `nifmake`, and the Nim compiler sources, as well
-as the platform's native build dependencies. Rebuild the library and bindings
-when changing Merenda, its dependencies, the compiler, or relevant features and
-compiler flags. Enable the same Merenda features (such as `terminal` or
-`chronos`) and relevant flags for the library and the application.
+The first compilation downloads the platform's matching NimKit release and its
+generated bindings. It verifies the archive checksum, Merenda revision, Nim
+version and active dependency revisions. If a compatible release is unavailable
+or cannot be downloaded, Merenda builds the library and bindings from source.
+The resulting files are reused in the Merenda dependency's `build/` directory.
+Remove them to repeat preparation after changing dependencies or build flags.
 
-The bindings normally refer to the library under the Merenda checkout's
-`build/` directory. For deployment, ship a matching library and bindings and
-choose its runtime location with `-d:nativeLibrary=<path>` when compiling the
-application. The library must be available at that location when the app runs.
-See [install-apps.md](install-apps.md) for Merenda's app packaging workflow.
+Downloading requires `curl`, `tar`, `git`, and the platform's SHA-256 tool.
+The source fallback requires Nim 2.4.4, `nifler`, `nifmake`, the Nim compiler
+sources and your platform's native build dependencies. Compilation reports a
+failure if neither a release nor a local build can be prepared. Automatic
+preparation currently supports native builds. Cross-compilation uses the
+explicit `-d:merenda.nimkitDynlib` mode with prepared artifacts instead.
+
+For deployment, ship a matching library and bindings and choose its runtime
+location with `-d:nativeLibrary=<path>` when compiling the application. The
+library must be available at that location when the app runs. See
+[install-apps.md](install-apps.md) for Merenda's app packaging workflow.
 
 Projects that do not request the feature continue to build NimKit from source.
-The existing `-d:merenda.nimkitDynlib` option remains available for projects
-that include the build tasks but select shared-library mode via a compiler flag.
+For an explicit local rebuild, include `deps/merenda/src/merenda/build/tasks.nims`
+in the project's `config.nims` and run `nim buildDynlib`.

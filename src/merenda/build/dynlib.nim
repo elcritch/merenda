@@ -19,6 +19,24 @@ proc addDownloadFlags(args: var seq[string]) =
   when urlAssetBackend.len > 0:
     args.add "-d:merendaUrlAssetBackend=" & urlAssetBackend
 
+proc addDependencyFeatureFlags(args: var seq[string]) =
+  when defined(features.merenda.mermaid):
+    args.add "-d:features.merenda.mermaid"
+  when defined(features.merenda.uirelays):
+    args.add "-d:features.merenda.uirelays"
+  when defined(features.merenda.nifDemo):
+    args.add "-d:features.merenda.nifDemo"
+  when defined(features.figdraw.siwin):
+    args.add "-d:features.figdraw.siwin"
+  when defined(features.harfbuzzy.runtime):
+    args.add "-d:features.harfbuzzy.runtime"
+  when defined(features.sigils.closures):
+    args.add "-d:features.sigils.closures"
+  when defined(features.sigils.sigNameAsString):
+    args.add "-d:features.sigils.sigNameAsString"
+  when defined(features.sigils.siwin):
+    args.add "-d:features.sigils.siwin"
+
 proc buildNimkitDynlib*() =
   ## Run Binny with the compiler and package paths of the calling project.
   # Scanning a debug build's native symbols and metadata can exhaust the default
@@ -40,6 +58,7 @@ proc buildNimkitDynlib*() =
   when nimkitBackend != "c":
     args.add "-d:merenda.nimkitBackend=" & nimkitBackend
   args.addDownloadFlags()
+  args.addDependencyFeatureFlags()
   when terminalEnabled:
     args.add "-d:features.merenda.terminal"
   args.add currentSourcePath
@@ -92,6 +111,7 @@ when isMainModule:
   when defined(merenda.softwareRenderer):
     config.nimArgs.add "-d:merenda.softwareRenderer"
   config.nimArgs.addDownloadFlags()
+  config.nimArgs.addDependencyFeatureFlags()
   when terminalEnabled:
     config.nimArgs.add "-d:features.merenda.terminal"
     let

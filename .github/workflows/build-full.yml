@@ -51,6 +51,9 @@ jobs:
     - name: Install dependencies
       run: bash .github/scripts/install-deps.sh -tu --features:terminal,mermaid,dynlib
 
+    - name: Test release download and source-build fallback
+      run: python3 .github/scripts/test-dynlib-download.py
+
     - name: Build NimKit shared library
       run: nim buildDynlib
 

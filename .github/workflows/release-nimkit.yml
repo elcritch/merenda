@@ -13,6 +13,8 @@ on:
       - .github/scripts/setup-freebsd-nim.sh
       - merenda.nimble
       - src/merenda/build/dynlib.nim
+      - src/merenda/build/prepare_dynlib.nims
+      - src/merenda/nimkit/dynlibsetup.nim
 
 permissions:
   contents: read
