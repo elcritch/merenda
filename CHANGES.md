@@ -1,5 +1,13 @@
 # Changes
 
+## 0.39.2
+
+- `nim -d:merenda.nimkitBackend=ic buildDynlib` builds the NimKit shared
+  library with `nim ic`. Rebuilds skip unchanged modules, including the
+  standard library, and reuse the generated export root. On FreeBSD a
+  rebuild without changes takes about 55 seconds instead of 200. Requires
+  Binny 0.15.0 or later.
+
 ## 0.40.0
 
 - Add Windows 11 and GTK4 themes, each with a dark variant, and the `fluent` and

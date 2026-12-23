@@ -7,6 +7,8 @@ const
   nimkitDynlibDir* = merendaRoot / "build"
   nimkitBindingsDir* = nimkitDynlibDir / "libmerenda_nimkit_bindings"
   urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
+  # `-d:merenda.nimkitBackend=ic` compiles the library with `nim ic`.
+  nimkitBackend {.strdefine: "merenda.nimkitBackend".} = "c"
   terminalEnabled = defined(features.merenda.terminal)
 
 proc addDownloadFlags(args: var seq[string]) =
@@ -32,6 +34,8 @@ proc buildNimkitDynlib*() =
     args.add "-d:merenda.bindingsOnly"
   when defined(merenda.nimkitDebugInfo):
     args.add "-d:merenda.nimkitDebugInfo"
+  when nimkitBackend != "c":
+    args.add "-d:merenda.nimkitBackend=" & nimkitBackend
   args.addDownloadFlags()
   when terminalEnabled:
     args.add "-d:features.merenda.terminal"
@@ -62,6 +66,10 @@ when isMainModule:
     buildRoot = merendaRoot / ".nimcache/merenda-native",
     bindingsPath = nimkitBindingsDir / "merenda_nimkit_abi.nim",
     exportConfigPath = kitSources / "bindings/native_dynlib.json",
+    backend = nimkitBackend,
+    # IC rejects a stale root within seconds. `nim c` would first recheck every
+    # module, so a line-shifting edit would cost more than it saves.
+    reusePreparedRoot = nimkitBackend == "ic",
   )
   # Binny matches the Nim C backend's names when it promotes archive symbols.
   # Register Sigils declarations here so Merenda controls the Binny revision.
@@ -131,9 +139,10 @@ when isMainModule:
   # -d:merenda.bindingsOnly regenerates bindings for an existing library.
   when not defined(merenda.bindingsOnly):
     # Binny scans this directory for compiler metadata. A previous set of
-    # compiler flags or imports can leave extra modules in it.
+    # compiler flags or imports can leave extra modules in it. IC builds keep
+    # their cache: Binny reads only the modules of the current program.
     let producerCache = config.nativeBuildDir / "producer"
-    if dirExists(producerCache):
+    if config.backend == "c" and dirExists(producerCache):
       rmDir(producerCache)
     config.buildNativeDynlib()
   let stagedLibrary = nimkitDynlibDir / config.libraryName
