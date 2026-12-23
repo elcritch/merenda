@@ -90,7 +90,10 @@ jobs:
           flags=(--nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo)
           if [[ "${{ matrix.platform }}" == windows ]]; then
             ln -s "$GITHUB_WORKSPACE" "$WINEPREFIX/dosdevices/m:"
-            /usr/lib/wine/wine64 cmd.exe /c 'M: && cd \ && nim.exe --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo buildDynlib'
+            if ! /usr/lib/wine/wine64 cmd.exe /c 'M: && cd \ && nim.exe --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo buildDynlib'; then
+              python3 .github/scripts/inspect-windows-ic.py
+              exit 1
+            fi
           elif [[ "${{ matrix.platform }}" == macos && "${{ matrix.arch }}" == arm64 && "$(uname -m)" == x86_64 ]]; then
             nim "${flags[@]}" buildDynlib
             cp build/libmerenda_nimkit.dylib "$RUNNER_TEMP/nimkit-layout.dylib"
