@@ -10,7 +10,7 @@ import ../accessibility/accessibility
 import ../devcontrol/[protocol, transport]
 import ../core/[events, types]
 import ../themes
-import ./[backend, windows]
+import ./[backend, backgroundpresentation, windows]
 
 export protocol, transport
 
@@ -299,6 +299,7 @@ proc dispatch(controller: DevController, request: DevRequest, complete: DevCompl
         %*{
           "pid": getCurrentProcessId(),
           "protocolVersion": DevProtocolVersion,
+          "background": backgroundPresentation(),
           "capabilities": [
             "windows", "screenshot", "pointer", "key", "text", "theme-load",
             "theme-reload", "accessibility", "accessibility-action",

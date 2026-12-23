@@ -22,7 +22,7 @@
 - For focused test selections, use `atlas-run tests [test-selections]`. Selectors match as `foo` -> `tests/tfoo*.nim`, `foo.nim` -> `tests/tfoo.nim`, and `examples/foo*.nim` -> `examples/foo*.nim`. Let `atlas-run` choose the nimcache location; do not pass `--nimcache`. Do not adjust the `--jobs` count.
 - Compile the example bundle with `atlas-run tests --compile-only examples/all_compile.nim`; do not run `examples/all_compile.nim` as a test.
 - Use the [Merenda dev-control MCP server](docs/dev-control.md#mcp-server) for native app inspection, renderer screenshots, input automation, and CSS reloads. Read [docs/dev-control.md](docs/dev-control.md) before capturing live screenshots.
-  - Build the app with `-d:merenda.devControl` and launch it with `MERENDA_DEV_CONTROL=1`.
+  - Build the app with `-d:merenda.devControl` and launch it with `MERENDA_DEV_CONTROL=1 MERENDA_BACKGROUND=1`. The second setting keeps its windows off the screen and out of focus.
   - Use `merenda_apps` to find the running app, then `merenda_windows` with its PID to identify the target window.
 - Execute a single test locally using `nim c`:
   - `nim c -r tests/ttransfer.nim`
@@ -55,6 +55,7 @@
 - Use another top-level test only when it cannot safely share any common runner because it requires conflicting compiler settings, stronger process isolation, or another documented incompatibility.
 - Event-driven and asynchronous tests must wait for an observable condition with an explicit monotonic deadline. Use a cap of about 60 seconds unless the behavior has a documented reason to need longer, and assert the condition after the deadline so timeouts fail visibly.
 - While waiting for GUI, Sigil, watcher, or worker results, pump the owning event loop non-blockingly and use only a short sleep between polls. Establish and assert required subscriptions or readiness before triggering the event. Do not use a fixed sleep as a substitute for readiness.
+- Test runners import `tests/support/backgroundwindows` first so native windows do not appear or take focus on the desktop. See [docs/dev-control.md](docs/dev-control.md#background-windows).
 - Keep process lifecycle coverage in focused integration tests. Do not start unrelated shells or other long-lived processes in shared component tests, and always terminate and reap child processes during teardown.
 - Requirements: CI (`atlas-run tests`) must pass; include tests for new behavior and update `README.md`/`CHANGES.md` as needed.
 

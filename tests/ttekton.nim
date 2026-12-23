@@ -1,4 +1,5 @@
 ## Tekton's shared test runner and complete public API smoke test.
+import support/backgroundwindows
 import std/exitprocs
 import merenda/tekton
 

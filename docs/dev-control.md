@@ -23,7 +23,8 @@ wait "$app_pid"
 ```
 
 The application opens visible windows. The shell's `&` lets you run the client
-commands while the application is running. The control transport uses Unix
+commands while the application is running. Add `MERENDA_BACKGROUND=1` to keep
+those windows from taking focus; see [Background windows](#background-windows). The control transport uses Unix
 sockets on macOS, Linux, and BSD.
 
 The server starts when the application event loop is prepared and stops when
@@ -56,9 +57,30 @@ deadline; connections have a fifteen-second deadline, extended by output progres
 The CLI accepts `--timeout MS` (default 15000). **A timeout does not prove a
 mutating command was undelivered. Clients must not automatically retry input.**
 
+## Background windows
+
+Set `MERENDA_BACKGROUND=1` before starting any Merenda application to open its
+windows without taking keyboard focus from the application you are using. It does
+not need `-d:merenda.devControl`. Merenda tracks its own key window and first
+responder as usual and keeps rendering, so synthetic input and screenshots work.
+
+- **macOS:** the application cannot be activated and has no Dock icon. Its windows
+  are fully transparent, ignore the mouse and sit behind normal windows. Use
+  `merenda-dev`, the MCP server or a screenshot to see and drive them.
+- **Windows:** windows are visible but shown without activation.
+- **X11:** windows are marked as not user-initiated through `_NET_WM_USER_TIME`.
+  The window manager decides whether to honor it.
+- **Wayland:** the compositor alone decides which window gets focus, so the
+  setting has no effect. Run tests under a nested or headless compositor.
+
+The shared test runners turn this on by default. Run them with
+`MERENDA_BACKGROUND=0` to let their windows activate, for example to test real
+keyboard focus or input methods.
+
 ## Commands and screenshot semantics
 
-`info` reports PID, protocol version, capabilities and background presentation.
+`info` reports PID, protocol version, capabilities and `background`, which is true
+under `MERENDA_BACKGROUND=1`.
 `windows` reports opaque IDs, titles, logical content dimensions, content scale,
 visibility, native readiness, logical key-window state and modal blocking. Popup
 hosts are included. IDs last for one server instance, are never reused, and do not
@@ -187,6 +209,10 @@ claude mcp add merenda -- "$PWD/deps/merenda-mcp"
 # Or pin one app as the default target:
 claude mcp add merenda -- "$PWD/deps/merenda-mcp" --pid "$app_pid"
 ```
+
+Start the app with `MERENDA_DEV_CONTROL=1 MERENDA_BACKGROUND=1` to work with it
+through MCP without its windows interrupting you. Claude Code loads the tools when
+a session starts, so restart it after adding the server.
 
 The server accepts `--pid`, `--socket` and `--timeout MS` with the CLI's meanings.
 A target is optional at startup: each tool also takes `pid` or `socket`, which
