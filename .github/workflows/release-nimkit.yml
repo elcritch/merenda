@@ -89,11 +89,11 @@ jobs:
         run: |
           flags=(--nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo)
           if [[ "${{ matrix.platform }}" == windows ]]; then
-            ln -s "$GITHUB_WORKSPACE" "$WINEPREFIX/dosdevices/m:"
-            if ! /usr/lib/wine/wine64 cmd.exe /c 'M: && cd \ && nim.exe --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo buildDynlib'; then
-              python3 .github/scripts/inspect-windows-ic.py
-              exit 1
-            fi
+            # Keep the project and compiler on Wine's Z: drive: Nim IC's
+            # planner and backend disagree on artifact paths across drives.
+            # A short path also keeps generated object names within Windows limits.
+            ln -s "$GITHUB_WORKSPACE" /tmp/m
+            /usr/lib/wine/wine64 cmd.exe /c 'Z: && cd \tmp\m && nim.exe --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo buildDynlib'
           elif [[ "${{ matrix.platform }}" == macos && "${{ matrix.arch }}" == arm64 && "$(uname -m)" == x86_64 ]]; then
             nim "${flags[@]}" buildDynlib
             cp build/libmerenda_nimkit.dylib "$RUNNER_TEMP/nimkit-layout.dylib"
