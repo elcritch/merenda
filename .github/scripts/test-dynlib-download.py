@@ -111,3 +111,21 @@ cp "$MERENDA_TEST_FIXTURE/${url##*/}" "$dest"
     processes = [subprocess.Popen(args, cwd=package, env=env) for _ in range(2)]
     assert all(process.wait() == 0 for process in processes)
     assert (package / "build/fallback").read_text() == "built\n"
+    shutil.rmtree(package / "build")
+    dependency = package / "deps/mock"
+    (dependency / ".git").mkdir(parents=True)
+    (stage / "dependency-revisions").write_text("mock differentrevision\n")
+    if extension == ".zip":
+        with zipfile.ZipFile(archive, "w") as z:
+            for path in stage.rglob("*"):
+                if path.is_file():
+                    z.write(path, path.relative_to(stage))
+    else:
+        with tarfile.open(archive, "w:gz") as tar:
+            for path in stage.iterdir():
+                tar.add(path, path.name)
+    sums.write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive_name}\n")
+    env["MERENDA_TEST_REVISION"] = "testrevision"
+    subprocess.run(args[:3] + ["--path:" + str(dependency)] + args[3:],
+                   cwd=package, env=env, check=True)
+    assert (package / "build/fallback").read_text() == "built\n"
