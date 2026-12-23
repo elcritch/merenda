@@ -20,6 +20,12 @@ for manifest in producer.rglob("ic.backend.live.txt"):
             missing += 1
             continue
         if not file.is_file() or file.stat().st_size == 0:
-            print(f"Missing or empty IC artifact: {path}", flush=True)
+            if missing < 5:
+                print(f"Missing or empty IC artifact: {path}", flush=True)
             missing += 1
     print(f"Missing or empty artifacts: {missing}", flush=True)
+
+artifacts = list(producer.rglob("*.c.nif"))
+print(f"Found {len(artifacts)} .c.nif artifacts under {producer}", flush=True)
+for artifact in artifacts[:10]:
+    print(f"Existing IC artifact: {artifact.relative_to(root)}", flush=True)
