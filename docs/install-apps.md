@@ -47,8 +47,9 @@ the library inside its macOS bundle or beside its executable on other platforms.
 
 While working on NimKit itself, `nim -d:merenda.nimkitBackend=ic buildDynlib`
 rebuilds the library with Nim's incremental compiler. It rechecks and compiles
-only the changed modules. Run it from the repository root each time, because
-`nim ic` names its generated C files relative to the working directory.
+only the changed modules. Run it from the repository root: `nim ic` names its
+generated C files relative to the working directory, so a build started from
+another directory recompiles every C file once.
 
 For the Kosmo editor, see its [installation guide](https://github.com/elcritch/kosmo/blob/main/docs/releasing-kosmo.md).
 

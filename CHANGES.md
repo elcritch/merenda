@@ -1,12 +1,12 @@
 # Changes
 
-## 0.39.2
+## 0.40.1
 
 - `nim -d:merenda.nimkitBackend=ic buildDynlib` builds the NimKit shared
   library with `nim ic`. Rebuilds skip unchanged modules, including the
   standard library, and reuse the generated export root. On FreeBSD a
   rebuild without changes takes about 55 seconds instead of 200. Requires
-  Binny 0.15.0 or later.
+  Nim 2.4.4 and Binny 0.15.0 or later.
 
 ## 0.40.0
 
