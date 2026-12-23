@@ -5,7 +5,7 @@ license       = "BSD-3-Clause"
 srcDir        = "src"
 
 # Dependencies
-requires "nim >= 2.2.12"
+requires "nim >= 2.4.4"
 requires "msgpack4nim"
 requires "parsetoml >= 0.7.2"
 requires "chronicles >= 0.4"
@@ -29,6 +29,10 @@ requires "stylus == 0.1.5"
 # Builds the NimKit shared library and its Nim bindings.
 requires "gh:elcritch/binny >= 0.15.0"
 
+feature "dynlib":
+  # The consumer enables the generated NimKit bindings through build/tasks.nims.
+  requires "nim >= 2.4.4"
+
 feature "nifDemo":
   requires "gh:openpeeps/openparser >= 0.4.1"
 
@@ -51,7 +55,7 @@ feature "mermaid":
 
 feature "yoggy":
   # Yoggy's documentation browser uses only Merenda's core dependencies.
-  requires "nim >= 2.2.12"
+  requires "nim >= 2.4.4"
 
 feature "references":
   requires "https://github.com/ravynsoft/ravynos"

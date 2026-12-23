@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   nimkit-dynlib:
-    name: NimKit shared library (Linux, Nim 2.4.2)
+    name: NimKit shared library (Linux, Nim 2.4.4)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -35,12 +35,12 @@ jobs:
     - name: Install Nim and BIF tools
       run: |
         cd "$RUNNER_TEMP"
-        archive=nim-2.4.2-linux_x64.tar.xz
+        archive=nim-2.4.4-linux_x64.tar.xz
         curl -fsSLO "https://nim-lang.org/download/$archive"
         curl -fsSLO "https://nim-lang.org/download/$archive.sha256"
         sha256sum --check "$archive.sha256"
         tar -xf "$archive"
-        echo "$PWD/nim-2.4.2/bin" >> "$GITHUB_PATH"
+        echo "$PWD/nim-2.4.4/bin" >> "$GITHUB_PATH"
 
     - name: Install Atlas
       run: |
@@ -49,20 +49,22 @@ jobs:
         bash .github/scripts/install-atlas.sh
 
     - name: Install dependencies
-      run: bash .github/scripts/install-deps.sh -tu --features:terminal,mermaid
+      run: bash .github/scripts/install-deps.sh -tu --features:terminal,mermaid,dynlib
 
     - name: Build NimKit shared library
       run: nim buildDynlib
 
     - name: Run shared library smoke tests
       run: |
-        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/ --backend:c --compiler-output tnimkit.nim -- \
-          -d:merenda.nimkitDynlib
+        xvfb-run -a atlas-run tests --backend:c --compiler-output tnimkit.nim
 
     - name: Compile controls showcase against the shared library
       run: |
-        atlas-run tests --nimcache:deps/.nimcache/ --backend:c --compile-only --compiler-output \
-          examples/controls_showcase.nim -- -d:merenda.nimkitDynlib
+        atlas-run tests --backend:c --compile-only --compiler-output \
+          examples/controls_showcase.nim
+
+    - name: Run a downstream feature consumer
+      run: xvfb-run -a python3 .github/scripts/test-dynlib-feature.py
 
   tests:
     name: ${{ matrix.suite }} (${{ matrix.os }}, ${{ matrix.nimversion }}, ${{ matrix.display }})
@@ -80,7 +82,7 @@ jobs:
           # Temporarily skip macOS on Apple silicon and Intel.
           - suite: tests
             os: ubuntu-26.04
-            nimversion: '2.2.12'
+            nimversion: '2.4.4'
             display: x11
             nimargs: '-- --opt:none -d:ssl'
             features: terminal,mermaid,nifDemo
@@ -297,14 +299,14 @@ jobs:
       uses: actions/cache@v4
       with:
         path: deps/
-        key: ${{ runner.os }}-nim2.2.12-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
+        key: ${{ runner.os }}-nim2.4.4-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
 
     - name: Install latest Atlas and set up Nim
       run: |
         mkdir -p "$HOME/.local/bin"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         bash .github/scripts/install-atlas.sh
-        "$HOME/.local/bin/atlas" env "2.2.12" --binary --github-path
+        "$HOME/.local/bin/atlas" env "2.4.4" --binary --github-path
 
     - name: Setup software OpenGL/Vulkan (Mesa) + Xvfb (X11)
       timeout-minutes: 30
@@ -362,7 +364,7 @@ jobs:
       fail-fast: true
       matrix:
         nimversion:
-          - '2.2.12'
+          - '2.4.4'
         os:
           - ubuntu-latest
           - windows-2022

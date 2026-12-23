@@ -2,6 +2,9 @@
 
 ## 0.40.1
 
+- Require Nim 2.4.4 or newer, as required by Binny 0.15.0.
+- Downstream projects can request the `dynlib` Atlas feature to use the NimKit
+  shared library through Merenda's build tasks. See `docs/nimkit-dynlib.md`.
 - `nim -d:merenda.nimkitBackend=ic buildDynlib` builds the NimKit shared
   library with `nim ic`. Rebuilds skip unchanged modules, including the
   standard library, and reuse the generated export root. On FreeBSD a

@@ -23,7 +23,10 @@ proc buildNimkitDynlib*() =
   ## Run Binny with the compiler and package paths of the calling project.
   # Scanning a debug build's native symbols and metadata can exhaust the default
   # NimScript iteration budget before binding generation starts.
-  var args = @[getCurrentCompilerExe(), "e", "--maxLoopIterationsVM:100000000"]
+  var args = @[
+    getCurrentCompilerExe(), "e", "--maxLoopIterationsVM:100000000",
+    "-d:merendaBuildingNimkit",
+  ]
   for path in querySettingSeq(MultipleValueSetting.searchPaths):
     args.add "--path:" & path
   when defined(merenda.devControl):
@@ -75,7 +78,7 @@ when isMainModule:
   # Register Sigils declarations here so Merenda controls the Binny revision.
   config.nimArgs = @[
     "--mm:arc", "--exceptions:goto", "-d:useMalloc", "--mangle:nim",
-    "-d:features.sigils.binny",
+    "-d:features.sigils.binny", "-d:merendaBuildingNimkit",
   ]
   # Release archives ship native debug info separately for crash reports.
   when defined(merenda.nimkitDebugInfo):
