@@ -1090,3 +1090,5 @@ proc initNimKitResourceRegistry*(): ResourceRegistry =
   result.registerChromeName(DefaultChromeName)
   result.registerChromeName(AquaChromeName)
   result.registerChromeName(FlatTransparentChromeName)
+  result.registerChromeName(FluentChromeName)
+  result.registerChromeName(AdwaitaChromeName)

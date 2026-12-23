@@ -211,7 +211,7 @@ func dimension(text: string): int =
 proc runLife() =
   let
     app = sharedApplication()
-    window = newWindow("Conway's Game of Life", frame = rect(140, 140, 940, 575))
+    window = newWindow("Conway's Game of Life", frame = rect(140, 140, 940, 610))
     root = newView()
     buttons = newStackView(laVertical)
     play = newButton("Play")
@@ -220,9 +220,8 @@ proc runLife() =
     randomizeBoard = newButton("Randomize")
     clear = newButton("Clear")
     sizeForm = newFormView()
-    rayHeader = newButton("▾ Cosmic rays")
-    rayBox = newBox()
     rayForm = newFormView()
+    raySection = newCollapsibleSection("Cosmic rays", rayForm)
     columnsLabel = newStatusLabel("Columns")
     rowsLabel = newStatusLabel("Rows")
     columns = newTextField($DefaultColumns)
@@ -262,7 +261,7 @@ proc runLife() =
   interaction.accessibilityLabel = "Interaction (direct hit probability)"
   speed.accessibilityLabel = "Travel (cells per generation)"
   falloff.accessibilityLabel = "Falloff (percent of the previous ring's probability)"
-  window.minSize = initSize(680, 560)
+  window.minSize = initSize(680, 600)
 
   proc updateControls() =
     let playing = view.cancelTick != nil
@@ -374,12 +373,6 @@ proc runLife() =
       speed.value = view.raySpeed.float32
       updateRayLabels(),
   )
-  rayHeader.bindAction(
-    "lifeRayPanel",
-    proc() =
-      rayBox.hidden = not rayBox.hidden
-      rayHeader.title = (if rayBox.hidden: "▸ Cosmic rays" else: "▾ Cosmic rays"),
-  )
   falloff.bindAction(
     "lifeRayFalloff",
     proc() =
@@ -403,10 +396,9 @@ proc runLife() =
   rayForm.addRow(interactionLabel, interaction)
   rayForm.addRow(speedLabel, speed)
   rayForm.addRow(falloffLabel, falloff)
-  rayBox.contentView = rayForm
   hint.alignment = taRight
   root.addSubviews(
-    autoNames(buttons, sizeForm, sizeError, rayHeader, rayBox, view, status, hint)
+    autoNames(buttons, sizeForm, sizeError, raySection, view, status, hint)
   )
 
   activateConstraints:
@@ -422,14 +414,9 @@ proc runLife() =
     sizeError[atRight] == sizeForm[atRight]
     sizeError[atTop] == sizeForm[atBottom] + 4
     sizeError[atHeight] == 26
-    rayHeader[atLeft] == buttons[atLeft]
-    rayHeader[atRight] == buttons[atRight]
-    rayHeader[atTop] == sizeError[atBottom] + 8
-    rayHeader[atHeight] == 32
-    rayBox[atLeft] == rayHeader[atLeft]
-    rayBox[atRight] == rayHeader[atRight]
-    rayBox[atTop] == rayHeader[atBottom] + 6
-    rayBox[atHeight] == 176
+    raySection[atLeft] == buttons[atLeft]
+    raySection[atRight] == buttons[atRight]
+    raySection[atTop] == sizeError[atBottom] + 8
     view[atLeft] == buttons[atRight] + 20
     view[atRight] == root[atRight] - 20
     view[atTop] == buttons[atTop]
@@ -449,7 +436,7 @@ proc runLife() =
     view.pause()
     for control in [
       Control(play), step, loadGlider, randomizeBoard, clear, columns, rows,
-      cosmicSwitch, occurrence, interaction, speed, falloff, rayHeader,
+      cosmicSwitch, occurrence, interaction, speed, falloff,
     ]:
       control.target = nil
   app.runWindow(window, root)

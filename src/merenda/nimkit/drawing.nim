@@ -14,8 +14,10 @@ else:
   import ./drawing/renderscenes
   import ./drawing/textrendering
   import ./drawing/chrome
+  import ./drawing/chromes/adwaitachrome
   import ./drawing/chromes/aquachrome
   import ./drawing/chromes/flattransparentchrome
+  import ./drawing/chromes/fluentchrome
   from ./themes/stylevalues import fill, linear
 
   export drawing except drawingDependsOnVisibleRect
@@ -29,4 +31,4 @@ else:
     newRenderSceneUpdate, reconcile, renderFrame, renderRoot, sceneIdentity,
     takeResources, traversalNodeCount, viewCount
   export textrendering except applyTextRendering, recordTextRenderingSupport
-  export chrome, aquachrome, flattransparentchrome
+  export chrome, adwaitachrome, aquachrome, flattransparentchrome, fluentchrome

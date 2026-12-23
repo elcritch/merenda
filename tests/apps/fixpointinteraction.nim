@@ -205,7 +205,8 @@ suite "Fixpoint reader interaction":
       selected = controlStyle(srView, {ssSelected}, classes = @[StoryCardClass])
     for name in [
       "aqua", "banner", "darkbsd", "macos", "macos-dark", "macos-adaptive", "peachy",
-      "punch", "seafoam", "seafoam-dark", "synthwave83",
+      "punch", "seafoam", "seafoam-dark", "synthwave83", "windows11", "windows11-dark",
+      "gtk4", "gtk4-dark",
     ]:
       checkpoint(name)
       let

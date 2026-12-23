@@ -18,8 +18,13 @@ when defined(windows):
   from std/widestrs import newWideCString
   from std/winlean import shellExecuteW, SW_SHOWNORMAL
   import siwin/platforms/winapi/window as siwinWinapi
+  from siwin/platforms/winapi/winapi as siwinWin32 import nil
 when defined(linux) or defined(bsd):
   import siwin/platforms/wayland/siwinGlobals as siwinWaylandGlobals
+  import siwin/platforms/x11/window as siwinX11
+  from siwin/platforms/x11/x11api as siwinXlib import nil
+  from x11/x import nil
+  from x11/xatom import nil
   import ./waylandresize
 
 type
@@ -54,6 +59,7 @@ import ../core/types
 import ../core/events
 import ../terminal/terminaltrace
 import ./pasteboards
+import ./backgroundpresentation
 import ./workspaces
 import ./windoweffects
 
@@ -65,19 +71,27 @@ var nativeEventLoopSigilThread {.threadvar.}: SigilThreadPtr
 var nativeEventLoopClientSigilThread {.threadvar.}: SigilThreadPtr
 var nativeEventLoopWakerInstalled {.threadvar.}: bool
 
+proc nativeGlobals(): siwinshim.SiwinGlobals =
+  ## Creating the globals launches the native application, so a background
+  ## request has to be in place first.
+  when defined(macosx) and not defined(ios):
+    if backgroundPresentation():
+      keepApplicationInBackground()
+  siwinshim.sharedSiwinGlobals()
+
 proc wakeNativeEventLoop*() =
-  siwinshim.sharedSiwinGlobals().wakeEventLoop()
+  nativeGlobals().wakeEventLoop()
 
 proc installNativeEventLoopWaker*(thread: SigilThreadPtr) =
   if not thread.isNil and thread != nativeEventLoopSigilThread:
-    thread.installSiwinEventLoopWaker(siwinshim.sharedSiwinGlobals())
+    thread.installSiwinEventLoopWaker(nativeGlobals())
     nativeEventLoopSigilThread = thread
     nativeEventLoopWakerInstalled = true
 
 proc installClientNativeEventLoopWaker*(thread: SigilThreadPtr) =
   if not thread.isNil and thread != nativeEventLoopSigilThread and
       thread != nativeEventLoopClientSigilThread:
-    thread.installSiwinEventLoopWaker(siwinshim.sharedSiwinGlobals())
+    thread.installSiwinEventLoopWaker(nativeGlobals())
     nativeEventLoopClientSigilThread = thread
     nativeEventLoopWakerInstalled = true
 
@@ -87,17 +101,16 @@ proc acknowledgeNativeEventLoopWake*() =
   ## by that drain or posts a fresh notification for the next frame.
   when defined(macosx) and not defined(ios):
     if nativeEventLoopWakerInstalled:
-      siwinshim.sharedSiwinGlobals().consumeEventLoopWake()
+      nativeGlobals().consumeEventLoopWake()
 
 proc waitForNativeEvents*(): bool =
-  result =
-    siwinshim.sharedSiwinGlobals().waitEvents(Duration.high) == siwinshim.eventActivity
+  result = nativeGlobals().waitEvents(Duration.high) == siwinshim.eventActivity
 
 proc waitForNativeEvents*(timeout: Duration): bool =
-  result = siwinshim.sharedSiwinGlobals().waitEvents(timeout) == siwinshim.eventActivity
+  result = nativeGlobals().waitEvents(timeout) == siwinshim.eventActivity
 
 proc pollNativeEvents*(): bool =
-  result = siwinshim.sharedSiwinGlobals().pollEvents()
+  result = nativeGlobals().pollEvents()
 
 type RenderExecutionMode* = enum
   remAutomatic
@@ -440,7 +453,7 @@ proc post*(queue: ThreadHostEventQueue, event: sink ThreadHostEvent) =
 proc installNativeEventLoopWaker*(queue: ThreadHostEventQueue) =
   if queue.raw.isNil:
     return
-  let eventLoopWaker = siwinshim.sharedSiwinGlobals().eventLoopWaker()
+  let eventLoopWaker = nativeGlobals().eventLoopWaker()
   nativeEventLoopWakerInstalled = true
   withLock queue.raw[].lock:
     queue.raw[].eventLoopWaker = eventLoopWaker
@@ -1303,13 +1316,14 @@ protocol NativeWorkspaceProviderProtocol of WorkspaceProviderProtocol:
   method workspaceFeatures(
       provider: NativeWorkspaceProvider, workspace: Workspace
   ): WorkspaceFeatures =
+    result = {wfOpenUrls}
     when defined(macosx) and not defined(ios):
-      {
-        wfOpenUrls, wfOpenFiles, wfRevealFiles, wfLaunchApplications,
-        wfActivateApplications,
+      result.incl {
+        wfOpenFiles, wfRevealFiles, wfLaunchApplications, wfActivateApplications
       }
-    else:
-      {wfOpenUrls}
+    when defined(merendaTests):
+      if backgroundPresentation():
+        result.excl wfOpenUrls
 
   method workspacePerformOperation(
       provider: NativeWorkspaceProvider, request: WorkspaceOperationRequest
@@ -1659,8 +1673,7 @@ proc displayDiagnostics*(host: HostWindow): DisplayDiagnostics =
   if result.windowSystem != "wayland":
     # Siwin reports a placeholder size for Wayland outputs.
     try:
-      result.screenSize =
-        siwinshim.sharedSiwinGlobals().defaultScreen().size.sizeTitle()
+      result.screenSize = nativeGlobals().defaultScreen().size.sizeTitle()
     except CatchableError:
       discard
   result.framebufferSize = window.backingSize().sizeTitle()
@@ -1806,8 +1819,57 @@ proc setIcon*(host: HostWindow, icon: ImageResource) =
       format: siwinColors.rgbx_32bit,
     )
 
+proc showWithoutActivating(host: HostWindow) =
+  ## Shows or raises a window while another application keeps the focus.
+  let window = host.xNativeWindow
+  when defined(windows):
+    if window of siwinWinapi.WindowWinapi:
+      # Siwin's `visible` setter always activates.
+      discard siwinWin32.ShowWindow(
+        siwinWinapi.WindowWinapi(window).handle, siwinWin32.SW_SHOWNA
+      )
+      return
+  elif defined(macosx) and not defined(ios):
+    if window of siwinshim.WindowCocoa:
+      let native = cast[NSWindow](siwinshim.WindowCocoa(window).nativeWindowHandle())
+      native.hideFromUser()
+      if window.visible():
+        native.orderFront(cast[ID](nil))
+        return
+  elif defined(linux) or defined(bsd):
+    if window of siwinX11.WindowX11:
+      # Window managers leave a new window unfocused when its last user
+      # interaction is reported as time zero (EWMH `_NET_WM_USER_TIME`).
+      let
+        native = siwinX11.WindowX11(window)
+        display = cast[siwinXlib.PDisplay](native.nativeDisplayHandle())
+        property = siwinXlib.XInternAtom(display, "_NET_WM_USER_TIME", 0)
+      var userTime: culong
+      discard siwinXlib.XChangeProperty(
+        display,
+        cast[x.Window](native.nativeWindowHandle()),
+        property,
+        xatom.XA_CARDINAL,
+        32,
+        x.PropModeReplace,
+        cast[siwinXlib.Pcuchar](userTime.addr),
+        1,
+      )
+  window.visible = true
+
+proc showInitially(host: HostWindow) =
+  ## Runs the window's first step, honoring a background request.
+  if backgroundPresentation():
+    host.showWithoutActivating()
+    host.xNativeWindow.firstStep(makeVisible = false)
+  else:
+    host.xNativeWindow.firstStep()
+
 proc setVisible*(host: HostWindow, visible: bool) =
   if not host.isReady:
+    return
+  if visible and backgroundPresentation():
+    host.showWithoutActivating()
     return
   if visible and host.xNativeWindow.visible() and not host.xNativeWindow.focused() and
       host.xNativeWindow.siwinDisplayServerName() != "wayland":
@@ -2336,7 +2398,10 @@ when defined(macosx) and not defined(ios):
     # Siwin's visible first step raises every window in creation order.
     # Show only this window to preserve the stacking order of the others.
     host.xNativeWindow.firstStep(makeVisible = false)
-    host.xNativeWindow.visible = true
+    if backgroundPresentation():
+      host.showWithoutActivating()
+    else:
+      host.xNativeWindow.visible = true
     if host.xNativeWindow of siwinshim.WindowCocoaOpengl and
         host.xRenderer.backendKind() == rbOpenGL:
       # The first draw can precede AppKit's event that attaches the GL surface.
@@ -2364,18 +2429,19 @@ proc createHostWindow*(
     xResources: newRenderResourceManager(),
   )
   when defined(merenda.softwareRenderer):
-    result.xNativeWindow = siwinshim.sharedSiwinGlobals().newSoftwareRenderingWindow(
+    result.xNativeWindow = nativeGlobals().newSoftwareRenderingWindow(
         size = size, title = title, resizable = true, transparent = transparent
       )
     result.initSoftwareRenderer()
   elif defined(windows) and figrender.UseVulkanBackend:
     # Vulkan and its OpenGL fallback can both present through this native
     # window; retain its pixel buffer if neither GPU backend initializes.
-    result.xNativeWindow = siwinshim.sharedSiwinGlobals().newSoftwareRenderingWindow(
+    result.xNativeWindow = nativeGlobals().newSoftwareRenderingWindow(
         size = size, title = title, resizable = true, transparent = transparent
       )
     result.initWindowsRenderer()
   else:
+    discard nativeGlobals()
     result.xNativeWindow = siwinshim.newSiwinWindow(
       size = size,
       title = title,
@@ -2410,7 +2476,7 @@ proc createHostWindow*(
     when defined(macosx):
       result.showCocoaWindow()
     else:
-      result.xNativeWindow.firstStep()
+      result.showInitially()
     # Re-assert the requested frame origin after mapping: the window manager
     # applies its own placement when a window is mapped and ignores the position
     # an app set before the window became visible.
@@ -2534,7 +2600,7 @@ proc createPopupHostWindow*(
   result = HostWindow(
     xCallbacks: callbacks, xTransparent: true, xResources: newRenderResourceManager()
   )
-  let globals = siwinshim.sharedSiwinGlobals()
+  let globals = nativeGlobals()
   when defined(linux) or defined(bsd):
     let
       waylandGlobals =
@@ -2578,7 +2644,7 @@ proc createPopupHostWindow*(
   when defined(macosx) and not defined(ios):
     result.showCocoaWindow()
   else:
-    result.xNativeWindow.firstStep(makeVisible = true)
+    result.showInitially()
   if result.xNativeWindow.closed():
     # The compositor dismissed the popup before showing it, for example after
     # rejecting its grab. popup_done already marked this host closed.

@@ -619,6 +619,14 @@ proc appearance(theme: SettingsTheme): Appearance =
     initAppearance(initSeafoamTheme())
   of stSeafoamDark:
     initAppearance(initSeafoamDarkTheme())
+  of stWindows11:
+    initAppearance(initWindows11Theme())
+  of stWindows11Dark:
+    initAppearance(initWindows11DarkTheme())
+  of stGtk4:
+    initAppearance(initGtk4Theme())
+  of stGtk4Dark:
+    initAppearance(initGtk4DarkTheme())
 
 proc appearanceFor(
     baseAppearance: Appearance,

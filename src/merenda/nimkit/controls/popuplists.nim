@@ -419,7 +419,10 @@ proc drawPopupList*(
     appearance = context.appearance()
     popupStyle = appearance.resolveComboBoxStyle(
       controlStyle(
-        popupList.xPopupRole, states, id = popupList.styleId(), classes = classes
+        popupList.xPopupRole,
+        states,
+        id = popupList.styleId(),
+        classes = classes & PopupListStyleClass,
       )
     )
     popupFrame = context.renderRectFor(popupBounds)

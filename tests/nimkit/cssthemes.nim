@@ -1,4 +1,4 @@
-import std/[os, strutils, tempfiles, unittest]
+import std/[math, os, strutils, tempfiles, unittest]
 import figdraw except CornerRadii
 import merenda/nimkit
 import ./fixtures/[rendergeometry, widgetflows]
@@ -10,6 +10,9 @@ proc cleanTheme(source: string, base: Theme = initTheme()): Theme =
 
 proc textColor(theme: Theme, context = controlStyle(srButton)): Color =
   theme.resolveColor(context, StyleTextColor, color(0, 0, 0, 0))
+
+func luminance(c: Color): float32 =
+  0.2126'f32 * c.r + 0.7152'f32 * c.g + 0.0722'f32 * c.b
 
 proc glyphHeight(view: View, text: string): float32 =
   let list = buildRenders(view)[DefaultDrawLevel]
@@ -52,8 +55,6 @@ suite "NimKit CSS themes":
     let
       light = initSeafoamTheme()
       dark = initSeafoamDarkTheme()
-    func luminance(c: Color): float32 =
-      0.2126'f32 * c.r + 0.7152'f32 * c.g + 0.0722'f32 * c.b
     for theme in [light, dark]:
       let
         regular = theme.resolveButtonStyle(controlStyle(srButton))
@@ -77,11 +78,147 @@ suite "NimKit CSS themes":
     check lightText.luminance < 0.25'f32
     check darkText.luminance > 0.8'f32
 
+  test "Windows 11 and GTK4 modes share metrics and keep popups opaque":
+    for (lightName, darkName, chrome) in [
+      ("windows11", "windows11-dark", FluentChromeName),
+      ("gtk4", "gtk4-dark", AdwaitaChromeName),
+    ]:
+      checkpoint(lightName)
+      let
+        light = initThemeByName(lightName)
+        dark = initThemeByName(darkName)
+        window = controlStyle(srView)
+        field = controlStyle(srTextField)
+        popup = controlStyle(srComboBox, classes = @[PopupListStyleClass])
+      check light.resolveColor(window, StyleBackgroundColor, color(0, 0, 0)).luminance >
+        0.8'f32
+      check dark.resolveColor(window, StyleBackgroundColor, color(1, 1, 1)).luminance <
+        0.15'f32
+      check light.textColor(field).luminance < 0.25'f32
+      check dark.textColor(field).luminance > 0.8'f32
+      for theme in [light, dark]:
+        check theme.resolveChromeName(field) == chrome
+        # A popup floats over other controls, so a translucent face would mix them in.
+        let face = theme.resolveComboBoxStyle(popup).box.fill
+        require face.kind == flColor
+        check face.color.a == 255
+        check theme.textColor(controlStyle(srTextField, {ssDisabled})) !=
+          theme.textColor(field)
+      let
+        lightButton = light.resolveButtonStyle(controlStyle(srButton))
+        darkButton = dark.resolveButtonStyle(controlStyle(srButton))
+      check lightButton.minSize == darkButton.minSize
+      check lightButton.text.insets == darkButton.text.insets
+      check lightButton.box.cornerRadius == darkButton.box.cornerRadius
+
+  test "Windows 11 and GTK4 keep accent and toggled captions readable":
+    func over(top, under: Color): Color =
+      color(
+        top.r * top.a + under.r * (1 - top.a),
+        top.g * top.a + under.g * (1 - top.a),
+        top.b * top.a + under.b * (1 - top.a),
+      )
+
+    func contrast(a, b: Color): float32 =
+      func linear(v: float32): float32 =
+        (if v <= 0.04045'f32: v / 12.92'f32
+        else: pow((v + 0.055'f32) / 1.055'f32, 2.4))
+
+      func light(c: Color): float32 =
+        color(c.r.linear, c.g.linear, c.b.linear).luminance
+
+      let (x, y) = (a.light + 0.05'f32, b.light + 0.05'f32)
+      max(x, y) / min(x, y)
+
+    for name in ["windows11", "windows11-dark", "gtk4", "gtk4-dark"]:
+      let
+        theme = initThemeByName(name)
+        window =
+          theme.resolveColor(controlStyle(srView), StyleBackgroundColor, color(0, 0, 0))
+
+      proc face(context: StyleContext, under = window): Color =
+        theme.resolveFill(context, fill(color(0, 0, 0, 0))).centerColor().over(under)
+
+      proc captionContrast(context: StyleContext, under = window): float32 =
+        let behind = context.face(under)
+        theme.textColor(context).over(behind).contrast(behind)
+
+      for classes in [@[], @[ToolbarButtonStyleClass], @[CompactButtonStyleClass]]:
+        for states in [{ssSelected}, {ssHovered, ssSelected}]:
+          checkpoint(name & " " & $classes & " " & $states)
+          let
+            on = controlStyle(srButton, states, classes = classes)
+            off = controlStyle(srButton, states - {ssSelected}, classes = classes)
+          # GTK4's white on accent blue is 3.8:1, which is the platform's palette.
+          check on.captionContrast() > 3.2'f32
+          if ssHovered notin states:
+            check on.face() != off.face()
+      for states in [{ssAccent}, {ssHovered, ssAccent}]:
+        checkpoint(name & " toolbar " & $states)
+        check controlStyle(srButton, states, classes = @[ToolbarButtonStyleClass])
+          .captionContrast() > 3.2'f32
+
+      checkpoint(name)
+      check controlStyle(srDatePicker, {ssSelected}).captionContrast() > 3.2'f32
+      # Blurred boxes keep only the hue of their fill, so it has to be opaque.
+      let panel = theme
+        .resolveBoxStyle(controlStyle(srBox, classes = @[PopoverBoxStyleClass])).box.fill
+        .centerColor()
+      check panel.a == 1
+      check controlStyle(srTextField).captionContrast(panel) > 7'f32
+      # Focus must not resize a button.
+      check theme.resolveButtonStyle(controlStyle(srButton, {ssAccent})).box.controlChromeWidth ==
+        theme.resolveButtonStyle(controlStyle(srButton, {ssAccent, ssFocused})).box.controlChromeWidth
+
+  test "chromes draw marks for the themes that provide them":
+    proc drawsMark(themeName: string, part: ChromePart): bool =
+      let
+        context = initDrawContext()
+        parent = context.addFig(DefaultDrawLevel, FigIdx(-1), Fig(kind: nkRectangle))
+        bounds = rect(0, 0, 20, 20)
+        theme = initThemeByName(themeName)
+        chrome = theme.resolveChoiceButtonStyle(controlStyle(srCheckBox)).chrome
+      context.beginDraw(
+        parent, parent, initPoint(0, 0), bounds, bounds, initAppearance(theme)
+      )
+      let before = context.renders[DefaultDrawLevel].nodes.len
+      result = context.drawChromeMark(
+        chromeContext(chrome, crCheckBoxIndicator, part, fill(color(1, 1, 1))),
+        initChromeExtras(parent, bounds, markColor = color(0, 0, 0)),
+      )
+      # A handled mark must leave something on screen; a declined one, nothing.
+      check (context.renders[DefaultDrawLevel].nodes.len > before) == result
+
+    for part in [cpMark, cpMixedMark]:
+      check drawsMark("windows11", part)
+      check drawsMark("gtk4", part)
+      check not drawsMark("macos", part)
+      check not drawsMark("aqua", part)
+
+  test "inset row highlights leave the text in place and mark the selection":
+    let
+      bounds = rect(10, 20, 200, 32)
+      rowStyle = controlStyle(srRowItem, {ssSelected})
+      plain = initMacOSTheme().resolveRowItemStyle(rowStyle)
+      inset = initWindows11Theme().resolveRowItemStyle(rowStyle)
+    check plain.rowItemFaceRect(bounds) == bounds
+    check plain.rowSelectionIndicatorRect(bounds).isEmpty
+    let
+      face = inset.rowItemFaceRect(bounds)
+      indicator = inset.rowSelectionIndicatorRect(face)
+    check face.origin.x == bounds.origin.x + 4
+    check face.maxX == bounds.maxX - 4
+    check indicator.origin.x == face.origin.x
+    check indicator.size.width == 3
+    check indicator.origin.y - face.origin.y == face.maxY - indicator.maxY
+    check indicator.maxX <= inset.rowItemTextRect(bounds).origin.x
+
   test "compact buttons retain small metrics and state feedback across themes":
     let classes = @[CompactButtonStyleClass]
     for name in [
       "aqua", "macos", "macos-dark", "macos-adaptive", "darkbsd", "banner", "peachy",
-      "punch", "seafoam", "seafoam-dark", "synthwave83",
+      "punch", "seafoam", "seafoam-dark", "synthwave83", "windows11", "windows11-dark",
+      "gtk4", "gtk4-dark",
     ]:
       checkpoint(name)
       let theme = initThemeByName(name)
@@ -278,7 +415,8 @@ suite "NimKit CSS themes":
   test "application CSS overrides every bundled theme including specific state defaults":
     for name in [
       "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "synthwave83",
-      "punch", "seafoam", "seafoam-dark",
+      "punch", "seafoam", "seafoam-dark", "windows11", "windows11-dark", "gtk4",
+      "gtk4-dark",
     ]:
       checkpoint(name)
       let base = initThemeByName(name)
@@ -956,7 +1094,8 @@ suite "NimKit CSS themes":
   test "all bundled themes rebuild from their on disk CSS inheritance chain":
     for name in [
       "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "synthwave83",
-      "punch", "seafoam", "seafoam-dark",
+      "punch", "seafoam", "seafoam-dark", "windows11", "windows11-dark", "gtk4",
+      "gtk4-dark",
     ]:
       checkpoint(name)
       let loaded = reloadThemeCss(name, BuiltinThemeCssDirectory)

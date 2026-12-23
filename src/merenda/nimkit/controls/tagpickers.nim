@@ -517,9 +517,15 @@ proc `maxVisibleRows=`*(input: TagInput, value: int) =
     input.scrollHighlightToVisible()
     input.updateList()
 
+proc listRowHeight(input: TagInput): float32 =
+  input.effectiveAppearance().resolveLength(
+    controlStyle(srComboBoxItem), StyleRowHeight, TagRowHeight
+  )
+
 proc listSize(input: TagInput): Size =
-  let popup =
-    rowPopupRect(input.bounds, input.xMatches.len, input.xMaxVisibleRows, TagRowHeight)
+  let popup = rowPopupRect(
+    input.bounds, input.xMatches.len, input.xMaxVisibleRows, input.listRowHeight()
+  )
   initSize(max(popup.size.width, 1.0'f32), max(popup.size.height, 1.0'f32))
 
 proc scrollHighlightToVisible(input: TagInput) =
@@ -548,7 +554,7 @@ protocol TagInputListDataSource of PopupListDataSource:
     input.xHighlight
 
   method heightOfRow(input: TagInput, popupList: PopupListView): float32 =
-    TagRowHeight
+    input.listRowHeight()
 
   method rowAtIndex(
       input: TagInput, popupList: PopupListView, index: int

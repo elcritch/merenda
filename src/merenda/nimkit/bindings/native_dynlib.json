@@ -65,6 +65,7 @@
     {"source": "$pkg/merenda/nimkit/app/workspaces.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/containers/boxes.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/containers/cascadingviews.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/containers/collapsiblesections.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/containers/collectionviews.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/containers/documenttabs.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/containers/formviews.nim", "name": "*"},

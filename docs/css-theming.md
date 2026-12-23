@@ -36,8 +36,8 @@ The embedded definitions live in
 [`themes/stylesheets`](../src/merenda/nimkit/themes/stylesheets). `base.css`
 shares text resource bindings and widget metrics; `aqua.css` supplies the base
 palette and surfaces. Banner, macOS, macOS Dark, DarkBSD, Peachy,
-Synthwave83, Punch, Seafoam and Seafoam Dark layer their styles over their
-existing parent theme. The public constructors and `NIMKIT_THEME` names remain
+Synthwave83, Punch, Seafoam, Windows 11 and GTK4 (the last three with dark
+variants) layer their styles over their existing parent theme. The public constructors and `NIMKIT_THEME` names remain
 available. Stylesheets are embedded in the executable, compiled once per
 thread, and cached until font settings or registered native theme extensions
 change.
@@ -61,6 +61,40 @@ accent for default buttons, checkboxes, switches and selection. Choose
 Seafoam, so both share metrics and only their palettes differ. Default buttons
 use `--button-text-color-accent` and `--button-shadows-accent` for their dark
 caption and raised mint face.
+
+Windows 11 follows WinUI 3's Fluent controls: 4px corners, a darker bottom edge
+on buttons and fields, an accent bar under the focused field, a ringed slider
+thumb, and list rows with an inset highlight and accent pill. GTK4 follows
+libadwaita: flat translucent controls with 9px corners, an outline around the
+focused field, 26px switches, and tabs joined as a toggle group. Choose
+**Windows 11**, **Windows 11 Dark**, **GTK4** or **GTK4 Dark** in Merenda
+Settings, set `NIMKIT_THEME` to `windows11`, `windows11-dark`, `gtk4` or
+`gtk4-dark`, or call `initWindows11Theme()`, `initWindows11DarkTheme()`,
+`initGtk4Theme()` or `initGtk4DarkTheme()`. Each dark sheet overrides only the
+palette, so both modes share metrics. Set `--accent` and `--accent-pressed` to
+recolor most controls; tokens for hover, selection and disabled accents are
+separate. The themes are fixed: they do not follow the system's light or dark
+setting or its accent color.
+
+Their marks and edges come from the `fluent` and `adwaita` chromes, which any
+stylesheet can select with `-nimkit-chrome`. A custom chrome can draw a
+control's checkmark, radio bullet or drop-down chevron by implementing
+`drawChromeMarkFor`; returning false keeps the control's own mark.
+
+Open menus and drop-down lists use the `combo-box` role with the extra class
+`popup-list`. Use `combo-box.popup-list` to give them a face of their own, for
+example an opaque one when the button is translucent. The class is on that face
+only, not on the rows. Rows use `combo-box-item`; its `-nimkit-row-height`
+applies until code sets `itemHeight`. Combo box rows set that way are at least
+18px high.
+
+`collapsible-section` styles the container's border, corners, fill, content
+`padding` and the `-nimkit-separator-thickness` line under the header.
+`collapsible-header` styles the title row and arrow. The header also matches the
+section's ID and classes. Both roles match `:open` while the section is open.
+Most themes put the arrow before the title and use the bold UI face when one is
+configured. Windows 11 and GTK4 draw the section as a card with a trailing
+chevron. Punch uses its ink outline.
 
 Punch is adapted from [RUI2’s Punch theme](https://github.com/kobi2187/rui2/blob/main/docs/theme_punch.png),
 with its orange/cream palette, 3px ink outlines, 4px hard shadows and 46px buttons.
@@ -202,15 +236,17 @@ control drawing. `-nimkit-minimum-size` is an intrinsic/control metric;
 | `-nimkit-column-hover-fill` | `StyleColumnHoverFill` | Table hovered column | No |
 | `-nimkit-indicator-size` | `StyleIndicatorSize` | Choice/Switch sizing, Slider/Progress track height, ComboBox arrow, Split grip, IconLabel | Yes |
 | `-nimkit-indicator-spacing` | `StyleIndicatorSpacing` | Choice/IconLabel sizing | Yes |
+| `-nimkit-indicator-position` | `StyleIndicatorPosition` | CollapsibleSection arrow position. `leading` turns from right to down. `trailing` flips from down to up. | No |
+| `-nimkit-indicator-shape` | `StyleIndicatorShape` | CollapsibleSection arrow shape (`triangle` or `chevron`) | No |
 | `-nimkit-width-factor` | `StyleWidthFactor` | Switch width; unitless number ≥ 0.000001 | Yes |
 | `-nimkit-knob-size` | `StyleKnobSize` | Slider/Progress knob metric | Yes |
 | `-nimkit-knob-inset` | `StyleKnobInset` | Switch knob inset | Yes |
 | `-nimkit-knob-size-factor` | `StyleKnobSizeFactor` | Switch knob shape; unitless number ≥ 0.000001 | Yes |
 | `-nimkit-knob-value-tint` | `StyleKnobValueTint` | Slider tint; unitless 0–1 | No |
-| `-nimkit-edge-inset` | `StyleEdgeInset` | Tab inset | Yes |
+| `-nimkit-edge-inset` | `StyleEdgeInset` | Tab inset; side margin of a row or popup item highlight | Yes |
 | `-nimkit-item-gap` | `StyleItemGap` | Tab gap | Yes |
 | `-nimkit-overlap` | `StyleOverlap` | Tab panel overlap | Yes |
-| `-nimkit-row-height` | `StyleRowHeight` | Table default row geometry | Yes |
+| `-nimkit-row-height` | `StyleRowHeight` | Table default row geometry; menu, combo box and tag list rows on `combo-box-item`, which ignore widget states here | Yes |
 | `-nimkit-header-height` | `StyleHeaderHeight` | Table header geometry | Yes |
 | `-nimkit-resize-handle-width` | `StyleResizeHandleWidth` | Table header resize hit region | Yes |
 | `-nimkit-drag-threshold` | `StyleDragThreshold` | Table header drag threshold | No |
@@ -223,10 +259,10 @@ control drawing. `-nimkit-minimum-size` is an intrinsic/control metric;
 | `-nimkit-segment-size` | `StyleSegmentSize` | Tab segment height | Yes |
 | `-nimkit-text-insets` | `StyleTextInsets` | Control text layout | Yes |
 | `-nimkit-language` | `StyleLanguage` | Text shaping; language tag keyword/string | Yes |
-| `-nimkit-selection-indicator-position` | `StyleSelectionIndicatorPosition` | DocumentTabs; `none/top/bottom/left/right/leading/trailing` | No |
-| `-nimkit-selection-indicator-fill` | `StyleSelectionIndicatorFill` | DocumentTabs/CompactTabView indicator | No |
+| `-nimkit-selection-indicator-position` | `StyleSelectionIndicatorPosition` | DocumentTabs; `none/top/bottom/left/right/leading/trailing`. Underline-style tabs show `none` as `bottom` | No |
+| `-nimkit-selection-indicator-fill` | `StyleSelectionIndicatorFill` | DocumentTabs/CompactTabView indicator; selected row bar | No |
 | `-nimkit-selection-indicator-insets` | `StyleSelectionIndicatorInsets` | DocumentTabs indicator insets | Yes |
-| `-nimkit-selection-indicator-size` | `StyleSelectionIndicatorSize` | DocumentTabs indicator thickness | Yes |
+| `-nimkit-selection-indicator-size` | `StyleSelectionIndicatorSize` | DocumentTabs indicator thickness; selected row bar width | Yes |
 | `-nimkit-selection-indicator-radius` | `StyleSelectionIndicatorCornerRadius` | DocumentTabs indicator corners | No |
 | `-nimkit-close-button-position` | `StyleCloseButtonPosition` | DocumentTabs; `left/right/leading/trailing` | Yes |
 | `-nimkit-pinstripe-color` | `StyleBackgroundPinstripeColor` | Themed root background stripes | No |

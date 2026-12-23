@@ -1,5 +1,21 @@
 # Changes
 
+## 0.40.0
+
+- Add Windows 11 and GTK4 themes, each with a dark variant, and the `fluent` and
+  `adwaita` chromes that draw their marks and edges.
+- Themes can inset row highlights, mark selected rows with a bar, and set the
+  height of popup rows. An explicit `itemHeight` still wins.
+- Chromes can draw checkmarks, radio bullets and drop-down chevrons through
+  `drawChromeMarkFor`. Open popups carry the `popup-list` style class.
+- Add `CollapsibleSection`, a titled container whose content folds away under a
+  header with an animated arrow. Themes choose between a plain and a card layout.
+- `addSvgMtsdf` can turn a tinted icon with `rotation`. `disclosureTriangleIcon()`
+  and `disclosureChevronIcon()` join the built-in icons.
+- `MERENDA_BACKGROUND=1` keeps windows from taking keyboard focus on macOS,
+  Windows and X11 window managers that honor it. On macOS they are also invisible.
+  The test runners use it by default.
+
 ## 0.39.1
 
 - Update Reni to 0.5.0 or later.

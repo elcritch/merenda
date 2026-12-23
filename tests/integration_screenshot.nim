@@ -1,3 +1,4 @@
+import support/backgroundwindows
 import std/[math, os, unittest]
 
 import pkg/pixie

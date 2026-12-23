@@ -41,7 +41,8 @@ jobs:
           - os: ubuntu-24.04
             platform: windows
             arch: amd64
-    runs-on: ${{ matrix.os }}
+    # Retry the Apple silicon build on Intel when an ARM runner is unavailable.
+    runs-on: ${{ matrix.platform == 'macos' && matrix.arch == 'arm64' && github.run_attempt > 1 && 'macos-15-intel' || matrix.os }}
     timeout-minutes: 90
     env:
       WINEARCH: win64
@@ -86,15 +87,25 @@ jobs:
         run: |
           if [[ "${{ matrix.platform }}" == windows ]]; then
             /usr/lib/wine/wine64 nim.exe -d:merenda.nimkitDebugInfo buildDynlib
+          elif [[ "${{ matrix.platform }}" == macos && "${{ matrix.arch }}" == arm64 && "$(uname -m)" == x86_64 ]]; then
+            nim -d:merenda.nimkitDebugInfo buildDynlib
+            cp build/libmerenda_nimkit.dylib "$RUNNER_TEMP/nimkit-layout.dylib"
+            MERENDA_MACOS_ARCH=arm64 MERENDA_LAYOUT_LIBRARY="$RUNNER_TEMP/nimkit-layout.dylib" \
+              nim -d:merenda.nimkitDebugInfo buildDynlib
           else
             nim -d:merenda.nimkitDebugInfo buildDynlib
+          fi
+          if [[ "${{ matrix.platform }}" == macos ]]; then
+            arch="${{ matrix.arch }}"
+            [[ "$arch" == amd64 ]] && arch=x86_64
+            xcrun lipo build/libmerenda_nimkit.dylib -verify_arch "$arch"
           fi
 
       - name: Package library, bindings and debug symbols
         run: bash .github/scripts/package-nimkit.sh ${{ matrix.platform }} ${{ matrix.arch }}
 
       - name: Check relocated bindings
-        if: matrix.platform == 'linux' || matrix.platform == 'macos'
+        if: matrix.platform == 'linux' || (matrix.platform == 'macos' && !(matrix.arch == 'arm64' && runner.arch == 'X64'))
         run: |
           format=tar.gz
           if [[ "${{ matrix.platform }}" == macos ]]; then format=zip; fi

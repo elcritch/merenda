@@ -1,4 +1,5 @@
 ## NimKit's shared test runner and complete public API smoke test.
+import support/backgroundwindows
 import std/exitprocs
 import merenda/nimkit
 
@@ -27,6 +28,7 @@ else:
   import nimkit/canvasdemo
   import nimkit/canvasviews
   import nimkit/cascadingviews
+  import nimkit/collapsiblesections
   import nimkit/collectionviews
   import nimkit/collectionsigils
   import nimkit/colorpicker

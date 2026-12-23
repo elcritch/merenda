@@ -36,6 +36,8 @@ type
     cpSeam
     cpArrow
     cpSeparator
+    cpMark ## A checkmark, radio bullet or drop-down chevron.
+    cpMixedMark ## The mark of a checkbox in its mixed state.
 
   ChromeEdge* = enum
     ceNone
@@ -58,6 +60,7 @@ type
     edge*: ChromeEdge
     seamFill*: Fill
     highlightFill*: Fill
+    markColor*: Color
 
 var fallbackDefaultChrome: Chrome
 
@@ -71,6 +74,10 @@ protocol ChromeProtocol:
   method drawChromeExtrasFor*(
     context: DrawContext, chrome: ChromeContext, extras: ChromeExtras
   ) {.optional.}
+
+  method drawChromeMarkFor*(
+    context: DrawContext, chrome: ChromeContext, extras: ChromeExtras
+  ): bool {.optional.}
 
 func transparentFill(): Fill =
   fill(color(0.0, 0.0, 0.0, 0.0))
@@ -93,6 +100,7 @@ func initChromeExtras*(
     edge = ceNone,
     seamFill = transparentFill(),
     highlightFill = transparentFill(),
+    markColor = color(0.0, 0.0, 0.0, 0.0),
 ): ChromeExtras =
   let resolvedCornerRadii =
     if cornerRadii.isZero:
@@ -108,6 +116,7 @@ func initChromeExtras*(
     edge: edge,
     seamFill: seamFill,
     highlightFill: highlightFill,
+    markColor: markColor,
   )
 
 protocol DefaultChromeProtocol of ChromeProtocol:
@@ -169,6 +178,21 @@ proc drawChromeBacking*(
   discard context.appearance.resolveChrome(chrome.name).sendLocalIfHandled(
       drawChromeBackingFor(), (context: context, chrome: chrome, extras: resolvedExtras)
     )
+
+proc drawChromeMark*(
+    context: DrawContext, chrome: ChromeContext, extras: ChromeExtras
+): bool =
+  ## Draws a control's mark within `extras.rect`. Returns false when the chrome
+  ## leaves the mark to the control.
+  var resolvedExtras = extras
+  if resolvedExtras.layer == DefaultDrawLevel:
+    resolvedExtras.layer = context.renderLayer()
+  context.appearance
+    .resolveChrome(chrome.name)
+    .trySendLocal(
+      drawChromeMarkFor(), (context: context, chrome: chrome, extras: resolvedExtras)
+    )
+    .get(false)
 
 proc installDefaultChrome(theme: var ThemeBuilder) =
   theme.installChrome(DefaultChromeName, defaultChrome())

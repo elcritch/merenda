@@ -1,3 +1,4 @@
+import support/backgroundwindows
 import std/[atomics, monotimes, os, tables, times, unicode, unittest]
 
 import figdraw

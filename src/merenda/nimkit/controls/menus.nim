@@ -93,6 +93,7 @@ type
     xViewport: RowViewport
     xMaxVisibleItems: int
     xItemHeight: float32
+    xItemHeightSet: bool ## An explicit height overrides the theme's.
     xPopupPresentation: PopupPresentation
     xParentPopup: PopupMenuButton
     xChildPopup: PopupMenuButton
@@ -1247,6 +1248,7 @@ proc itemHeight*(button: PopupMenuButton): float32 =
 
 proc `itemHeight=`*(button: PopupMenuButton, value: float32) =
   button.xItemHeight = value.normalizedRowHeight()
+  button.xItemHeightSet = true
   button.needsDisplay = true
 
 proc popupPresentation*(button: PopupMenuButton): PopupPresentation =
@@ -1297,7 +1299,8 @@ proc cascadeSuperview(button: PopupMenuButton): View =
           return owner.contentView()
   button.superview()
 
-proc popupSize(button: PopupMenuButton): Size =
+proc popupAppearance(button: PopupMenuButton): Appearance =
+  ## The appearance the open popup draws with, which its host supplies.
   let
     owner = button.ownerWindow()
     parent = button.cascadeSuperview()
@@ -1305,14 +1308,15 @@ proc popupSize(button: PopupMenuButton): Size =
       not owner.isNil and button.xParentPopup.isNil and
       owner.resolvedPopupPresentation(button.xPopupPresentation) == ppWindow and
       owner.supportsNativePopupWindows()
-    appearance =
-      if windowPopup:
-        owner.effectiveAppearance()
-      elif not parent.isNil:
-        parent.effectiveAppearance()
-      else:
-        button.effectiveAppearance()
-  result = button.popupList().popupListContentSize(appearance)
+  if windowPopup:
+    owner.effectiveAppearance()
+  elif not parent.isNil:
+    parent.effectiveAppearance()
+  else:
+    button.effectiveAppearance()
+
+proc popupSize(button: PopupMenuButton): Size =
+  result = button.popupList().popupListContentSize(button.popupAppearance())
   result.width = max(result.width, button.bounds.size.width)
 
 proc menuItem(button: PopupMenuButton, index: int): MenuItem =
@@ -1475,7 +1479,12 @@ protocol MenuPopupListDataSource of PopupListDataSource:
     button.xHighlightedIndex
 
   method heightOfRow(button: PopupMenuButton, popupList: PopupListView): float32 =
-    button.itemHeight()
+    if button.xItemHeightSet:
+      return button.itemHeight()
+    # Menu rows are drawn without the button's id and classes.
+    button.popupAppearance().resolveLength(
+      controlStyle(srComboBoxItem), StyleRowHeight, button.itemHeight()
+    )
 
   method rowAtIndex(
       button: PopupMenuButton, popupList: PopupListView, index: int
@@ -1932,7 +1941,11 @@ protocol PopupMenuButtonDrawing of ViewDrawingProtocol:
         context.renderRectFor(separatorRect),
         context.appearance.chromeFill(separatorChrome),
       )
-      context.drawPopupButtonArrow(arrowRoot, arrowFrame, style.arrowColor)
+      if not context.drawChromeMark(
+        chromeContext(style.chrome, crComboBox, cpMark, style.arrowFill, states),
+        initChromeExtras(arrowRoot, arrowFrame, markColor = style.arrowColor),
+      ):
+        context.drawPopupButtonArrow(arrowRoot, arrowFrame, style.arrowColor)
       let textRect = style.comboBoxTextRect(button.bounds)
       context.addText(
         textRect,
@@ -2142,6 +2155,7 @@ proc openSubmenuPopup(button: PopupMenuButton, index: int) =
   child.xPopupPresentation = ppInline
   child.xMaxVisibleItems = button.xMaxVisibleItems
   child.xItemHeight = button.xItemHeight
+  child.xItemHeightSet = button.xItemHeightSet
   child.controlScrollRows = button.controlScrollRows
   child.setInheritedAppearance(button.effectiveAppearance())
   button.xChildPopup = child

@@ -1677,12 +1677,15 @@ proc drawTab(tabs: DocumentTabs, context: DrawContext, parent: FigIdx, index: in
     )
 
   if selected:
-    let
-      position = indicatorPosition(
-        context.appearance.resolveKeyword(
-          styleContext, StyleSelectionIndicatorPosition, "bottom"
-        )
+    var position = indicatorPosition(
+      context.appearance.resolveKeyword(
+        styleContext, StyleSelectionIndicatorPosition, "bottom"
       )
+    )
+    if position == dtipNone and style == dtsUnderline:
+      # These tabs have no face, so the line is all that marks the selection.
+      position = dtipBottom
+    let
       indicatorInsets = context.appearance.resolveInsets(
         styleContext, StyleSelectionIndicatorInsets, insets(2.0, 10.0, 1.0, 10.0)
       )

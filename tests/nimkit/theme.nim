@@ -448,7 +448,8 @@ suite "nimkit theme":
 
     for index, name in [
       "aqua", "banner", "darkbsd", "macos", "macos-dark", "peachy", "synthwave83",
-      "punch", "seafoam", "seafoam-dark",
+      "punch", "seafoam", "seafoam-dark", "windows11", "windows11-dark", "gtk4",
+      "gtk4-dark",
     ]:
       checkpoint("theme: " & name)
       window.setAppearance(initAppearance(initThemeByName(name)))

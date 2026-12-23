@@ -32,6 +32,10 @@ type SettingsTheme* = enum
   stPunch
   stSeafoam
   stSeafoamDark
+  stWindows11
+  stWindows11Dark
+  stGtk4
+  stGtk4Dark
 
 func title*(theme: SettingsTheme): string =
   case theme
@@ -45,6 +49,10 @@ func title*(theme: SettingsTheme): string =
   of stPunch: "Punch"
   of stSeafoam: "Seafoam"
   of stSeafoamDark: "Seafoam Dark"
+  of stWindows11: "Windows 11"
+  of stWindows11Dark: "Windows 11 Dark"
+  of stGtk4: "GTK4"
+  of stGtk4Dark: "GTK4 Dark"
 
 func themeIdentifier*(theme: SettingsTheme): string =
   case theme
@@ -58,6 +66,10 @@ func themeIdentifier*(theme: SettingsTheme): string =
   of stPunch: "punch"
   of stSeafoam: "seafoam"
   of stSeafoamDark: "seafoam-dark"
+  of stWindows11: "windows11"
+  of stWindows11Dark: "windows11-dark"
+  of stGtk4: "gtk4"
+  of stGtk4Dark: "gtk4-dark"
 
 func settingsTheme*(identifier: string): SettingsTheme =
   case identifier.strip().toLowerAscii()
@@ -77,6 +89,14 @@ func settingsTheme*(identifier: string): SettingsTheme =
     stSeafoam
   of "seafoam-dark", "dark-seafoam":
     stSeafoamDark
+  of "windows11", "windows", "fluent":
+    stWindows11
+  of "windows11-dark", "windows-dark", "fluent-dark":
+    stWindows11Dark
+  of "gtk4", "gtk", "adwaita":
+    stGtk4
+  of "gtk4-dark", "gtk-dark", "adwaita-dark":
+    stGtk4Dark
   of "synthwave83", "synthwave-83", "synthwave":
     stSynthwave83
   else:

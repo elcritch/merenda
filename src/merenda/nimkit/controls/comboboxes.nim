@@ -70,6 +70,7 @@ type
     xEditable: bool
     xMaxVisibleItems: int
     xItemHeight: float32
+    xItemHeightSet: bool ## An explicit height overrides the theme's.
     xSizingMode: ComboBoxSizingMode
     xPreferredContentWidth: float32
     xIndexCache: ComboBoxOptionIndexCache
@@ -946,7 +947,11 @@ protocol DefaultComboBoxDrawing of ViewDrawingProtocol:
       context.renderRectFor(separatorRect),
       context.appearance.chromeFill(separatorChrome),
     )
-    context.addComboBoxArrow(arrowRoot, arrowFrame, style.arrowColor)
+    if not context.drawChromeMark(
+      chromeContext(style.chrome, crComboBox, cpMark, style.arrowFill, styleStates),
+      initChromeExtras(arrowRoot, arrowFrame, markColor = style.arrowColor),
+    ):
+      context.addComboBoxArrow(arrowRoot, arrowFrame, style.arrowColor)
     context.addText(
       style.comboBoxTextRect(comboBox.bounds), comboBox.stringValue, style.text
     )
@@ -1104,8 +1109,9 @@ proc cellItemHeight(cell: ComboBoxCell): float32 =
 
 proc setCellItemHeight(cell: ComboBoxCell, value: float32) =
   let height = max(value, 1.0'f32)
-  if cell.xItemHeight == height:
+  if cell.xItemHeightSet and cell.xItemHeight == height:
     return
+  cell.xItemHeightSet = true
   cell.xItemHeight = height
   cell.invalidateComboBoxMeasurement()
 
@@ -1511,7 +1517,16 @@ proc visibleItemCount*(comboBox: ComboBox): int =
   visibleRowItemCount(comboBox.numberOfItems(), comboBox.maxVisibleItems())
 
 proc popupItemHeight*(comboBox: ComboBox): float32 =
-  max(comboBox.itemHeight(), 18.0'f32).normalizedRowHeight()
+  result = max(comboBox.itemHeight(), 18.0'f32)
+  if not comboBox.comboBoxCell().xItemHeightSet:
+    result = comboBox.effectiveAppearance().resolveLength(
+        controlStyle(
+          srComboBoxItem, id = comboBox.styleId, classes = comboBox.styleClasses
+        ),
+        StyleRowHeight,
+        result,
+      )
+  result = result.normalizedRowHeight()
 
 proc popupFirstItemIndex*(comboBox: ComboBox): int =
   let

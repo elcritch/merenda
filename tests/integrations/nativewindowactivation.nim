@@ -8,9 +8,11 @@ when defined(macosx):
   from figdraw/windowing/siwinshim import WindowCocoa, nativeWindowHandle
 
   import merenda/nimkit
+  import merenda/nimkit/app/backgroundpresentation
   import merenda/nimkit/app/windows as nimkitWindows
 
   proc orderedWindows(app: NSApplication): NSArray[NSWindow] {.objc: "orderedWindows".}
+  proc isActive(app: NSApplication): BOOL {.objc: "isActive".}
   proc isVisible(window: NSWindow): BOOL {.objc: "isVisible".}
 
   proc cocoaWindow(window: nimkitWindows.Window): NSWindow =
@@ -53,6 +55,48 @@ when defined(macosx):
         return
 
   suite "NimKit native window activation":
+    test "background tests keep web links out of the system browser":
+      let
+        app = newApplication("Background Link Test")
+        workspace = app.workspace()
+        background = backgroundPresentation()
+      require workspace.supports(wfOpenUrls) == (not background)
+      if background:
+        let response = workspace.openUrl("https://example.com")
+        check not response.handled
+        check not response.succeeded
+
+    test "background presentation shows windows without activating the application":
+      if not backgroundPresentation():
+        skip()
+      else:
+        let app = newApplication("Background Presentation Test")
+        var windows: seq[nimkitWindows.Window]
+        defer:
+          for window in windows:
+            window.close()
+        for index in 0 ..< 2:
+          let window = newWindow("Background " & $index, frame = rect(80, 80, 200, 120))
+          windows.add window
+          window.setContentView(newLabel("Background " & $index))
+          app.addWindow(window)
+          window.makeKeyAndOrderFront()
+          window.ensureNativeWindow()
+          require window.nativeReady
+          # A second request raises a window that is already on screen.
+          window.makeKeyAndOrderFront()
+        # Activation arrives as an event, so give the window server time to send it.
+        let deadline = getMonoTime() + initDuration(milliseconds = 500)
+        var activated = false
+        while getMonoTime() < deadline and not activated:
+          discard app.runForFrames(1)
+          activated = NSApplication.sharedApplication().isActive()
+          sleep(5)
+        check not activated
+        for window in windows:
+          check window.cocoaWindow().isVisible()
+        check app.keyWindow() == windows[^1]
+
     test "modal dialogs preserve their owner's document window order":
       let app = newApplication("Native Modal Activation Test")
       var windows: seq[nimkitWindows.Window]

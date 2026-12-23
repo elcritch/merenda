@@ -361,7 +361,7 @@ suite "nimkit boxes":
 
     for name in [
       "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "seafoam",
-      "seafoam-dark", "synthwave83",
+      "seafoam-dark", "synthwave83", "windows11", "windows11-dark", "gtk4", "gtk4-dark",
     ]:
       checkpoint("theme: " & name)
       let

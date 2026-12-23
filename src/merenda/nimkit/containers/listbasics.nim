@@ -197,14 +197,18 @@ proc drawRowItem*(
     itemStyle.box.fill = style.fill.get()
   if style.textColor.isSome:
     itemStyle.text.color = style.textColor.get()
-  if style.cornerRadii.isSome:
+  # `style.cornerRadii` follows the corners of a container, which an inset
+  # highlight does not touch.
+  if style.cornerRadii.isSome and itemStyle.faceInset <= 0.0'f32:
     itemStyle.box.cornerRadii = style.cornerRadii.get()
   if style.textInsets.isSome:
     itemStyle.text.insets = style.textInsets.get()
 
+  let faceRect = itemStyle.rowItemFaceRect(rect)
+
   if currentParent:
     discard context.addRenderRectangle(
-      context.renderRectFor(rect),
+      context.renderRectFor(faceRect),
       itemStyle.box.fill,
       itemStyle.box.borderColor,
       itemStyle.box.borderWidth,
@@ -212,12 +216,20 @@ proc drawRowItem*(
       itemStyle.box.shadows,
       cornerRadii = itemStyle.box.cornerRadii,
     )
+    if ssSelected in row.states:
+      let indicator = itemStyle.rowSelectionIndicatorRect(faceRect)
+      if not indicator.isEmpty:
+        discard context.addRenderRectangle(
+          context.renderRectFor(indicator),
+          itemStyle.selectionIndicatorFill,
+          cornerRadius = indicator.size.width / 2.0'f32,
+        )
     context.addText(itemStyle.rowItemTextRect(rect), row.text, itemStyle.text)
   else:
     discard context.addRenderRectangle(
       layer,
       parent,
-      context.renderRectFor(rect),
+      context.renderRectFor(faceRect),
       itemStyle.box.fill,
       itemStyle.box.borderColor,
       itemStyle.box.borderWidth,
@@ -225,6 +237,16 @@ proc drawRowItem*(
       itemStyle.box.shadows,
       cornerRadii = itemStyle.box.cornerRadii,
     )
+    if ssSelected in row.states:
+      let indicator = itemStyle.rowSelectionIndicatorRect(faceRect)
+      if not indicator.isEmpty:
+        discard context.addRenderRectangle(
+          layer,
+          parent,
+          context.renderRectFor(indicator),
+          itemStyle.selectionIndicatorFill,
+          cornerRadius = indicator.size.width / 2.0'f32,
+        )
     context.addText(
       layer, parent, itemStyle.rowItemTextRect(rect), row.text, itemStyle.text
     )

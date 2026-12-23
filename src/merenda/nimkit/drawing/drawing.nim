@@ -1361,6 +1361,15 @@ proc renderPointFor(context: DrawContext, point: nimkitTypes.Point): nimkitTypes
     context.xRenderOrigin.x + point.x, context.xRenderOrigin.y + point.y
   )
 
+proc viewPointFor*(
+    context: DrawContext, renderedPoint: nimkitTypes.Point
+): nimkitTypes.Point =
+  ## Converts a rendered point, such as a corner of `renderRectFor`, back to view
+  ## coordinates for `addRenderLine` and `addRenderCircle`.
+  nimkitTypes.initPoint(
+    renderedPoint.x - context.xRenderOrigin.x, renderedPoint.y - context.xRenderOrigin.y
+  )
+
 proc bounds*(context: DrawContext): nimkitTypes.Rect =
   context.ensureDefaultRenderSlot()
   if context.xCapturesSlots and context.xActiveSlot >= 0:
@@ -1896,11 +1905,22 @@ proc addSvgMtsdf*(
     fillValue: Fill,
     strokeWeight = 0.0'f32,
     sdThreshold = 0.5'f32,
+    rotation = 0.0'f32,
 ): FigIdx {.discardable.} =
   ## Draws an SVG with one caller-selected tint replacing its source paints.
+  ## `rotation` turns it clockwise around the middle of `rect`, in degrees.
   context.ensureDefaultRenderSlot()
+  var parent = context.xParent
+  if rotation != 0.0'f32:
+    parent = context.addFig(
+      Fig(
+        kind: nkTransform,
+        screenBox: context.renderRectFor(rect).toFigRect,
+        rotation: rotation,
+      )
+    )
   context.addSvgMtsdf(
-    context.xLayer, context.xParent, rect, svg, fillValue, strokeWeight, sdThreshold
+    context.xLayer, parent, rect, svg, fillValue, strokeWeight, sdThreshold
   )
 
 proc addSelectedText*(

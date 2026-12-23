@@ -26,6 +26,12 @@ tooltip {
   -nimkit-italic-font-face: var(--font-ui-face-italic);
 }
 
+collapsible-header {
+  font-family: var(--font-ui-name);
+  font-size: var(--font-size);
+  -nimkit-font-face: var(--font-ui-face-bold);
+}
+
 mono-text-view {
   font-family: var(--font-monospace-name);
   font-size: var(--font-size);
@@ -47,6 +53,42 @@ box {
 button {
   -nimkit-minimum-size: 0px 32px;
   -nimkit-text-insets: 0px 8px;
+}
+
+/* Sections stay plain by default, with their content under the title. */
+collapsible-section {
+  border-width: 0px;
+  border-radius: 0px;
+  background: transparent;
+  padding: 4px 0px 6px 18px;
+  -nimkit-separator-thickness: 0px;
+}
+
+collapsible-header {
+  border-width: 0px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-field-text-color);
+  -nimkit-indicator-position: leading;
+  -nimkit-indicator-shape: triangle;
+  -nimkit-indicator-size: 9px;
+  -nimkit-indicator-spacing: 6px;
+  -nimkit-minimum-size: 0px 26px;
+  -nimkit-text-insets: 0px 3px;
+}
+
+collapsible-header:hover {
+  background: rgba(var(--compact-button-tint-rgb), 0.10);
+}
+
+collapsible-header:highlighted {
+  background: rgba(var(--compact-button-tint-rgb), 0.20);
+}
+
+collapsible-header:disabled {
+  background: transparent;
+  color: var(--disabled-text-color);
+  -nimkit-mark-color: var(--disabled-text-color);
 }
 
 button.compact-button {
