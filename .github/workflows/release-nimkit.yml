@@ -87,15 +87,16 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
         run: |
+          flags=(--nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo)
           if [[ "${{ matrix.platform }}" == windows ]]; then
-            /usr/lib/wine/wine64 nim.exe -d:merenda.nimkitDebugInfo buildDynlib
+            /usr/lib/wine/wine64 nim.exe "${flags[@]}" buildDynlib
           elif [[ "${{ matrix.platform }}" == macos && "${{ matrix.arch }}" == arm64 && "$(uname -m)" == x86_64 ]]; then
-            nim -d:merenda.nimkitDebugInfo buildDynlib
+            nim "${flags[@]}" buildDynlib
             cp build/libmerenda_nimkit.dylib "$RUNNER_TEMP/nimkit-layout.dylib"
             MERENDA_MACOS_ARCH=arm64 MERENDA_LAYOUT_LIBRARY="$RUNNER_TEMP/nimkit-layout.dylib" \
-              nim -d:merenda.nimkitDebugInfo buildDynlib
+              nim "${flags[@]}" buildDynlib
           else
-            nim -d:merenda.nimkitDebugInfo buildDynlib
+            nim "${flags[@]}" buildDynlib
           fi
           if [[ "${{ matrix.platform }}" == macos ]]; then
             arch="${{ matrix.arch }}"
@@ -149,7 +150,7 @@ jobs:
             bash .github/scripts/install-deps.sh -tuk --features:terminal,chronos,mermaid
             bash .github/scripts/setup-freebsd-nim.sh
             export PATH="$PWD/deps/nim-$NIM_VERSION/bin:$PATH"
-            nim -d:merenda.nimkitDebugInfo buildDynlib
+            nim --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo buildDynlib
             bash .github/scripts/package-nimkit.sh freebsd amd64
       - uses: actions/upload-artifact@v4
         with:

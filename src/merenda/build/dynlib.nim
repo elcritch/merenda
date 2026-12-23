@@ -85,7 +85,7 @@ when isMainModule:
     merendaSourceDir / "nimkit.nim",
     "libmerenda_nimkit",
     sourceRoot = kitSources / "bindings",
-    buildRoot = merendaRoot / ".nimcache/merenda-native",
+    buildRoot = merendaRoot / "deps" / ".nimcache" / "merenda-native",
     bindingsPath = nimkitBindingsDir / "merenda_nimkit_abi.nim",
     exportConfigPath = kitSources / "bindings/native_dynlib.json",
     backend = nimkitBackend,

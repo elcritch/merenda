@@ -11,6 +11,8 @@
   standard library, and reuse the generated export root. On FreeBSD a
   rebuild without changes takes about 55 seconds instead of 200. Requires
   Nim 2.4.4 and Binny 0.15.0 or later.
+- NimKit release builds use Nim 2.4.4's incremental backend. The library builder
+  stores its caches under `deps/.nimcache/merenda-native/`.
 
 ## 0.40.0
 
