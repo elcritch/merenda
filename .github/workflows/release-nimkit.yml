@@ -152,6 +152,9 @@ jobs:
             export PATH="$PWD/deps/nim-$NIM_VERSION/bin:$PATH"
             nim --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo buildDynlib
             bash .github/scripts/package-nimkit.sh freebsd amd64
+            # Only dist/ is needed on the host. Keep dependencies and IC caches
+            # in the VM so vmactions does not copy gigabytes back to the runner.
+            mv deps /tmp/merenda-release-deps
       - uses: actions/upload-artifact@v4
         with:
           name: nimkit-freebsd-amd64
