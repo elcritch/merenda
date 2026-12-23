@@ -211,6 +211,11 @@ type
     box*: ControlBoxStyle
     text*: TextStyle
     minSize*: Size
+    faceInset*: float32
+      ## `-nimkit-edge-inset`: side margin of a rounded highlight inside its row.
+    selectionIndicatorSize*: float32
+      ## Width of the bar beside a selected row's text, or zero for none.
+    selectionIndicatorFill*: Fill
 
   BoxStyle* = object
     box*: ControlBoxStyle
@@ -2090,6 +2095,11 @@ proc resolveRowItemStyle*(theme: Theme, context: StyleContext): RowItemStyle =
     text:
       theme.resolveTextStyle(context, color(0.08, 0.09, 0.11, 1.0), insets(0.0, 6.0)),
     minSize: theme.sizeRule(context, StyleMinimumSize, initSize(0.0, 22.0)),
+    faceInset: theme.lengthRule(context, StyleEdgeInset, 0.0),
+    selectionIndicatorSize: theme.lengthRule(context, StyleSelectionIndicatorSize, 0.0),
+    selectionIndicatorFill: theme.fillRule(
+      context, StyleSelectionIndicatorFill, fill(color(0.0, 0.0, 0.0, 0.0))
+    ),
   )
 
 proc resolveBoxStyle*(theme: Theme, context: StyleContext): BoxStyle =
@@ -2227,6 +2237,24 @@ func comboBoxTextRect*(style: ComboBoxStyle, bounds: Rect): Rect =
 
 func rowItemTextRect*(style: RowItemStyle, bounds: Rect): Rect =
   bounds.inset(style.text.insets)
+
+func rowItemFaceRect*(style: RowItemStyle, bounds: Rect): Rect =
+  ## The highlight's frame within a row. Adjacent inset highlights stay apart.
+  if style.faceInset <= 0.0'f32:
+    return bounds
+  bounds.inset(insets(min(style.faceInset * 0.5'f32, 2.0'f32), style.faceInset))
+
+func rowSelectionIndicatorRect*(style: RowItemStyle, face: Rect): Rect =
+  ## A centered bar on the leading edge of a selected row's highlight.
+  if style.selectionIndicatorSize <= 0.0'f32 or face.isEmpty:
+    return
+  let height = min(16.0'f32, face.size.height * 0.6'f32)
+  rect(
+    face.origin.x,
+    face.origin.y + (face.size.height - height) / 2.0'f32,
+    min(style.selectionIndicatorSize, face.size.width),
+    height,
+  )
 
 func boxTitleBandHeight*(
     style: BoxStyle, hasTitle: bool, titleHeight = 0.0'f32

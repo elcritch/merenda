@@ -39,6 +39,14 @@ proc reloadThemeCss*(name: string, directory = themeCssDirectory()): CssThemeRes
     files.add ["macos", "seafoam"]
   of "seafoam-dark", "dark-seafoam":
     files.add ["macos", "seafoam", "seafoam-dark"]
+  of "windows11", "windows", "fluent":
+    files.add ["macos", "windows11"]
+  of "windows11-dark", "windows-dark", "fluent-dark":
+    files.add ["macos", "windows11", "windows11-dark"]
+  of "gtk4", "gtk", "adwaita":
+    files.add ["macos", "gtk4"]
+  of "gtk4-dark", "gtk-dark", "adwaita-dark":
+    files.add ["macos", "gtk4", "gtk4-dark"]
   of "darkbsd", "dark-bsd":
     files.add ["macos", "macos-dark", "darkbsd"]
   of "banner", "peachy", "punch", "synthwave83":

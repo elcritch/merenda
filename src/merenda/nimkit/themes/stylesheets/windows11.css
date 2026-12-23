@@ -1,0 +1,521 @@
+/* windows11 overrides the macos theme with Fluent surfaces, metrics and accent.
+   Colors follow WinUI 3's light resources, flattened over the window color where
+   a translucent face would show the shadow beneath it. */
+
+:root {
+  --compact-button-tint-rgb: 0, 0, 0;
+  --accent: #005fb8;
+  --accent-disabled: #c6c6c6;
+  --accent-pressed: #3380c6;
+  --field-edge-color: rgba(0, 0, 0, 0.45);
+  --field-edge-color-invalid: #c42b1c;
+  --box-border-color: #e5e5e5;
+  --box-fill: #fbfbfb;
+  --button-border-color: rgba(0, 0, 0, 0.06);
+  --button-border-color-accent: rgba(255, 255, 255, 0.08);
+  --button-border-color-accent-highlighted: rgba(255, 255, 255, 0);
+  --button-border-color-accent-hovered: rgba(255, 255, 255, 0.08);
+  --button-border-color-disabled: rgba(0, 0, 0, 0.06);
+  --button-border-color-highlighted: rgba(0, 0, 0, 0.06);
+  --button-border-color-hovered: rgba(0, 0, 0, 0.06);
+  --button-fill: #fbfbfb;
+  --button-fill-accent: var(--accent);
+  --button-fill-accent-highlighted: var(--accent-pressed);
+  --button-fill-accent-hovered: #196fbf;
+  --button-fill-disabled: #f5f5f5;
+  --button-fill-highlighted: #f5f5f5;
+  --button-fill-hovered: #f6f6f6;
+  --button-focus-ring-color: var(--focus-ring-color);
+  --button-shadows: 0px 1px 0px 0px rgba(0, 0, 0, 0.1);
+  --button-shadows-accent: 0px 1px 0px 0px rgba(0, 0, 0, 0.4);
+  --button-shadows-disabled: none;
+  --button-shadows-highlighted: none;
+  --button-text-color: rgba(0, 0, 0, 0.894);
+  --button-text-color-accent: #ffffff;
+  --button-text-color-accent-highlighted: rgba(255, 255, 255, 0.7);
+  --button-text-color-highlighted: rgba(0, 0, 0, 0.62);
+  --choice-indicator-border-color: rgba(0, 0, 0, 0.447);
+  --choice-indicator-border-color-disabled: rgba(0, 0, 0, 0.216);
+  --choice-indicator-border-color-highlighted: rgba(0, 0, 0, 0.447);
+  --choice-indicator-border-color-selected: var(--accent);
+  --choice-indicator-fill: #f5f5f5;
+  --choice-indicator-fill-disabled: rgba(0, 0, 0, 0);
+  --choice-indicator-fill-highlighted: #ebebeb;
+  --choice-indicator-fill-selected: var(--accent);
+  --choice-indicator-fill-selected-disabled: var(--accent-disabled);
+  --choice-indicator-fill-selected-highlighted: #196fbf;
+  --choice-mark-color: #ffffff;
+  --choice-mark-color-disabled: #ffffff;
+  --choice-text-color: rgba(0, 0, 0, 0.894);
+  --choice-text-color-disabled: var(--disabled-text-color);
+  --combo-box-arrow-color: rgba(0, 0, 0, 0.62);
+  --combo-box-arrow-fill: rgba(0, 0, 0, 0);
+  --combo-box-border-color: var(--button-border-color);
+  --combo-box-border-color-open: var(--button-border-color);
+  --combo-box-fill: var(--button-fill);
+  --combo-box-item-fill: #fcfcfc;
+  --combo-box-item-fill-highlighted: rgba(0, 0, 0, 0.045);
+  --combo-box-item-fill-selected: rgba(0, 0, 0, 0.035);
+  --combo-box-item-fill-selected-highlighted: rgba(0, 0, 0, 0.06);
+  --combo-box-item-text-color: rgba(0, 0, 0, 0.894);
+  --combo-box-item-text-color-selected: rgba(0, 0, 0, 0.894);
+  --combo-box-text-color: rgba(0, 0, 0, 0.894);
+  --disabled-fill: #f5f5f5;
+  --disabled-text-color: rgba(0, 0, 0, 0.361);
+  --document-tab-accent-color: var(--accent);
+  --document-tab-bar-border-color: rgba(0, 0, 0, 0);
+  --document-tab-bar-fill: #eaeaea;
+  --document-tab-border-color: rgba(0, 0, 0, 0);
+  --document-tab-border-color-disabled: rgba(0, 0, 0, 0);
+  --document-tab-border-color-highlighted: rgba(0, 0, 0, 0);
+  --document-tab-border-color-pressed: rgba(0, 0, 0, 0);
+  --document-tab-border-color-selected: rgba(0, 0, 0, 0.06);
+  --document-tab-button-border-color: rgba(0, 0, 0, 0);
+  --document-tab-button-border-color-disabled: rgba(0, 0, 0, 0);
+  --document-tab-button-border-color-highlighted: rgba(0, 0, 0, 0);
+  --document-tab-button-fill: rgba(0, 0, 0, 0);
+  --document-tab-button-fill-disabled: rgba(0, 0, 0, 0);
+  --document-tab-button-fill-highlighted: rgba(0, 0, 0, 0.06);
+  --document-tab-fill: rgba(0, 0, 0, 0);
+  --document-tab-fill-disabled: rgba(0, 0, 0, 0);
+  --document-tab-fill-highlighted: rgba(0, 0, 0, 0.04);
+  --document-tab-fill-pressed: rgba(255, 255, 255, 0.7);
+  --document-tab-fill-selected: #f9f9f9;
+  --focus-ring-color: rgba(0, 0, 0, 0.894);
+  --indicator-size: 20px;
+  --label-secondary-text-color: rgba(0, 0, 0, 0.62);
+  --menu-bar-border-color: rgba(0, 0, 0, 0);
+  --menu-bar-fill: rgba(0, 0, 0, 0);
+  --menu-bar-item-border-color-active: rgba(0, 0, 0, 0);
+  --menu-bar-item-border-color-hovered: rgba(0, 0, 0, 0);
+  --menu-bar-item-fill-active: rgba(0, 0, 0, 0.055);
+  --menu-bar-item-fill-disabled: rgba(0, 0, 0, 0);
+  --menu-bar-item-fill-hovered: rgba(0, 0, 0, 0.04);
+  --menu-bar-item-text-color: rgba(0, 0, 0, 0.894);
+  --menu-bar-item-text-color-active: rgba(0, 0, 0, 0.894);
+  --mono-text-cursor-color: rgba(0, 0, 0, 0.894);
+  --popup-border-color: rgba(0, 0, 0, 0.1);
+  --popup-fill: #fcfcfc;
+  --popup-shadows: 0px 8px 16px 0px rgba(0, 0, 0, 0.14);
+  --progress-border-color: rgba(0, 0, 0, 0);
+  --progress-fill: var(--accent);
+  --progress-track-fill: rgba(0, 0, 0, 0.14);
+  --row-item-fill: rgba(0, 0, 0, 0);
+  --row-item-fill-disabled: rgba(0, 0, 0, 0);
+  --row-item-fill-highlighted: rgba(0, 0, 0, 0.035);
+  --row-item-fill-selected: rgba(0, 0, 0, 0.05);
+  --row-item-fill-selected-highlighted: rgba(0, 0, 0, 0.07);
+  --row-item-separator-color: rgba(0, 0, 0, 0.08);
+  --row-item-text-color: rgba(0, 0, 0, 0.894);
+  --row-item-text-color-disabled: var(--disabled-text-color);
+  --row-item-text-color-selected: rgba(0, 0, 0, 0.894);
+  --scroll-view-border-color: var(--table-view-border-color);
+  --scroll-view-fill: var(--table-view-fill);
+  --scroller-knob-border-color: rgba(0, 0, 0, 0);
+  --scroller-knob-fill: rgba(0, 0, 0, 0.447);
+  --slider-knob-border-color: rgba(0, 0, 0, 0.1);
+  --slider-knob-fill: #ffffff;
+  --slider-track-fill: rgba(0, 0, 0, 0.447);
+  --slider-track-fill-disabled: rgba(0, 0, 0, 0.318);
+  --split-view-divider-border-color: #e0e0e0;
+  --split-view-divider-fill: #e0e0e0;
+  --split-view-divider-mark-color: #8a8a8a;
+  --subtle-fill-hovered: rgba(0, 0, 0, 0.04);
+  --subtle-fill-pressed: rgba(0, 0, 0, 0.025);
+  --tab-border-color: rgba(0, 0, 0, 0);
+  --tab-border-color-disabled: rgba(0, 0, 0, 0);
+  --tab-border-color-highlighted: rgba(0, 0, 0, 0);
+  --tab-border-color-selected: #e2e2e2;
+  --tab-fill: rgba(0, 0, 0, 0);
+  --tab-fill-disabled: rgba(0, 0, 0, 0);
+  --tab-fill-highlighted: rgba(0, 0, 0, 0.04);
+  --tab-fill-selected: var(--tab-panel-fill);
+  --tab-panel-border-color: #e2e2e2;
+  --tab-panel-fill: #f9f9f9;
+  --tab-segment-border-color: var(--tab-border-color);
+  --tab-segment-fill: var(--tab-fill);
+  --tab-segment-fill-highlighted: var(--tab-fill-highlighted);
+  --tab-text-color: rgba(0, 0, 0, 0.62);
+  --tab-text-color-disabled: var(--disabled-text-color);
+  --tab-text-color-selected: rgba(0, 0, 0, 0.894);
+  --table-view-border-color: #e5e5e5;
+  --table-view-column-hover-fill: rgba(0, 0, 0, 0.025);
+  --table-view-column-selection-fill: rgba(0, 95, 184, 0.09);
+  --table-view-fill: #ffffff;
+  --text-field-border-color: rgba(0, 0, 0, 0.06);
+  --text-field-fill: #fbfbfb;
+  --text-field-fill-focused: #ffffff;
+  --text-field-selection-color: rgba(0, 120, 212, 0.3);
+  --text-field-text-color: rgba(0, 0, 0, 0.894);
+  --tooltip-border-color: rgba(0, 0, 0, 0.1);
+  --tooltip-fill: #f9f9f9;
+  --tooltip-shadows: 0px 4px 8px 0px rgba(0, 0, 0, 0.14);
+  --tooltip-text-color: rgba(0, 0, 0, 0.894);
+  --window-fill: #f3f3f3;
+}
+
+box {
+  border-radius: 8px;
+}
+
+button {
+  border-radius: 4px;
+  -nimkit-focus-ring-inset: -3px;
+  -nimkit-focus-ring-width: 2px;
+  -nimkit-minimum-size: 0px 32px;
+  -nimkit-text-insets: 0px 11px;
+}
+
+button:highlighted,
+button:active {
+  color: var(--button-text-color-highlighted);
+}
+
+button:accent,
+button:hover:accent {
+  box-shadow: var(--button-shadows-accent);
+  color: var(--button-text-color-accent);
+}
+
+button:highlighted:accent,
+button:active:accent {
+  box-shadow: var(--button-shadows-highlighted);
+  color: var(--button-text-color-accent-highlighted);
+}
+
+button:disabled {
+  -nimkit-text-highlight-color: rgba(0, 0, 0, 0);
+  -nimkit-text-shadow-color: rgba(0, 0, 0, 0);
+}
+
+button:disabled:accent {
+  box-shadow: var(--button-shadows-disabled);
+  border-color: rgba(0, 0, 0, 0);
+  background: var(--accent-disabled);
+  color: var(--choice-mark-color-disabled);
+}
+
+check-box,
+radio-button {
+  -nimkit-chrome: fluent;
+  -nimkit-focus-ring-inset: -3px;
+  -nimkit-focus-ring-width: 2px;
+  -nimkit-indicator-size: 20px;
+  -nimkit-indicator-spacing: 8px;
+  -nimkit-minimum-size: 0px 28px;
+}
+
+radio-button {
+  border-radius: 10px;
+}
+
+radio-button:selected,
+radio-button:hover:selected,
+radio-button:highlighted:selected {
+  border-color: var(--choice-indicator-border-color-selected);
+}
+
+check-box:disabled:selected,
+radio-button:disabled:selected {
+  border-color: var(--choice-indicator-fill-selected-disabled);
+}
+
+text-field {
+  -nimkit-chrome: fluent;
+  border-radius: 4px;
+  -nimkit-focus-ring-inset: 0px;
+  -nimkit-focus-ring-width: 0px;
+  -nimkit-minimum-size: 80px 32px;
+}
+
+text-field:focus {
+  background: var(--text-field-fill-focused);
+}
+
+text-field:disabled {
+  background: var(--disabled-fill);
+  color: var(--disabled-text-color);
+}
+
+combo-box {
+  box-shadow: var(--button-shadows);
+  -nimkit-chrome: fluent;
+  border-radius: 4px;
+  -nimkit-focus-ring-inset: -3px;
+  -nimkit-focus-ring-width: 2px;
+  -nimkit-indicator-size: 32px;
+  -nimkit-minimum-size: 90px 32px;
+  -nimkit-text-insets: 0px 11px;
+}
+
+combo-box:hover {
+  background: var(--button-fill-hovered);
+}
+
+combo-box.popup-list {
+  border-color: var(--popup-border-color);
+  box-shadow: var(--popup-shadows);
+  border-radius: 8px;
+  background: var(--popup-fill);
+}
+
+combo-box-item {
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0);
+  -nimkit-edge-inset: 4px;
+  -nimkit-row-height: 28px;
+  -nimkit-selection-indicator-fill: var(--accent);
+  -nimkit-selection-indicator-size: 3px;
+  -nimkit-text-insets: 0px 14px;
+}
+
+date-picker {
+  border-radius: 8px;
+}
+
+row-item,
+cascading-row-item {
+  -nimkit-alternating-fill: rgba(0, 0, 0, 0);
+  border-radius: 4px;
+  -nimkit-edge-inset: 4px;
+  -nimkit-selection-indicator-fill: var(--accent);
+  -nimkit-selection-indicator-size: 3px;
+  -nimkit-text-insets: 0px 12px;
+}
+
+tab {
+  -nimkit-chrome: fluent;
+  border-radius: 8px;
+  -nimkit-edge-inset: 8px;
+  -nimkit-item-gap: 2px;
+  -nimkit-minimum-size: 64px 34px;
+  -nimkit-segment-size: 0px 32px;
+}
+
+tab-panel {
+  border-radius: 8px;
+  -nimkit-tab-mode: traditional;
+}
+
+menu-bar-item {
+  border-radius: 4px;
+  -nimkit-text-insets: 3px 10px;
+}
+
+document-tab {
+  border-radius: 6px;
+  -nimkit-close-button-position: right;
+  -nimkit-selection-indicator-position: none;
+}
+
+document-tab-bar {
+  border-radius: 8px;
+}
+
+document-tab-button {
+  border-radius: 4px;
+}
+
+tooltip {
+  padding: 6px 9px;
+  border-width: 1px;
+  box-shadow: var(--tooltip-shadows);
+  border-radius: 4px;
+}
+
+mono-text-view {
+  border-radius: 4px;
+  -nimkit-focus-ring-inset: 0px;
+  -nimkit-focus-ring-width: 1px;
+}
+
+view {
+  -nimkit-window-background-color: var(--window-fill);
+  -nimkit-window-background: var(--window-fill);
+}
+
+stepper {
+  border-color: var(--button-border-color);
+  box-shadow: var(--button-shadows);
+  border-radius: 4px;
+  background: var(--button-fill);
+  -nimkit-minimum-size: 72px 32px;
+  color: var(--label-secondary-text-color);
+}
+
+stepper:highlighted {
+  box-shadow: none;
+  background: var(--subtle-fill-hovered);
+}
+
+stepper:disabled {
+  color: var(--disabled-text-color);
+}
+
+switch {
+  border-color: var(--choice-indicator-border-color);
+  background: var(--choice-indicator-fill);
+  -nimkit-focus-ring-width: 2px;
+  -nimkit-indicator-size: 20px;
+  -nimkit-knob-border-color: rgba(0, 0, 0, 0);
+  -nimkit-knob-fill: var(--label-secondary-text-color);
+  -nimkit-knob-inset: 4px;
+  -nimkit-knob-shadows: none;
+  -nimkit-width-factor: 2;
+}
+
+switch:hover {
+  background: var(--choice-indicator-fill-highlighted);
+  -nimkit-knob-inset: 3px;
+}
+
+switch:highlighted {
+  -nimkit-knob-fill: var(--label-secondary-text-color);
+}
+
+switch:selected {
+  border-color: var(--accent);
+  background: var(--accent);
+  -nimkit-knob-fill: var(--choice-mark-color);
+}
+
+switch:hover:selected {
+  border-color: var(--choice-indicator-fill-selected-highlighted);
+  background: var(--choice-indicator-fill-selected-highlighted);
+}
+
+switch:highlighted:selected {
+  -nimkit-knob-fill: var(--choice-mark-color);
+}
+
+switch:disabled {
+  border-color: var(--choice-indicator-border-color-disabled);
+  background: rgba(0, 0, 0, 0);
+  -nimkit-knob-border-color: rgba(0, 0, 0, 0);
+  -nimkit-knob-fill: var(--disabled-text-color);
+  -nimkit-knob-shadows: none;
+}
+
+switch:disabled:selected {
+  border-color: var(--accent-disabled);
+  background: var(--accent-disabled);
+  -nimkit-knob-fill: var(--choice-mark-color-disabled);
+}
+
+slider {
+  border-width: 0px;
+  box-shadow: none;
+  -nimkit-chrome: fluent;
+  background: var(--slider-track-fill);
+  -nimkit-highlight-fill: var(--accent);
+  -nimkit-indicator-size: 4px;
+  -nimkit-knob-border-color: var(--slider-knob-border-color);
+  -nimkit-knob-fill: var(--slider-knob-fill);
+  -nimkit-knob-shadows: 0px 1px 2px 0px rgba(0, 0, 0, 0.16);
+  -nimkit-knob-size: 20px;
+  -nimkit-knob-value-tint: 0;
+}
+
+slider:disabled {
+  background: var(--slider-track-fill-disabled);
+  -nimkit-highlight-fill: var(--accent-disabled);
+}
+
+progress-indicator {
+  border-width: 0px;
+  box-shadow: none;
+  background: var(--progress-track-fill);
+  -nimkit-highlight-fill: var(--progress-fill);
+  -nimkit-indicator-size: 3px;
+}
+
+scroll-view {
+  border-radius: 6px;
+}
+
+scroller,
+cascading-scroller {
+  border-radius: 3px;
+}
+
+table-view,
+cascading-view,
+cascading-column {
+  box-shadow: none;
+  border-radius: 6px;
+  -nimkit-drop-indicator-fill: var(--accent);
+  -nimkit-focus-ring-width: 2px;
+  -nimkit-header-height: 32px;
+  -nimkit-row-height: 32px;
+}
+
+table-header {
+  border-color: var(--row-item-separator-color);
+  background: rgba(0, 0, 0, 0);
+  -nimkit-insertion-indicator-fill: var(--accent);
+}
+
+/* Cells draw a full border, so a flat header has to clear it. This also hides
+   the resize marks, which take their color from it; resizing still works. */
+table-header-cell {
+  border-color: rgba(0, 0, 0, 0);
+  -nimkit-mark-color: var(--label-secondary-text-color);
+  color: var(--label-secondary-text-color);
+}
+
+table-header-cell:hover {
+  background: var(--subtle-fill-hovered);
+}
+
+table-header-cell:pressed {
+  background: var(--subtle-fill-pressed);
+}
+
+/* Class styles override the general control states. */
+
+button.toolbar-button {
+  border-color: rgba(0, 0, 0, 0);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0);
+}
+
+button.toolbar-button:hover {
+  background: var(--subtle-fill-hovered);
+}
+
+button.toolbar-button:highlighted {
+  background: var(--subtle-fill-pressed);
+}
+
+button.toolbar-button:selected,
+button.toolbar-button:hover:selected {
+  border-color: rgba(0, 0, 0, 0);
+  box-shadow: none;
+  background: var(--accent);
+  color: var(--button-text-color-accent);
+}
+
+text-field.label {
+  color: var(--text-field-text-color);
+}
+
+text-field.label-title {
+  font-size: 20px;
+  -nimkit-minimum-size: 0px 28px;
+  color: var(--text-field-text-color);
+}
+
+text-field.label-heading {
+  font-size: 14px;
+  -nimkit-minimum-size: 0px 20px;
+  color: var(--text-field-text-color);
+}
+
+text-field.label-status,
+text-field.label-form {
+  color: var(--label-secondary-text-color);
+}
+
+text-field.label.icon-label {
+  color: var(--text-field-text-color);
+}

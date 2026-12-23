@@ -435,6 +435,17 @@ suite "nimkit comboboxes":
     check combo.indexOfSelectedItem() == 1
     check combo.stringValue == "Medium"
 
+  test "themed popup rows give way to an explicit item height":
+    let combo = newComboBox(["Low", "Medium"], frame = rect(0, 0, 120, 24))
+    combo.appearance = initAppearance(initMacOSTheme())
+    let plainHeight = combo.popupItemHeight()
+    check plainHeight == combo.itemHeight
+    combo.appearance = initAppearance(initWindows11Theme())
+    check combo.popupItemHeight() == 28
+    # Assigning the current default still counts as a choice.
+    combo.itemHeight = combo.itemHeight
+    check combo.popupItemHeight() == plainHeight
+
   test "popup presentation falls back inline without a native popup host":
     let
       window = newWindow("Combo popup presentation", frame = rect(0, 0, 220, 150))

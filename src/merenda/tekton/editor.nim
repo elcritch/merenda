@@ -2159,7 +2159,7 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
     themePicker = newComboBox(
       [
         "Aqua", "Dark BSD", "macOS", "macOS Dark", "Peachy", "Seafoam", "Seafoam Dark",
-        "Synthwave83",
+        "Synthwave83", "Windows 11", "Windows 11 Dark", "GTK4", "GTK4 Dark",
       ]
     )
 
@@ -2173,7 +2173,7 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
     proc(sender: DynamicAgent) =
       let names = [
         "aqua", "darkbsd", "macos", "macos-dark", "peachy", "seafoam", "seafoam-dark",
-        "synthwave83",
+        "synthwave83", "windows11", "windows11-dark", "gtk4", "gtk4-dark",
       ]
       let index = themePicker.indexOfSelectedItem()
       if index in 0 ..< names.len:

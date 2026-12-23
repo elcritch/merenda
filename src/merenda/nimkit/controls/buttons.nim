@@ -11,7 +11,7 @@ import ../text/textviews
 import ../core/events
 import ../core/types
 import ../accessibility/accessibility
-from figdraw import ColorRGBA
+from figdraw import ColorRGBA, FigIdx
 from pkg/vmath import x, y
 
 export controls
@@ -561,6 +561,61 @@ proc pushButtonStyle(
 proc checkmarkTextRect(rect: Rect): Rect =
   rect.offsetRect(0.0'f32, -1.0'f32).inset(insets(-1.0'f32))
 
+proc drawChoiceMark(
+    context: DrawContext,
+    indicatorChrome: ChromeContext,
+    indicatorRoot: FigIdx,
+    indicatorRect: Rect,
+    style: ChoiceButtonStyle,
+    buttonType: ButtonType,
+    state: ButtonState,
+) =
+  let mixed = state == bsMixed and buttonType == btCheckBox
+  var markChrome = indicatorChrome
+  markChrome.part = (if mixed: cpMixedMark else: cpMark)
+  if context.drawChromeMark(
+    markChrome,
+    initChromeExtras(
+      indicatorRoot,
+      context.renderRectFor(indicatorRect),
+      cornerRadius = style.indicator.cornerRadius,
+      markColor = style.markColor,
+    ),
+  ):
+    return
+
+  if buttonType == btCheckBox and not mixed:
+    let markRect = indicatorRect.checkmarkTextRect()
+    var markTextStyle = style.text
+    markTextStyle.color = style.markColor
+    for offset in [
+      initPoint(0.0'f32, 0.0'f32),
+      initPoint(0.45'f32, 0.0'f32),
+      initPoint(0.0'f32, -0.35'f32),
+    ]:
+      context.addText(
+        markRect.offsetRect(offset.x, offset.y),
+        CheckboxCheckmark,
+        markTextStyle,
+        alignment = taCenter,
+      )
+  else:
+    let markRect =
+      if mixed:
+        indicatorRect.mixedMarkRect()
+      else:
+        indicatorRect.selectedMarkRect()
+    discard context.addRenderRectangle(
+      context.renderRectFor(markRect),
+      style.markColor,
+      style.markColor,
+      0.0'f32,
+      if buttonType == btRadio:
+        markRect.size.width / 2.0'f32
+      else:
+        1.0'f32,
+    )
+
 proc drawChoiceButtonCell*(
     context: DrawContext,
     cell: ButtonCell,
@@ -599,39 +654,14 @@ proc drawChoiceButtonCell*(
     ),
   )
   if selected:
-    if cell.buttonType() == btCheckBox and cell.state() == bsOn:
-      let markRect = indicatorRect.checkmarkTextRect()
-      var markTextStyle = style.text
-      markTextStyle.color = style.markColor
-      context.addText(markRect, CheckboxCheckmark, markTextStyle, alignment = taCenter)
-      context.addText(
-        markRect.offsetRect(0.45'f32, 0.0'f32),
-        CheckboxCheckmark,
-        markTextStyle,
-        alignment = taCenter,
-      )
-      context.addText(
-        markRect.offsetRect(0.0'f32, -0.35'f32),
-        CheckboxCheckmark,
-        markTextStyle,
-        alignment = taCenter,
-      )
-    else:
-      let markRect =
-        if cell.state() == bsMixed and cell.buttonType() == btCheckBox:
-          indicatorRect.mixedMarkRect()
-        else:
-          indicatorRect.selectedMarkRect()
-      discard context.addRenderRectangle(
-        context.renderRectFor(markRect),
-        style.markColor,
-        style.markColor,
-        0.0'f32,
-        if cell.buttonType() == btRadio:
-          markRect.size.width / 2.0'f32
-        else:
-          1.0'f32,
-      )
+    context.drawChoiceMark(
+      indicatorChrome,
+      indicatorRoot,
+      indicatorRect,
+      style,
+      cell.buttonType(),
+      cell.state(),
+    )
   if focusVisible:
     context.addFocusRing(context.renderRectFor(indicatorRect), style.indicator)
   if cell.hasActiveEditor(owner):
@@ -737,41 +767,10 @@ protocol DefaultButtonDrawing of ViewDrawingProtocol:
         ),
       )
       if selected:
-        if button.buttonType == btCheckBox and button.state == bsOn:
-          let markRect = indicatorRect.checkmarkTextRect()
-          var markTextStyle = style.text
-          markTextStyle.color = style.markColor
-          context.addText(
-            markRect, CheckboxCheckmark, markTextStyle, alignment = taCenter
-          )
-          context.addText(
-            markRect.offsetRect(0.45'f32, 0.0'f32),
-            CheckboxCheckmark,
-            markTextStyle,
-            alignment = taCenter,
-          )
-          context.addText(
-            markRect.offsetRect(0.0'f32, -0.35'f32),
-            CheckboxCheckmark,
-            markTextStyle,
-            alignment = taCenter,
-          )
-        else:
-          let markRect =
-            if button.state == bsMixed and button.buttonType == btCheckBox:
-              indicatorRect.mixedMarkRect()
-            else:
-              indicatorRect.selectedMarkRect()
-          discard context.addRenderRectangle(
-            context.renderRectFor(markRect),
-            style.markColor,
-            style.markColor,
-            0.0'f32,
-            if button.buttonType == btRadio:
-              markRect.size.width / 2.0'f32
-            else:
-              1.0'f32,
-          )
+        context.drawChoiceMark(
+          indicatorChrome, indicatorRoot, indicatorRect, style, button.buttonType,
+          button.state,
+        )
       if button.isFocusVisible:
         context.addFocusRing(context.renderRectFor(indicatorRect), style.indicator)
       if not button.currentEditor().isNil:

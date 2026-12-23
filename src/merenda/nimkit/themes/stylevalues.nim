@@ -270,9 +270,13 @@ const
   AquaChromeName* = "aqua"
   RubyAquaChromeName* = "ruby-aqua"
   FlatTransparentChromeName* = "flat-transparent"
+  FluentChromeName* = "fluent"
+  AdwaitaChromeName* = "adwaita"
   ToolbarButtonStyleClass* = "toolbar-button"
   CompactButtonStyleClass* = "compact-button" ## A small, low-emphasis push button.
   PopoverBoxStyleClass* = "popover-box"
+  PopupListStyleClass* = "popup-list"
+    ## Added to the box of an open menu or combo box list, apart from its button.
   ToolbarSymbolStyleClass* = "toolbar-symbol"
   LabelStyleClass* = "label"
   LabelTitleStyleClass* = "label-title"

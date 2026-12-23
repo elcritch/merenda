@@ -11,6 +11,9 @@ proc cleanTheme(source: string, base: Theme = initTheme()): Theme =
 proc textColor(theme: Theme, context = controlStyle(srButton)): Color =
   theme.resolveColor(context, StyleTextColor, color(0, 0, 0, 0))
 
+func luminance(c: Color): float32 =
+  0.2126'f32 * c.r + 0.7152'f32 * c.g + 0.0722'f32 * c.b
+
 proc glyphHeight(view: View, text: string): float32 =
   let list = buildRenders(view)[DefaultDrawLevel]
   for node in list.nodes:
@@ -52,8 +55,6 @@ suite "NimKit CSS themes":
     let
       light = initSeafoamTheme()
       dark = initSeafoamDarkTheme()
-    func luminance(c: Color): float32 =
-      0.2126'f32 * c.r + 0.7152'f32 * c.g + 0.0722'f32 * c.b
     for theme in [light, dark]:
       let
         regular = theme.resolveButtonStyle(controlStyle(srButton))
@@ -77,11 +78,88 @@ suite "NimKit CSS themes":
     check lightText.luminance < 0.25'f32
     check darkText.luminance > 0.8'f32
 
+  test "Windows 11 and GTK4 modes share metrics and keep popups opaque":
+    for (lightName, darkName, chrome) in [
+      ("windows11", "windows11-dark", FluentChromeName),
+      ("gtk4", "gtk4-dark", AdwaitaChromeName),
+    ]:
+      checkpoint(lightName)
+      let
+        light = initThemeByName(lightName)
+        dark = initThemeByName(darkName)
+        window = controlStyle(srView)
+        field = controlStyle(srTextField)
+        popup = controlStyle(srComboBox, classes = @[PopupListStyleClass])
+      check light.resolveColor(window, StyleBackgroundColor, color(0, 0, 0)).luminance >
+        0.8'f32
+      check dark.resolveColor(window, StyleBackgroundColor, color(1, 1, 1)).luminance <
+        0.15'f32
+      check light.textColor(field).luminance < 0.25'f32
+      check dark.textColor(field).luminance > 0.8'f32
+      for theme in [light, dark]:
+        check theme.resolveChromeName(field) == chrome
+        # A popup floats over other controls, so a translucent face would mix them in.
+        let face = theme.resolveComboBoxStyle(popup).box.fill
+        require face.kind == flColor
+        check face.color.a == 255
+        check theme.textColor(controlStyle(srTextField, {ssDisabled})) !=
+          theme.textColor(field)
+      let
+        lightButton = light.resolveButtonStyle(controlStyle(srButton))
+        darkButton = dark.resolveButtonStyle(controlStyle(srButton))
+      check lightButton.minSize == darkButton.minSize
+      check lightButton.text.insets == darkButton.text.insets
+      check lightButton.box.cornerRadius == darkButton.box.cornerRadius
+
+  test "chromes draw marks for the themes that provide them":
+    proc drawsMark(themeName: string, part: ChromePart): bool =
+      let
+        context = initDrawContext()
+        parent = context.addFig(DefaultDrawLevel, FigIdx(-1), Fig(kind: nkRectangle))
+        bounds = rect(0, 0, 20, 20)
+        theme = initThemeByName(themeName)
+        chrome = theme.resolveChoiceButtonStyle(controlStyle(srCheckBox)).chrome
+      context.beginDraw(
+        parent, parent, initPoint(0, 0), bounds, bounds, initAppearance(theme)
+      )
+      let before = context.renders[DefaultDrawLevel].nodes.len
+      result = context.drawChromeMark(
+        chromeContext(chrome, crCheckBoxIndicator, part, fill(color(1, 1, 1))),
+        initChromeExtras(parent, bounds, markColor = color(0, 0, 0)),
+      )
+      # A handled mark must leave something on screen; a declined one, nothing.
+      check (context.renders[DefaultDrawLevel].nodes.len > before) == result
+
+    for part in [cpMark, cpMixedMark]:
+      check drawsMark("windows11", part)
+      check drawsMark("gtk4", part)
+      check not drawsMark("macos", part)
+      check not drawsMark("aqua", part)
+
+  test "inset row highlights leave the text in place and mark the selection":
+    let
+      bounds = rect(10, 20, 200, 32)
+      rowStyle = controlStyle(srRowItem, {ssSelected})
+      plain = initMacOSTheme().resolveRowItemStyle(rowStyle)
+      inset = initWindows11Theme().resolveRowItemStyle(rowStyle)
+    check plain.rowItemFaceRect(bounds) == bounds
+    check plain.rowSelectionIndicatorRect(bounds).isEmpty
+    let
+      face = inset.rowItemFaceRect(bounds)
+      indicator = inset.rowSelectionIndicatorRect(face)
+    check face.origin.x == bounds.origin.x + 4
+    check face.maxX == bounds.maxX - 4
+    check indicator.origin.x == face.origin.x
+    check indicator.size.width == 3
+    check indicator.origin.y - face.origin.y == face.maxY - indicator.maxY
+    check indicator.maxX <= inset.rowItemTextRect(bounds).origin.x
+
   test "compact buttons retain small metrics and state feedback across themes":
     let classes = @[CompactButtonStyleClass]
     for name in [
       "aqua", "macos", "macos-dark", "macos-adaptive", "darkbsd", "banner", "peachy",
-      "punch", "seafoam", "seafoam-dark", "synthwave83",
+      "punch", "seafoam", "seafoam-dark", "synthwave83", "windows11", "windows11-dark",
+      "gtk4", "gtk4-dark",
     ]:
       checkpoint(name)
       let theme = initThemeByName(name)
@@ -278,7 +356,8 @@ suite "NimKit CSS themes":
   test "application CSS overrides every bundled theme including specific state defaults":
     for name in [
       "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "synthwave83",
-      "punch", "seafoam", "seafoam-dark",
+      "punch", "seafoam", "seafoam-dark", "windows11", "windows11-dark", "gtk4",
+      "gtk4-dark",
     ]:
       checkpoint(name)
       let base = initThemeByName(name)
@@ -956,7 +1035,8 @@ suite "NimKit CSS themes":
   test "all bundled themes rebuild from their on disk CSS inheritance chain":
     for name in [
       "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "synthwave83",
-      "punch", "seafoam", "seafoam-dark",
+      "punch", "seafoam", "seafoam-dark", "windows11", "windows11-dark", "gtk4",
+      "gtk4-dark",
     ]:
       checkpoint(name)
       let loaded = reloadThemeCss(name, BuiltinThemeCssDirectory)

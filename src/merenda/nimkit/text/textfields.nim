@@ -1003,11 +1003,12 @@ protocol DefaultTextFieldDrawing of ViewDrawingProtocol:
     if textField.showsDropdownIndicator:
       var indicatorColor = style.text.color
       indicatorColor.a *= 0.7
-      context.addComboBoxArrow(
-        textFieldRoot,
-        context.renderRectFor(textField.dropdownIndicatorRect()),
-        indicatorColor,
-      )
+      let indicatorFrame = context.renderRectFor(textField.dropdownIndicatorRect())
+      if not context.drawChromeMark(
+        chromeContext(chrome.name, crComboBox, cpMark, style.box.fill, states),
+        initChromeExtras(textFieldRoot, indicatorFrame, markColor = indicatorColor),
+      ):
+        context.addComboBoxArrow(textFieldRoot, indicatorFrame, indicatorColor)
 
     let editor = textField.activeFieldEditor()
     if not editor.isNil:

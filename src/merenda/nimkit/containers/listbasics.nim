@@ -202,9 +202,15 @@ proc drawRowItem*(
   if style.textInsets.isSome:
     itemStyle.text.insets = style.textInsets.get()
 
+  if itemStyle.faceInset > 0.0'f32:
+    # An inset highlight keeps its own corners; `style.cornerRadii` follows the
+    # corners of a container that it no longer touches.
+    itemStyle.box.cornerRadii = initCornerRadii(itemStyle.box.cornerRadius)
+  let faceRect = itemStyle.rowItemFaceRect(rect)
+
   if currentParent:
     discard context.addRenderRectangle(
-      context.renderRectFor(rect),
+      context.renderRectFor(faceRect),
       itemStyle.box.fill,
       itemStyle.box.borderColor,
       itemStyle.box.borderWidth,
@@ -212,12 +218,20 @@ proc drawRowItem*(
       itemStyle.box.shadows,
       cornerRadii = itemStyle.box.cornerRadii,
     )
+    if ssSelected in row.states:
+      let indicator = itemStyle.rowSelectionIndicatorRect(faceRect)
+      if not indicator.isEmpty:
+        discard context.addRenderRectangle(
+          context.renderRectFor(indicator),
+          itemStyle.selectionIndicatorFill,
+          cornerRadius = indicator.size.width / 2.0'f32,
+        )
     context.addText(itemStyle.rowItemTextRect(rect), row.text, itemStyle.text)
   else:
     discard context.addRenderRectangle(
       layer,
       parent,
-      context.renderRectFor(rect),
+      context.renderRectFor(faceRect),
       itemStyle.box.fill,
       itemStyle.box.borderColor,
       itemStyle.box.borderWidth,
@@ -225,6 +239,16 @@ proc drawRowItem*(
       itemStyle.box.shadows,
       cornerRadii = itemStyle.box.cornerRadii,
     )
+    if ssSelected in row.states:
+      let indicator = itemStyle.rowSelectionIndicatorRect(faceRect)
+      if not indicator.isEmpty:
+        discard context.addRenderRectangle(
+          layer,
+          parent,
+          context.renderRectFor(indicator),
+          itemStyle.selectionIndicatorFill,
+          cornerRadius = indicator.size.width / 2.0'f32,
+        )
     context.addText(
       layer, parent, itemStyle.rowItemTextRect(rect), row.text, itemStyle.text
     )

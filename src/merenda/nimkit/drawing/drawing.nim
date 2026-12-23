@@ -1361,6 +1361,15 @@ proc renderPointFor(context: DrawContext, point: nimkitTypes.Point): nimkitTypes
     context.xRenderOrigin.x + point.x, context.xRenderOrigin.y + point.y
   )
 
+proc viewPointFor*(
+    context: DrawContext, renderedPoint: nimkitTypes.Point
+): nimkitTypes.Point =
+  ## Converts a rendered point, such as a corner of `renderRectFor`, back to view
+  ## coordinates for `addRenderLine` and `addRenderCircle`.
+  nimkitTypes.initPoint(
+    renderedPoint.x - context.xRenderOrigin.x, renderedPoint.y - context.xRenderOrigin.y
+  )
+
 proc bounds*(context: DrawContext): nimkitTypes.Rect =
   context.ensureDefaultRenderSlot()
   if context.xCapturesSlots and context.xActiveSlot >= 0:

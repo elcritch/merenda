@@ -260,7 +260,7 @@ suite "nimkit controls":
     let checkbox = newCheckBox("Enabled", frame = rect(0, 0, 140, 24))
     for themeName in [
       "aqua", "banner", "macos", "macos-dark", "darkbsd", "peachy", "seafoam",
-      "seafoam-dark", "synthwave83",
+      "seafoam-dark", "synthwave83", "windows11", "windows11-dark", "gtk4", "gtk4-dark",
     ]:
       let appearance = initAppearance(initThemeByName(themeName))
       checkbox.appearance = appearance
