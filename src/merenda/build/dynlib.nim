@@ -85,7 +85,10 @@ when isMainModule:
     merendaSourceDir / "nimkit.nim",
     "libmerenda_nimkit",
     sourceRoot = kitSources / "bindings",
-    buildRoot = merendaRoot / "deps" / ".nimcache" / "merenda-native",
+    # IC embeds its cache path in C object names. Keep Windows paths short.
+    buildRoot =
+      merendaRoot / "deps" / ".nimcache" /
+      (when defined(windows): "m" else: "merenda-native"),
     bindingsPath = nimkitBindingsDir / "merenda_nimkit_abi.nim",
     exportConfigPath = kitSources / "bindings/native_dynlib.json",
     backend = nimkitBackend,
