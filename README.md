@@ -542,10 +542,15 @@ See [Yoggy's guide](docs/yoggy.md) for searching and installing other sets.
 
 ## Conway's Game of Life
 
-Start with a glider, randomize the board, or pause and draw your own pattern.
+Start with a glider, randomize the board, or draw your own pattern during playback.
 Click to toggle a cell, or drag to draw or erase a stroke. Step through
 generations or play them continuously on a board with wrapping edges.
-Use **Resize** in the left sidebar to set 8–1,024 columns and rows independently.
+Enter 8–1,024 columns and rows in the sidebar and press Return or leave the field
+to apply the size. In the **Cosmic rays** panel, turn on radiation to flip cells
+during playback. Set the number of rays per 10 seconds, the hit chance for each
+cell on the path, and the distance each ray travels per generation. Nearby cells
+up to three steps from a hit can also flip. **Falloff** sets how much of the
+previous ring’s flip chance the next ring keeps. The adjacent ring starts at 25%.
 
 ```sh
 nim c -r apps/life/life.nim
