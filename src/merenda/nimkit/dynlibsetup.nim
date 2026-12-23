@@ -1,5 +1,5 @@
 ## Prepare shared NimKit bindings before an area module includes them.
-import std/[compilesettings, os, strutils]
+import std/[compilesettings, os]
 
 when not defined(useMalloc):
   {.error: "Merenda's dynlib feature requires -d:useMalloc.".}
