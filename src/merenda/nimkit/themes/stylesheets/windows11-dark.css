@@ -70,6 +70,7 @@
   --row-item-text-color: #ffffff;
   --row-item-text-color-selected: #ffffff;
   --scroller-knob-fill: rgba(255, 255, 255, 0.545);
+  --slider-dot-fill-disabled: #626262;
   --slider-knob-border-color: rgba(0, 0, 0, 0.2);
   --slider-knob-fill: #454545;
   --slider-track-fill: rgba(255, 255, 255, 0.545);

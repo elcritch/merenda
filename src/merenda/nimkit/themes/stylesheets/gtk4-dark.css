@@ -9,6 +9,10 @@
   --button-fill-disabled: rgba(255, 255, 255, 0.05);
   --button-fill-highlighted: rgba(255, 255, 255, 0.3);
   --button-fill-hovered: rgba(255, 255, 255, 0.15);
+  --button-fill-selected: rgba(255, 255, 255, 0.3);
+  --button-fill-selected-disabled: rgba(255, 255, 255, 0.15);
+  --button-fill-selected-highlighted: rgba(255, 255, 255, 0.4);
+  --button-fill-selected-hovered: rgba(255, 255, 255, 0.35);
   --button-text-color: #ffffff;
   --choice-indicator-border-color: rgba(255, 255, 255, 0.15);
   --choice-indicator-border-color-disabled: rgba(255, 255, 255, 0.075);

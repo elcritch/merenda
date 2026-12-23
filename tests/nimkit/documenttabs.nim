@@ -974,6 +974,20 @@ suite "nimkit document tabs":
     check tabs.selectedIndex() == 0
     check tabs.scrollOffset() == offset
 
+  test "underline tabs mark the selection in themes that hide the indicator":
+    proc rectangles(theme: Theme, style: DocumentTabStyle): int =
+      let tabs = newDocumentTabs(frame = rect(0, 0, 210, 34))
+      tabs.appearance = initAppearance(theme)
+      discard tabs.add(newDocumentTabItem("Plan", "plan", style = style))
+      for node in buildRenders(tabs)[DefaultDrawLevel].nodes:
+        if node.kind == nkRectangle:
+          inc result
+
+    # macOS draws the line for both styles; GTK4 only where nothing else shows it.
+    let (macos, gtk4) = (initMacOSTheme(), initGtk4Theme())
+    check rectangles(gtk4, dtsUnderline) == rectangles(macos, dtsUnderline)
+    check rectangles(gtk4, dtsRounded) == rectangles(macos, dtsRounded) - 1
+
   test "document tab rendering includes visible labels and clipped overflow":
     let tabs = newDocumentTabs(frame = rect(0, 0, 210, 34))
     discard tabs.add(newDocumentTabItem("Plan", "plan", style = dtsRounded))

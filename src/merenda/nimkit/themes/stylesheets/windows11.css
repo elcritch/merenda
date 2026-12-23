@@ -82,7 +82,6 @@
   --document-tab-fill-pressed: rgba(255, 255, 255, 0.7);
   --document-tab-fill-selected: #f9f9f9;
   --focus-ring-color: rgba(0, 0, 0, 0.894);
-  --indicator-size: 20px;
   --label-secondary-text-color: rgba(0, 0, 0, 0.62);
   --menu-bar-border-color: rgba(0, 0, 0, 0);
   --menu-bar-fill: rgba(0, 0, 0, 0);
@@ -113,6 +112,7 @@
   --scroll-view-fill: var(--table-view-fill);
   --scroller-knob-border-color: rgba(0, 0, 0, 0);
   --scroller-knob-fill: rgba(0, 0, 0, 0.447);
+  --slider-dot-fill-disabled: var(--accent-disabled);
   --slider-knob-border-color: rgba(0, 0, 0, 0.1);
   --slider-knob-fill: #ffffff;
   --slider-track-fill: rgba(0, 0, 0, 0.447);
@@ -171,6 +171,27 @@ button:active {
   color: var(--button-text-color-highlighted);
 }
 
+/* A toggled button takes the accent face. */
+button:selected {
+  border-color: var(--button-border-color-accent);
+  box-shadow: var(--button-shadows-accent);
+  background: var(--button-fill-accent);
+  color: var(--button-text-color-accent);
+}
+
+button:hover:selected {
+  border-color: var(--button-border-color-accent-hovered);
+  background: var(--button-fill-accent-hovered);
+  color: var(--button-text-color-accent);
+}
+
+button:highlighted:selected {
+  border-color: var(--button-border-color-accent-highlighted);
+  box-shadow: var(--button-shadows-highlighted);
+  background: var(--button-fill-accent-highlighted);
+  color: var(--button-text-color-accent-highlighted);
+}
+
 button:accent,
 button:hover:accent {
   box-shadow: var(--button-shadows-accent);
@@ -188,7 +209,8 @@ button:disabled {
   -nimkit-text-shadow-color: rgba(0, 0, 0, 0);
 }
 
-button:disabled:accent {
+button:disabled:accent,
+button:disabled:selected {
   box-shadow: var(--button-shadows-disabled);
   border-color: rgba(0, 0, 0, 0);
   background: var(--accent-disabled);
@@ -252,6 +274,13 @@ combo-box:hover {
   background: var(--button-fill-hovered);
 }
 
+combo-box:disabled {
+  border-color: var(--button-border-color-disabled);
+  box-shadow: var(--button-shadows-disabled);
+  background: var(--disabled-fill);
+  -nimkit-mark-color: var(--disabled-text-color);
+}
+
 combo-box.popup-list {
   border-color: var(--popup-border-color);
   box-shadow: var(--popup-shadows);
@@ -271,6 +300,10 @@ combo-box-item {
 
 date-picker {
   border-radius: 8px;
+}
+
+date-picker:selected {
+  color: var(--button-text-color-accent);
 }
 
 row-item,
@@ -321,6 +354,10 @@ tooltip {
   border-width: 1px;
   box-shadow: var(--tooltip-shadows);
   border-radius: 4px;
+}
+
+text-view {
+  color: var(--text-field-text-color);
 }
 
 mono-text-view {
@@ -390,9 +427,11 @@ switch:highlighted:selected {
 
 switch:disabled {
   border-color: var(--choice-indicator-border-color-disabled);
+  box-shadow: none;
   background: rgba(0, 0, 0, 0);
   -nimkit-knob-border-color: rgba(0, 0, 0, 0);
   -nimkit-knob-fill: var(--disabled-text-color);
+  -nimkit-knob-inset: 4px;
   -nimkit-knob-shadows: none;
 }
 
@@ -418,7 +457,6 @@ slider {
 
 slider:disabled {
   background: var(--slider-track-fill-disabled);
-  -nimkit-highlight-fill: var(--accent-disabled);
 }
 
 progress-indicator {
@@ -473,6 +511,30 @@ table-header-cell:pressed {
 
 /* Class styles override the general control states. */
 
+box.popover-box {
+  background: var(--popup-fill);
+}
+
+/* Compact buttons keep their tint when toggled on. */
+button.compact-button:selected,
+button.compact-button:hover:selected {
+  box-shadow: none;
+  background: rgba(var(--compact-button-tint-rgb), 0.22);
+  color: var(--text-field-text-color);
+}
+
+button.compact-button:highlighted:selected {
+  box-shadow: none;
+  background: rgba(var(--compact-button-tint-rgb), 0.32);
+  color: var(--text-field-text-color);
+}
+
+button.compact-button:disabled:selected {
+  box-shadow: none;
+  background: transparent;
+  color: rgba(var(--compact-button-tint-rgb), 0.60);
+}
+
 button.toolbar-button {
   border-color: rgba(0, 0, 0, 0);
   border-radius: 4px;
@@ -487,12 +549,46 @@ button.toolbar-button:highlighted {
   background: var(--subtle-fill-pressed);
 }
 
+button.toolbar-button:disabled {
+  background: rgba(0, 0, 0, 0);
+}
+
+button.toolbar-button:accent {
+  background: var(--button-fill-accent);
+  color: var(--button-text-color-accent);
+}
+
+button.toolbar-button:hover:accent {
+  background: var(--button-fill-accent-hovered);
+  color: var(--button-text-color-accent);
+}
+
+button.toolbar-button:highlighted:accent {
+  background: var(--button-fill-accent-highlighted);
+  color: var(--button-text-color-accent-highlighted);
+}
+
+button.toolbar-button:disabled:accent {
+  background: var(--accent-disabled);
+  color: var(--choice-mark-color-disabled);
+}
+
 button.toolbar-button:selected,
 button.toolbar-button:hover:selected {
   border-color: rgba(0, 0, 0, 0);
   box-shadow: none;
   background: var(--accent);
   color: var(--button-text-color-accent);
+}
+
+button.toolbar-button:highlighted:selected {
+  background: var(--accent-pressed);
+  color: var(--button-text-color-accent-highlighted);
+}
+
+button.toolbar-button:disabled:selected {
+  background: var(--accent-disabled);
+  color: var(--choice-mark-color-disabled);
 }
 
 text-field.label {

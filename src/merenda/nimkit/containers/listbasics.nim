@@ -197,15 +197,13 @@ proc drawRowItem*(
     itemStyle.box.fill = style.fill.get()
   if style.textColor.isSome:
     itemStyle.text.color = style.textColor.get()
-  if style.cornerRadii.isSome:
+  # `style.cornerRadii` follows the corners of a container, which an inset
+  # highlight does not touch.
+  if style.cornerRadii.isSome and itemStyle.faceInset <= 0.0'f32:
     itemStyle.box.cornerRadii = style.cornerRadii.get()
   if style.textInsets.isSome:
     itemStyle.text.insets = style.textInsets.get()
 
-  if itemStyle.faceInset > 0.0'f32:
-    # An inset highlight keeps its own corners; `style.cornerRadii` follows the
-    # corners of a container that it no longer touches.
-    itemStyle.box.cornerRadii = initCornerRadii(itemStyle.box.cornerRadius)
   let faceRect = itemStyle.rowItemFaceRect(rect)
 
   if currentParent:

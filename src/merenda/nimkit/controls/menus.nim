@@ -1299,7 +1299,8 @@ proc cascadeSuperview(button: PopupMenuButton): View =
           return owner.contentView()
   button.superview()
 
-proc popupSize(button: PopupMenuButton): Size =
+proc popupAppearance(button: PopupMenuButton): Appearance =
+  ## The appearance the open popup draws with, which its host supplies.
   let
     owner = button.ownerWindow()
     parent = button.cascadeSuperview()
@@ -1307,14 +1308,15 @@ proc popupSize(button: PopupMenuButton): Size =
       not owner.isNil and button.xParentPopup.isNil and
       owner.resolvedPopupPresentation(button.xPopupPresentation) == ppWindow and
       owner.supportsNativePopupWindows()
-    appearance =
-      if windowPopup:
-        owner.effectiveAppearance()
-      elif not parent.isNil:
-        parent.effectiveAppearance()
-      else:
-        button.effectiveAppearance()
-  result = button.popupList().popupListContentSize(appearance)
+  if windowPopup:
+    owner.effectiveAppearance()
+  elif not parent.isNil:
+    parent.effectiveAppearance()
+  else:
+    button.effectiveAppearance()
+
+proc popupSize(button: PopupMenuButton): Size =
+  result = button.popupList().popupListContentSize(button.popupAppearance())
   result.width = max(result.width, button.bounds.size.width)
 
 proc menuItem(button: PopupMenuButton, index: int): MenuItem =
@@ -1479,10 +1481,9 @@ protocol MenuPopupListDataSource of PopupListDataSource:
   method heightOfRow(button: PopupMenuButton, popupList: PopupListView): float32 =
     if button.xItemHeightSet:
       return button.itemHeight()
-    button.effectiveAppearance().resolveLength(
-      controlStyle(srComboBoxItem, id = button.styleId, classes = button.styleClasses),
-      StyleRowHeight,
-      button.itemHeight(),
+    # Menu rows are drawn without the button's id and classes.
+    button.popupAppearance().resolveLength(
+      controlStyle(srComboBoxItem), StyleRowHeight, button.itemHeight()
     )
 
   method rowAtIndex(

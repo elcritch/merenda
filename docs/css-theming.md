@@ -83,7 +83,10 @@ control's checkmark, radio bullet or drop-down chevron by implementing
 
 Open menus and drop-down lists use the `combo-box` role with the extra class
 `popup-list`. Use `combo-box.popup-list` to give them a face of their own, for
-example an opaque one when the button is translucent.
+example an opaque one when the button is translucent. The class is on that face
+only, not on the rows. Rows use `combo-box-item`; its `-nimkit-row-height`
+applies until code sets `itemHeight`. Combo box rows set that way are at least
+18px high.
 
 Punch is adapted from [RUI2’s Punch theme](https://github.com/kobi2187/rui2/blob/main/docs/theme_punch.png),
 with its orange/cream palette, 3px ink outlines, 4px hard shadows and 46px buttons.
@@ -233,7 +236,7 @@ control drawing. `-nimkit-minimum-size` is an intrinsic/control metric;
 | `-nimkit-edge-inset` | `StyleEdgeInset` | Tab inset; side margin of a row or popup item highlight | Yes |
 | `-nimkit-item-gap` | `StyleItemGap` | Tab gap | Yes |
 | `-nimkit-overlap` | `StyleOverlap` | Tab panel overlap | Yes |
-| `-nimkit-row-height` | `StyleRowHeight` | Table default row geometry; popup rows on `combo-box-item` | Yes |
+| `-nimkit-row-height` | `StyleRowHeight` | Table default row geometry; menu, combo box and tag list rows on `combo-box-item`, which ignore widget states here | Yes |
 | `-nimkit-header-height` | `StyleHeaderHeight` | Table header geometry | Yes |
 | `-nimkit-resize-handle-width` | `StyleResizeHandleWidth` | Table header resize hit region | Yes |
 | `-nimkit-drag-threshold` | `StyleDragThreshold` | Table header drag threshold | No |
@@ -246,7 +249,7 @@ control drawing. `-nimkit-minimum-size` is an intrinsic/control metric;
 | `-nimkit-segment-size` | `StyleSegmentSize` | Tab segment height | Yes |
 | `-nimkit-text-insets` | `StyleTextInsets` | Control text layout | Yes |
 | `-nimkit-language` | `StyleLanguage` | Text shaping; language tag keyword/string | Yes |
-| `-nimkit-selection-indicator-position` | `StyleSelectionIndicatorPosition` | DocumentTabs; `none/top/bottom/left/right/leading/trailing` | No |
+| `-nimkit-selection-indicator-position` | `StyleSelectionIndicatorPosition` | DocumentTabs; `none/top/bottom/left/right/leading/trailing`. Underline-style tabs show `none` as `bottom` | No |
 | `-nimkit-selection-indicator-fill` | `StyleSelectionIndicatorFill` | DocumentTabs/CompactTabView indicator; selected row bar | No |
 | `-nimkit-selection-indicator-insets` | `StyleSelectionIndicatorInsets` | DocumentTabs indicator insets | Yes |
 | `-nimkit-selection-indicator-size` | `StyleSelectionIndicatorSize` | DocumentTabs indicator thickness; selected row bar width | Yes |

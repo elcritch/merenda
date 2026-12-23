@@ -1,4 +1,4 @@
-import std/[os, strutils, tempfiles, unittest]
+import std/[math, os, strutils, tempfiles, unittest]
 import figdraw except CornerRadii
 import merenda/nimkit
 import ./fixtures/[rendergeometry, widgetflows]
@@ -110,6 +110,65 @@ suite "NimKit CSS themes":
       check lightButton.minSize == darkButton.minSize
       check lightButton.text.insets == darkButton.text.insets
       check lightButton.box.cornerRadius == darkButton.box.cornerRadius
+
+  test "Windows 11 and GTK4 keep accent and toggled captions readable":
+    func over(top, under: Color): Color =
+      color(
+        top.r * top.a + under.r * (1 - top.a),
+        top.g * top.a + under.g * (1 - top.a),
+        top.b * top.a + under.b * (1 - top.a),
+      )
+
+    func contrast(a, b: Color): float32 =
+      func linear(v: float32): float32 =
+        (if v <= 0.04045'f32: v / 12.92'f32
+        else: pow((v + 0.055'f32) / 1.055'f32, 2.4))
+
+      func light(c: Color): float32 =
+        color(c.r.linear, c.g.linear, c.b.linear).luminance
+
+      let (x, y) = (a.light + 0.05'f32, b.light + 0.05'f32)
+      max(x, y) / min(x, y)
+
+    for name in ["windows11", "windows11-dark", "gtk4", "gtk4-dark"]:
+      let
+        theme = initThemeByName(name)
+        window =
+          theme.resolveColor(controlStyle(srView), StyleBackgroundColor, color(0, 0, 0))
+
+      proc face(context: StyleContext, under = window): Color =
+        theme.resolveFill(context, fill(color(0, 0, 0, 0))).centerColor().over(under)
+
+      proc captionContrast(context: StyleContext, under = window): float32 =
+        let behind = context.face(under)
+        theme.textColor(context).over(behind).contrast(behind)
+
+      for classes in [@[], @[ToolbarButtonStyleClass], @[CompactButtonStyleClass]]:
+        for states in [{ssSelected}, {ssHovered, ssSelected}]:
+          checkpoint(name & " " & $classes & " " & $states)
+          let
+            on = controlStyle(srButton, states, classes = classes)
+            off = controlStyle(srButton, states - {ssSelected}, classes = classes)
+          # GTK4's white on accent blue is 3.8:1, which is the platform's palette.
+          check on.captionContrast() > 3.2'f32
+          if ssHovered notin states:
+            check on.face() != off.face()
+      for states in [{ssAccent}, {ssHovered, ssAccent}]:
+        checkpoint(name & " toolbar " & $states)
+        check controlStyle(srButton, states, classes = @[ToolbarButtonStyleClass])
+          .captionContrast() > 3.2'f32
+
+      checkpoint(name)
+      check controlStyle(srDatePicker, {ssSelected}).captionContrast() > 3.2'f32
+      # Blurred boxes keep only the hue of their fill, so it has to be opaque.
+      let panel = theme
+        .resolveBoxStyle(controlStyle(srBox, classes = @[PopoverBoxStyleClass])).box.fill
+        .centerColor()
+      check panel.a == 1
+      check controlStyle(srTextField).captionContrast(panel) > 7'f32
+      # Focus must not resize a button.
+      check theme.resolveButtonStyle(controlStyle(srButton, {ssAccent})).box.controlChromeWidth ==
+        theme.resolveButtonStyle(controlStyle(srButton, {ssAccent, ssFocused})).box.controlChromeWidth
 
   test "chromes draw marks for the themes that provide them":
     proc drawsMark(themeName: string, part: ChromePart): bool =

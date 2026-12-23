@@ -69,7 +69,9 @@ proc drawThumbDot(context: DrawContext, chrome: ChromeContext, extras: ChromeExt
         0.6'f32
     ink =
       if ssDisabled in chrome.states:
-        context.appearance.colorToken("--accent-disabled", color(0.0, 0.0, 0.0, 0.22))
+        context.appearance.colorToken(
+          "--slider-dot-fill-disabled", color(0.0, 0.0, 0.0, 0.22)
+        )
       else:
         context.appearance.colorToken("--accent", color(0.0, 0.37, 0.72))
     side = extras.rect.size.width * scale

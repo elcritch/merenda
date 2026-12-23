@@ -24,6 +24,10 @@
   --button-fill-disabled: rgba(0, 0, 6, 0.04);
   --button-fill-highlighted: rgba(0, 0, 6, 0.24);
   --button-fill-hovered: rgba(0, 0, 6, 0.12);
+  --button-fill-selected: rgba(0, 0, 6, 0.24);
+  --button-fill-selected-disabled: rgba(0, 0, 6, 0.12);
+  --button-fill-selected-highlighted: rgba(0, 0, 6, 0.32);
+  --button-fill-selected-hovered: rgba(0, 0, 6, 0.28);
   --button-focus-ring-color: var(--focus-ring-color);
   --button-shadows: none;
   --button-shadows-disabled: none;
@@ -79,8 +83,7 @@
   --document-tab-fill-pressed: rgba(0, 0, 6, 0.128);
   --document-tab-fill-selected: rgba(0, 0, 6, 0.08);
   --focus-ring-color: rgba(53, 132, 228, 0.5);
-  --indicator-size: 20px;
-  --label-secondary-text-color: rgba(0, 0, 6, 0.5);
+  --label-secondary-text-color: rgba(0, 0, 6, 0.55);
   --menu-bar-border-color: rgba(0, 0, 0, 0);
   --menu-bar-fill: rgba(0, 0, 0, 0);
   --menu-bar-item-border-color-active: rgba(0, 0, 0, 0);
@@ -168,6 +171,22 @@ button {
   -nimkit-text-insets: 0px 17px;
 }
 
+button:selected {
+  background: var(--button-fill-selected);
+}
+
+button:hover:selected {
+  background: var(--button-fill-selected-hovered);
+}
+
+button:highlighted:selected {
+  background: var(--button-fill-selected-highlighted);
+}
+
+button:disabled:selected {
+  background: var(--button-fill-selected-disabled);
+}
+
 button:accent,
 button:hover:accent,
 button:highlighted:accent,
@@ -175,9 +194,14 @@ button:active:accent {
   color: var(--button-text-color-accent);
 }
 
-/* A ring inside an accent face would vanish into it. */
-button:focus:accent {
+/* A ring inside an accent face would vanish into it. The room for one outside
+   is reserved in every state, so focus does not resize the button. */
+button:accent {
   -nimkit-focus-ring-inset: -3px;
+}
+
+button:accent:selected {
+  background: var(--button-fill-accent-highlighted);
 }
 
 button:disabled {
@@ -254,6 +278,11 @@ combo-box:open {
   background: var(--combo-box-fill-open);
 }
 
+combo-box:disabled {
+  background: var(--disabled-fill);
+  -nimkit-mark-color: var(--disabled-text-color);
+}
+
 combo-box.popup-list {
   border-color: var(--popup-border-color);
   border-width: 1px;
@@ -273,6 +302,10 @@ combo-box-item {
 date-picker {
   border-color: var(--popup-border-color);
   border-radius: 15px;
+}
+
+date-picker:selected {
+  color: var(--button-text-color-accent);
 }
 
 row-item,
@@ -318,6 +351,10 @@ tooltip {
   border-width: 1px;
   box-shadow: none;
   border-radius: 9px;
+}
+
+text-view {
+  color: var(--text-field-text-color);
 }
 
 mono-text-view {
@@ -383,6 +420,7 @@ switch:highlighted:selected {
 }
 
 switch:disabled {
+  box-shadow: none;
   background: var(--button-fill-disabled);
   -nimkit-knob-border-color: rgba(0, 0, 0, 0);
   -nimkit-knob-fill: var(--switch-knob-fill-disabled);
@@ -412,7 +450,6 @@ slider {
 
 slider:disabled {
   background: var(--button-fill-disabled);
-  -nimkit-highlight-fill: var(--choice-indicator-fill-selected-disabled);
 }
 
 progress-indicator {
@@ -464,6 +501,30 @@ table-header-cell:pressed {
 
 /* Class styles override the general control states. */
 
+box.popover-box {
+  background: var(--popup-fill);
+}
+
+/* Compact buttons keep their tint when toggled on. */
+button.compact-button:selected,
+button.compact-button:hover:selected {
+  box-shadow: none;
+  background: rgba(var(--compact-button-tint-rgb), 0.22);
+  color: var(--text-field-text-color);
+}
+
+button.compact-button:highlighted:selected {
+  box-shadow: none;
+  background: rgba(var(--compact-button-tint-rgb), 0.32);
+  color: var(--text-field-text-color);
+}
+
+button.compact-button:disabled:selected {
+  box-shadow: none;
+  background: transparent;
+  color: rgba(var(--compact-button-tint-rgb), 0.60);
+}
+
 button.toolbar-button {
   border-color: rgba(0, 0, 0, 0);
   border-width: 0px;
@@ -479,12 +540,41 @@ button.toolbar-button:highlighted {
   background: var(--subtle-fill-pressed);
 }
 
+button.toolbar-button:disabled {
+  background: rgba(0, 0, 0, 0);
+}
+
+button.toolbar-button:accent {
+  background: var(--button-fill-accent);
+  color: var(--button-text-color-accent);
+}
+
+button.toolbar-button:hover:accent {
+  background: var(--button-fill-accent-hovered);
+  color: var(--button-text-color-accent);
+}
+
+button.toolbar-button:highlighted:accent {
+  background: var(--button-fill-accent-highlighted);
+  color: var(--button-text-color-accent);
+}
+
+button.toolbar-button:disabled:accent {
+  background: var(--button-fill-accent-disabled);
+  color: var(--button-text-color-accent);
+}
+
 button.toolbar-button:selected,
 button.toolbar-button:hover:selected {
   border-color: rgba(0, 0, 0, 0);
   box-shadow: none;
   background: var(--subtle-fill-selected);
   color: var(--text-field-text-color);
+}
+
+button.toolbar-button:disabled:selected {
+  background: var(--button-fill-selected-disabled);
+  color: var(--disabled-text-color);
 }
 
 text-field.label {

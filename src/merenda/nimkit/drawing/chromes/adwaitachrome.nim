@@ -19,9 +19,9 @@ proc drawFieldOutline(
     context: DrawContext, chrome: ChromeContext, extras: ChromeExtras
 ) =
   ## Entries keep an accent outline for as long as they have focus, however the
-  ## focus arrived.
-  if ssInvalid notin chrome.states and
-      chrome.states * {ssFocused, ssFocusWithin, ssFocusVisible} == {}:
+  ## focus arrived. An invalid entry's outline thickens instead.
+  let focused = chrome.states * {ssFocused, ssFocusWithin, ssFocusVisible} != {}
+  if ssInvalid notin chrome.states and not focused:
     return
   let ink =
     if ssInvalid in chrome.states:
@@ -36,7 +36,7 @@ proc drawFieldOutline(
     extras.rect,
     fill(transparent()),
     ink,
-    2.0'f32,
+    (if focused: 2.0'f32 else: 1.0'f32),
     extras.cornerRadius,
     cornerRadii = extras.cornerRadii,
   )

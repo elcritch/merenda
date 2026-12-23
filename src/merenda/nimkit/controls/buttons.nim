@@ -600,20 +600,14 @@ proc drawChoiceMark(
         alignment = taCenter,
       )
   else:
-    let markRect =
-      if mixed:
-        indicatorRect.mixedMarkRect()
-      else:
-        indicatorRect.selectedMarkRect()
+    let
+      markRect =
+        (if mixed: indicatorRect.mixedMarkRect()
+        else: indicatorRect.selectedMarkRect())
+      radius = (if buttonType == btRadio: markRect.size.width / 2.0'f32
+      else: 1.0'f32)
     discard context.addRenderRectangle(
-      context.renderRectFor(markRect),
-      style.markColor,
-      style.markColor,
-      0.0'f32,
-      if buttonType == btRadio:
-        markRect.size.width / 2.0'f32
-      else:
-        1.0'f32,
+      context.renderRectFor(markRect), style.markColor, style.markColor, 0.0'f32, radius
     )
 
 proc drawChoiceButtonCell*(
