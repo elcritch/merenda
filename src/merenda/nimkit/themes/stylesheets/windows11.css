@@ -349,6 +349,35 @@ document-tab-button {
   border-radius: 4px;
 }
 
+/* WinUI's Expander: a card whose arrow flips at the far end. */
+collapsible-section {
+  border-color: var(--box-border-color);
+  border-width: 1px;
+  border-radius: 4px;
+  background: var(--box-fill);
+  padding: 16px;
+  -nimkit-separator-thickness: 1px;
+}
+
+collapsible-header {
+  -nimkit-focus-ring-inset: 0px;
+  -nimkit-font-face: var(--font-ui-face);
+  -nimkit-mark-color: var(--label-secondary-text-color);
+  -nimkit-indicator-position: trailing;
+  -nimkit-indicator-size: 10px;
+  -nimkit-indicator-spacing: 12px;
+  -nimkit-minimum-size: 0px 48px;
+  -nimkit-text-insets: 0px 16px;
+}
+
+collapsible-header:hover {
+  background: var(--subtle-fill-hovered);
+}
+
+collapsible-header:highlighted {
+  background: var(--subtle-fill-pressed);
+}
+
 tooltip {
   padding: 6px 9px;
   border-width: 1px;

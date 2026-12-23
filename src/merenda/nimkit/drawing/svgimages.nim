@@ -17,10 +17,19 @@ const
   MoonIconSvg = """<svg width="16" height="16" viewBox="0 0 16 16">
     <path d="M13.95 9.2A6.2 6.2 0 1 1 6.8 2.05a5.15 5.15 0 0 0 7.15 7.15Z"/>
   </svg>"""
+  DisclosureTriangleSvg = """<svg width="16" height="16" viewBox="0 0 16 16">
+    <path d="M3.75 3L12.25 8L3.75 13Z"/>
+  </svg>"""
+  DisclosureChevronSvg = """<svg width="16" height="16" viewBox="0 0 16 16">
+    <path d="M4.97 3.53A0.75 0.75 0 0 1 6.03 2.47L11.03 7.47A0.75 0.75 0 0 1 11.03 8.53
+             L6.03 13.53A0.75 0.75 0 0 1 4.97 12.47L9.44 8Z"/>
+  </svg>"""
 
 var
   sunResource {.threadvar.}: SvgMtsdfResource
   moonResource {.threadvar.}: SvgMtsdfResource
+  disclosureTriangleResource {.threadvar.}: SvgMtsdfResource
+  disclosureChevronResource {.threadvar.}: SvgMtsdfResource
 
 proc sunIcon*(): SvgMtsdfResource =
   ## Return a tintable sun symbol for actions such as switching to light mode.
@@ -33,3 +42,17 @@ proc moonIcon*(): SvgMtsdfResource =
   if moonResource.len == 0:
     moonResource = newSvgMtsdfResource(MoonIconSvg, "nimkit-moon-icon")
   moonResource
+
+proc disclosureTriangleIcon*(): SvgMtsdfResource =
+  ## Return a tintable filled triangle that points right, for folding content.
+  if disclosureTriangleResource.len == 0:
+    disclosureTriangleResource =
+      newSvgMtsdfResource(DisclosureTriangleSvg, "nimkit-disclosure-triangle")
+  disclosureTriangleResource
+
+proc disclosureChevronIcon*(): SvgMtsdfResource =
+  ## Return a tintable chevron that points right, for folding content.
+  if disclosureChevronResource.len == 0:
+    disclosureChevronResource =
+      newSvgMtsdfResource(DisclosureChevronSvg, "nimkit-disclosure-chevron")
+  disclosureChevronResource

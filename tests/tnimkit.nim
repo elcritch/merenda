@@ -28,6 +28,7 @@ else:
   import nimkit/canvasdemo
   import nimkit/canvasviews
   import nimkit/cascadingviews
+  import nimkit/collapsiblesections
   import nimkit/collectionviews
   import nimkit/collectionsigils
   import nimkit/colorpicker

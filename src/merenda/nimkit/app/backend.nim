@@ -1316,13 +1316,14 @@ protocol NativeWorkspaceProviderProtocol of WorkspaceProviderProtocol:
   method workspaceFeatures(
       provider: NativeWorkspaceProvider, workspace: Workspace
   ): WorkspaceFeatures =
+    result = {wfOpenUrls}
     when defined(macosx) and not defined(ios):
-      {
-        wfOpenUrls, wfOpenFiles, wfRevealFiles, wfLaunchApplications,
-        wfActivateApplications,
+      result.incl {
+        wfOpenFiles, wfRevealFiles, wfLaunchApplications, wfActivateApplications
       }
-    else:
-      {wfOpenUrls}
+    when defined(merendaTests):
+      if backgroundPresentation():
+        result.excl wfOpenUrls
 
   method workspacePerformOperation(
       provider: NativeWorkspaceProvider, request: WorkspaceOperationRequest

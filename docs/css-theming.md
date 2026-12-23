@@ -88,6 +88,14 @@ only, not on the rows. Rows use `combo-box-item`; its `-nimkit-row-height`
 applies until code sets `itemHeight`. Combo box rows set that way are at least
 18px high.
 
+`collapsible-section` styles the container's border, corners, fill, content
+`padding` and the `-nimkit-separator-thickness` line under the header.
+`collapsible-header` styles the title row and arrow. The header also matches the
+section's ID and classes. Both roles match `:open` while the section is open.
+Most themes put the arrow before the title and use the bold UI face when one is
+configured. Windows 11 and GTK4 draw the section as a card with a trailing
+chevron. Punch uses its ink outline.
+
 Punch is adapted from [RUI2’s Punch theme](https://github.com/kobi2187/rui2/blob/main/docs/theme_punch.png),
 with its orange/cream palette, 3px ink outlines, 4px hard shadows and 46px buttons.
 Choose **Punch** in Merenda Settings, set `NIMKIT_THEME=punch`, or call
@@ -228,6 +236,8 @@ control drawing. `-nimkit-minimum-size` is an intrinsic/control metric;
 | `-nimkit-column-hover-fill` | `StyleColumnHoverFill` | Table hovered column | No |
 | `-nimkit-indicator-size` | `StyleIndicatorSize` | Choice/Switch sizing, Slider/Progress track height, ComboBox arrow, Split grip, IconLabel | Yes |
 | `-nimkit-indicator-spacing` | `StyleIndicatorSpacing` | Choice/IconLabel sizing | Yes |
+| `-nimkit-indicator-position` | `StyleIndicatorPosition` | CollapsibleSection arrow position. `leading` turns from right to down. `trailing` flips from down to up. | No |
+| `-nimkit-indicator-shape` | `StyleIndicatorShape` | CollapsibleSection arrow shape (`triangle` or `chevron`) | No |
 | `-nimkit-width-factor` | `StyleWidthFactor` | Switch width; unitless number ≥ 0.000001 | Yes |
 | `-nimkit-knob-size` | `StyleKnobSize` | Slider/Progress knob metric | Yes |
 | `-nimkit-knob-inset` | `StyleKnobInset` | Switch knob inset | Yes |

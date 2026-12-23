@@ -288,6 +288,10 @@ document-tab-button {
   -nimkit-chrome: default;
 }
 
+collapsible-header {
+  -nimkit-indicator-shape: chevron;
+}
+
 scroll-view {
   border-radius: 8px;
 }

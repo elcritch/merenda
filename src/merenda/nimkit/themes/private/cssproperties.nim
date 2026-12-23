@@ -139,6 +139,18 @@ const
     property("-nimkit-indicator-size", "indicator.size", cpkLength, metric = true),
     property("-nimkit-indicator-spacing", "indicator.spacing", cpkLength, metric = true),
     property(
+      "-nimkit-indicator-position",
+      "indicator.position",
+      cpkKeyword,
+      keywords = "leading|trailing",
+    ),
+    property(
+      "-nimkit-indicator-shape",
+      "indicator.shape",
+      cpkKeyword,
+      keywords = "triangle|chevron",
+    ),
+    property(
       "-nimkit-width-factor",
       "width.factor",
       cpkLength,

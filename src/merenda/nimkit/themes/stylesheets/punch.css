@@ -397,3 +397,18 @@ text-field.label-title {
 tab-panel {
   -nimkit-tab-mode: traditional;
 }
+
+collapsible-section {
+  border-color: var(--punch-ink);
+  border-width: 3px;
+  border-radius: 6px;
+  background: var(--box-fill);
+  padding: 10px 12px;
+  -nimkit-separator-thickness: 3px;
+}
+
+collapsible-header {
+  font-family: "IBMPlexSans-Bold.ttf.zip";
+  -nimkit-minimum-size: 0px 36px;
+  -nimkit-text-insets: 0px 12px;
+}

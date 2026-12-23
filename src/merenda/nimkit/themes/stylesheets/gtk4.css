@@ -346,6 +346,33 @@ document-tab-button {
   border-radius: 9px;
 }
 
+/* libadwaita's expander row. */
+collapsible-section {
+  border-color: var(--box-border-color);
+  border-width: 1px;
+  border-radius: 12px;
+  background: var(--box-fill);
+  padding: 12px;
+  -nimkit-separator-thickness: 1px;
+}
+
+collapsible-header {
+  -nimkit-font-face: var(--font-ui-face);
+  -nimkit-indicator-position: trailing;
+  -nimkit-indicator-size: 10px;
+  -nimkit-indicator-spacing: 12px;
+  -nimkit-minimum-size: 0px 50px;
+  -nimkit-text-insets: 0px 12px;
+}
+
+collapsible-header:hover {
+  background: var(--subtle-fill-hovered);
+}
+
+collapsible-header:highlighted {
+  background: var(--subtle-fill-pressed);
+}
+
 tooltip {
   padding: 6px 10px;
   border-width: 1px;

@@ -1905,11 +1905,22 @@ proc addSvgMtsdf*(
     fillValue: Fill,
     strokeWeight = 0.0'f32,
     sdThreshold = 0.5'f32,
+    rotation = 0.0'f32,
 ): FigIdx {.discardable.} =
   ## Draws an SVG with one caller-selected tint replacing its source paints.
+  ## `rotation` turns it clockwise around the middle of `rect`, in degrees.
   context.ensureDefaultRenderSlot()
+  var parent = context.xParent
+  if rotation != 0.0'f32:
+    parent = context.addFig(
+      Fig(
+        kind: nkTransform,
+        screenBox: context.renderRectFor(rect).toFigRect,
+        rotation: rotation,
+      )
+    )
   context.addSvgMtsdf(
-    context.xLayer, context.xParent, rect, svg, fillValue, strokeWeight, sdThreshold
+    context.xLayer, parent, rect, svg, fillValue, strokeWeight, sdThreshold
   )
 
 proc addSelectedText*(

@@ -73,7 +73,8 @@ responder as usual and keeps rendering, so synthetic input and screenshots work.
 - **Wayland:** the compositor alone decides which window gets focus, so the
   setting has no effect. Run tests under a nested or headless compositor.
 
-The shared test runners turn this on by default. Run them with
+The shared test runners turn this on by default. Background test builds also
+disable native workspace URL launches. Run the tests with
 `MERENDA_BACKGROUND=0` to let their windows activate, for example to test real
 keyboard focus or input methods.
 

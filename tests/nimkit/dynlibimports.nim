@@ -1,10 +1,17 @@
 import std/unittest
-import merenda/nimkit/[controls, view, viewgeometry]
+import sigils/core
+import merenda/nimkit/[containers, controls, view, viewgeometry]
 from merenda/nimkit/core import rect, size
 
 static:
   doAssert not declared(newApplication)
   doAssert not declared(newTextField)
+
+type ExpansionObserver = ref object of Agent
+  changes: seq[bool]
+
+proc recordExpansion(observer: ExpansionObserver, expanded: bool) {.slot.} =
+  observer.changes.add expanded
 
 suite "NimKit shared-library area imports":
   test "controls and views work together without importing the toolkit":
@@ -14,6 +21,21 @@ suite "NimKit shared-library area imports":
 
     check button.superview == root
     check button.title == "Apply"
+
+  test "the container area exposes collapsible sections":
+    let
+      content = view.newView()
+      section = containers.newCollapsibleSection("Options", content, expanded = false)
+      observer = ExpansionObserver()
+
+    check section.title == "Options"
+    check section.contentView == content
+    require not section.expanded
+    section.connect(expandedDidChange, observer, recordExpansion)
+    section.expanded = true
+    check section.expanded
+    check not section.header.isNil
+    check observer.changes == @[true]
 
   test "the view area provides its client-side binding scope":
     let scope: BindingScope = view.newBindingScope()

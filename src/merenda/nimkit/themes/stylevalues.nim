@@ -80,6 +80,8 @@ type
     srMenuBarItem
     srStackView
     srGridView
+    srCollapsibleSection
+    srCollapsibleHeader
 
   StyleContext* = object
     role*: StyleRole
@@ -224,6 +226,8 @@ const
   StylePadding* = StyleKey[EdgeInsets]("padding")
   StyleIndicatorSize* = StyleKey[float32]("indicator.size")
   StyleIndicatorSpacing* = StyleKey[float32]("indicator.spacing")
+  StyleIndicatorPosition* = StyleKey[string]("indicator.position")
+  StyleIndicatorShape* = StyleKey[string]("indicator.shape")
   StyleWidthFactor* = StyleKey[float32]("width.factor")
   StyleMaximumSize* = StyleKey[Size]("maximum.size")
   StyleSegmentSize* = StyleKey[Size]("segment.size")

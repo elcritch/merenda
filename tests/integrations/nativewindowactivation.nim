@@ -55,6 +55,17 @@ when defined(macosx):
         return
 
   suite "NimKit native window activation":
+    test "background tests keep web links out of the system browser":
+      let
+        app = newApplication("Background Link Test")
+        workspace = app.workspace()
+        background = backgroundPresentation()
+      require workspace.supports(wfOpenUrls) == (not background)
+      if background:
+        let response = workspace.openUrl("https://example.com")
+        check not response.handled
+        check not response.succeeded
+
     test "background presentation shows windows without activating the application":
       if not backgroundPresentation():
         skip()
