@@ -11,7 +11,8 @@ export
   accessibility, app, containers, controls, core, debug, drawing, interaction,
   resources, responder, tables, terminal, text, themes, view
 
-when not defined(merendaNimkitDynlib):
+when not defined(merendaNimkitDynlib) and
+    (not defined(features.merenda.dynlib) or defined(merendaBuildingNimkit)):
   from ./nimkit/drawing/svgviews import SvgView, newSvgView
   export SvgView, newSvgView
 

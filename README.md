@@ -25,7 +25,7 @@ DarkBSD is the default.
 
 ## Try Merenda
 
-You'll need Nim 2.2.12 or newer, a C compiler, Git, and a recent
+You'll need Nim 2.4.4 or newer, a C compiler, Git, and a recent
 [Atlas](https://github.com/nim-lang/atlas#installation) (0.16.3 or newer).
 On Linux and FreeBSD, you'll also need the system libraries for your windowing
 and graphics backend. On Windows, use MinGW-w64 GCC.
@@ -54,6 +54,9 @@ requires "https://github.com/elcritch/merenda"
 Build your app with threads enabled and ARC or ORC, for example
 `nim ic -r --threads:on --mm:arc main.nim`. The examples in this repository
 already have those settings.
+
+To build against a shared NimKit library, see the
+[shared library guide](docs/nimkit-dynlib.md).
 
 Markdown downloads use Nim's standard async HTTP client by default. Build with
 `-d:ssl` and make OpenSSL available at runtime for HTTPS. The Atlas `chronos`

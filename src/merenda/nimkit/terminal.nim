@@ -3,8 +3,15 @@
 import ./terminal/[terminalfilelinks, terminaloptions, terminalpalettes]
 export terminalfilelinks, terminaloptions, terminalpalettes
 
-when defined(merendaNimkitDynlib):
-  include merenda_nimkit_terminal
+when defined(features.merenda.dynlib) and not defined(merendaBuildingNimkit):
+  import ./dynlibsetup
+
+when defined(merendaNimkitDynlib) or
+    (defined(features.merenda.dynlib) and not defined(merendaBuildingNimkit)):
+  when defined(features.merenda.dynlib) and not defined(merendaBuildingNimkit):
+    include "../../../build/libmerenda_nimkit_bindings/merenda_nimkit_terminal"
+  else:
+    include merenda_nimkit_terminal
 
   when not defined(ios) and declared(TerminalView):
     from terminex/termscreen import initTerminalPosition
