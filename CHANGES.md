@@ -4,6 +4,7 @@
 
 - In Fixpoint, the right arrow opens the selected story, and unread stories
   display a dot in the list.
+- Fixpoint adds responsive side margins to articles and comments on wide readers.
 
 ## 0.40.1
 

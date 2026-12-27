@@ -364,6 +364,36 @@ suite "Fixpoint reader interaction":
     require decrease.sendAction()
     check browser.comments.markdownStyle().bodyFontSize == MinimumReaderFontSize
 
+  test "article and comment margins adapt to the available reader width":
+    let browser = newFixpointApp()
+    defer:
+      browser.stopArticleLoading()
+      browser.account.close()
+      browser.loader.close()
+    check browser.commentsTab.view() == browser.commentsPane
+    for pane in [browser.articlePane, browser.commentsPane]:
+      for (width, padding) in [
+        (500.0'f32, 0.0'f32),
+        (650.0'f32, 25.0'f32),
+        (1000.0'f32, 100.0'f32),
+        (500.0'f32, 0.0'f32),
+      ]:
+        pane.frame = rect(0, 0, width, 400)
+        pane.layoutSubtreeIfNeeded()
+        let frame = pane.viewer.frame()
+        check frame.origin.x == padding
+        check frame.size.width == width - 2 * padding
+        check frame.size.height == 400.0'f32
+      check pane.backgroundColor() == pane.viewer.markdownStyle().backgroundColor
+    let spinnerFrame = browser.articlePane.spinner.frame()
+    check spinnerFrame.origin.x + spinnerFrame.size.width / 2 == 250.0'f32
+    browser.readerThemeSelection = newSigil(readerTheme())
+    browser.setReaderTheme(readerTheme(light = true))
+    for pane in [browser.articlePane, browser.commentsPane]:
+      check pane.backgroundColor() == pane.viewer.markdownStyle().backgroundColor
+      check pane.backgroundColor() ==
+        readerTheme(light = true).palette.background.toColor()
+
   test "reader tools sit above the article and paging sits below the story list":
     let
       browser = FixpointApp(

@@ -54,6 +54,8 @@ const
   FixpointName = "Fixpoint"
   SidebarFraction = 0.29'f32 ## The story list's share of the window.
   ArticleSpinnerSize = 32.0'f32
+  MinimumReaderWidth = 600.0'f32
+  ReaderSideFraction = 0.1'f32
   WindowMargin = 12.0'f32 ## Space between the window's edges and its content.
   FocusRingRoom = 4.0'f32 ## Room in the list's pane for the focus ring around it.
   ToolbarVerticalInset = 10.0'f32
@@ -102,7 +104,7 @@ type
   HnArticleWorker = ref object of AgentActor
     generation: SharedPtr[Atomic[uint64]]
 
-  HnArticlePane = ref object of View
+  HnReaderPane = ref object of View
     viewer: HtmlView
     spinner: ProgressIndicator
     spinnerAnimation: Animation
@@ -127,7 +129,7 @@ type
     votes: Table[string, VoteLinks] ## Votes on offer to the signed-in reader.
     collection: CollectionView
     viewer: HtmlView
-    articlePane: HnArticlePane
+    articlePane, commentsPane: HnReaderPane
     comments: HtmlView
     tabs: TabView
     commentsTab: TabViewItem
@@ -1451,6 +1453,9 @@ proc applyReaderTheme(box: HnReplyBox, theme: ContentTheme) =
 proc setReaderTheme(browser: FixpointApp, theme: ContentTheme) =
   browser.viewer.contentTheme = theme
   browser.comments.contentTheme = theme
+  for pane in [browser.articlePane, browser.commentsPane]:
+    if not pane.isNil:
+      pane.backgroundColor = theme.palette.background.toColor()
   browser.replyBox.applyReaderTheme(theme)
   browser.readerThemeSelection <- theme
 
@@ -1538,30 +1543,48 @@ proc threadStyle(): MarkdownStyle =
   result = readerStyle()
   result.definitionGuides = true
 
-protocol HnArticlePaneLayout of ViewLayoutProtocol:
-  method layoutSubviews(pane: HnArticlePane) =
-    let bounds = pane.bounds()
-    pane.viewer.setFrameFromLayout(bounds)
-    pane.spinner.setFrameFromLayout(
+func readerSidePadding(width: float32): float32 =
+  ## Leave at least MinimumReaderWidth for the reader when there is room.
+  min(
+    max(width, 0.0'f32) * ReaderSideFraction, max((width - MinimumReaderWidth) / 2, 0)
+  )
+
+protocol HnReaderPaneLayout of ViewLayoutProtocol:
+  method layoutSubviews(pane: HnReaderPane) =
+    let
+      bounds = pane.bounds()
+      padding = readerSidePadding(bounds.size.width)
+    pane.viewer.setFrameFromLayout(
       rect(
-        bounds.origin.x + (bounds.size.width - ArticleSpinnerSize) / 2,
-        bounds.origin.y + (bounds.size.height - ArticleSpinnerSize) / 2,
-        ArticleSpinnerSize,
-        ArticleSpinnerSize,
+        bounds.origin.x + padding,
+        bounds.origin.y,
+        max(bounds.size.width - 2 * padding, 0),
+        bounds.size.height,
       )
     )
+    if not pane.spinner.isNil:
+      pane.spinner.setFrameFromLayout(
+        rect(
+          bounds.origin.x + (bounds.size.width - ArticleSpinnerSize) / 2,
+          bounds.origin.y + (bounds.size.height - ArticleSpinnerSize) / 2,
+          ArticleSpinnerSize,
+          ArticleSpinnerSize,
+        )
+      )
 
-proc newHnArticlePane(viewer: HtmlView): HnArticlePane =
-  let spinner = newProgressIndicator()
-  spinner.indeterminate = true
-  spinner.progressIndicatorStyle = pisSpinning
-  spinner.accessibilityLabel = "Loading article"
-  spinner.hidden = true
-  result = HnArticlePane(viewer: viewer, spinner: spinner)
+proc newHnReaderPane(viewer: HtmlView, hasSpinner = false): HnReaderPane =
+  result = HnReaderPane(viewer: viewer)
   result.initViewFields()
-  discard result.withProtocol(HnArticlePaneLayout)
+  result.backgroundColor = viewer.markdownStyle().backgroundColor
+  discard result.withProtocol(HnReaderPaneLayout)
   result.addSubview(viewer)
-  result.addSubview(spinner)
+  if hasSpinner:
+    result.spinner = newProgressIndicator()
+    result.spinner.indeterminate = true
+    result.spinner.progressIndicatorStyle = pisSpinning
+    result.spinner.accessibilityLabel = "Loading article"
+    result.spinner.hidden = true
+    result.addSubview(result.spinner)
 
 protocol HnReplyBoxClicks of ResponderEventProtocol:
   method mouseDown(box: HnReplyBox, event: MouseEvent): bool =
@@ -1667,10 +1690,11 @@ proc newFixpointApp(
   initResponder(result)
   result.replyBox = newHnReplyBox()
   result.connectReplyBox()
-  result.articlePane = newHnArticlePane(result.viewer)
+  result.articlePane = newHnReaderPane(result.viewer, hasSpinner = true)
+  result.commentsPane = newHnReaderPane(result.comments)
   result.tabs.add(newTabViewItem("Article", result.articlePane, "article"))
   result.commentsTab =
-    result.tabs.add(newTabViewItem("Comments", result.comments, "comments"))
+    result.tabs.add(newTabViewItem("Comments", result.commentsPane, "comments"))
   discard result.withProtocol(FixpointTabs)
   result.tabs.delegate = result
   result.collection.collectionLayout = newCollectionViewLayout(
