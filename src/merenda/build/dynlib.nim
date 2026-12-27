@@ -172,9 +172,16 @@ when isMainModule:
         gorgeEx("brew --prefix openssl@3").output.strip()
       else:
         ""
-    if prefix.len > 0:
-      config.linkerArgs.add "-L" & (prefix / "lib")
-    config.linkerArgs.add ["-lssl", "-lcrypto"]
+    if defined(macosx) and getEnv("MERENDA_NIMKIT_STATIC_OPENSSL") == "1":
+      for name in ["libssl.a", "libcrypto.a"]:
+        let archive = prefix / "lib" / name
+        if not fileExists(archive):
+          quit "Missing static OpenSSL archive: " & archive
+        config.linkerArgs.add archive
+    else:
+      if prefix.len > 0:
+        config.linkerArgs.add "-L" & (prefix / "lib")
+      config.linkerArgs.add ["-lssl", "-lcrypto"]
   config.libraryNameStrdefine = true
   # -d:merenda.bindingsOnly regenerates bindings for an existing library.
   when not defined(merenda.bindingsOnly):

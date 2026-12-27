@@ -22,10 +22,10 @@ Remove them to repeat preparation after changing dependencies or build flags.
 
 Downloading requires `curl`, `tar`, `git`, and the platform's SHA-256 tool.
 The source fallback requires Nim 2.4.4, `nifler`, `nifmake`, the Nim compiler
-sources and your platform's native build dependencies. Chronos-enabled builds
-also require OpenSSL 3 headers and libraries; the resulting shared library uses
-OpenSSL at runtime. Compilation reports a
-failure if neither a release nor a local build can be prepared. Automatic
+sources and your platform's native build dependencies. Chronos-enabled source
+builds on Unix also require OpenSSL 3 headers and libraries. The macOS release
+archives link OpenSSL into NimKit itself. Windows uses BearSSL. Compilation
+reports a failure if neither a release nor a local build can be prepared. Automatic
 preparation currently supports native builds. Cross-compilation uses the
 explicit `-d:merenda.nimkitDynlib` mode with prepared artifacts instead.
 

@@ -36,6 +36,13 @@ done | LC_ALL=C sort > "$stage/dependency-revisions"
 
 binary="$stage/$library"
 if [[ $platform == macos ]]; then
+  if xcrun otool -L "$binary" | awk 'NR > 1 && $1 ~ /\/lib(ssl|crypto)(\.[^/]*)?\.dylib$/ { found = 1 } END { exit !found }'; then
+    echo "The macOS NimKit release must link OpenSSL statically." >&2
+    exit 1
+  fi
+  if [[ -n ${MERENDA_NIMKIT_OPENSSL_LICENSE:-} ]]; then
+    cp "$MERENDA_NIMKIT_OPENSSL_LICENSE" "$stage/LICENSE.OpenSSL"
+  fi
   dsym="$symbols/$library.dSYM"
   xcrun dsymutil "$binary" -o "$dsym"
   if ! xcrun otool -l "$dsym/Contents/Resources/DWARF/$library" |

@@ -10,6 +10,7 @@ on:
       - .github/scripts/package-nimkit.sh
       - .github/scripts/test-relocated-nimkit.py
       - .github/scripts/setup-windows-nimkit.sh
+      - .github/scripts/setup-macos-openssl.sh
       - .github/scripts/setup-freebsd-nim.sh
       - merenda.nimble
       - src/merenda/build/dynlib.nim
@@ -88,6 +89,14 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
         run: |
           flags=(--nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo)
+          if [[ "${{ matrix.platform }}" == macos ]]; then
+            arch="${{ matrix.arch }}"
+            [[ "$arch" == amd64 ]] && arch=x86_64
+            prefix="$RUNNER_TEMP/nimkit-openssl-$arch"
+            bash .github/scripts/setup-macos-openssl.sh "$arch" "$prefix"
+            export MERENDA_NIMKIT_STATIC_OPENSSL=1
+            echo "MERENDA_NIMKIT_OPENSSL_LICENSE=$prefix/LICENSE.txt" >> "$GITHUB_ENV"
+          fi
           if [[ "${{ matrix.platform }}" == windows ]]; then
             # Keep the project and compiler on Wine's Z: drive: Nim IC's
             # planner and backend disagree on artifact paths across drives.
@@ -95,16 +104,18 @@ jobs:
             ln -s "$GITHUB_WORKSPACE" /tmp/m
             /usr/lib/wine/wine64 cmd.exe /c 'Z: && cd \tmp\m && nim.exe --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo buildDynlib'
           elif [[ "${{ matrix.platform }}" == macos && "${{ matrix.arch }}" == arm64 && "$(uname -m)" == x86_64 ]]; then
-            nim "${flags[@]}" buildDynlib
+            host_prefix="$RUNNER_TEMP/nimkit-openssl-x86_64"
+            bash .github/scripts/setup-macos-openssl.sh x86_64 "$host_prefix"
+            nim "${flags[@]}" "-d:sigilsOpenSSLPrefix=$host_prefix" buildDynlib
             cp build/libmerenda_nimkit.dylib "$RUNNER_TEMP/nimkit-layout.dylib"
             MERENDA_MACOS_ARCH=arm64 MERENDA_LAYOUT_LIBRARY="$RUNNER_TEMP/nimkit-layout.dylib" \
-              nim "${flags[@]}" buildDynlib
+              nim "${flags[@]}" "-d:sigilsOpenSSLPrefix=$prefix" buildDynlib
+          elif [[ "${{ matrix.platform }}" == macos ]]; then
+            nim "${flags[@]}" "-d:sigilsOpenSSLPrefix=$prefix" buildDynlib
           else
             nim "${flags[@]}" buildDynlib
           fi
           if [[ "${{ matrix.platform }}" == macos ]]; then
-            arch="${{ matrix.arch }}"
-            [[ "$arch" == amd64 ]] && arch=x86_64
             xcrun lipo build/libmerenda_nimkit.dylib -verify_arch "$arch"
           fi
 
@@ -147,13 +158,14 @@ jobs:
             set -eu
             export PATH="/usr/local/nim/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
             export PKG_CONFIG_PATH="/usr/local/libdata/pkgconfig:/usr/local/share/pkgconfig:${PKG_CONFIG_PATH:-}"
-            mkdir -p "$HOME/.local/bin"
+            mkdir -p "$HOME/.local/bin" deps
             # The synced checkout and dependencies belong to the runner user.
             git config --global --add safe.directory '*'
-            bash .github/scripts/install-atlas.sh
-            bash .github/scripts/install-deps.sh -tuk --features:terminal,chronos,mermaid
+            # FreeBSD's packaged Nim omits compiler sources Atlas needs.
             bash .github/scripts/setup-freebsd-nim.sh
             export PATH="$PWD/deps/nim-$NIM_VERSION/bin:$PATH"
+            bash .github/scripts/install-atlas.sh
+            bash .github/scripts/install-deps.sh -tuk --features:terminal,chronos,mermaid
             nim --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo buildDynlib
             bash .github/scripts/package-nimkit.sh freebsd amd64
             # Only dist/ is needed on the host. Keep dependencies and IC caches
