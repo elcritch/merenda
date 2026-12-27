@@ -1,5 +1,19 @@
 # Changes
 
+## 0.40.1
+
+- Require Nim 2.4.4 or newer, as required by Binny 0.15.0.
+- Downstream projects can request the `dynlib` Atlas feature to download a
+  matching NimKit library or build it locally when unavailable. See
+  `docs/nimkit-dynlib.md`.
+- `nim -d:merenda.nimkitBackend=ic buildDynlib` builds the NimKit shared
+  library with `nim ic`. Rebuilds skip unchanged modules, including the
+  standard library, and reuse the generated export root. On FreeBSD a
+  rebuild without changes takes about 55 seconds instead of 200. Requires
+  Nim 2.4.4 and Binny 0.15.0 or later.
+- NimKit release builds use Nim 2.4.4's incremental backend. The library builder
+  stores its caches under `deps/.nimcache/`.
+
 ## 0.40.0
 
 - Add Windows 11 and GTK4 themes, each with a dark variant, and the `fluent` and

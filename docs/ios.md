@@ -7,7 +7,7 @@ iOS 15 or later.
 
 ## Run in Simulator
 
-Use a Mac with Nim 2.2.12 or newer, Atlas, full Xcode and an installed iOS
+Use a Mac with Nim 2.4.4 or newer, Atlas, full Xcode and an installed iOS
 Simulator runtime. From the repository root, run
 
 ```sh

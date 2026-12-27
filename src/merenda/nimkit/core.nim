@@ -1,7 +1,14 @@
 ## Common value types, events, selectors, and object values used by NimKit controls.
 
-when defined(merendaNimkitDynlib):
-  include merenda_nimkit_core
+when defined(features.merenda.dynlib) and not defined(merendaBuildingNimkit):
+  import ./dynlibsetup
+
+when defined(merendaNimkitDynlib) or
+    (defined(features.merenda.dynlib) and not defined(merendaBuildingNimkit)):
+  when defined(features.merenda.dynlib) and not defined(merendaBuildingNimkit):
+    include "../../../build/libmerenda_nimkit_bindings/merenda_nimkit_core"
+  else:
+    include merenda_nimkit_core
   import sigils/[collections, selectors]
   import sigils/core as sigilCore
   import ./core/[events, types]

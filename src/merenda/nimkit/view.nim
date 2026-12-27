@@ -1,7 +1,14 @@
 ## View hierarchy, protocols, layout, bindings, and image and canvas views.
 
-when defined(merendaNimkitDynlib):
-  include merenda_nimkit_view
+when defined(features.merenda.dynlib) and not defined(merendaBuildingNimkit):
+  import ./dynlibsetup
+
+when defined(merendaNimkitDynlib) or
+    (defined(features.merenda.dynlib) and not defined(merendaBuildingNimkit)):
+  when defined(features.merenda.dynlib) and not defined(merendaBuildingNimkit):
+    include "../../../build/libmerenda_nimkit_bindings/merenda_nimkit_view"
+  else:
+    include merenda_nimkit_view
   import sigils/selectors
   import ./view/viewbindings
 

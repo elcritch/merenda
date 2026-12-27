@@ -7,6 +7,8 @@ const
   nimkitDynlibDir* = merendaRoot / "build"
   nimkitBindingsDir* = nimkitDynlibDir / "libmerenda_nimkit_bindings"
   urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
+  # `-d:merenda.nimkitBackend=ic` compiles the library with `nim ic`.
+  nimkitBackend {.strdefine: "merenda.nimkitBackend".} = "c"
   terminalEnabled = defined(features.merenda.terminal)
 
 proc addDownloadFlags(args: var seq[string]) =
@@ -17,11 +19,32 @@ proc addDownloadFlags(args: var seq[string]) =
   when urlAssetBackend.len > 0:
     args.add "-d:merendaUrlAssetBackend=" & urlAssetBackend
 
+proc addDependencyFeatureFlags(args: var seq[string]) =
+  when defined(features.merenda.mermaid):
+    args.add "-d:features.merenda.mermaid"
+  when defined(features.merenda.uirelays):
+    args.add "-d:features.merenda.uirelays"
+  when defined(features.merenda.nifDemo):
+    args.add "-d:features.merenda.nifDemo"
+  when defined(features.figdraw.siwin):
+    args.add "-d:features.figdraw.siwin"
+  when defined(features.harfbuzzy.runtime):
+    args.add "-d:features.harfbuzzy.runtime"
+  when defined(features.sigils.closures):
+    args.add "-d:features.sigils.closures"
+  when defined(features.sigils.sigNameAsString):
+    args.add "-d:features.sigils.sigNameAsString"
+  when defined(features.sigils.siwin):
+    args.add "-d:features.sigils.siwin"
+
 proc buildNimkitDynlib*() =
   ## Run Binny with the compiler and package paths of the calling project.
   # Scanning a debug build's native symbols and metadata can exhaust the default
   # NimScript iteration budget before binding generation starts.
-  var args = @[getCurrentCompilerExe(), "e", "--maxLoopIterationsVM:100000000"]
+  var args = @[
+    getCurrentCompilerExe(), "e", "--maxLoopIterationsVM:100000000",
+    "-d:merendaBuildingNimkit",
+  ]
   for path in querySettingSeq(MultipleValueSetting.searchPaths):
     args.add "--path:" & path
   when defined(merenda.devControl):
@@ -32,7 +55,10 @@ proc buildNimkitDynlib*() =
     args.add "-d:merenda.bindingsOnly"
   when defined(merenda.nimkitDebugInfo):
     args.add "-d:merenda.nimkitDebugInfo"
+  when nimkitBackend != "c":
+    args.add "-d:merenda.nimkitBackend=" & nimkitBackend
   args.addDownloadFlags()
+  args.addDependencyFeatureFlags()
   when terminalEnabled:
     args.add "-d:features.merenda.terminal"
   args.add currentSourcePath
@@ -59,15 +85,22 @@ when isMainModule:
     merendaSourceDir / "nimkit.nim",
     "libmerenda_nimkit",
     sourceRoot = kitSources / "bindings",
-    buildRoot = merendaRoot / ".nimcache/merenda-native",
+    # IC embeds its cache path in C object names. Keep Windows paths short.
+    buildRoot =
+      merendaRoot / "deps" / ".nimcache" /
+      (when defined(windows): "m" else: "merenda-native"),
     bindingsPath = nimkitBindingsDir / "merenda_nimkit_abi.nim",
     exportConfigPath = kitSources / "bindings/native_dynlib.json",
+    backend = nimkitBackend,
+    # IC rejects a stale root within seconds. `nim c` would first recheck every
+    # module, so a line-shifting edit would cost more than it saves.
+    reusePreparedRoot = nimkitBackend == "ic",
   )
   # Binny matches the Nim C backend's names when it promotes archive symbols.
   # Register Sigils declarations here so Merenda controls the Binny revision.
   config.nimArgs = @[
     "--mm:arc", "--exceptions:goto", "-d:useMalloc", "--mangle:nim",
-    "-d:features.sigils.binny",
+    "-d:features.sigils.binny", "-d:merendaBuildingNimkit",
   ]
   # Release archives ship native debug info separately for crash reports.
   when defined(merenda.nimkitDebugInfo):
@@ -81,6 +114,7 @@ when isMainModule:
   when defined(merenda.softwareRenderer):
     config.nimArgs.add "-d:merenda.softwareRenderer"
   config.nimArgs.addDownloadFlags()
+  config.nimArgs.addDependencyFeatureFlags()
   when terminalEnabled:
     config.nimArgs.add "-d:features.merenda.terminal"
     let
@@ -131,9 +165,10 @@ when isMainModule:
   # -d:merenda.bindingsOnly regenerates bindings for an existing library.
   when not defined(merenda.bindingsOnly):
     # Binny scans this directory for compiler metadata. A previous set of
-    # compiler flags or imports can leave extra modules in it.
+    # compiler flags or imports can leave extra modules in it. IC builds keep
+    # their cache: Binny reads only the modules of the current program.
     let producerCache = config.nativeBuildDir / "producer"
-    if dirExists(producerCache):
+    if config.backend == "c" and dirExists(producerCache):
       rmDir(producerCache)
     config.buildNativeDynlib()
   let stagedLibrary = nimkitDynlibDir / config.libraryName
