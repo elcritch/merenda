@@ -9,8 +9,8 @@
 ## and picks each article's readable content. `HtmlView` drops scripts and styles
 ## and resolves relative links and images against the article's address.
 ## Links open in the system browser. The left and right arrows step from the
-## story list to the article, then to the comments, and back, like Miller
-## columns; up and down move within the focused one. `h`, `j`, `k` and `l`
+## story list to the article, opening the selected story, then to the comments
+## and back, like Miller columns; up and down move within the focused one. `h`, `j`, `k` and `l`
 ## act as the left, down, up and right arrows. Enter, or right in the
 ## comments, puts a reading cursor on a paragraph or comment: a bar in the
 ## margin that up and down move. Escape, or left in the comments, takes it
@@ -18,8 +18,9 @@
 ## `c` opens its Hacker News page; a link above each article opens it too.
 ##
 ## Opened stories are remembered between launches: their titles dim and
-## they are marked "read". Each comment's `[–]` folds it and its replies
-## down to one line, and `[+N]` unfolds it.
+## they are marked "read". Unread stories have a dot beside their rank. Each
+## comment's `[–]` folds it and its replies down to one line, and `[+N]`
+## unfolds it.
 ##
 ## Log in to vote and reply: the arrows beside stories and comments, or `u`
 ## for the selected story, upvote, and "unvote" takes a vote back. Each
@@ -425,6 +426,16 @@ protocol FixpointTabs of TabViewDelegate:
 proc markRead(browser: FixpointApp, id: string) =
   ## Remember that the reader opened story `id`, for this and later launches.
   if browser.read.incl(id):
+    let card = browser.collection.viewWithIdentifier("story-" & id)
+    if not card.isNil:
+      let dot = card.viewWithIdentifier("unread")
+      if dot of Label:
+        Label(dot).stringValue = FigureSpace
+        dot.accessibilityLabel = ""
+      let marker = card.viewWithIdentifier("state")
+      if marker of Label:
+        Label(marker).stringValue =
+          browser.articleStates.getOrDefault(id).stateMark(true)
     try:
       browser.read.save()
     except CatchableError as error:
@@ -616,13 +627,16 @@ proc storySelectionDidChange(browser: FixpointApp, sender: DynamicAgent) {.slot.
   # Cards draw their own selection.
   browser.collection.reloadData()
 
+proc openStory(browser: FixpointApp, id: string) =
+  if id in browser.storyData and id != browser.articleId:
+    browser.showStory(id)
+
 proc storyWasActivated(
     browser: FixpointApp, sender: DynamicAgent, index: int, identifier: string
 ) {.slot.} =
   discard sender
   discard index
-  if identifier in browser.storyData and identifier != browser.articleId:
-    browser.showStory(identifier)
+  browser.openStory(identifier)
 
 # Account
 
@@ -1208,6 +1222,8 @@ proc handleColumnKey(browser: FixpointApp, window: Window, event: KeyEvent): boo
   if arrow in {keyArrowLeft, keyArrowRight}:
     let pane = browser.focusedPane(window)
     if pane >= 0:
+      if pane == 0 and arrow == keyArrowRight:
+        browser.openStory(browser.selectedId())
       browser.focusPane(window, pane + (if arrow == keyArrowRight: 1 else: -1))
       # At either end the key does nothing, rather than letting the list
       # treat it as up or down.
@@ -1279,6 +1295,9 @@ proc storyCard(row: DirectView, browser: FixpointApp, id: string) =
       this.alignment = svaLeading
       this.spacing = 8
       this.edgeInsets = insets(6, 10)
+      Label(identifier = "unread"):
+        this.stringValue = (if read: FigureSpace else: "•")
+        this.accessibilityLabel = (if read: "" else: "Unread")
       Label(identifier = "rank"):
         this.stringValue = story.rankText()
       VStack:

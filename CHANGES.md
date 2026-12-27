@@ -1,5 +1,10 @@
 # Changes
 
+## 0.40.2
+
+- In Fixpoint, the right arrow opens the selected story, and unread stories
+  display a dot in the list.
+
 ## 0.40.1
 
 - Require Nim 2.4.4 or newer, as required by Binny 0.15.0.
