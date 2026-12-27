@@ -722,10 +722,19 @@ proc terminalLinkAt(view: TerminalView, row, column: int): TerminalLink =
   let token = cells.terminalLinkText(tokenFirst, tokenLast)
   var offset = 0
   for first in tokenFirst .. index:
-    if token.continuesWith("http://", offset) or token.continuesWith("https://", offset):
-      let target = token[offset .. ^1]
-      if target.initUrl().isHttpUrl():
-        return line.terminalLink(first, tokenLast, target)
+    let schemeLength =
+      if token.continuesWith("http://", offset):
+        7
+      elif token.continuesWith("https://", offset):
+        8
+      else:
+        0
+    if schemeLength > 0:
+      var authorityEnd = offset + schemeLength
+      while authorityEnd < token.len and token[authorityEnd] notin {'/', '?', '#'}:
+        inc authorityEnd
+      if token[offset ..< authorityEnd].initUrl().isHttpUrl():
+        return line.terminalLink(first, tokenLast, token[offset .. ^1])
     if not cells[first].continuation:
       offset += cells[first].text.len
   let location = resolveTerminalFileLocation(token, workingDirectory)

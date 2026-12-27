@@ -2251,7 +2251,6 @@ suite "nimkit terminal views":
   test "wrapped URL after a long unbroken prefix activates intact":
     const columns = 40
     let
-      prefix = repeat('h', 2000)
       target = "https://example.com/long/path"
       session = newTerminalViewSession(columns = columns, rows = 60)
       view = newTerminalView(session, frame = rect(0, 0, 500, 1400))
@@ -2260,14 +2259,16 @@ suite "nimkit terminal views":
     defer:
       view.close()
       window.close()
-    session.processOutput(prefix & target)
-    discard view.pollSettled()
     view.connect(terminalHyperlinkWasActivated, spy, rememberTerminalLink)
     window.setContentView(view)
-    let point = view.terminalCellPoint(prefix.len div columns, 4)
-    check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
-    check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
-    check spy.links == @[target]
+    for prefix in [repeat('h', 2000), repeat("http:///", 250)]:
+      session.processOutput("\x1b[2J\x1b[H" & prefix & target)
+      discard view.pollSettled()
+      spy.links.setLen(0)
+      let point = view.terminalCellPoint(prefix.len div columns, 4)
+      check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
+      check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
+      check spy.links == @[target]
 
   test "wrapped plain and OSC hyperlinks activate from every row":
     const columns = 16
