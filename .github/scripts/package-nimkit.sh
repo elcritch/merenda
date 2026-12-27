@@ -36,7 +36,9 @@ done | LC_ALL=C sort > "$stage/dependency-revisions"
 
 binary="$stage/$library"
 if [[ $platform == macos ]]; then
-  if xcrun otool -L "$binary" | awk 'NR > 1 && $1 ~ /\/lib(ssl|crypto)(\.[^/]*)?\.dylib$/ { found = 1 } END { exit !found }'; then
+  if xcrun otool -L "$binary" | awk '
+    NR > 1 && $1 ~ /\/lib(ssl|crypto)([.][0-9]+)*[.]dylib$/ { found = 1 }
+    END { exit !found }'; then
     echo "The macOS NimKit release must link OpenSSL statically." >&2
     exit 1
   fi
