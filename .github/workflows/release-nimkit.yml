@@ -92,8 +92,6 @@ jobs:
           if [[ "${{ matrix.platform }}" == macos ]]; then
             arch="${{ matrix.arch }}"
             [[ "$arch" == amd64 ]] && arch=x86_64
-            # Load the LibreSSL that macOS ships instead of bundling OpenSSL.
-            flags+=(-d:chronosSystemLibreSSL)
           fi
           if [[ "${{ matrix.platform }}" == windows ]]; then
             # Keep the project and compiler on Wine's Z: drive: Nim IC's
@@ -130,7 +128,7 @@ jobs:
           path: dist/nimkit-*
           if-no-files-found: error
 
-  # macOS releases use the system LibreSSL, so check the newest macOS too.
+  # NimKit uses the system LibreSSL on macOS, so check the newest release too.
   macos-26:
     needs: build
     runs-on: macos-26

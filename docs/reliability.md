@@ -105,8 +105,10 @@ and TCP connection setup run to completion or their system timeout, so a
 pending connection can hold a queue slot and delay `close()` beyond 18 seconds.
 
 In this checkout, `atlas install -tuk --feature:chronos` selects the Chronos
-HTTP queue and NimKit timer scheduler. HTTPS uses BearSSL. In a consuming package,
-request the feature with `requires "merenda [chronos]"`.
+HTTP queue and NimKit timer scheduler. HTTPS uses the system LibreSSL on macOS,
+OpenSSL 3 on other Unix systems, and BearSSL on Windows or with
+`-d:chronosBearSSL`. In a consuming package, request the feature with
+`requires "merenda [chronos]"`.
 
 When the `chronos` feature is active, `-d:merendaUrlAssetBackend=async -d:ssl`
 selects the stdlib HTTP queue and keeps the Chronos timer scheduler.

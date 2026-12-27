@@ -39,7 +39,7 @@ proc command(args: openArray[string]): tuple[output: string, exitCode: int] =
 
 proc tryDownload(): bool =
   when defined(merenda.devControl) or defined(merenda.softwareRenderer) or defined(ssl) or
-      openSslPrefix.len > 0 or urlBackend.len > 0:
+      defined(chronosBearSSL) or openSslPrefix.len > 0 or urlBackend.len > 0:
     return false
   if archivePlatform.len == 0 or archiveArch.len == 0:
     return false

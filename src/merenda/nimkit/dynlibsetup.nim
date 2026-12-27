@@ -47,8 +47,8 @@ static:
     args.add "-d:features.merenda.chronos"
   when openSslPrefix.len > 0:
     args.add "-d:sigilsOpenSSLPrefix=" & openSslPrefix
-  when defined(chronosSystemLibreSSL):
-    args.add "-d:chronosSystemLibreSSL"
+  when defined(chronosBearSSL):
+    args.add "-d:chronosBearSSL"
   when defined(features.merenda.mermaid):
     args.add "-d:features.merenda.mermaid"
   when defined(features.merenda.uirelays):

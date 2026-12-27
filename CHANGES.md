@@ -11,9 +11,10 @@
 - Terminal links and compiler diagnostics remain clickable across soft wraps.
 - On macOS, Control-A and Control-E move to the beginning and end of the
   logical line in multiline text, including across wrapped lines.
-- Chronos-backed builds use OpenSSL 3 for TLS on Unix and BearSSL on Windows.
-  OpenSSL builds require its headers and libraries. macOS release builds load
-  the system LibreSSL instead; use `-d:chronosSystemLibreSSL` for other builds.
+- Chronos-backed builds use the system LibreSSL for TLS on macOS, OpenSSL 3 on
+  other Unix systems, and BearSSL on Windows. macOS builds no longer need
+  OpenSSL; other Unix builds require its headers and libraries. Pass
+  `-d:chronosBearSSL` to use BearSSL on any platform.
 - `nim buildDynlib` uses Nim's incremental compiler by default on Nim 2.4.4
   and later. Pass `-d:merenda.nimkitBackend=c` to use the normal C backend.
 - In Fixpoint, the right arrow opens the selected story, and unread stories

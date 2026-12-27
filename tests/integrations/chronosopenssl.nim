@@ -5,7 +5,7 @@ when defined(features.merenda.chronos):
   import merenda/services/urlassets
 
   static:
-    when defined(windows):
+    when defined(windows) or defined(chronosBearSSL):
       doAssert not declared(httpclient.sigilsChronosOpenSSL)
     else:
       doAssert httpclient.sigilsChronosOpenSSL
