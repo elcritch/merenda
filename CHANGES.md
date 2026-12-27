@@ -2,6 +2,8 @@
 
 ## 0.40.2
 
+- Inline menus and submenus adjust their placement at window edges; submenus
+  open to the left when there is no room on the right.
 - Inline menus remain selectable when they extend beyond clipped containers.
 - Double-click selects a word and triple-click selects a paragraph in text
   editors and terminals, including across wrapped lines.

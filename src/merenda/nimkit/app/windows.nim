@@ -2454,7 +2454,8 @@ proc popupHostInlineFrame(host: PopupHost): Rect =
         belowY
       else:
         aboveY
-  rect(x, y, size.width, size.height)
+  let adjustedY = min(max(y, bounds.minY), max(bounds.minY, bounds.maxY - size.height))
+  rect(x, adjustedY, size.width, size.height)
 
 proc popupHostSessionOwner(host: PopupHost): Responder =
   if not host.xTransientOwner.isNil:
