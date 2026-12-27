@@ -1477,6 +1477,57 @@ suite "nimkit text views":
       )
     ) > 5
 
+  test "double and triple clicks select words and wrapped paragraphs":
+    let
+      window = newWindow("Text multi-click selection", frame = rect(0, 0, 240, 400))
+      root = newView(frame = rect(0, 0, 240, 400))
+      paragraph = "naïve café κόσμος words ".repeat(4)
+      value = "head\n" & paragraph & "\nlast"
+      first = "head\n".runeLen
+      cafe = first + "naïve ".runeLen
+      greek = first + "naïve café ".runeLen
+      textView = newTextView(value, frame = rect(12, 12, 60, 350))
+    defer:
+      window.close()
+    textView.textContainer = initTextContainer(
+      initSize(60, 350),
+      wraps = true,
+      widthTracksTextView = true,
+      heightTracksTextView = true,
+    )
+    root.addSubview(textView)
+    window.setContentView(root)
+    discard window.buildRenders()
+    proc point(index: int): Point =
+      let area = textView.characterRect(index)
+      textView.pointToWindow(
+        initPoint(
+          area.origin.x + area.size.width * 0.25'f32,
+          area.origin.y + area.size.height * 0.5'f32,
+        )
+      )
+
+    proc click(index, count: int) =
+      let location = point(index)
+      check window.mouseDownAt(location, clickCount = count)
+      check window.mouseUpAt(location, clickCount = count)
+
+    click(cafe + 1, 2)
+    check textView.selectedRange == initTextRange(cafe, "café".runeLen)
+    click(greek + 2, 2)
+    check textView.selectedRange == initTextRange(greek, "κόσμος".runeLen)
+    check textView.characterRect(first).origin.y < textView.characterRect(greek).origin.y
+    click(greek + 2, 3)
+    check textView.selectedRange == initTextRange(first, paragraph.runeLen + 1)
+
+    let start = point(cafe + 1)
+    let finish = point(greek + 2)
+    check window.mouseDownAt(start, clickCount = 2)
+    check window.mouseDraggedAt(finish)
+    check window.mouseUpAt(finish)
+    check textView.selectedRange ==
+      initTextRange(cafe, greek + "κόσμος".runeLen - cafe)
+
   test "text view mouse drag selects text from the mouse down anchor":
     let textView = newTextView("abcdef", frame = rect(0, 0, 240, 80))
 

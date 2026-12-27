@@ -1,4 +1,5 @@
 import std/unicode
+import unicodedb/properties
 
 from figdraw/common/fonttypes import
   Utf8Runes, initUtf8Runes, len, `[]`, utf8RunesFromText
@@ -21,6 +22,12 @@ func isWordRune*(rune: Rune): bool =
   let code = rune.int
   (code >= int('a') and code <= int('z')) or (code >= int('A') and code <= int('Z')) or
     (code >= int('0') and code <= int('9')) or code == int('_')
+
+func isSelectionWordRune*(rune: Rune): bool =
+  let code = rune.int
+  if code < 0 or code > 0x10ffff:
+    return false
+  rune == Rune('_') or rune.unicodeCategory in ctgL + ctgM + ctgN
 
 proc previousWordBoundary*(runes: Utf8Runes, index: int): int =
   result = runes.clampRuneIndex(index)
@@ -45,9 +52,9 @@ proc wordRangeAt*(runes: Utf8Runes, index: int): TextRange =
   if start == runes.len and start > 0:
     dec start
     stop = runes.len
-  while start > 0 and runes[start - 1].isWordRune:
+  while start > 0 and runes[start - 1].isSelectionWordRune:
     dec start
-  while stop < runes.len and runes[stop].isWordRune:
+  while stop < runes.len and runes[stop].isSelectionWordRune:
     inc stop
   initTextRange(start, stop - start)
 
@@ -96,7 +103,7 @@ proc wordRangeAt*(text: string, index: int): TextRange =
     scanningEnd = true
   for rune in text.runes:
     if position < start:
-      if rune.isWordRune:
+      if rune.isSelectionWordRune:
         if not inWord:
           wordStart = position
           inWord = true
@@ -106,7 +113,7 @@ proc wordRangeAt*(text: string, index: int): TextRange =
       if inWord:
         start = wordStart
     if position >= stop and scanningEnd:
-      if rune.isWordRune:
+      if rune.isSelectionWordRune:
         inc stop
       else:
         scanningEnd = false

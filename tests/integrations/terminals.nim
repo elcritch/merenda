@@ -1580,6 +1580,97 @@ suite "nimkit terminal views":
     check generalPasteboard().plainText().strip() == "alpha beta\nsecond line"
     check session.screen().plainText() == originalText
 
+  test "multi-click selects wrapped words and paragraphs without losing spaces":
+    let
+      session = newTerminalViewSession(columns = 8, rows = 5)
+      view = newTerminalView(session, frame = rect(0, 0, 180, 140))
+      window = newWindow("Terminal wrapped selection", frame = rect(0, 0, 180, 140))
+      word = "supercalifragilistic"
+      paragraph = "hi " & word & " tail"
+    defer:
+      view.close()
+      window.close()
+    session.processOutput(paragraph & "\r\nnext")
+    discard view.pollSettled()
+    window.setContentView(view)
+    for (row, column) in [(0, 5), (1, 2), (2, 2)]:
+      let point = view.terminalCellPoint(row, column)
+      check window.mouseDownAt(point, clickCount = 2)
+      check window.mouseUpAt(point, clickCount = 2)
+      check view.selectionText() == word
+      check window.mouseDownAt(point, clickCount = 3)
+      check window.mouseUpAt(point, clickCount = 3)
+      check view.selectionText() == paragraph
+
+    session.processOutput("\x1b[2J\x1b[Halpha b gamma and more\r\nnext")
+    discard view.pollSettled()
+    let point = view.terminalCellPoint(1, 2)
+    check window.mouseDownAt(point, clickCount = 3)
+    check window.mouseUpAt(point, clickCount = 3)
+    check view.selectionText() == "alpha b gamma and more"
+
+  test "multi-click selects a Unicode word across a wide-character wrap":
+    let
+      session = newTerminalViewSession(columns = 8, rows = 3)
+      view = newTerminalView(session, frame = rect(0, 0, 180, 100))
+      window = newWindow("Terminal Unicode selection", frame = rect(0, 0, 180, 100))
+      word = "1234567界cd"
+    defer:
+      view.close()
+      window.close()
+    session.processOutput(word)
+    discard view.pollSettled()
+    window.setContentView(view)
+    for (row, column) in [(0, 4), (1, 0), (1, 1), (1, 2)]:
+      let point = view.terminalCellPoint(row, column)
+      check window.mouseDownAt(point, clickCount = 2)
+      check window.mouseUpAt(point, clickCount = 2)
+      check view.selectionText() == word
+
+  test "multi-click drag extends by words or logical paragraphs":
+    let
+      session = newTerminalViewSession(columns = 8, rows = 4)
+      view = newTerminalView(session, frame = rect(0, 0, 180, 120))
+      window = newWindow("Terminal multi-click drag", frame = rect(0, 0, 180, 120))
+    defer:
+      view.close()
+      window.close()
+    session.processOutput("one two three\r\nlast line")
+    discard view.pollSettled()
+    window.setContentView(view)
+    let
+      one = view.terminalCellPoint(0, 1)
+      two = view.terminalCellPoint(0, 5)
+      three = view.terminalCellPoint(1, 2)
+      last = view.terminalCellPoint(2, 1)
+    check window.mouseDownAt(two, clickCount = 2)
+    check window.mouseDraggedAt(three)
+    check window.mouseUpAt(three)
+    check view.selectionText() == "two three"
+    check window.mouseDownAt(three, clickCount = 2)
+    check window.mouseDraggedAt(one)
+    check window.mouseUpAt(one)
+    check view.selectionText() == "one two three"
+    check window.mouseDownAt(two, clickCount = 3)
+    check window.mouseDraggedAt(last)
+    check window.mouseUpAt(last)
+    check view.selectionText() == "one two three\nlast line"
+
+  test "terminal selections keep full-width hard line breaks":
+    let
+      session = newTerminalViewSession(columns = 8, rows = 2)
+      view = newTerminalView(session, frame = rect(0, 0, 180, 70))
+    defer:
+      view.close()
+    session.processOutput("abcdefgh\r\nnext")
+    discard view.pollSettled()
+    view.selectTerminalRange(
+      TerminalSelection(
+        anchor: initTerminalPosition(0, 0), extent: initTerminalPosition(1, 4)
+      )
+    )
+    check view.selectionText() == "abcdefgh\nnext"
+
   test "single click focuses the terminal and clears selection without selecting a cell":
     let
       session = newTerminalViewSession(columns = 20, rows = 3)

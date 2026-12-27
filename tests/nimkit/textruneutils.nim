@@ -1,9 +1,15 @@
 import std/[random, unittest]
 
 import figdraw
-import merenda/nimkit/text/textruneutils
+import merenda/nimkit/text/[textruneutils, texttypes]
 
 suite "text rune boundary queries":
+  test "word ranges include Unicode letters, marks and digits":
+    let text = "cafe\u0301 κόσμος ١٢٣"
+    check text.wordRangeAt(2) == initTextRange(0, 5)
+    check text.wordRangeAt(8) == initTextRange(6, 6)
+    check text.wordRangeAt(14) == initTextRange(13, 3)
+
   test "streamed string queries match indexed Unicode and malformed input":
     var inputs = @[
       "", "alpha beta", "  one\t two  ", "café κόσμος 😀_x", "a\xF0z",

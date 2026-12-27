@@ -13,6 +13,7 @@ import ./terminaltrace
 import ../../foundation/mainthreadwork
 import ../responder/responders
 from ../text/textviews import isInsertableText
+from ../text/textruneutils import isSelectionWordRune
 import ../text/monotextviews
 import ../themes/contentthemepalettes
 import ../view/views
@@ -26,6 +27,11 @@ const TerminalFrameInterval = initDuration(milliseconds = 8)
 type
   TerminalSelection* = object
     anchor*, extent*: TerminexPosition
+
+  TerminalMouseSelection = enum
+    tmsCell
+    tmsWord
+    tmsParagraph
 
   TerminalLinkSpan = object
     row, firstColumn, lastColumn: int
@@ -48,6 +54,8 @@ type
     xPalette: TerminalPalette
     xSelection: TerminalSelection
     xSelectionOrigin: TerminexPosition
+    xMouseSelectionAnchor: TerminalSelection
+    xMouseSelection: TerminalMouseSelection
     xHasSelection: bool
     xSearchSelection: bool
     xSelecting: bool
@@ -448,9 +456,6 @@ proc pasteText*(view: TerminalView, text: string): bool {.discardable.} =
   let input = terminput.terminalPasteInput(text, view.xSession.screenInfo().modes)
   view.sendInput(input)
 
-func endsAtRightMargin(line: TerminexLine): bool =
-  line.len > 0 and (line[^1].text.len > 0 or line[^1].continuation)
-
 proc selectionText*(view: TerminalView): string =
   if not view.xHasSelection:
     return
@@ -459,14 +464,20 @@ proc selectionText*(view: TerminalView): string =
     totalLineCount = view.xSession.screenInfo().totalLineCount
   var
     selectedLineCount = 0
-    previousLineEndedAtRightMargin = false
+    previousLineWrapped = false
   for row in bounds.first.row .. bounds.last.row:
     if row < 0 or row >= totalLineCount:
       continue
     let
       line = view.xSession.lineAtAbsolute(row)
       firstColumn = if row == bounds.first.row: bounds.first.column else: 0
-      lastColumn = if row == bounds.last.row: bounds.last.column else: line.len
+      wrapWidth = view.xSession.lineWrapWidthAtAbsolute(row)
+      wraps = row < bounds.last.row and wrapWidth >= 0
+      lastColumn = (
+        if row == bounds.last.row: bounds.last.column
+        elif wraps: min(wrapWidth, line.len)
+        else: line.len
+      )
     var text = ""
     for column in clamp(firstColumn, 0, line.len) ..< clamp(lastColumn, 0, line.len):
       if not line[column].continuation:
@@ -474,12 +485,13 @@ proc selectionText*(view: TerminalView): string =
           text.add line[column].text
         else:
           text.add ' '
-    text = text.strip(leading = false, trailing = true, chars = {' '})
-    if selectedLineCount > 0 and not previousLineEndedAtRightMargin:
+    if not wraps:
+      text = text.strip(leading = false, trailing = true, chars = {' '})
+    if selectedLineCount > 0 and not previousLineWrapped:
       result.add '\n'
     result.add text
     inc selectedLineCount
-    previousLineEndedAtRightMargin = line.endsAtRightMargin()
+    previousLineWrapped = wraps
 
 proc viewportOffset(view: TerminalView): int =
   int(ceil(view.xScrollPosition.float64))
@@ -986,37 +998,50 @@ proc absolutePosition(view: TerminalView, row, column: int): TerminexPosition =
     clamp(column, 0, info.columns),
   )
 
-func isWordCell(cell: TerminexCell): bool =
-  if cell.text.len == 0:
-    return false
-  for rune in cell.text.runes:
-    return rune.isAlpha() or rune.int in ord('0') .. ord('9') or rune == Rune('_')
-
-proc selectWord(view: TerminalView, position: TerminexPosition) =
-  let line = view.xSession.lineAtAbsolute(position.row)
-  if line.len == 0:
-    return
-  var
-    first = clamp(position.column, 0, line.high)
-    last = first + 1
-  let word = line[first].isWordCell()
-  while first > 0 and line[first - 1].isWordCell() == word:
+func isWordCell(cells: TerminexLine, index: int): bool =
+  var first = index
+  while first > 0 and cells[first].continuation:
     dec first
-  while last < line.len and line[last].isWordCell() == word:
-    inc last
-  view.xSelection = TerminalSelection(
-    anchor: initTerminalPosition(position.row, first),
-    extent: initTerminalPosition(position.row, last),
-  )
-  view.xHasSelection = true
+  for rune in cells[first].text.runes:
+    return rune.isSelectionWordRune
 
-proc selectLine(view: TerminalView, position: TerminexPosition) =
-  let line = view.xSession.lineAtAbsolute(position.row)
+proc selectWord(view: TerminalView, position: TerminexPosition): bool =
+  let row = view.xSession.lineAtAbsolute(position.row)
+  if row.len == 0:
+    return false
+  let line = view.linkLine(position.row, clamp(position.column, 0, row.high), false)
+  if line.hovered < 0:
+    return false
+  var
+    first = line.hovered
+    last = first + 1
+  let word = line.cells.isWordCell(first)
+  while first > 0 and line.cells.isWordCell(first - 1) == word:
+    dec first
+  while last < line.cells.len and line.cells.isWordCell(last) == word:
+    inc last
+  let finalCell = line.positions[last - 1]
   view.xSelection = TerminalSelection(
-    anchor: initTerminalPosition(position.row, 0),
-    extent: initTerminalPosition(position.row, line.len),
+    anchor: line.positions[first],
+    extent: initTerminalPosition(finalCell.row, finalCell.column + 1),
   )
   view.xHasSelection = true
+  true
+
+proc selectParagraph(view: TerminalView, position: TerminexPosition): bool =
+  let row = view.xSession.lineAtAbsolute(position.row)
+  if row.len == 0:
+    return false
+  let line = view.linkLine(position.row, clamp(position.column, 0, row.high), false)
+  if line.positions.len == 0:
+    return false
+  let finalCell = line.positions[^1]
+  view.xSelection = TerminalSelection(
+    anchor: line.positions[0],
+    extent: initTerminalPosition(finalCell.row, finalCell.column + 1),
+  )
+  view.xHasSelection = true
+  true
 
 proc handleLocalMouse(view: TerminalView, event: MonoTextRawEvent): bool =
   let mouse = event.mouseEvent
@@ -1038,12 +1063,15 @@ proc handleLocalMouse(view: TerminalView, event: MonoTextRawEvent): bool =
           emit view.terminalHyperlinkWasActivated(link.target)
         return true
     if mouse.clickCount >= 3:
-      view.selectLine(position)
-      view.xSelecting = false
+      view.xMouseSelection = tmsParagraph
+      view.xSelecting = view.selectParagraph(position)
+      view.xMouseSelectionAnchor = view.xSelection
     elif mouse.clickCount == 2:
-      view.selectWord(position)
-      view.xSelecting = false
+      view.xMouseSelection = tmsWord
+      view.xSelecting = view.selectWord(position)
+      view.xMouseSelectionAnchor = view.xSelection
     else:
+      view.xMouseSelection = tmsCell
       view.xSelectionOrigin = position
       view.xSelection = TerminalSelection(
         anchor: position,
@@ -1058,18 +1086,38 @@ proc handleLocalMouse(view: TerminalView, event: MonoTextRawEvent): bool =
     if mouse.button != mbPrimary or not view.xSelecting:
       return false
     let position = view.absolutePosition(event.row, event.column)
-    if position.positionLess(view.xSelectionOrigin):
-      view.xSelection = TerminalSelection(
-        anchor: initTerminalPosition(
-          view.xSelectionOrigin.row, view.xSelectionOrigin.column + 1
-        ),
-        extent: position,
-      )
+    if view.xMouseSelection == tmsCell:
+      if position.positionLess(view.xSelectionOrigin):
+        view.xSelection = TerminalSelection(
+          anchor: initTerminalPosition(
+            view.xSelectionOrigin.row, view.xSelectionOrigin.column + 1
+          ),
+          extent: position,
+        )
+      else:
+        view.xSelection = TerminalSelection(
+          anchor: view.xSelectionOrigin,
+          extent: initTerminalPosition(position.row, position.column + 1),
+        )
     else:
-      view.xSelection = TerminalSelection(
-        anchor: view.xSelectionOrigin,
-        extent: initTerminalPosition(position.row, position.column + 1),
-      )
+      let selected =
+        if view.xMouseSelection == tmsWord:
+          view.selectWord(position)
+        else:
+          view.selectParagraph(position)
+      if not selected:
+        return false
+      let
+        anchor = view.xMouseSelectionAnchor.orderedSelection()
+        target = view.xSelection.orderedSelection()
+      if target.first.positionLess(anchor.first):
+        view.xSelection = TerminalSelection(anchor: anchor.last, extent: target.first)
+      else:
+        view.xSelection = TerminalSelection(
+          anchor: anchor.first,
+          extent:
+            (if anchor.last.positionLess(target.last): target.last else: anchor.last),
+        )
     view.xHasSelection = true
     view.xLastGeneration = high(uint64)
     view.syncTerminalScreen()

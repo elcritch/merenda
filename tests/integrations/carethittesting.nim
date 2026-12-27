@@ -6,7 +6,8 @@ import merenda/nimkit
 template clickCaret(window: Window, view: TextView, point: Point, expected: int) =
   checkpoint "click=" & $point & ", expected caret=" & $expected
   let windowPoint = view.pointToWindow(point)
-  check window.clickAt(windowPoint)
+  check window.mouseDownAt(windowPoint, clickCount = 1)
+  check window.mouseUpAt(windowPoint, clickCount = 1)
   check window.firstResponder() == Responder(view)
   check view.selectedRange == initTextRange(expected, 0)
 
@@ -32,7 +33,8 @@ suite "caret click integration":
         glyph.origin.x + glyph.size.width / 2, glyph.origin.y + glyph.size.height / 2
       )
     check editor.characterIndexForPoint(glyphCenter) == 3
-    check window.clickAt(glyphCenter)
+    check window.mouseDownAt(glyphCenter, clickCount = 1)
+    check window.mouseUpAt(glyphCenter, clickCount = 1)
     check field.selectedRange == initTextRange(3, 0)
     for index, x in [
       first.origin.x, center - 0.25'f32, center, center + 0.25'f32, second.origin.x

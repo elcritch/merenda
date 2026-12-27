@@ -219,6 +219,8 @@ type
     xHasGroupedUndo: bool
     xApplyingUndo: bool
     xSelectingWithMouse: bool
+    xMouseSelectionGranularity: TextSelectionGranularity
+    xMouseSelectionAnchorRange: TextRange
     xDraggingSession: DraggingSession
 
 const
@@ -3369,20 +3371,40 @@ protocol DefaultTextViewDrawing of ViewDrawingProtocol:
 protocol DefaultTextViewMouseEvents of ResponderEventProtocol:
   method mouseDown(textView: TextView, event: MouseEvent): bool =
     if event.button == mbPrimary and (textView.editable or textView.selectable):
-      if textView.clickTextAtPoint(event.location):
+      if event.clickCount < 2 and textView.clickTextAtPoint(event.location):
         return true
       textView.xSelectingWithMouse = true
       let index = textView.textIndexAtPoint(event.location)
-      if textView.xSelectionGranularity == tsgCharacter:
+      textView.xMouseSelectionGranularity = (
+        if event.clickCount >= 3: tsgParagraph
+        elif event.clickCount == 2: tsgWord
+        else: textView.xSelectionGranularity
+      )
+      if textView.xMouseSelectionGranularity == tsgCharacter:
         textView.setCursor(index)
       else:
-        textView.selectRange(index, textView.xSelectionGranularity)
+        textView.selectRange(index, textView.xMouseSelectionGranularity)
+      textView.xMouseSelectionAnchorRange = textView.selectedRange()
       return true
 
   method mouseDragged(textView: TextView, event: MouseEvent): bool =
     if event.button == mbPrimary and textView.xSelectingWithMouse and
         (textView.editable or textView.selectable):
-      textView.setCursor(textView.textIndexAtPoint(event.location), extending = true)
+      let index = textView.textIndexAtPoint(event.location)
+      if textView.xMouseSelectionGranularity == tsgCharacter:
+        textView.setCursor(index, extending = true)
+      else:
+        let
+          anchor = textView.xMouseSelectionAnchorRange
+          selected = textView.selectionRangeForGranularity(
+            index, textView.xMouseSelectionGranularity
+          )
+        if index < int(anchor.location):
+          textView.xSelectionAnchor = anchor.maxIndex
+          textView.setCursor(int(selected.location), extending = true)
+        else:
+          textView.xSelectionAnchor = int(anchor.location)
+          textView.setCursor(max(anchor.maxIndex, selected.maxIndex), extending = true)
       return true
 
   method mouseUp(textView: TextView, event: MouseEvent): bool =
