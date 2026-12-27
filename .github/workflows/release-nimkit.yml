@@ -10,7 +10,6 @@ on:
       - .github/scripts/package-nimkit.sh
       - .github/scripts/test-relocated-nimkit.py
       - .github/scripts/setup-windows-nimkit.sh
-      - .github/scripts/setup-macos-openssl.sh
       - .github/scripts/setup-freebsd-nim.sh
       - merenda.nimble
       - src/merenda/build/dynlib.nim
@@ -92,10 +91,8 @@ jobs:
           if [[ "${{ matrix.platform }}" == macos ]]; then
             arch="${{ matrix.arch }}"
             [[ "$arch" == amd64 ]] && arch=x86_64
-            prefix="$RUNNER_TEMP/nimkit-openssl-$arch"
-            bash .github/scripts/setup-macos-openssl.sh "$arch" "$prefix"
-            export MERENDA_NIMKIT_STATIC_OPENSSL=1
-            echo "MERENDA_NIMKIT_OPENSSL_LICENSE=$prefix/LICENSE.txt" >> "$GITHUB_ENV"
+            # Load the LibreSSL that macOS ships instead of bundling OpenSSL.
+            flags+=(-d:chronosSystemLibreSSL)
           fi
           if [[ "${{ matrix.platform }}" == windows ]]; then
             # Keep the project and compiler on Wine's Z: drive: Nim IC's
@@ -104,14 +101,10 @@ jobs:
             ln -s "$GITHUB_WORKSPACE" /tmp/m
             /usr/lib/wine/wine64 cmd.exe /c 'Z: && cd \tmp\m && nim.exe --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo buildDynlib'
           elif [[ "${{ matrix.platform }}" == macos && "${{ matrix.arch }}" == arm64 && "$(uname -m)" == x86_64 ]]; then
-            host_prefix="$RUNNER_TEMP/nimkit-openssl-x86_64"
-            bash .github/scripts/setup-macos-openssl.sh x86_64 "$host_prefix"
-            nim "${flags[@]}" "-d:sigilsOpenSSLPrefix=$host_prefix" buildDynlib
+            nim "${flags[@]}" buildDynlib
             cp build/libmerenda_nimkit.dylib "$RUNNER_TEMP/nimkit-layout.dylib"
             MERENDA_MACOS_ARCH=arm64 MERENDA_LAYOUT_LIBRARY="$RUNNER_TEMP/nimkit-layout.dylib" \
-              nim "${flags[@]}" "-d:sigilsOpenSSLPrefix=$prefix" buildDynlib
-          elif [[ "${{ matrix.platform }}" == macos ]]; then
-            nim "${flags[@]}" "-d:sigilsOpenSSLPrefix=$prefix" buildDynlib
+              nim "${flags[@]}" buildDynlib
           else
             nim "${flags[@]}" buildDynlib
           fi

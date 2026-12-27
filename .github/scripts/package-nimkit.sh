@@ -39,11 +39,12 @@ if [[ $platform == macos ]]; then
   if xcrun otool -L "$binary" | awk '
     NR > 1 && $1 ~ /\/lib(ssl|crypto)([.][0-9]+)*[.]dylib$/ { found = 1 }
     END { exit !found }'; then
-    echo "The macOS NimKit release must link OpenSSL statically." >&2
+    echo "The macOS NimKit release must not link an OpenSSL installation." >&2
     exit 1
   fi
-  if [[ -n ${MERENDA_NIMKIT_OPENSSL_LICENSE:-} ]]; then
-    cp "$MERENDA_NIMKIT_OPENSSL_LICENSE" "$stage/LICENSE.OpenSSL"
+  if ! grep -aFq /usr/lib/libssl.48.dylib "$binary"; then
+    echo "The macOS NimKit release must load the system LibreSSL." >&2
+    exit 1
   fi
   dsym="$symbols/$library.dSYM"
   xcrun dsymutil "$binary" -o "$dsym"

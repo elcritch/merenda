@@ -18,6 +18,8 @@ proc addDownloadFlags(args: var seq[string]) =
     args.add "-d:features.merenda.chronos"
   when openSslPrefix.len > 0:
     args.add "-d:sigilsOpenSSLPrefix=" & openSslPrefix
+  when defined(chronosSystemLibreSSL):
+    args.add "-d:chronosSystemLibreSSL"
   when defined(ssl):
     args.add "-d:ssl"
   when urlAssetBackend.len > 0:
@@ -163,7 +165,8 @@ when isMainModule:
       "-static", "-lstdc++", "-lwinpthread", "-lpsapi", "-lws2_32", "-luser32",
       "-lgdi32", "-lshell32", "-lole32", "-limm32",
     ]
-  when not defined(windows) and
+  # Chronos loads the system LibreSSL at runtime, so it needs no linker flags.
+  when not defined(windows) and not defined(chronosSystemLibreSSL) and
       (defined(features.merenda.chronos) or defined(features.merenda.terminal)):
     let prefix =
       when openSslPrefix.len > 0:
@@ -172,16 +175,9 @@ when isMainModule:
         gorgeEx("brew --prefix openssl@3").output.strip()
       else:
         ""
-    if defined(macosx) and getEnv("MERENDA_NIMKIT_STATIC_OPENSSL") == "1":
-      for name in ["libssl.a", "libcrypto.a"]:
-        let archive = prefix / "lib" / name
-        if not fileExists(archive):
-          quit "Missing static OpenSSL archive: " & archive
-        config.linkerArgs.add archive
-    else:
-      if prefix.len > 0:
-        config.linkerArgs.add "-L" & (prefix / "lib")
-      config.linkerArgs.add ["-lssl", "-lcrypto"]
+    if prefix.len > 0:
+      config.linkerArgs.add "-L" & (prefix / "lib")
+    config.linkerArgs.add ["-lssl", "-lcrypto"]
   config.libraryNameStrdefine = true
   # -d:merenda.bindingsOnly regenerates bindings for an existing library.
   when not defined(merenda.bindingsOnly):
