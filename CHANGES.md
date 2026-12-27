@@ -2,6 +2,7 @@
 
 ## 0.40.2
 
+- Terminal links and compiler diagnostics remain clickable across soft wraps.
 - On macOS, Control-A and Control-E move to the beginning and end of the
   logical line in multiline text, including across wrapped lines.
 - Chronos-backed builds use the `dev-openssl` Chronos fork and OpenSSL 3 for
