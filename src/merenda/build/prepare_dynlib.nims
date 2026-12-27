@@ -27,6 +27,7 @@ const
   releaseUrl =
     "https://github.com/elcritch/merenda/releases/download/v" & packageVersion & "/"
   urlBackend {.strdefine: "merendaUrlAssetBackend".} = ""
+  openSslPrefix {.strdefine: "sigilsOpenSSLPrefix".} = ""
   targetPlatform {.strdefine: "merendaTargetPlatform".} = archivePlatform
   targetArch {.strdefine: "merendaTargetArch".} = archiveArch
 
@@ -38,7 +39,7 @@ proc command(args: openArray[string]): tuple[output: string, exitCode: int] =
 
 proc tryDownload(): bool =
   when defined(merenda.devControl) or defined(merenda.softwareRenderer) or defined(ssl) or
-      urlBackend.len > 0:
+      openSslPrefix.len > 0 or urlBackend.len > 0:
     return false
   if archivePlatform.len == 0 or archiveArch.len == 0:
     return false

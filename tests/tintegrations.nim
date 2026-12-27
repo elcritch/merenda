@@ -16,6 +16,7 @@ import integrations/nativewindowlifecycle
 import integrations/nativewindowrepaint
 import integrations/nativewindowscale
 import integrations/urlassets
+import integrations/chronosopenssl
 import integrations/terminalwatch
 import integrations/terminals
 import integrations/devcontrol

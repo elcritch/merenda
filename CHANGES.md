@@ -2,6 +2,8 @@
 
 ## 0.40.2
 
+- Chronos-backed builds use the `dev-openssl` Chronos fork and OpenSSL 3 for
+  TLS. OpenSSL headers and libraries are required when building them.
 - `nim buildDynlib` uses Nim's incremental compiler by default on Nim 2.4.4
   and later. Pass `-d:merenda.nimkitBackend=c` to use the normal C backend.
 - In Fixpoint, the right arrow opens the selected story, and unread stories

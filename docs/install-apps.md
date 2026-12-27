@@ -38,7 +38,9 @@ controls where the command symlink goes.
 The app tasks require Nim 2.4.4 or later and your platform's native build tools.
 Fixpoint and Yoggy share one NimKit build and the generated bindings in
 `build/libmerenda_nimkit_bindings/`. You need `nifler`, `nifmake`, the compiler
-sources and, when installing dependencies, Atlas 0.16.1 or later.
+sources and, when installing dependencies, Atlas 0.16.1 or later. Chronos uses
+OpenSSL 3, including its headers at build time and shared libraries at runtime.
+On macOS, install Homebrew `openssl@3` before building.
 
 `nim build_apps fixpoint --skip-atlas` reuses the library and bindings. It builds
 them if they are missing or NimKit sources changed. Run `nim buildDynlib` to refresh them

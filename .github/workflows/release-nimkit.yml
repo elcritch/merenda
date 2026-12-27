@@ -57,7 +57,7 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev \
             libx11-xcb-dev libxcb1-dev libxcursor-dev libxkbcommon-dev libxrender-dev \
             libwayland-dev libwayland-egl-backend-dev libgl-dev libgles-dev libegl-dev
 
@@ -142,7 +142,7 @@ jobs:
             pkg update -f
             pkg install -y binutils bash curl file fontconfig git libX11 libXcursor \
               libXext libXinerama libXrender libbacktrace libxcb libxkbcommon \
-              libglvnd mesa-libs nim pkgconf vulkan-headers vulkan-loader wayland xorgproto
+              libglvnd mesa-libs nim openssl pkgconf vulkan-headers vulkan-loader wayland xorgproto
           run: |
             set -eu
             export PATH="/usr/local/nim/bin:/usr/local/bin:$HOME/.local/bin:$PATH"

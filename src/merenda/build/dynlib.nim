@@ -1,5 +1,5 @@
 ## NimScript entry point for Merenda projects and package manifests.
-import std/[compilesettings, os]
+import std/[compilesettings, os, strutils]
 
 const
   merendaSourceDir* = currentSourcePath.parentDir.parentDir
@@ -7,6 +7,7 @@ const
   nimkitDynlibDir* = merendaRoot / "build"
   nimkitBindingsDir* = nimkitDynlibDir / "libmerenda_nimkit_bindings"
   urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
+  openSslPrefix {.strdefine: "sigilsOpenSSLPrefix".} = ""
   # Binny's incremental backend requires Nim 2.4.4 or newer.
   nimkitBackend {.strdefine: "merenda.nimkitBackend".} =
     (when (NimMajor, NimMinor, NimPatch) >= (2, 4, 4): "ic" else: "c")
@@ -15,6 +16,8 @@ const
 proc addDownloadFlags(args: var seq[string]) =
   when defined(features.merenda.chronos):
     args.add "-d:features.merenda.chronos"
+  when openSslPrefix.len > 0:
+    args.add "-d:sigilsOpenSSLPrefix=" & openSslPrefix
   when defined(ssl):
     args.add "-d:ssl"
   when urlAssetBackend.len > 0:
@@ -75,7 +78,6 @@ when isMainModule:
     import std/json
 
   when defined(linux):
-    import std/strutils
     from figdraw/build/tasks import
       pkgConfigFlags, XorgDependencies, WaylandDependencies, AuxDependencies
 
@@ -161,6 +163,17 @@ when isMainModule:
       "-static", "-lstdc++", "-lwinpthread", "-lpsapi", "-lws2_32", "-luser32",
       "-lgdi32", "-lshell32", "-lole32", "-limm32",
     ]
+  when defined(features.merenda.chronos) or defined(features.merenda.terminal):
+    let prefix =
+      when openSslPrefix.len > 0:
+        openSslPrefix
+      elif defined(macosx):
+        gorgeEx("brew --prefix openssl@3").output.strip()
+      else:
+        ""
+    if prefix.len > 0:
+      config.linkerArgs.add "-L" & (prefix / "lib")
+    config.linkerArgs.add ["-lssl", "-lcrypto"]
   config.libraryNameStrdefine = true
   # -d:merenda.bindingsOnly regenerates bindings for an existing library.
   when not defined(merenda.bindingsOnly):

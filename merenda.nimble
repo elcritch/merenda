@@ -44,11 +44,11 @@ feature "windowsCrossBuild":
   requires "winim >= 3.9.4"
 
 feature "chronos":
-  requires "gh:status-im/nim-chronos >= 4.4.0"
+  requires "gh:elcritch/nim-chronos#dev-openssl"
 
 feature "terminal":
   # Terminex's threaded sessions use Chronos.
-  requires "gh:status-im/nim-chronos >= 4.2.0"
+  requires "gh:elcritch/nim-chronos#dev-openssl"
 
 feature "mermaid":
   requires "gh:ghazalialshafi/nimaid#bd5d7cbccae487b2bda3aed7a9095ba609718654"
