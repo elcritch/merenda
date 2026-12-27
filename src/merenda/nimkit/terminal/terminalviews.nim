@@ -642,22 +642,40 @@ proc terminalLink(
 proc terminalDiagnosticLink(
     line: TerminalLinkLine, workingDirectory: string
 ): TerminalLink =
-  let column = line.hovered
-  for closing in column ..< line.cells.len:
+  # A filename can contain spaces, so several starts may precede the same
+  # location suffix. Bound synchronous filesystem probes on the pointer path.
+  const
+    MaxDiagnosticCells = 4096
+    MaxDiagnosticCandidates = 64
+  let
+    column = line.hovered
+    stop = min(line.cells.len, column + MaxDiagnosticCells)
+  var candidates = 0
+  for closing in column ..< stop:
     if line.cells[closing].text == ")":
+      let earliest = max(0, closing + 1 - MaxDiagnosticCells)
       var opening = closing - 1
-      while opening >= 0 and line.cells[opening].text.len == 1 and
+      while opening >= earliest and line.cells[opening].text.len == 1 and
           line.cells[opening].text[0] in {'0' .. '9', ',', ' ', '\t', '-', '+'}:
         dec opening
-      if opening > 0 and line.cells[opening].text == "(":
-        for first in 0 .. min(column, opening - 1):
-          if first == 0 or line.cells[first - 1].isTerminalLinkSeparator() or
-              line.cells[first - 1].text in ["(", "[", "{", "<", "\"", "'"]:
+      if opening > earliest and line.cells[opening].text == "(":
+        # Try nearby starts first and prefer the longest existing path for this
+        # suffix, as with filenames that contain spaces.
+        for first in countdown(min(column, opening - 1), earliest):
+          if not line.cells[first].isTerminalLinkSeparator() and (
+            first == 0 or line.cells[first - 1].isTerminalLinkSeparator() or
+            line.cells[first - 1].text in ["(", "[", "{", "<", "\"", "'"]
+          ):
             let
               target = line.cells.terminalLinkText(first, closing + 1)
               location = resolveTerminalFileLocation(target, workingDirectory)
             if location.isSome:
-              return line.terminalLink(first, closing + 1, target, location.get())
+              result = line.terminalLink(first, closing + 1, target, location.get())
+            inc candidates
+            if candidates == MaxDiagnosticCandidates:
+              return
+        if result.target.len > 0:
+          return
 
 proc terminalLinkAt(view: TerminalView, row, column: int): TerminalLink =
   if view.isNil or view.xSession.isNil:

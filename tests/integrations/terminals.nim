@@ -2434,6 +2434,19 @@ suite "nimkit terminal views":
     check spy.files.len ==
       previous + (first + colonTarget.len - 1) div columns - first div columns + 1
 
+    # A long run of missing diagnostics must not hide a nearby valid path.
+    let missing = repeat("missing.nim(1,1) ", 1000)
+    session.processOutput("\r\n" & missing & target)
+    discard view.pollSettled()
+    let
+      screen = session.screenInfo()
+      startRow = screen.cursor.position.row - (missing.len + target.len - 1) div columns
+      row = startRow + missing.len div columns
+      point = view.terminalCellPoint(row, missing.len mod columns)
+    check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
+    check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
+    check spy.files[^1] == TerminalFileLocation(path: path, line: 12, column: 4)
+
   test "terminal link matching does not join hard line breaks":
     const columns = 20
     let
