@@ -163,7 +163,8 @@ when isMainModule:
       "-static", "-lstdc++", "-lwinpthread", "-lpsapi", "-lws2_32", "-luser32",
       "-lgdi32", "-lshell32", "-lole32", "-limm32",
     ]
-  when defined(features.merenda.chronos) or defined(features.merenda.terminal):
+  when not defined(windows) and
+      (defined(features.merenda.chronos) or defined(features.merenda.terminal)):
     let prefix =
       when openSslPrefix.len > 0:
         openSslPrefix
