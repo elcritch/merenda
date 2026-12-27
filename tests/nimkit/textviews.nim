@@ -1,4 +1,4 @@
-import std/[random, sequtils, strutils, unittest]
+import std/[random, sequtils, strutils, unicode, unittest]
 
 from figdraw import len, `[]`, nkRectangle, flColor
 
@@ -1278,6 +1278,75 @@ suite "nimkit text views":
     check spy.selectors[^2] == "moveToBeginningOfDocument"
     check spy.selectors[^1] == "moveToEndOfDocument"
     check spy.handled[^2] and spy.handled[^1]
+
+  test "macOS control a and e cross wrapped lines but stop at hard breaks":
+    let
+      window = newWindow("Logical line movement", frame = rect(0, 0, 240, 400))
+      root = newView(frame = rect(0, 0, 240, 400))
+      line = "αβγ words ".repeat(12)
+      value = "top\n" & line & "\n\nlast\n"
+      first = "top\n".runeLen
+      last = first + line.runeLen
+      middle = first + 25
+      textView = newTextView(value, frame = rect(12, 12, 100, 360))
+
+    textView.textContainer = initTextContainer(
+      initSize(100, 360),
+      wraps = true,
+      widthTracksTextView = true,
+      heightTracksTextView = true,
+    )
+    root.addSubview(textView)
+    window.setContentView(root)
+    window.setKeyBindingProfile(kbpMacOS)
+    require window.makeFirstResponder(textView)
+
+    proc press(key: Key, modifiers: set[KeyModifier]) =
+      check window.dispatchKeyDown(
+        KeyEvent(key: key, keyCode: key.ord, modifiers: modifiers)
+      )
+
+    for gap in [false, true]:
+      if gap:
+        textView.textStorage = newTextGapStorage(value)
+      textView.selectedRange = initTextRange(middle, 0)
+      let manager = textView.layoutManager()
+      check manager.caretRect(first).origin.y < manager.caretRect(middle).origin.y
+      check manager.caretRect(middle).origin.y < manager.caretRect(last).origin.y
+
+      press(keyE, {kmControl})
+      check textView.selectedRange == initTextRange(last, 0)
+      press(keyA, {kmControl})
+      check textView.selectedRange == initTextRange(first, 0)
+
+      textView.selectedRange = initTextRange(middle, 0)
+      press(keyArrowRight, {kmCommand})
+      check textView.insertionPoint < last
+      check textView.insertionPoint > first
+      press(keyArrowLeft, {kmCommand})
+      check textView.insertionPoint > first
+
+      # An empty line and the empty paragraph after the final newline do not
+      # jump into the adjacent logical line.
+      textView.selectedRange = initTextRange(last + 1, 0)
+      press(keyA, {kmControl})
+      press(keyE, {kmControl})
+      check textView.selectedRange == initTextRange(last + 1, 0)
+      textView.selectedRange = initTextRange(value.runeLen, 0)
+      press(keyA, {kmControl})
+      press(keyE, {kmControl})
+      check textView.selectedRange == initTextRange(value.runeLen, 0)
+
+  test "logical line movement excludes CRLF and collapses a selection":
+    let textView = newTextView("first\r\nsecond\r\nthird")
+    textView.selectedRange = initTextRange(9, 2)
+    discard
+      textView.send(moveToEndOfParagraph(), ActionArgs(sender: DynamicAgent(textView)))
+    check textView.selectedRange == initTextRange(13, 0)
+    discard textView.send(
+      moveToBeginningOfParagraph(), ActionArgs(sender: DynamicAgent(textView))
+    )
+    check textView.selectedRange == initTextRange(7, 0)
 
   test "macOS control p and n move between visual lines":
     let

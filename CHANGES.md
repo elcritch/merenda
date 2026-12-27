@@ -2,6 +2,8 @@
 
 ## 0.40.2
 
+- On macOS, Control-A and Control-E move to the beginning and end of the
+  logical line in multiline text, including across wrapped lines.
 - Chronos-backed builds use the `dev-openssl` Chronos fork and OpenSSL 3 for
   TLS. OpenSSL headers and libraries are required when building them.
 - `nim buildDynlib` uses Nim's incremental compiler by default on Nim 2.4.4

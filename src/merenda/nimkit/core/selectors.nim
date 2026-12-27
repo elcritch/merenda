@@ -178,6 +178,8 @@ protocol TextEditingCommandProtocol:
   method moveWordForward*(args: ActionArgs) {.optional.}
   method moveToBeginningOfLine*(args: ActionArgs) {.optional.}
   method moveToEndOfLine*(args: ActionArgs) {.optional.}
+  method moveToBeginningOfParagraph*(args: ActionArgs) {.optional.}
+  method moveToEndOfParagraph*(args: ActionArgs) {.optional.}
   method moveToBeginningOfDocument*(args: ActionArgs) {.optional.}
   method moveToEndOfDocument*(args: ActionArgs) {.optional.}
   method moveLeftAndModifySelection*(args: ActionArgs) {.optional.}

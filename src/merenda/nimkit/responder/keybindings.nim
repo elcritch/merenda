@@ -464,8 +464,8 @@ proc bindDocumentEditing(table: var KeyBindingTable, modifiers: set[KeyModifier]
   table.bindKey(keyEnd, modifiers + {kmShift}, moveToEndOfDocumentAndModifySelection())
 
 proc bindMacOSEditing(table: var KeyBindingTable) =
-  table.bindKey(keyA, {kmControl}, moveToBeginningOfLine())
-  table.bindKey(keyE, {kmControl}, moveToEndOfLine())
+  table.bindKey(keyA, {kmControl}, moveToBeginningOfParagraph())
+  table.bindKey(keyE, {kmControl}, moveToEndOfParagraph())
   table.bindKey(keyB, {kmControl}, moveLeft())
   table.bindKey(keyF, {kmControl}, moveRight())
   table.bindKey(keyP, {kmControl}, moveUp())

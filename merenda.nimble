@@ -27,7 +27,7 @@ requires "libbacktrace"
 requires "zippy >= 0.10.20"
 requires "stylus == 0.1.5"
 # Builds the NimKit shared library and its Nim bindings.
-requires "gh:elcritch/binny >= 0.15.0"
+requires "gh:elcritch/binny >= 0.15.1"
 
 feature "dynlib":
   # The consumer enables the generated NimKit bindings through build/tasks.nims.

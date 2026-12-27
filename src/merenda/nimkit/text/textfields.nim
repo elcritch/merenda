@@ -898,6 +898,12 @@ protocol DefaultTextFieldCommands of TextEditingCommandProtocol:
     if textField.isEditable() or textField.isSelectable():
       textField.setCursor(textField.runeCount)
 
+  method moveToBeginningOfParagraph(textField: TextField, args: ActionArgs) =
+    textField.moveToBeginningOfLine(args)
+
+  method moveToEndOfParagraph(textField: TextField, args: ActionArgs) =
+    textField.moveToEndOfLine(args)
+
   method moveToBeginningOfDocument(textField: TextField, args: ActionArgs) =
     textField.moveToBeginningOfLine(args)
 

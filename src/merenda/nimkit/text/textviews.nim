@@ -278,6 +278,8 @@ proc moveWordLeftText*(textView: TextView, extending = false)
 proc moveWordRightText*(textView: TextView, extending = false)
 proc moveToBeginningOfLineText*(textView: TextView, extending = false)
 proc moveToEndOfLineText*(textView: TextView, extending = false)
+proc moveToBeginningOfParagraphText*(textView: TextView)
+proc moveToEndOfParagraphText*(textView: TextView)
 proc moveToBeginningOfDocumentText*(textView: TextView, extending = false)
 proc moveToEndOfDocumentText*(textView: TextView, extending = false)
 proc attributedSubstringForRange*(
@@ -2686,6 +2688,27 @@ proc moveToEndOfLineText*(textView: TextView, extending = false) =
     return
   textView.setCursor(textView.currentVisualLineBounds().last, extending)
 
+proc currentParagraphBounds(textView: TextView): tuple[first, last: int] =
+  let
+    storage = textView.xTextStorage
+    paragraph =
+      storage.paragraphRangeForRange(initTextRange(textView.xInsertionPoint, 0))
+  result = (first: int(paragraph.location), last: paragraph.maxIndex)
+  if result.last > result.first and
+      storage.substring(initTextRange(result.last - 1, 1)) == "\n":
+    dec result.last
+    if result.last > result.first and
+        storage.substring(initTextRange(result.last - 1, 1)) == "\r":
+      dec result.last
+
+proc moveToBeginningOfParagraphText*(textView: TextView) =
+  if textView.editable or textView.selectable:
+    textView.setCursor(textView.currentParagraphBounds().first)
+
+proc moveToEndOfParagraphText*(textView: TextView) =
+  if textView.editable or textView.selectable:
+    textView.setCursor(textView.currentParagraphBounds().last)
+
 proc moveToBeginningOfDocumentText*(textView: TextView, extending = false) =
   if (not textView.editable and not textView.selectable):
     return
@@ -3279,13 +3302,13 @@ proc validateTextCommand*(textView: TextView, action: ActionSelector): bool =
     textView.editable or textView.isFieldEditor
   of "selectText", "selectAll", "moveLeft", "moveRight", "moveUp", "moveDown",
       "moveWordLeft", "moveWordRight", "moveWordBackward", "moveWordForward",
-      "moveToBeginningOfLine", "moveToEndOfLine", "moveToBeginningOfDocument",
-      "moveToEndOfDocument", "moveLeftAndModifySelection",
-      "moveRightAndModifySelection", "moveUpAndModifySelection",
-      "moveDownAndModifySelection", "moveWordLeftAndModifySelection",
-      "moveWordRightAndModifySelection", "moveWordBackwardAndModifySelection",
-      "moveWordForwardAndModifySelection", "moveToBeginningOfLineAndModifySelection",
-      "moveToEndOfLineAndModifySelection",
+      "moveToBeginningOfLine", "moveToEndOfLine", "moveToBeginningOfParagraph",
+      "moveToEndOfParagraph", "moveToBeginningOfDocument", "moveToEndOfDocument",
+      "moveLeftAndModifySelection", "moveRightAndModifySelection",
+      "moveUpAndModifySelection", "moveDownAndModifySelection",
+      "moveWordLeftAndModifySelection", "moveWordRightAndModifySelection",
+      "moveWordBackwardAndModifySelection", "moveWordForwardAndModifySelection",
+      "moveToBeginningOfLineAndModifySelection", "moveToEndOfLineAndModifySelection",
       "moveToBeginningOfDocumentAndModifySelection",
       "moveToEndOfDocumentAndModifySelection":
     textView.editable or textView.selectable
@@ -3566,6 +3589,12 @@ protocol DefaultTextViewCommands of TextEditingCommandProtocol:
 
   method moveToEndOfLine(textView: TextView, args: ActionArgs) =
     textView.moveToEndOfLineText()
+
+  method moveToBeginningOfParagraph(textView: TextView, args: ActionArgs) =
+    textView.moveToBeginningOfParagraphText()
+
+  method moveToEndOfParagraph(textView: TextView, args: ActionArgs) =
+    textView.moveToEndOfParagraphText()
 
   method moveToBeginningOfDocument(textView: TextView, args: ActionArgs) =
     textView.moveToBeginningOfDocumentText()

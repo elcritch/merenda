@@ -1000,6 +1000,25 @@ suite "nimkit text fields":
     check field.stringValue == "one two "
     check field.selectedRange == initTextRange(8, 0)
 
+  test "macOS control a and e move within the shared single-line field editor":
+    let
+      window = newWindow("Field control movement", frame = rect(0, 0, 240, 120))
+      root = newView(frame = rect(0, 0, 240, 120))
+      field = newTextField("one two three", frame = rect(10, 10, 180, 24))
+    window.setKeyBindingProfile(kbpMacOS)
+    root.addSubview(field)
+    window.setContentView(root)
+    require window.makeFirstResponder(field)
+    field.selectedRange = initTextRange(5, 0)
+    check window.dispatchKeyDown(
+      KeyEvent(key: keyE, keyCode: keyE.ord, modifiers: {kmControl})
+    )
+    check field.selectedRange == initTextRange(13, 0)
+    check window.dispatchKeyDown(
+      KeyEvent(key: keyA, keyCode: keyA.ord, modifiers: {kmControl})
+    )
+    check field.selectedRange == initTextRange(0, 0)
+
   test "windows profile uses control arrows for word movement":
     let
       window = newWindow("Text windows word commands", frame = rect(0, 0, 240, 120))
