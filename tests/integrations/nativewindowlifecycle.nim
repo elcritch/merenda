@@ -6,6 +6,7 @@ import figdraw/windowing/siwinshim
 import merenda/config
 import merenda/nimkit
 import merenda/nimkit/app/windows as nimkitWindows
+import merenda/nimkit/core/events as kitEvents
 
 type NativeWindowDelegateSpy = ref object of Responder
   events: seq[string]
@@ -57,6 +58,46 @@ suite "NimKit native window lifecycle":
     check window.effectivePopupPresentation() == ppWindow
     window.setPopupPresentation(ppInline)
     check window.effectivePopupPresentation() == ppInline
+
+  test "native popup submenu cascades are not clamped to the root popup":
+    let
+      window = newWindow("Native nested menus", frame = rect(80, 80, 500, 300))
+      root = newView(frame = rect(0, 0, 500, 300))
+      menu = newMenu("Root")
+      firstMenu = newMenu("First")
+      secondMenu = newMenu("Second")
+      first = newMenuItem("First")
+      second = newMenuItem("Second")
+      button = newPopupMenuButton("Root", menu, rect(10, 10, 120, 24))
+    defer:
+      window.close()
+    discard secondMenu.add(newMenuItem("Leaf"))
+    second.submenu = secondMenu
+    discard firstMenu.add(second)
+    first.submenu = firstMenu
+    discard menu.add(first)
+    button.popupPresentation = ppWindow
+    root.addSubview(button)
+    window.setContentView(root)
+    window.makeKeyAndOrderFront()
+    window.ensureNativeWindow()
+    require window.nativeReady
+    require window.supportsNativePopupWindows()
+    button.openPopup()
+    let popupWindow = window.transientWindow()
+    require not popupWindow.isNil
+    require popupWindow.contentView() of PopupListView
+    let parentList = PopupListView(popupWindow.contentView())
+    require window.dispatchKeyDown(kitEvents.KeyEvent(key: keyArrowRight))
+    require parentList.subviews().len > 0
+    require parentList.subviews()[^1] of PopupListView
+    let child = PopupListView(parentList.subviews()[^1])
+    check child.frame().minX >= parentList.bounds().maxX - 2
+    require window.dispatchKeyDown(kitEvents.KeyEvent(key: keyArrowRight))
+    require child.subviews().len > 0
+    require child.subviews()[^1] of PopupListView
+    let grandchild = PopupListView(child.subviews()[^1])
+    check grandchild.frame().minX >= child.bounds().maxX - 2
 
   test "replacing a native popup keeps the replacement open and reusable":
     let

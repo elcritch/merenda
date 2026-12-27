@@ -36,6 +36,16 @@ done | LC_ALL=C sort > "$stage/dependency-revisions"
 
 binary="$stage/$library"
 if [[ $platform == macos ]]; then
+  if xcrun otool -L "$binary" | awk '
+    NR > 1 && $1 ~ /\/lib(ssl|crypto)([.][0-9]+)*[.]dylib$/ { found = 1 }
+    END { exit !found }'; then
+    echo "The macOS NimKit release must not link an OpenSSL installation." >&2
+    exit 1
+  fi
+  if ! grep -aFq /usr/lib/libssl.48.dylib "$binary"; then
+    echo "The macOS NimKit release must load the system LibreSSL." >&2
+    exit 1
+  fi
   dsym="$symbols/$library.dSYM"
   xcrun dsymutil "$binary" -o "$dsym"
   if ! xcrun otool -l "$dsym/Contents/Resources/DWARF/$library" |

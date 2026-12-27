@@ -13,6 +13,7 @@ import ./terminaltrace
 import ../../foundation/mainthreadwork
 import ../responder/responders
 from ../text/textviews import isInsertableText
+from ../text/textruneutils import isSelectionWordRune
 import ../text/monotextviews
 import ../themes/contentthemepalettes
 import ../view/views
@@ -27,10 +28,23 @@ type
   TerminalSelection* = object
     anchor*, extent*: TerminexPosition
 
+  TerminalMouseSelection = enum
+    tmsCell
+    tmsWord
+    tmsParagraph
+
+  TerminalLinkSpan = object
+    row, firstColumn, lastColumn: int
+
   TerminalLink = object
     target: string
     fileLocation: TerminalFileLocation
-    row, firstColumn, lastColumn: int
+    spans: seq[TerminalLinkSpan]
+
+  TerminalLinkLine = object
+    cells: TerminexLine
+    positions: seq[TerminexPosition]
+    hovered: int
 
   TerminalView* = ref object of MonoTextView
     ## An externally driven session feeds processOutput and owns its grid size.
@@ -40,6 +54,8 @@ type
     xPalette: TerminalPalette
     xSelection: TerminalSelection
     xSelectionOrigin: TerminexPosition
+    xMouseSelectionAnchor: TerminalSelection
+    xMouseSelection: TerminalMouseSelection
     xHasSelection: bool
     xSearchSelection: bool
     xSelecting: bool
@@ -440,9 +456,6 @@ proc pasteText*(view: TerminalView, text: string): bool {.discardable.} =
   let input = terminput.terminalPasteInput(text, view.xSession.screenInfo().modes)
   view.sendInput(input)
 
-func endsAtRightMargin(line: TerminexLine): bool =
-  line.len > 0 and (line[^1].text.len > 0 or line[^1].continuation)
-
 proc selectionText*(view: TerminalView): string =
   if not view.xHasSelection:
     return
@@ -451,14 +464,20 @@ proc selectionText*(view: TerminalView): string =
     totalLineCount = view.xSession.screenInfo().totalLineCount
   var
     selectedLineCount = 0
-    previousLineEndedAtRightMargin = false
+    previousLineWrapped = false
   for row in bounds.first.row .. bounds.last.row:
     if row < 0 or row >= totalLineCount:
       continue
     let
       line = view.xSession.lineAtAbsolute(row)
       firstColumn = if row == bounds.first.row: bounds.first.column else: 0
-      lastColumn = if row == bounds.last.row: bounds.last.column else: line.len
+      wrapWidth = view.xSession.lineWrapWidthAtAbsolute(row)
+      wraps = row < bounds.last.row and wrapWidth >= 0
+      lastColumn = (
+        if row == bounds.last.row: bounds.last.column
+        elif wraps: min(wrapWidth, line.len)
+        else: line.len
+      )
     var text = ""
     for column in clamp(firstColumn, 0, line.len) ..< clamp(lastColumn, 0, line.len):
       if not line[column].continuation:
@@ -466,12 +485,13 @@ proc selectionText*(view: TerminalView): string =
           text.add line[column].text
         else:
           text.add ' '
-    text = text.strip(leading = false, trailing = true, chars = {' '})
-    if selectedLineCount > 0 and not previousLineEndedAtRightMargin:
+    if not wraps:
+      text = text.strip(leading = false, trailing = true, chars = {' '})
+    if selectedLineCount > 0 and not previousLineWrapped:
       result.add '\n'
     result.add text
     inc selectedLineCount
-    previousLineEndedAtRightMargin = line.endsAtRightMargin()
+    previousLineWrapped = wraps
 
 proc viewportOffset(view: TerminalView): int =
   int(ceil(view.xScrollPosition.float64))
@@ -543,33 +563,119 @@ func terminalLinkText(line: TerminexLine, firstColumn, lastColumn: int): string 
       result.add line[column].text
 
 func contains(link: TerminalLink, row, column: int): bool =
-  link.target.len > 0 and link.row == row and
-    column in link.firstColumn ..< link.lastColumn
+  if link.target.len == 0:
+    return false
+  for span in link.spans:
+    if span.row > row:
+      break
+    if span.row == row and column in span.firstColumn ..< span.lastColumn:
+      return true
+
+proc linkLine(
+    view: TerminalView, row, column: int, includeExplicit = true
+): TerminalLinkLine =
+  ## Join soft-wrapped rows and retain their original cell coordinates.
+  result.hovered = -1
+  let
+    session = view.xSession
+    initial = session.lineAtAbsolute(row)
+    target = (if includeExplicit: initial[column].style.hyperlink else: "")
+  var
+    first = row
+    last = row
+    current = initial
+  while first > 0:
+    let
+      previous = session.lineAtAbsolute(first - 1)
+      wraps = session.lineWrapWidthAtAbsolute(first - 1) >= 0
+      explicitContinuation =
+        target.len > 0 and previous.len > 0 and current.len > 0 and
+        previous[^1].style.hyperlink == target and current[0].style.hyperlink == target
+    if not wraps and not explicitContinuation:
+      break
+    dec first
+    current = previous
+  current = initial
+  while last + 1 < session.screenInfo().totalLineCount:
+    let
+      next = session.lineAtAbsolute(last + 1)
+      wraps = session.lineWrapWidthAtAbsolute(last) >= 0
+      explicitContinuation =
+        target.len > 0 and current.len > 0 and next.len > 0 and
+        current[^1].style.hyperlink == target and next[0].style.hyperlink == target
+    if not wraps and not explicitContinuation:
+      break
+    inc last
+    current = next
+  for lineIndex in first .. last:
+    let
+      cells = session.lineAtAbsolute(lineIndex)
+      wrapWidth = session.lineWrapWidthAtAbsolute(lineIndex)
+      limit = (
+        if lineIndex < last and wrapWidth >= 0: min(wrapWidth, cells.len)
+        else: cells.len
+      )
+    for index in 0 ..< limit:
+      if lineIndex == row and index == column:
+        result.hovered = result.cells.len
+      result.cells.add cells[index]
+      result.positions.add initTerminalPosition(lineIndex, index)
+
+proc terminalLink(
+    line: TerminalLinkLine,
+    first, last: int,
+    target: string,
+    fileLocation = TerminalFileLocation(),
+): TerminalLink =
+  result.target = target
+  result.fileLocation = fileLocation
+  for index in first ..< last:
+    let position = line.positions[index]
+    if result.spans.len == 0 or result.spans[^1].row != position.row or
+        result.spans[^1].lastColumn != position.column:
+      result.spans.add TerminalLinkSpan(
+        row: position.row, firstColumn: position.column, lastColumn: position.column + 1
+      )
+    else:
+      inc result.spans[^1].lastColumn
 
 proc terminalDiagnosticLink(
-    line: TerminexLine, row, column: int, workingDirectory: string
+    line: TerminalLinkLine, workingDirectory: string
 ): TerminalLink =
-  for closing in column ..< line.len:
-    if line[closing].text == ")":
+  # A filename can contain spaces, so several starts may precede the same
+  # location suffix. Bound synchronous filesystem probes on the pointer path.
+  const
+    MaxDiagnosticCells = 4096
+    MaxDiagnosticCandidates = 64
+  let
+    column = line.hovered
+    stop = min(line.cells.len, column + MaxDiagnosticCells)
+  var candidates = 0
+  for closing in column ..< stop:
+    if line.cells[closing].text == ")":
+      let earliest = max(0, closing + 1 - MaxDiagnosticCells)
       var opening = closing - 1
-      while opening >= 0 and line[opening].text.len == 1 and
-          line[opening].text[0] in {'0' .. '9', ',', ' ', '\t', '-', '+'}:
+      while opening >= earliest and line.cells[opening].text.len == 1 and
+          line.cells[opening].text[0] in {'0' .. '9', ',', ' ', '\t', '-', '+'}:
         dec opening
-      if opening > 0 and line[opening].text == "(":
-        for first in 0 .. min(column, opening - 1):
-          if first == 0 or line[first - 1].isTerminalLinkSeparator() or
-              line[first - 1].text in ["(", "[", "{", "<", "\"", "'"]:
+      if opening > earliest and line.cells[opening].text == "(":
+        # Try nearby starts first and prefer the longest existing path for this
+        # suffix, as with filenames that contain spaces.
+        for first in countdown(min(column, opening - 1), earliest):
+          if not line.cells[first].isTerminalLinkSeparator() and (
+            first == 0 or line.cells[first - 1].isTerminalLinkSeparator() or
+            line.cells[first - 1].text in ["(", "[", "{", "<", "\"", "'"]
+          ):
             let
-              target = line.terminalLinkText(first, closing + 1)
+              target = line.cells.terminalLinkText(first, closing + 1)
               location = resolveTerminalFileLocation(target, workingDirectory)
             if location.isSome:
-              return TerminalLink(
-                target: target,
-                fileLocation: location.get(),
-                row: row,
-                firstColumn: first,
-                lastColumn: closing + 1,
-              )
+              result = line.terminalLink(first, closing + 1, target, location.get())
+            inc candidates
+            if candidates == MaxDiagnosticCandidates:
+              return
+        if result.target.len > 0:
+          return
 
 proc terminalLinkAt(view: TerminalView, row, column: int): TerminalLink =
   if view.isNil or view.xSession.isNil:
@@ -577,71 +683,81 @@ proc terminalLinkAt(view: TerminalView, row, column: int): TerminalLink =
   let info = view.xSession.screenInfo()
   if row notin 0 ..< info.totalLineCount:
     return
-  let line = view.xSession.lineAtAbsolute(row)
-  if column notin 0 ..< line.len:
+  let rowCells = view.xSession.lineAtAbsolute(row)
+  if column notin 0 ..< rowCells.len:
     return
-  let workingDirectory =
-    if info.currentDirectory.len > 0: info.currentDirectory else: view.xWorkingDirectory
+  let
+    workingDirectory =
+      if info.currentDirectory.len > 0:
+        info.currentDirectory
+      else:
+        view.xWorkingDirectory
+    line = view.linkLine(row, column)
+    cells = line.cells
+    index = line.hovered
+  if index < 0:
+    return
 
-  let explicitTarget = line[column].style.hyperlink
+  let explicitTarget = cells[index].style.hyperlink
   if explicitTarget.len > 0:
     var
-      firstColumn = column
-      lastColumn = column + 1
-    while firstColumn > 0 and line[firstColumn - 1].style.hyperlink == explicitTarget:
-      dec firstColumn
-    while lastColumn < line.len and line[lastColumn].style.hyperlink == explicitTarget:
-      inc lastColumn
-    result = TerminalLink(
-      target: explicitTarget, row: row, firstColumn: firstColumn, lastColumn: lastColumn
-    )
+      first = index
+      last = index + 1
+    while first > 0 and cells[first - 1].style.hyperlink == explicitTarget:
+      dec first
+    while last < cells.len and cells[last].style.hyperlink == explicitTarget:
+      inc last
+    result = line.terminalLink(first, last, explicitTarget)
     let location = resolveTerminalFileLocation(explicitTarget, workingDirectory)
     if location.isSome:
       result.fileLocation = location.get()
     return
-  let diagnostic = line.terminalDiagnosticLink(row, column, workingDirectory)
+  let diagnostic = line.terminalDiagnosticLink(workingDirectory)
   if diagnostic.target.len > 0:
     return diagnostic
-  if line[column].isTerminalLinkSeparator():
+  if cells[index].isTerminalLinkSeparator():
     return
 
   var
-    tokenFirst = column
-    tokenLast = column + 1
-  while tokenFirst > 0 and not line[tokenFirst - 1].isTerminalLinkSeparator():
+    tokenFirst = index
+    tokenLast = index + 1
+  while tokenFirst > 0 and not cells[tokenFirst - 1].isTerminalLinkSeparator():
     dec tokenFirst
-  while tokenLast < line.len and not line[tokenLast].isTerminalLinkSeparator():
+  while tokenLast < cells.len and not cells[tokenLast].isTerminalLinkSeparator():
     inc tokenLast
   const
     LeadingLinkPunctuation = {'(', '[', '{', '<', '"', '\''}
     TrailingLinkPunctuation =
       {'.', ',', ';', ':', '!', '?', ')', ']', '}', '>', '"', '\''}
-  while tokenFirst < tokenLast and line[tokenFirst].text.len == 1 and
-      line[tokenFirst].text[0] in LeadingLinkPunctuation:
+  while tokenFirst < tokenLast and cells[tokenFirst].text.len == 1 and
+      cells[tokenFirst].text[0] in LeadingLinkPunctuation:
     inc tokenFirst
-  while tokenLast > tokenFirst and line[tokenLast - 1].text.len == 1 and
-      line[tokenLast - 1].text[0] in TrailingLinkPunctuation:
+  while tokenLast > tokenFirst and cells[tokenLast - 1].text.len == 1 and
+      cells[tokenLast - 1].text[0] in TrailingLinkPunctuation:
     dec tokenLast
-  if column notin tokenFirst ..< tokenLast:
+  if index notin tokenFirst ..< tokenLast:
     return
-  for firstColumn in tokenFirst .. column:
-    let target = line.terminalLinkText(firstColumn, tokenLast)
-    if (target.startsWith("http://") or target.startsWith("https://")) and
-        target.initUrl().isHttpUrl():
-      return TerminalLink(
-        target: target, row: row, firstColumn: firstColumn, lastColumn: tokenLast
-      )
-  let
-    target = line.terminalLinkText(tokenFirst, tokenLast)
-    location = resolveTerminalFileLocation(target, workingDirectory)
+  let token = cells.terminalLinkText(tokenFirst, tokenLast)
+  var offset = 0
+  for first in tokenFirst .. index:
+    let schemeLength =
+      if token.continuesWith("http://", offset):
+        7
+      elif token.continuesWith("https://", offset):
+        8
+      else:
+        0
+    if schemeLength > 0:
+      var authorityEnd = offset + schemeLength
+      while authorityEnd < token.len and token[authorityEnd] notin {'/', '?', '#'}:
+        inc authorityEnd
+      if token[offset ..< authorityEnd].initUrl().isHttpUrl():
+        return line.terminalLink(first, tokenLast, token[offset .. ^1])
+    if not cells[first].continuation:
+      offset += cells[first].text.len
+  let location = resolveTerminalFileLocation(token, workingDirectory)
   if location.isSome:
-    return TerminalLink(
-      target: target,
-      fileLocation: location.get(),
-      row: row,
-      firstColumn: tokenFirst,
-      lastColumn: tokenLast,
-    )
+    return line.terminalLink(tokenFirst, tokenLast, token, location.get())
 
 proc refreshHoveredLink(view: TerminalView): bool =
   let next =
@@ -911,37 +1027,50 @@ proc absolutePosition(view: TerminalView, row, column: int): TerminexPosition =
     clamp(column, 0, info.columns),
   )
 
-func isWordCell(cell: TerminexCell): bool =
-  if cell.text.len == 0:
-    return false
-  for rune in cell.text.runes:
-    return rune.isAlpha() or rune.int in ord('0') .. ord('9') or rune == Rune('_')
-
-proc selectWord(view: TerminalView, position: TerminexPosition) =
-  let line = view.xSession.lineAtAbsolute(position.row)
-  if line.len == 0:
-    return
-  var
-    first = clamp(position.column, 0, line.high)
-    last = first + 1
-  let word = line[first].isWordCell()
-  while first > 0 and line[first - 1].isWordCell() == word:
+func isWordCell(cells: TerminexLine, index: int): bool =
+  var first = index
+  while first > 0 and cells[first].continuation:
     dec first
-  while last < line.len and line[last].isWordCell() == word:
-    inc last
-  view.xSelection = TerminalSelection(
-    anchor: initTerminalPosition(position.row, first),
-    extent: initTerminalPosition(position.row, last),
-  )
-  view.xHasSelection = true
+  for rune in cells[first].text.runes:
+    return rune.isSelectionWordRune
 
-proc selectLine(view: TerminalView, position: TerminexPosition) =
-  let line = view.xSession.lineAtAbsolute(position.row)
+proc selectWord(view: TerminalView, position: TerminexPosition): bool =
+  let row = view.xSession.lineAtAbsolute(position.row)
+  if row.len == 0:
+    return false
+  let line = view.linkLine(position.row, clamp(position.column, 0, row.high), false)
+  if line.hovered < 0:
+    return false
+  var
+    first = line.hovered
+    last = first + 1
+  let word = line.cells.isWordCell(first)
+  while first > 0 and line.cells.isWordCell(first - 1) == word:
+    dec first
+  while last < line.cells.len and line.cells.isWordCell(last) == word:
+    inc last
+  let finalCell = line.positions[last - 1]
   view.xSelection = TerminalSelection(
-    anchor: initTerminalPosition(position.row, 0),
-    extent: initTerminalPosition(position.row, line.len),
+    anchor: line.positions[first],
+    extent: initTerminalPosition(finalCell.row, finalCell.column + 1),
   )
   view.xHasSelection = true
+  true
+
+proc selectParagraph(view: TerminalView, position: TerminexPosition): bool =
+  let row = view.xSession.lineAtAbsolute(position.row)
+  if row.len == 0:
+    return false
+  let line = view.linkLine(position.row, clamp(position.column, 0, row.high), false)
+  if line.positions.len == 0:
+    return false
+  let finalCell = line.positions[^1]
+  view.xSelection = TerminalSelection(
+    anchor: line.positions[0],
+    extent: initTerminalPosition(finalCell.row, finalCell.column + 1),
+  )
+  view.xHasSelection = true
+  true
 
 proc handleLocalMouse(view: TerminalView, event: MonoTextRawEvent): bool =
   let mouse = event.mouseEvent
@@ -963,12 +1092,15 @@ proc handleLocalMouse(view: TerminalView, event: MonoTextRawEvent): bool =
           emit view.terminalHyperlinkWasActivated(link.target)
         return true
     if mouse.clickCount >= 3:
-      view.selectLine(position)
-      view.xSelecting = false
+      view.xMouseSelection = tmsParagraph
+      view.xSelecting = view.selectParagraph(position)
+      view.xMouseSelectionAnchor = view.xSelection
     elif mouse.clickCount == 2:
-      view.selectWord(position)
-      view.xSelecting = false
+      view.xMouseSelection = tmsWord
+      view.xSelecting = view.selectWord(position)
+      view.xMouseSelectionAnchor = view.xSelection
     else:
+      view.xMouseSelection = tmsCell
       view.xSelectionOrigin = position
       view.xSelection = TerminalSelection(
         anchor: position,
@@ -983,18 +1115,38 @@ proc handleLocalMouse(view: TerminalView, event: MonoTextRawEvent): bool =
     if mouse.button != mbPrimary or not view.xSelecting:
       return false
     let position = view.absolutePosition(event.row, event.column)
-    if position.positionLess(view.xSelectionOrigin):
-      view.xSelection = TerminalSelection(
-        anchor: initTerminalPosition(
-          view.xSelectionOrigin.row, view.xSelectionOrigin.column + 1
-        ),
-        extent: position,
-      )
+    if view.xMouseSelection == tmsCell:
+      if position.positionLess(view.xSelectionOrigin):
+        view.xSelection = TerminalSelection(
+          anchor: initTerminalPosition(
+            view.xSelectionOrigin.row, view.xSelectionOrigin.column + 1
+          ),
+          extent: position,
+        )
+      else:
+        view.xSelection = TerminalSelection(
+          anchor: view.xSelectionOrigin,
+          extent: initTerminalPosition(position.row, position.column + 1),
+        )
     else:
-      view.xSelection = TerminalSelection(
-        anchor: view.xSelectionOrigin,
-        extent: initTerminalPosition(position.row, position.column + 1),
-      )
+      let selected =
+        if view.xMouseSelection == tmsWord:
+          view.selectWord(position)
+        else:
+          view.selectParagraph(position)
+      if not selected:
+        return false
+      let
+        anchor = view.xMouseSelectionAnchor.orderedSelection()
+        target = view.xSelection.orderedSelection()
+      if target.first.positionLess(anchor.first):
+        view.xSelection = TerminalSelection(anchor: anchor.last, extent: target.first)
+      else:
+        view.xSelection = TerminalSelection(
+          anchor: anchor.first,
+          extent:
+            (if anchor.last.positionLess(target.last): target.last else: anchor.last),
+        )
     view.xHasSelection = true
     view.xLastGeneration = high(uint64)
     view.syncTerminalScreen()

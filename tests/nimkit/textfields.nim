@@ -290,6 +290,26 @@ suite "nimkit text fields":
       require window.dispatchTextInput("Layout")
       check field.text() == "ensureLayout"
 
+  test "field editor double and triple clicks select a word and all text":
+    let
+      window = newWindow("Field multi-click", frame = rect(0, 0, 420, 120))
+      root = newView(frame = rect(0, 0, 420, 120))
+      field = newTextField("one café final", frame = rect(20, 20, 360, 34))
+    defer:
+      window.close()
+    root.addSubview(field)
+    window.setContentView(root)
+    require window.makeFirstResponder(field)
+    discard window.buildRenders()
+    let editor = TextView(field.currentEditor())
+    let point = editor.pointToWindow(editor.layoutManager().caretRect(5).center())
+    check window.mouseDownAt(point, clickCount = 2)
+    check window.mouseUpAt(point, clickCount = 2)
+    check field.selectedRange() == initTextRange(4, 4)
+    check window.mouseDownAt(point, clickCount = 3)
+    check window.mouseUpAt(point, clickCount = 3)
+    check field.selectedRange() == initTextRange(0, "one café final".runeLen)
+
   test "placeholders share text geometry and never intercept editing or become content":
     let
       window = newWindow("Placeholder", frame = rect(0, 0, 300, 140))
@@ -999,6 +1019,25 @@ suite "nimkit text fields":
     )
     check field.stringValue == "one two "
     check field.selectedRange == initTextRange(8, 0)
+
+  test "macOS control a and e move within the shared single-line field editor":
+    let
+      window = newWindow("Field control movement", frame = rect(0, 0, 240, 120))
+      root = newView(frame = rect(0, 0, 240, 120))
+      field = newTextField("one two three", frame = rect(10, 10, 180, 24))
+    window.setKeyBindingProfile(kbpMacOS)
+    root.addSubview(field)
+    window.setContentView(root)
+    require window.makeFirstResponder(field)
+    field.selectedRange = initTextRange(5, 0)
+    check window.dispatchKeyDown(
+      KeyEvent(key: keyE, keyCode: keyE.ord, modifiers: {kmControl})
+    )
+    check field.selectedRange == initTextRange(13, 0)
+    check window.dispatchKeyDown(
+      KeyEvent(key: keyA, keyCode: keyA.ord, modifiers: {kmControl})
+    )
+    check field.selectedRange == initTextRange(0, 0)
 
   test "windows profile uses control arrows for word movement":
     let

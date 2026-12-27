@@ -59,10 +59,10 @@ suite "nimkit key bindings":
 
     check bindings
     .commandFor(KeyEvent(key: keyA, keyCode: keyA.ord, modifiers: {kmControl}))
-    .get() == moveToBeginningOfLine()
+    .get() == moveToBeginningOfParagraph()
     check bindings
     .commandFor(KeyEvent(key: keyE, keyCode: keyE.ord, modifiers: {kmControl}))
-    .get() == moveToEndOfLine()
+    .get() == moveToEndOfParagraph()
     check bindings
     .commandFor(KeyEvent(key: keyK, keyCode: keyK.ord, modifiers: {kmControl}))
     .get() == deleteToEndOfLine()
@@ -222,7 +222,7 @@ suite "nimkit key bindings":
     check window
     .keyBindings()
     .commandFor(KeyEvent(key: keyA, keyCode: keyA.ord, modifiers: {kmControl}))
-    .get() == moveToBeginningOfLine()
+    .get() == moveToBeginningOfParagraph()
 
     window.setKeyBindingProfile(kbpWindows)
     check window

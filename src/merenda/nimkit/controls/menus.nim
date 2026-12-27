@@ -98,8 +98,6 @@ type
     xParentPopup: PopupMenuButton
     xChildPopup: PopupMenuButton
     xChildPopupOwnerIndex: int
-    xCascadeFrame: Rect
-    xUsesCascadeFrame: bool
 
   MenuBar* = ref object of View
     xMenu: Menu
@@ -133,6 +131,7 @@ proc dismissPopupFromHost(
 )
 
 proc openSubmenuPopup(button: PopupMenuButton, index: int)
+proc submenuCascadeFrame(button: PopupMenuButton, index: int, size: Size): Rect
 proc selectRelativeMenuBarButton(button: PopupMenuButton, delta: int): bool
 proc handlePopupKeyDown(button: PopupMenuButton, event: KeyEvent): bool
 proc syncMenuBarPresentation(menuBar: MenuBar)
@@ -1291,19 +1290,20 @@ proc ownerWindow(button: PopupMenuButton): Window =
 proc cascadeSuperview(button: PopupMenuButton): View =
   if not button.xParentPopup.isNil:
     return View(button.xParentPopup.popupList())
-  if button.xPopupPresentation == ppInline and not button.xMenu.isNil:
-    let owner = button.ownerWindow()
-    if not owner.isNil:
-      for item in button.xMenu.items():
-        if not item.submenu().isNil or not item.optionSubmenu().isNil:
-          return owner.contentView()
+  let owner = button.ownerWindow()
+  if not owner.isNil and not owner.contentView().isNil:
+    return owner.contentView()
   button.superview()
 
 proc popupAppearance(button: PopupMenuButton): Appearance =
   ## The appearance the open popup draws with, which its host supplies.
   let
     owner = button.ownerWindow()
-    parent = button.cascadeSuperview()
+    parent =
+      if button.xParentPopup.isNil:
+        button.superview()
+      else:
+        button.cascadeSuperview()
     windowPopup =
       not owner.isNil and button.xParentPopup.isNil and
       owner.resolvedPopupPresentation(button.xPopupPresentation) == ppWindow and
@@ -1698,6 +1698,9 @@ proc openPopupHost(button: PopupMenuButton): bool =
   let owner = button.ownerWindow()
   if owner.isNil:
     return false
+  # The root popup is hosted above clipped ancestors, but retains the appearance
+  # of the view that contains its button.
+  button.popupList().appearance = button.popupAppearance()
   let size = button.popupSize()
   let host = newPopupHost(
     owner,
@@ -1712,7 +1715,13 @@ proc openPopupHost(button: PopupMenuButton): bool =
       else:
         Responder(button),
     inlineParent = button.cascadeSuperview(),
-    inlineFrame = if button.xUsesCascadeFrame: button.xCascadeFrame else: AutoRect,
+    inlineFrame =
+      if button.xParentPopup.isNil:
+        AutoRect
+      else:
+        button.xParentPopup.submenuCascadeFrame(
+          button.xParentPopup.xChildPopupOwnerIndex, size
+        ),
     placeAbove = button.popupPlaceAbove(size.height),
     onDismiss = proc(host: PopupHost, reason: DismissReason) =
       button.dismissPopupFromHost(host, reason),
@@ -2123,16 +2132,24 @@ proc popUpContextMenu*(
     view, MouseEvent(location: point, button: mbSecondary, clickCount: 1)
   )
 
-proc submenuCascadeFrame(button: PopupMenuButton, index: int): Rect =
+proc submenuCascadeFrame(button: PopupMenuButton, index: int, size: Size): Rect =
   let
     parentList = button.popupList()
     itemRect = parentList.popupListItemRect(parentList.bounds(), index)
-  rect(
-    max(itemRect.maxX - 1.0'f32, 0.0'f32),
-    itemRect.origin.y,
-    0.0'f32,
-    itemRect.size.height,
-  )
+    listWindow = parentList.window()
+  var x = max(itemRect.maxX - 1.0'f32, 0.0'f32)
+  var y = itemRect.origin.y
+  if listWindow of Window:
+    let content = Window(listWindow).contentView()
+    if not content.isNil and not (content of PopupListView):
+      let
+        bounds = parentList.rectFromView(content.bounds(), content)
+        left = itemRect.minX - size.width + 1.0'f32
+      if x + size.width > bounds.maxX and left >= bounds.minX:
+        x = left
+      x = clamp(x, bounds.minX, max(bounds.minX, bounds.maxX - size.width))
+      y = clamp(y, bounds.minY, max(bounds.minY, bounds.maxY - size.height))
+  rect(x, y, 0.0'f32, itemRect.size.height)
 
 proc openSubmenuPopup(button: PopupMenuButton, index: int) =
   let item = button.menuItem(index)
@@ -2150,8 +2167,6 @@ proc openSubmenuPopup(button: PopupMenuButton, index: int) =
   button.closeChildPopup()
   let child = newPopupMenuButton(item.title(), submenu)
   child.xParentPopup = button
-  child.xCascadeFrame = button.submenuCascadeFrame(index)
-  child.xUsesCascadeFrame = true
   child.xPopupPresentation = ppInline
   child.xMaxVisibleItems = button.xMaxVisibleItems
   child.xItemHeight = button.xItemHeight

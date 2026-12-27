@@ -1,5 +1,26 @@
 # Changes
 
+## 0.40.2
+
+- Update Sigils to 0.44.1 to share protocol descriptors across NimKit factories.
+- Inline menus and submenus adjust their placement at window edges; submenus
+  open to the left when there is no room on the right.
+- Inline menus remain selectable when they extend beyond clipped containers.
+- Double-click selects a word and triple-click selects a paragraph in text
+  editors and terminals, including across wrapped lines.
+- Terminal links and compiler diagnostics remain clickable across soft wraps.
+- On macOS, Control-A and Control-E move to the beginning and end of the
+  logical line in multiline text, including across wrapped lines.
+- Chronos-backed builds use the system LibreSSL for TLS on macOS, OpenSSL 3 on
+  other Unix systems, and BearSSL on Windows. macOS builds no longer need
+  OpenSSL; other Unix builds require its headers and libraries. Pass
+  `-d:chronosBearSSL` to use BearSSL on any platform.
+- `nim buildDynlib` uses Nim's incremental compiler by default on Nim 2.4.4
+  and later. Pass `-d:merenda.nimkitBackend=c` to use the normal C backend.
+- In Fixpoint, the right arrow opens the selected story, and unread stories
+  display a dot in the list.
+- Fixpoint adds responsive side margins to articles and comments on wide readers.
+
 ## 0.40.1
 
 - Require Nim 2.4.4 or newer, as required by Binny 0.15.0.

@@ -9,8 +9,8 @@
 ## and picks each article's readable content. `HtmlView` drops scripts and styles
 ## and resolves relative links and images against the article's address.
 ## Links open in the system browser. The left and right arrows step from the
-## story list to the article, then to the comments, and back, like Miller
-## columns; up and down move within the focused one. `h`, `j`, `k` and `l`
+## story list to the article, opening the selected story, then to the comments
+## and back, like Miller columns; up and down move within the focused one. `h`, `j`, `k` and `l`
 ## act as the left, down, up and right arrows. Enter, or right in the
 ## comments, puts a reading cursor on a paragraph or comment: a bar in the
 ## margin that up and down move. Escape, or left in the comments, takes it
@@ -18,8 +18,9 @@
 ## `c` opens its Hacker News page; a link above each article opens it too.
 ##
 ## Opened stories are remembered between launches: their titles dim and
-## they are marked "read". Each comment's `[–]` folds it and its replies
-## down to one line, and `[+N]` unfolds it.
+## they are marked "read". Unread stories have a dot beside their rank. Each
+## comment's `[–]` folds it and its replies down to one line, and `[+N]`
+## unfolds it.
 ##
 ## Log in to vote and reply: the arrows beside stories and comments, or `u`
 ## for the selected story, upvote, and "unvote" takes a vote back. Each
@@ -53,6 +54,8 @@ const
   FixpointName = "Fixpoint"
   SidebarFraction = 0.29'f32 ## The story list's share of the window.
   ArticleSpinnerSize = 32.0'f32
+  MinimumReaderWidth = 600.0'f32
+  ReaderSideFraction = 0.1'f32
   WindowMargin = 12.0'f32 ## Space between the window's edges and its content.
   FocusRingRoom = 4.0'f32 ## Room in the list's pane for the focus ring around it.
   ToolbarVerticalInset = 10.0'f32
@@ -101,7 +104,7 @@ type
   HnArticleWorker = ref object of AgentActor
     generation: SharedPtr[Atomic[uint64]]
 
-  HnArticlePane = ref object of View
+  HnReaderPane = ref object of View
     viewer: HtmlView
     spinner: ProgressIndicator
     spinnerAnimation: Animation
@@ -126,7 +129,7 @@ type
     votes: Table[string, VoteLinks] ## Votes on offer to the signed-in reader.
     collection: CollectionView
     viewer: HtmlView
-    articlePane: HnArticlePane
+    articlePane, commentsPane: HnReaderPane
     comments: HtmlView
     tabs: TabView
     commentsTab: TabViewItem
@@ -425,6 +428,16 @@ protocol FixpointTabs of TabViewDelegate:
 proc markRead(browser: FixpointApp, id: string) =
   ## Remember that the reader opened story `id`, for this and later launches.
   if browser.read.incl(id):
+    let card = browser.collection.viewWithIdentifier("story-" & id)
+    if not card.isNil:
+      let dot = card.viewWithIdentifier("unread")
+      if dot of Label:
+        Label(dot).stringValue = FigureSpace
+        dot.accessibilityLabel = ""
+      let marker = card.viewWithIdentifier("state")
+      if marker of Label:
+        Label(marker).stringValue =
+          browser.articleStates.getOrDefault(id).stateMark(true)
     try:
       browser.read.save()
     except CatchableError as error:
@@ -616,13 +629,16 @@ proc storySelectionDidChange(browser: FixpointApp, sender: DynamicAgent) {.slot.
   # Cards draw their own selection.
   browser.collection.reloadData()
 
+proc openStory(browser: FixpointApp, id: string) =
+  if id in browser.storyData and id != browser.articleId:
+    browser.showStory(id)
+
 proc storyWasActivated(
     browser: FixpointApp, sender: DynamicAgent, index: int, identifier: string
 ) {.slot.} =
   discard sender
   discard index
-  if identifier in browser.storyData and identifier != browser.articleId:
-    browser.showStory(identifier)
+  browser.openStory(identifier)
 
 # Account
 
@@ -1208,6 +1224,8 @@ proc handleColumnKey(browser: FixpointApp, window: Window, event: KeyEvent): boo
   if arrow in {keyArrowLeft, keyArrowRight}:
     let pane = browser.focusedPane(window)
     if pane >= 0:
+      if pane == 0 and arrow == keyArrowRight:
+        browser.openStory(browser.selectedId())
       browser.focusPane(window, pane + (if arrow == keyArrowRight: 1 else: -1))
       # At either end the key does nothing, rather than letting the list
       # treat it as up or down.
@@ -1279,6 +1297,9 @@ proc storyCard(row: DirectView, browser: FixpointApp, id: string) =
       this.alignment = svaLeading
       this.spacing = 8
       this.edgeInsets = insets(6, 10)
+      Label(identifier = "unread"):
+        this.stringValue = (if read: FigureSpace else: "•")
+        this.accessibilityLabel = (if read: "" else: "Unread")
       Label(identifier = "rank"):
         this.stringValue = story.rankText()
       VStack:
@@ -1432,6 +1453,9 @@ proc applyReaderTheme(box: HnReplyBox, theme: ContentTheme) =
 proc setReaderTheme(browser: FixpointApp, theme: ContentTheme) =
   browser.viewer.contentTheme = theme
   browser.comments.contentTheme = theme
+  for pane in [browser.articlePane, browser.commentsPane]:
+    if not pane.isNil:
+      pane.backgroundColor = theme.palette.background.toColor()
   browser.replyBox.applyReaderTheme(theme)
   browser.readerThemeSelection <- theme
 
@@ -1519,30 +1543,48 @@ proc threadStyle(): MarkdownStyle =
   result = readerStyle()
   result.definitionGuides = true
 
-protocol HnArticlePaneLayout of ViewLayoutProtocol:
-  method layoutSubviews(pane: HnArticlePane) =
-    let bounds = pane.bounds()
-    pane.viewer.setFrameFromLayout(bounds)
-    pane.spinner.setFrameFromLayout(
+func readerSidePadding(width: float32): float32 =
+  ## Leave at least MinimumReaderWidth for the reader when there is room.
+  min(
+    max(width, 0.0'f32) * ReaderSideFraction, max((width - MinimumReaderWidth) / 2, 0)
+  )
+
+protocol HnReaderPaneLayout of ViewLayoutProtocol:
+  method layoutSubviews(pane: HnReaderPane) =
+    let
+      bounds = pane.bounds()
+      padding = readerSidePadding(bounds.size.width)
+    pane.viewer.setFrameFromLayout(
       rect(
-        bounds.origin.x + (bounds.size.width - ArticleSpinnerSize) / 2,
-        bounds.origin.y + (bounds.size.height - ArticleSpinnerSize) / 2,
-        ArticleSpinnerSize,
-        ArticleSpinnerSize,
+        bounds.origin.x + padding,
+        bounds.origin.y,
+        max(bounds.size.width - 2 * padding, 0),
+        bounds.size.height,
       )
     )
+    if not pane.spinner.isNil:
+      pane.spinner.setFrameFromLayout(
+        rect(
+          bounds.origin.x + (bounds.size.width - ArticleSpinnerSize) / 2,
+          bounds.origin.y + (bounds.size.height - ArticleSpinnerSize) / 2,
+          ArticleSpinnerSize,
+          ArticleSpinnerSize,
+        )
+      )
 
-proc newHnArticlePane(viewer: HtmlView): HnArticlePane =
-  let spinner = newProgressIndicator()
-  spinner.indeterminate = true
-  spinner.progressIndicatorStyle = pisSpinning
-  spinner.accessibilityLabel = "Loading article"
-  spinner.hidden = true
-  result = HnArticlePane(viewer: viewer, spinner: spinner)
+proc newHnReaderPane(viewer: HtmlView, hasSpinner = false): HnReaderPane =
+  result = HnReaderPane(viewer: viewer)
   result.initViewFields()
-  discard result.withProtocol(HnArticlePaneLayout)
+  result.backgroundColor = viewer.markdownStyle().backgroundColor
+  discard result.withProtocol(HnReaderPaneLayout)
   result.addSubview(viewer)
-  result.addSubview(spinner)
+  if hasSpinner:
+    result.spinner = newProgressIndicator()
+    result.spinner.indeterminate = true
+    result.spinner.progressIndicatorStyle = pisSpinning
+    result.spinner.accessibilityLabel = "Loading article"
+    result.spinner.hidden = true
+    result.addSubview(result.spinner)
 
 protocol HnReplyBoxClicks of ResponderEventProtocol:
   method mouseDown(box: HnReplyBox, event: MouseEvent): bool =
@@ -1648,10 +1690,11 @@ proc newFixpointApp(
   initResponder(result)
   result.replyBox = newHnReplyBox()
   result.connectReplyBox()
-  result.articlePane = newHnArticlePane(result.viewer)
+  result.articlePane = newHnReaderPane(result.viewer, hasSpinner = true)
+  result.commentsPane = newHnReaderPane(result.comments)
   result.tabs.add(newTabViewItem("Article", result.articlePane, "article"))
   result.commentsTab =
-    result.tabs.add(newTabViewItem("Comments", result.comments, "comments"))
+    result.tabs.add(newTabViewItem("Comments", result.commentsPane, "comments"))
   discard result.withProtocol(FixpointTabs)
   result.tabs.delegate = result
   result.collection.collectionLayout = newCollectionViewLayout(

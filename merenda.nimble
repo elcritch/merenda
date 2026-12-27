@@ -1,4 +1,4 @@
-version       = "0.40.1"
+version       = "0.40.2"
 author        = "Jaremy Creechley"
 description   = "Nim-native UI toolkit"
 license       = "BSD-3-Clause"
@@ -15,19 +15,19 @@ requires "crunchy >= 0.1.11"
 requires "gh:elcritch/figdraw#fed75121511492f270feff5fb6f8548b7e650cba [siwin]"
 requires "gh:nimbase/harfnim >= 0.4.0"
 requires "gh:elcritch/harfbuzzy >= 0.8.5 [runtime]"
-requires "gh:elcritch/sigils == 0.43.1 [binny, sigNameAsString, closures, siwin]"
+requires "gh:elcritch/sigils ^= 0.44.1 [binny, sigNameAsString, closures, siwin]"
 requires "gh:elcritch/thetos >= 0.17.3"
 requires "kiwiberry ^= 0.6.1"
 requires "cborious"
 requires "unicodedb >= 0.14.0"
 requires "gh:elcritch/matter >= 0.6.2"
 requires "reni >= 0.5.0"
-requires "gh:elcritch/terminex == 0.4.3"
+requires "gh:elcritch/terminex == 0.5.1"
 requires "libbacktrace"
 requires "zippy >= 0.10.20"
 requires "stylus == 0.1.5"
 # Builds the NimKit shared library and its Nim bindings.
-requires "gh:elcritch/binny >= 0.15.0"
+requires "gh:elcritch/binny >= 0.15.1"
 
 feature "dynlib":
   # The consumer enables the generated NimKit bindings through build/tasks.nims.
@@ -44,11 +44,11 @@ feature "windowsCrossBuild":
   requires "winim >= 3.9.4"
 
 feature "chronos":
-  requires "gh:status-im/nim-chronos >= 4.4.0"
+  requires "gh:elcritch/nim-chronos#dev-openssl"
 
 feature "terminal":
   # Terminex's threaded sessions use Chronos.
-  requires "gh:status-im/nim-chronos >= 4.2.0"
+  requires "gh:elcritch/nim-chronos#dev-openssl"
 
 feature "mermaid":
   requires "gh:ghazalialshafi/nimaid#bd5d7cbccae487b2bda3aed7a9095ba609718654"

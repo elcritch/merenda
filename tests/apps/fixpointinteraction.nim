@@ -364,6 +364,36 @@ suite "Fixpoint reader interaction":
     require decrease.sendAction()
     check browser.comments.markdownStyle().bodyFontSize == MinimumReaderFontSize
 
+  test "article and comment margins adapt to the available reader width":
+    let browser = newFixpointApp()
+    defer:
+      browser.stopArticleLoading()
+      browser.account.close()
+      browser.loader.close()
+    check browser.commentsTab.view() == browser.commentsPane
+    for pane in [browser.articlePane, browser.commentsPane]:
+      for (width, padding) in [
+        (500.0'f32, 0.0'f32),
+        (650.0'f32, 25.0'f32),
+        (1000.0'f32, 100.0'f32),
+        (500.0'f32, 0.0'f32),
+      ]:
+        pane.frame = rect(0, 0, width, 400)
+        pane.layoutSubtreeIfNeeded()
+        let frame = pane.viewer.frame()
+        check frame.origin.x == padding
+        check frame.size.width == width - 2 * padding
+        check frame.size.height == 400.0'f32
+      check pane.backgroundColor() == pane.viewer.markdownStyle().backgroundColor
+    let spinnerFrame = browser.articlePane.spinner.frame()
+    check spinnerFrame.origin.x + spinnerFrame.size.width / 2 == 250.0'f32
+    browser.readerThemeSelection = newSigil(readerTheme())
+    browser.setReaderTheme(readerTheme(light = true))
+    for pane in [browser.articlePane, browser.commentsPane]:
+      check pane.backgroundColor() == pane.viewer.markdownStyle().backgroundColor
+      check pane.backgroundColor() ==
+        readerTheme(light = true).palette.background.toColor()
+
   test "reader tools sit above the article and paging sits below the story list":
     let
       browser = FixpointApp(
@@ -482,6 +512,84 @@ suite "Fixpoint reader interaction":
     check browser.articleId == second.id
     check browser.commentsStoryId == second.id
     check browser.read.contains(second.id)
+
+  test "right opens the selected story and clears its unread dot":
+    let
+      root = createTempDir("merenda-hn-right-arrow-", "")
+      previousConfig = getEnv(ConfigEnvironment)
+      hadConfig = existsEnv(ConfigEnvironment)
+    putEnv(ConfigEnvironment, root)
+    defer:
+      if hadConfig:
+        putEnv(ConfigEnvironment, previousConfig)
+      else:
+        delEnv(ConfigEnvironment)
+      removeDir(root)
+    let
+      loader = newUrlAssetLoader("hn-right-arrow-test", cacheDirectory = root / "cache")
+      browser = newFixpointApp(loader)
+      window = newWindow("Fixpoint navigation", rect(0, 0, 900, 600))
+      first = Story(id: "201", title: "First", url: "https://example.com/first.html")
+      second = Story(id: "202", title: "Second", url: "https://example.com/second.html")
+      rows = newCollectionRows(
+        browser.collection,
+        browser.stories,
+        proc(row: DirectView, controller: ArrayController, id: string) =
+          discard controller
+          row.storyCard(browser, id),
+      )
+    defer:
+      rows.close()
+      browser.stopArticleLoading()
+      browser.account.close()
+      loader.close()
+      window.close()
+    for story in [first, second]:
+      browser.storyData[story.id] = story
+      writeFile(loader.cachedAssetPath(story.url), "<p>Article " & story.id & "</p>")
+    window.setContentView(browser.browserContent())
+    browser.handleColumnKeys(browser.collection, window)
+    browser.stories.setItems([modelItem(first.id), modelItem(second.id)])
+    rows.flushBindings()
+    window.contentView().layoutSubtreeIfNeeded()
+    browser.stories.selectionController.selectIdentifier(second.id)
+    rows.flushBindings()
+    browser.collection.layoutSubtreeIfNeeded()
+    let
+      firstCard = browser.collection.viewWithIdentifier("story-" & first.id)
+      secondCard = browser.collection.viewWithIdentifier("story-" & second.id)
+    require not firstCard.isNil and not secondCard.isNil
+    let
+      firstDot = Label(firstCard.viewWithIdentifier("unread"))
+      secondDot = Label(secondCard.viewWithIdentifier("unread"))
+    require not firstDot.isNil and not secondDot.isNil
+    check firstDot.stringValue() == "•"
+    check secondDot.stringValue() == "•"
+    check browser.articleId.len == 0
+    require window.makeFirstResponder(browser.collection)
+    require window.dispatchKeyDown(
+      KeyEvent(key: keyArrowRight, keyCode: keyArrowRight.ord)
+    )
+    check browser.articleId == second.id
+    check browser.commentsStoryId == second.id
+    check second.id in browser.read
+    check first.id notin browser.read
+    check firstDot.stringValue() == "•"
+    check secondDot.stringValue() == FigureSpace
+    check window.firstResponder() == browser.viewer.textView()
+    let generation = browser.articleGeneration[].load(moRelaxed)
+    require window.makeFirstResponder(browser.collection)
+    require window.dispatchKeyDown(KeyEvent(key: keyL, keyCode: keyL.ord))
+    check browser.articleGeneration[].load(moRelaxed) == generation
+    let deadline = getMonoTime() + initDuration(seconds = 60)
+    while browser.articleStates.getOrDefault(second.id) != asReady and
+        getMonoTime() < deadline:
+      discard browser.viewer.pollMarkdownParsing()
+      discard browser.viewer.textView().layoutManager().layoutSnapshot()
+      sleep(1)
+    check browser.articleStates.getOrDefault(second.id) == asReady
+    check "Article 202" in browser.viewer.html()
+    check second.id in loadReadStories()
 
   test "Enter or right selects comments, arrows follow the thread and Enter folds":
     let browser = newFixpointApp()

@@ -1,5 +1,5 @@
 ## NimScript entry point for Merenda projects and package manifests.
-import std/[compilesettings, os]
+import std/[compilesettings, os, strutils]
 
 const
   merendaSourceDir* = currentSourcePath.parentDir.parentDir
@@ -7,13 +7,19 @@ const
   nimkitDynlibDir* = merendaRoot / "build"
   nimkitBindingsDir* = nimkitDynlibDir / "libmerenda_nimkit_bindings"
   urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
-  # `-d:merenda.nimkitBackend=ic` compiles the library with `nim ic`.
-  nimkitBackend {.strdefine: "merenda.nimkitBackend".} = "c"
+  openSslPrefix {.strdefine: "sigilsOpenSSLPrefix".} = ""
+  # Binny's incremental backend requires Nim 2.4.4 or newer.
+  nimkitBackend {.strdefine: "merenda.nimkitBackend".} =
+    (when (NimMajor, NimMinor, NimPatch) >= (2, 4, 4): "ic" else: "c")
   terminalEnabled = defined(features.merenda.terminal)
 
 proc addDownloadFlags(args: var seq[string]) =
   when defined(features.merenda.chronos):
     args.add "-d:features.merenda.chronos"
+  when openSslPrefix.len > 0:
+    args.add "-d:sigilsOpenSSLPrefix=" & openSslPrefix
+  when defined(chronosBearSSL):
+    args.add "-d:chronosBearSSL"
   when defined(ssl):
     args.add "-d:ssl"
   when urlAssetBackend.len > 0:
@@ -55,8 +61,7 @@ proc buildNimkitDynlib*() =
     args.add "-d:merenda.bindingsOnly"
   when defined(merenda.nimkitDebugInfo):
     args.add "-d:merenda.nimkitDebugInfo"
-  when nimkitBackend != "c":
-    args.add "-d:merenda.nimkitBackend=" & nimkitBackend
+  args.add "-d:merenda.nimkitBackend=" & nimkitBackend
   args.addDownloadFlags()
   args.addDependencyFeatureFlags()
   when terminalEnabled:
@@ -75,7 +80,6 @@ when isMainModule:
     import std/json
 
   when defined(linux):
-    import std/strutils
     from figdraw/build/tasks import
       pkgConfigFlags, XorgDependencies, WaylandDependencies, AuxDependencies
 
@@ -161,6 +165,12 @@ when isMainModule:
       "-static", "-lstdc++", "-lwinpthread", "-lpsapi", "-lws2_32", "-luser32",
       "-lgdi32", "-lshell32", "-lole32", "-limm32",
     ]
+  # Chronos loads the system LibreSSL at runtime on macOS, and compiles BearSSL in.
+  when not defined(windows) and not defined(macosx) and not defined(chronosBearSSL) and
+      (defined(features.merenda.chronos) or defined(features.merenda.terminal)):
+    when openSslPrefix.len > 0:
+      config.linkerArgs.add "-L" & (openSslPrefix / "lib")
+    config.linkerArgs.add ["-lssl", "-lcrypto"]
   config.libraryNameStrdefine = true
   # -d:merenda.bindingsOnly regenerates bindings for an existing library.
   when not defined(merenda.bindingsOnly):

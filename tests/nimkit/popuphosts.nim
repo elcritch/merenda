@@ -54,6 +54,25 @@ suite "NimKit popup hosts":
     check dismissCount == 1
     check dismissReason == tdrEscape
 
+  test "inline popup stays visible when neither side of its anchor fits":
+    let
+      window = newWindow("Popup constrained", frame = rect(0, 0, 240, 140))
+      root = newView(frame = rect(0, 0, 240, 140))
+      anchor = newView(frame = rect(200, 60, 30, 20))
+      content = newView(frame = rect(0, 0, 100, 100))
+      host = newPopupHost(
+        window, anchor, content, initSize(100, 100), presentation = ppInline
+      )
+    defer:
+      window.close()
+    root.addSubview(anchor)
+    window.setContentView(root)
+    require host.presentPopup()
+    check content.frame.minX >= root.bounds().minX
+    check content.frame.maxX <= root.bounds().maxX
+    check content.frame.minY >= root.bounds().minY
+    check content.frame.maxY <= root.bounds().maxY
+
   test "an inline popup follows its anchor when layout moves it":
     let
       window = newWindow("Popup follows anchor", frame = rect(0, 0, 240, 220))

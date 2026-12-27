@@ -589,6 +589,14 @@ protocol DefaultTextEditorCommands of TextEditingCommandProtocol:
     if not editor.xTextView.isNil:
       editor.xTextView.moveToEndOfLineText()
 
+  method moveToBeginningOfParagraph(editor: TextEditor, args: ActionArgs) =
+    if not editor.xTextView.isNil:
+      editor.xTextView.moveToBeginningOfParagraphText()
+
+  method moveToEndOfParagraph(editor: TextEditor, args: ActionArgs) =
+    if not editor.xTextView.isNil:
+      editor.xTextView.moveToEndOfParagraphText()
+
   method moveToBeginningOfDocument(editor: TextEditor, args: ActionArgs) =
     if not editor.xTextView.isNil:
       editor.xTextView.moveToBeginningOfDocumentText()

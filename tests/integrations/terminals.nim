@@ -1580,6 +1580,97 @@ suite "nimkit terminal views":
     check generalPasteboard().plainText().strip() == "alpha beta\nsecond line"
     check session.screen().plainText() == originalText
 
+  test "multi-click selects wrapped words and paragraphs without losing spaces":
+    let
+      session = newTerminalViewSession(columns = 8, rows = 5)
+      view = newTerminalView(session, frame = rect(0, 0, 180, 140))
+      window = newWindow("Terminal wrapped selection", frame = rect(0, 0, 180, 140))
+      word = "supercalifragilistic"
+      paragraph = "hi " & word & " tail"
+    defer:
+      view.close()
+      window.close()
+    session.processOutput(paragraph & "\r\nnext")
+    discard view.pollSettled()
+    window.setContentView(view)
+    for (row, column) in [(0, 5), (1, 2), (2, 2)]:
+      let point = view.terminalCellPoint(row, column)
+      check window.mouseDownAt(point, clickCount = 2)
+      check window.mouseUpAt(point, clickCount = 2)
+      check view.selectionText() == word
+      check window.mouseDownAt(point, clickCount = 3)
+      check window.mouseUpAt(point, clickCount = 3)
+      check view.selectionText() == paragraph
+
+    session.processOutput("\x1b[2J\x1b[Halpha b gamma and more\r\nnext")
+    discard view.pollSettled()
+    let point = view.terminalCellPoint(1, 2)
+    check window.mouseDownAt(point, clickCount = 3)
+    check window.mouseUpAt(point, clickCount = 3)
+    check view.selectionText() == "alpha b gamma and more"
+
+  test "multi-click selects a Unicode word across a wide-character wrap":
+    let
+      session = newTerminalViewSession(columns = 8, rows = 3)
+      view = newTerminalView(session, frame = rect(0, 0, 180, 100))
+      window = newWindow("Terminal Unicode selection", frame = rect(0, 0, 180, 100))
+      word = "1234567界cd"
+    defer:
+      view.close()
+      window.close()
+    session.processOutput(word)
+    discard view.pollSettled()
+    window.setContentView(view)
+    for (row, column) in [(0, 4), (1, 0), (1, 1), (1, 2)]:
+      let point = view.terminalCellPoint(row, column)
+      check window.mouseDownAt(point, clickCount = 2)
+      check window.mouseUpAt(point, clickCount = 2)
+      check view.selectionText() == word
+
+  test "multi-click drag extends by words or logical paragraphs":
+    let
+      session = newTerminalViewSession(columns = 8, rows = 4)
+      view = newTerminalView(session, frame = rect(0, 0, 180, 120))
+      window = newWindow("Terminal multi-click drag", frame = rect(0, 0, 180, 120))
+    defer:
+      view.close()
+      window.close()
+    session.processOutput("one two three\r\nlast line")
+    discard view.pollSettled()
+    window.setContentView(view)
+    let
+      one = view.terminalCellPoint(0, 1)
+      two = view.terminalCellPoint(0, 5)
+      three = view.terminalCellPoint(1, 2)
+      last = view.terminalCellPoint(2, 1)
+    check window.mouseDownAt(two, clickCount = 2)
+    check window.mouseDraggedAt(three)
+    check window.mouseUpAt(three)
+    check view.selectionText() == "two three"
+    check window.mouseDownAt(three, clickCount = 2)
+    check window.mouseDraggedAt(one)
+    check window.mouseUpAt(one)
+    check view.selectionText() == "one two three"
+    check window.mouseDownAt(two, clickCount = 3)
+    check window.mouseDraggedAt(last)
+    check window.mouseUpAt(last)
+    check view.selectionText() == "one two three\nlast line"
+
+  test "terminal selections keep full-width hard line breaks":
+    let
+      session = newTerminalViewSession(columns = 8, rows = 2)
+      view = newTerminalView(session, frame = rect(0, 0, 180, 70))
+    defer:
+      view.close()
+    session.processOutput("abcdefgh\r\nnext")
+    discard view.pollSettled()
+    view.selectTerminalRange(
+      TerminalSelection(
+        anchor: initTerminalPosition(0, 0), extent: initTerminalPosition(1, 4)
+      )
+    )
+    check view.selectionText() == "abcdefgh\nnext"
+
   test "single click focuses the terminal and clears selection without selecting a cell":
     let
       session = newTerminalViewSession(columns = 20, rows = 3)
@@ -2156,6 +2247,230 @@ suite "nimkit terminal views":
     check mtdUnderline notin view.cellAt(0, 10).decorations
     check window.mouseDownAt(point, clickCount = 1, modifiers = terminalLinkModifiers())
     check spy.links == @["https://example.com/docs"]
+
+  test "wrapped URL after a long unbroken prefix activates intact":
+    const columns = 40
+    let
+      target = "https://example.com/long/path"
+      session = newTerminalViewSession(columns = columns, rows = 60)
+      view = newTerminalView(session, frame = rect(0, 0, 500, 1400))
+      window = newWindow("Long terminal URL", frame = rect(0, 0, 500, 1400))
+      spy = TerminalInteractionSpy()
+    defer:
+      view.close()
+      window.close()
+    view.connect(terminalHyperlinkWasActivated, spy, rememberTerminalLink)
+    window.setContentView(view)
+    for prefix in [repeat('h', 2000), repeat("http:///", 250)]:
+      session.processOutput("\x1b[2J\x1b[H" & prefix & target)
+      discard view.pollSettled()
+      spy.links.setLen(0)
+      let point = view.terminalCellPoint(prefix.len div columns, 4)
+      check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
+      check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
+      check spy.links == @[target]
+
+  test "wrapped plain and OSC hyperlinks activate from every row":
+    const columns = 16
+    let
+      session = newTerminalViewSession(columns = columns, rows = 5)
+      view = newTerminalView(session, frame = rect(0, 0, 240, 140))
+      window = newWindow("Wrapped terminal URLs", frame = rect(0, 0, 240, 140))
+      spy = TerminalInteractionSpy()
+      target = "https://example.com/long/path?hello=world"
+      prefix = "See ("
+    defer:
+      view.close()
+      window.close()
+    view.connect(terminalHyperlinkWasActivated, spy, rememberTerminalLink)
+    window.setContentView(view)
+    for explicit in [false, true]:
+      let text =
+        if explicit:
+          prefix & "\x1b]8;;" & target & "\x07" & target & "\x1b]8;;\x07)."
+        else:
+          prefix & target & ")."
+      session.processOutput("\x1b[2J\x1b[H" & text)
+      discard view.pollSettled()
+      let first = prefix.len
+      let last = first + target.len
+      # Click in every occupied row and check the whole link is highlighted.
+      for row in first div columns .. (last - 1) div columns:
+        let index = max(first, row * columns)
+        let point = view.terminalCellPoint(row, index mod columns)
+        discard window.mouseMovedAt(point, modifiers = terminalLinkModifiers())
+        for cell in first ..< last:
+          check mtdUnderline in
+            view.cellAt(cell div columns, cell mod columns).decorations
+        check mtdUnderline notin view.cellAt(0, first - 1).decorations
+        check mtdUnderline notin
+          view.cellAt(last div columns, last mod columns).decorations
+        check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
+        check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
+        require spy.links.len > 0
+        check spy.links[^1] == target
+      check spy.links.len ==
+        ((last - 1) div columns - first div columns + 1) * (if explicit: 2 else: 1)
+
+  test "wrapped URLs skip the unused cell before a wide character":
+    let
+      session = newTerminalViewSession(columns = 16, rows = 3)
+      view = newTerminalView(session, frame = rect(0, 0, 240, 100))
+      window = newWindow("Wide wrapped URL", frame = rect(0, 0, 240, 100))
+      spy = TerminalInteractionSpy()
+      target = "https://a.com/界path"
+    defer:
+      view.close()
+      window.close()
+    session.processOutput("(" & target & ")")
+    discard view.pollSettled()
+    view.connect(terminalHyperlinkWasActivated, spy, rememberTerminalLink)
+    window.setContentView(view)
+    for (row, column) in [(0, 1), (1, 0), (1, 1)]:
+      let point = view.terminalCellPoint(row, column)
+      discard window.mouseMovedAt(point, modifiers = terminalLinkModifiers())
+      check mtdUnderline in view.cellAt(0, 1).decorations
+      check mtdUnderline notin view.cellAt(0, 15).decorations
+      check mtdUnderline in view.cellAt(1, 0).decorations
+      check mtdUnderline in view.cellAt(1, 1).decorations
+      check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
+      check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
+      require spy.links.len > 0
+      check spy.links[^1] == target
+    check spy.links.len == 3
+
+  test "wrapped links remain complete across the scrollback boundary":
+    let
+      session = newTerminalViewSession(columns = 16, rows = 3, maxScrollback = 10)
+      view = newTerminalView(session, frame = rect(0, 0, 240, 100))
+      window = newWindow("Wrapped scrollback URL", frame = rect(0, 0, 240, 100))
+      spy = TerminalInteractionSpy()
+      target = "https://example.com/a/long/path?hello=world"
+    defer:
+      view.close()
+      window.close()
+    session.processOutput(target & "\r\nend")
+    discard view.pollSettled()
+    require session.screenInfo().scrollbackCount == 1
+    view.connect(terminalHyperlinkWasActivated, spy, rememberTerminalLink)
+    window.setContentView(view)
+    let livePoint = view.terminalCellPoint(0, 0)
+    discard window.mouseMovedAt(livePoint, modifiers = terminalLinkModifiers())
+    check mtdUnderline in view.cellAt(0, 0).decorations
+    check window.mouseDownAt(livePoint, modifiers = terminalLinkModifiers())
+    check window.mouseUpAt(livePoint, modifiers = terminalLinkModifiers())
+    check spy.links == @[target]
+
+    check window.dispatchScrollWheel(
+      ScrollEvent(location: livePoint, deltaY: 1.0'f32, phase: sepChanged)
+    )
+    check view.scrollPosition() == 1.0'f32
+    let historyPoint = view.terminalCellPoint(0, 0)
+    discard window.mouseMovedAt(historyPoint, modifiers = terminalLinkModifiers())
+    check mtdUnderline in view.cellAt(0, 0).decorations
+    check mtdUnderline in view.cellAt(1, 0).decorations
+    check window.mouseDownAt(historyPoint, modifiers = terminalLinkModifiers())
+    check window.mouseUpAt(historyPoint, modifiers = terminalLinkModifiers())
+    check spy.links == @[target, target]
+
+  test "wrapped Nim diagnostics activate their full file and position":
+    const columns = 16
+    let
+      root = createTempDir("merenda-terminal-wrapped-diagnostic-", "")
+      filename = "a source with spaces.nim"
+      path = root / filename
+      session = newTerminalViewSession(columns = columns, rows = 5)
+      view = newTerminalView(session, frame = rect(0, 0, 240, 140))
+      window = newWindow("Wrapped terminal diagnostic", frame = rect(0, 0, 240, 140))
+      spy = TerminalInteractionSpy()
+      prefix = "See "
+      target = filename & "(12, 4)"
+    defer:
+      view.close()
+      window.close()
+      removeDir(root)
+    writeFile(path, "source")
+    var uriPath = root.replace('\\', '/')
+    if not uriPath.startsWith('/'):
+      uriPath = "/" & uriPath
+    session.processOutput(
+      "\x1b]7;file://localhost" & uriPath.encodeUrl(usePlus = false).replace("%2F", "/") &
+        "\x07" & prefix & target & " Error: example"
+    )
+    discard view.pollSettled()
+    view.connect(terminalFileWasActivated, spy, rememberTerminalFile)
+    window.setContentView(view)
+    let
+      first = prefix.len
+      last = first + target.len
+    for row in first div columns .. (last - 1) div columns:
+      let index = max(first, row * columns)
+      let point = view.terminalCellPoint(row, index mod columns)
+      discard window.mouseMovedAt(point, modifiers = terminalLinkModifiers())
+      for cell in first ..< last:
+        check mtdUnderline in view.cellAt(cell div columns, cell mod columns).decorations
+      check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
+      check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
+      require spy.files.len > 0
+      check spy.files[^1] == TerminalFileLocation(path: path, line: 12, column: 4)
+    check spy.files.len == (last - 1) div columns - first div columns + 1
+
+    let
+      colonName = "another-long-source-file.nim"
+      colonPath = root / colonName
+      colonTarget = colonName & ":9:3"
+    writeFile(colonPath, "source")
+    session.processOutput("\x1b[2J\x1b[H" & prefix & colonTarget & " error")
+    discard view.pollSettled()
+    let previous = spy.files.len
+    for row in first div columns .. (first + colonTarget.len - 1) div columns:
+      let index = max(first, row * columns)
+      let point = view.terminalCellPoint(row, index mod columns)
+      discard window.mouseMovedAt(point, modifiers = terminalLinkModifiers())
+      check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
+      check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
+      require spy.files.len > previous
+      check spy.files[^1] == TerminalFileLocation(path: colonPath, line: 9, column: 3)
+    check spy.files.len ==
+      previous + (first + colonTarget.len - 1) div columns - first div columns + 1
+
+    # A long run of missing diagnostics must not hide a nearby valid path.
+    let missing = repeat("missing.nim(1,1) ", 1000)
+    session.processOutput("\r\n" & missing & target)
+    discard view.pollSettled()
+    let
+      screen = session.screenInfo()
+      startRow = screen.cursor.position.row - (missing.len + target.len - 1) div columns
+      row = startRow + missing.len div columns
+      point = view.terminalCellPoint(row, missing.len mod columns)
+    check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
+    check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
+    check spy.files[^1] == TerminalFileLocation(path: path, line: 12, column: 4)
+
+  test "terminal link matching does not join hard line breaks":
+    const columns = 20
+    let
+      session = newTerminalViewSession(columns = columns, rows = 3)
+      view = newTerminalView(session, frame = rect(0, 0, 300, 100))
+      window = newWindow("Terminal hard line breaks", frame = rect(0, 0, 300, 100))
+      spy = TerminalInteractionSpy()
+      target = "https://example.org/"
+    defer:
+      view.close()
+      window.close()
+    require target.len == columns
+    session.processOutput(target & "\r\n" & "not-part-of-url")
+    discard view.pollSettled()
+    view.connect(terminalHyperlinkWasActivated, spy, rememberTerminalLink)
+    window.setContentView(view)
+    let point = view.terminalCellPoint(0, 8)
+    check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
+    check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
+    check spy.links == @[target]
+    discard window.mouseMovedAt(
+      view.terminalCellPoint(1, 0), modifiers = terminalLinkModifiers()
+    )
+    check mtdUnderline notin view.cellAt(1, 0).decorations
 
   test "modifier-click activates source paths using the terminal's OSC directory":
     let

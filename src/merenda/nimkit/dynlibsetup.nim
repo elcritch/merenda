@@ -15,6 +15,7 @@ const
   packageRoot = sourceRoot.parentDir.parentDir
   bindingsDir = packageRoot / "build" / "libmerenda_nimkit_bindings"
   urlBackend {.strdefine: "merendaUrlAssetBackend".} = ""
+  openSslPrefix {.strdefine: "sigilsOpenSSLPrefix".} = ""
   targetPlatform = (
     when defined(macosx): "macos"
     elif defined(windows): "windows"
@@ -44,6 +45,10 @@ static:
     args.add "-d:features.merenda.terminal"
   when defined(features.merenda.chronos):
     args.add "-d:features.merenda.chronos"
+  when openSslPrefix.len > 0:
+    args.add "-d:sigilsOpenSSLPrefix=" & openSslPrefix
+  when defined(chronosBearSSL):
+    args.add "-d:chronosBearSSL"
   when defined(features.merenda.mermaid):
     args.add "-d:features.merenda.mermaid"
   when defined(features.merenda.uirelays):

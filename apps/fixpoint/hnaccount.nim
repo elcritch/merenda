@@ -9,8 +9,7 @@ import std/[monotimes, os, strutils, tables, times]
 
 import sigils/[core, threads]
 
-# Chronos builds have no OpenSSL, so they speak HTTPS through Chronos'
-# BearSSL client, as Merenda's own downloads do.
+# Chronos builds use its HTTPS client, as Merenda's own downloads do.
 when defined(features.merenda.chronos):
   import sigils/threadChronos
   import sigils/http/chronosDownloads

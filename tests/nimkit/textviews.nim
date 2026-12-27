@@ -1,4 +1,4 @@
-import std/[random, sequtils, strutils, unittest]
+import std/[random, sequtils, strutils, unicode, unittest]
 
 from figdraw import len, `[]`, nkRectangle, flColor
 
@@ -1279,6 +1279,75 @@ suite "nimkit text views":
     check spy.selectors[^1] == "moveToEndOfDocument"
     check spy.handled[^2] and spy.handled[^1]
 
+  test "macOS control a and e cross wrapped lines but stop at hard breaks":
+    let
+      window = newWindow("Logical line movement", frame = rect(0, 0, 240, 400))
+      root = newView(frame = rect(0, 0, 240, 400))
+      line = "αβγ words ".repeat(12)
+      value = "top\n" & line & "\n\nlast\n"
+      first = "top\n".runeLen
+      last = first + line.runeLen
+      middle = first + 25
+      textView = newTextView(value, frame = rect(12, 12, 100, 360))
+
+    textView.textContainer = initTextContainer(
+      initSize(100, 360),
+      wraps = true,
+      widthTracksTextView = true,
+      heightTracksTextView = true,
+    )
+    root.addSubview(textView)
+    window.setContentView(root)
+    window.setKeyBindingProfile(kbpMacOS)
+    require window.makeFirstResponder(textView)
+
+    proc press(key: Key, modifiers: set[KeyModifier]) =
+      check window.dispatchKeyDown(
+        KeyEvent(key: key, keyCode: key.ord, modifiers: modifiers)
+      )
+
+    for gap in [false, true]:
+      if gap:
+        textView.textStorage = newTextGapStorage(value)
+      textView.selectedRange = initTextRange(middle, 0)
+      let manager = textView.layoutManager()
+      check manager.caretRect(first).origin.y < manager.caretRect(middle).origin.y
+      check manager.caretRect(middle).origin.y < manager.caretRect(last).origin.y
+
+      press(keyE, {kmControl})
+      check textView.selectedRange == initTextRange(last, 0)
+      press(keyA, {kmControl})
+      check textView.selectedRange == initTextRange(first, 0)
+
+      textView.selectedRange = initTextRange(middle, 0)
+      press(keyArrowRight, {kmCommand})
+      check textView.insertionPoint < last
+      check textView.insertionPoint > first
+      press(keyArrowLeft, {kmCommand})
+      check textView.insertionPoint > first
+
+      # An empty line and the empty paragraph after the final newline do not
+      # jump into the adjacent logical line.
+      textView.selectedRange = initTextRange(last + 1, 0)
+      press(keyA, {kmControl})
+      press(keyE, {kmControl})
+      check textView.selectedRange == initTextRange(last + 1, 0)
+      textView.selectedRange = initTextRange(value.runeLen, 0)
+      press(keyA, {kmControl})
+      press(keyE, {kmControl})
+      check textView.selectedRange == initTextRange(value.runeLen, 0)
+
+  test "logical line movement excludes CRLF and collapses a selection":
+    let textView = newTextView("first\r\nsecond\r\nthird")
+    textView.selectedRange = initTextRange(9, 2)
+    discard
+      textView.send(moveToEndOfParagraph(), ActionArgs(sender: DynamicAgent(textView)))
+    check textView.selectedRange == initTextRange(13, 0)
+    discard textView.send(
+      moveToBeginningOfParagraph(), ActionArgs(sender: DynamicAgent(textView))
+    )
+    check textView.selectedRange == initTextRange(7, 0)
+
   test "macOS control p and n move between visual lines":
     let
       window = newWindow("Text control line movement", frame = rect(0, 0, 260, 120))
@@ -1407,6 +1476,57 @@ suite "nimkit text views":
         secondLineStart.origin.y + secondLineStart.size.height * 0.5'f32,
       )
     ) > 5
+
+  test "double and triple clicks select words and wrapped paragraphs":
+    let
+      window = newWindow("Text multi-click selection", frame = rect(0, 0, 240, 400))
+      root = newView(frame = rect(0, 0, 240, 400))
+      paragraph = "naïve café κόσμος words ".repeat(4)
+      value = "head\n" & paragraph & "\nlast"
+      first = "head\n".runeLen
+      cafe = first + "naïve ".runeLen
+      greek = first + "naïve café ".runeLen
+      textView = newTextView(value, frame = rect(12, 12, 60, 350))
+    defer:
+      window.close()
+    textView.textContainer = initTextContainer(
+      initSize(60, 350),
+      wraps = true,
+      widthTracksTextView = true,
+      heightTracksTextView = true,
+    )
+    root.addSubview(textView)
+    window.setContentView(root)
+    discard window.buildRenders()
+    proc point(index: int): Point =
+      let area = textView.characterRect(index)
+      textView.pointToWindow(
+        initPoint(
+          area.origin.x + area.size.width * 0.25'f32,
+          area.origin.y + area.size.height * 0.5'f32,
+        )
+      )
+
+    proc click(index, count: int) =
+      let location = point(index)
+      check window.mouseDownAt(location, clickCount = count)
+      check window.mouseUpAt(location, clickCount = count)
+
+    click(cafe + 1, 2)
+    check textView.selectedRange == initTextRange(cafe, "café".runeLen)
+    click(greek + 2, 2)
+    check textView.selectedRange == initTextRange(greek, "κόσμος".runeLen)
+    check textView.characterRect(first).origin.y < textView.characterRect(greek).origin.y
+    click(greek + 2, 3)
+    check textView.selectedRange == initTextRange(first, paragraph.runeLen + 1)
+
+    let start = point(cafe + 1)
+    let finish = point(greek + 2)
+    check window.mouseDownAt(start, clickCount = 2)
+    check window.mouseDraggedAt(finish)
+    check window.mouseUpAt(finish)
+    check textView.selectedRange ==
+      initTextRange(cafe, greek + "κόσμος".runeLen - cafe)
 
   test "text view mouse drag selects text from the mouse down anchor":
     let textView = newTextView("abcdef", frame = rect(0, 0, 240, 80))

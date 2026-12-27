@@ -38,18 +38,20 @@ controls where the command symlink goes.
 The app tasks require Nim 2.4.4 or later and your platform's native build tools.
 Fixpoint and Yoggy share one NimKit build and the generated bindings in
 `build/libmerenda_nimkit_bindings/`. You need `nifler`, `nifmake`, the compiler
-sources and, when installing dependencies, Atlas 0.16.1 or later.
+sources and, when installing dependencies, Atlas 0.16.1 or later. Chronos uses
+the system LibreSSL on macOS and BearSSL on Windows. On other platforms it uses
+OpenSSL 3, including its headers at build time and shared libraries at runtime.
 
 `nim build_apps fixpoint --skip-atlas` reuses the library and bindings. It builds
 them if they are missing or NimKit sources changed. Run `nim buildDynlib` to refresh them
 after changing dependencies or compiler flags. Each app installs a copy of
 the library inside its macOS bundle or beside its executable on other platforms.
 
-While working on NimKit itself, `nim -d:merenda.nimkitBackend=ic buildDynlib`
-rebuilds the library with Nim's incremental compiler. It rechecks and compiles
-only the changed modules. Run it from the repository root: `nim ic` names its
-generated C files relative to the working directory, so a build started from
-another directory recompiles every C file once.
+With Nim 2.4.4 or later, `nim buildDynlib` uses Nim's incremental compiler.
+Rebuilds recheck and compile only changed modules. To use the normal C backend,
+run `nim -d:merenda.nimkitBackend=c buildDynlib` instead. Run incremental builds
+from the repository root: `nim ic` names generated C files relative to the
+working directory, so a build started elsewhere recompiles every C file once.
 
 For the Kosmo editor, see its [installation guide](https://github.com/elcritch/kosmo/blob/main/docs/releasing-kosmo.md).
 

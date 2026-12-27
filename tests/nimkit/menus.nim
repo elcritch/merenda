@@ -20,7 +20,7 @@ import ./fixtures/vieworder
 when defined(macosx):
   proc submenu(item: NSMenuItem): NSMenu {.objc: "submenu".}
   proc delegate(menu: NSMenu): NSObject {.objc: "delegate".}
-  proc menuWillOpen(delegate: NSObject, menu: NSMenu) {.objc: "menuWillOpen:".}
+  proc cocoaMenuWillOpen(delegate: NSObject, menu: NSMenu) {.objc: "menuWillOpen:".}
   proc action(item: NSMenuItem): SEL {.objc: "action".}
   proc target(item: NSMenuItem): ID {.objc: "target".}
   proc state(item: NSMenuItem): NSInteger {.objc: "state".}
@@ -65,6 +65,14 @@ type ContextSpyView = ref object of View
 type MenuModelSpy = ref object of Responder
   allow: bool
   events: seq[string]
+
+type GrowingMenuDelegate = ref object of Responder
+  item: MenuItem
+
+protocol GrowingMenuDelegateHooks of MenuDelegateProtocol:
+  method menuWillOpen(delegate: GrowingMenuDelegate, menu: DynamicAgent) =
+    discard menu
+    delegate.item.title = "A substantially wider submenu choice"
 
 protocol ContextSpyActionProtocol:
   method contextSpyAction*(args: ActionArgs) {.optional.}
@@ -904,7 +912,7 @@ suite "nimkit menus":
       check nativeRunItem.state() == 0
       check nativeFileMenu.itemAtIndex(2).isSeparatorItem()
 
-      nativeFileMenu.delegate().menuWillOpen(nativeFileMenu)
+      nativeFileMenu.delegate().cocoaMenuWillOpen(nativeFileMenu)
       nativeRunItem = nativeFileMenu.itemAtIndex(0)
       check target.events == @["validate:"]
       check nativeRunItem.state() == 1
@@ -1321,6 +1329,155 @@ suite "nimkit menus":
     check popupList.frame().maxY <= button.frame().minY
     check popupList.frame().minY >= root.bounds().minY
     button.closePopup()
+
+  test "inline popup rows remain selectable outside a clipped composer":
+    let
+      window = newWindow("Clipped menu", frame = rect(0, 0, 500, 400))
+      root = newView(frame = rect(0, 0, 500, 400))
+      transcript = newView(frame = rect(0, 0, 500, 240))
+      composer = newView(frame = rect(0, 240, 500, 160))
+      menu = newMenu("Models")
+      button = newPopupMenuButton("Model", menu, rect(12, 115, 180, 24))
+      spy = newMenuModelSpy()
+    defer:
+      window.close()
+
+    for i in 0 ..< 10:
+      discard menu.add(
+        newMenuItem(
+          initMenuItemModel(identifier = $i, title = "Model " & $i, validates = false)
+        )
+      )
+    spy.observeProtocol(menu, MenuEvents)
+    var appearance = initAppearance(initTheme())
+    appearance.setStyle(initStyleSelector(srComboBoxItem), StyleRowHeight, 19.0'f32)
+    composer.appearance = appearance
+    button.popupPresentation = ppInline
+    composer.clipsToBounds = true
+    composer.addSubview(button)
+    root.addSubview(transcript)
+    root.addSubview(composer)
+    window.setContentView(root)
+
+    proc findPopup(view: View): PopupListView =
+      for child in view.subviews():
+        if child of PopupListView:
+          return PopupListView(child)
+        let nested = findPopup(child)
+        if not nested.isNil:
+          return nested
+
+    for presentation in [ppInline, ppAutomatic, ppWindow]:
+      button.closePopup()
+      spy.events.setLen(0)
+      button.popupPresentation = presentation
+      button.openPopup()
+      let popup = findPopup(root)
+      require not popup.isNil
+      check popup.rowHeight() == 19.0'f32
+      check popup.effectiveAppearance().resolveLength(
+        controlStyle(srComboBoxItem), StyleRowHeight, 0.0'f32
+      ) == 19.0'f32
+      let point =
+        popup.pointToWindow(popup.popupListItemRect(popup.bounds(), 1).center())
+      check point.y < composer.rectToWindow(composer.bounds()).minY
+      discard window.mouseMovedAt(point)
+      check button.highlightedIndex() == 1
+      check window.clickAt(point)
+      check spy.events == @["activate:1"]
+
+  test "inline submenus flip horizontally and remain inside the window":
+    for anchorX in [8.0'f32, 330.0'f32]:
+      let
+        window = newWindow("Submenu edges", frame = rect(0, 0, 500, 300))
+        root = newView(frame = rect(0, 0, 500, 300))
+        menu = newMenu("Parent")
+        submenu = newMenu("Children")
+        parent = newMenuItem("More")
+        button = newPopupMenuButton("Parent", menu, rect(anchorX, 230, 160, 24))
+        spy = newMenuModelSpy()
+      defer:
+        window.close()
+      for i in 0 ..< 6:
+        discard submenu.add(
+          newMenuItem(
+            initMenuItemModel(identifier = $i, title = "Child " & $i, validates = false)
+          )
+        )
+      spy.observeProtocol(submenu, MenuEvents)
+      parent.submenu = submenu
+      discard menu.add(parent)
+      button.popupPresentation = ppInline
+      root.addSubview(button)
+      window.setContentView(root)
+      button.openPopup()
+      require root.subviews()[^1] of PopupListView
+      let parentList = PopupListView(root.subviews()[^1])
+      discard window.mouseMovedAt(
+        parentList.pointToWindow(
+          parentList.popupListItemRect(parentList.bounds(), 0).center()
+        )
+      )
+      require not button.activeSubmenuButton().isNil
+      require parentList.subviews().len > 0
+      require parentList.subviews()[^1] of PopupListView
+      let
+        childList = PopupListView(parentList.subviews()[^1])
+        childRect = childList.rectToView(childList.bounds(), root)
+        parentRect = parentList.rectToView(parentList.bounds(), root)
+      check childRect.minX >= root.bounds().minX
+      check childRect.maxX <= root.bounds().maxX
+      check childRect.minY >= root.bounds().minY
+      check childRect.maxY <= root.bounds().maxY
+      if anchorX < 100:
+        check childRect.minX >= parentRect.maxX - 2
+      else:
+        check childRect.maxX <= parentRect.minX + 2
+      check window.clickAt(
+        childList.pointToWindow(
+          childList.popupListItemRect(childList.bounds(), 1).center()
+        )
+      )
+      check spy.events == @["activate:1"]
+
+  test "submenu placement measures items after the menu opens":
+    let
+      window = newWindow("Dynamic submenu", frame = rect(0, 0, 500, 300))
+      root = newView(frame = rect(0, 0, 500, 300))
+      menu = newMenu("Parent")
+      submenu = newMenu("Children")
+      parent = newMenuItem("More")
+      item = newMenuItem("Short")
+      delegate = GrowingMenuDelegate(item: item)
+      button = newPopupMenuButton("Parent", menu, rect(300, 30, 100, 24))
+    defer:
+      window.close()
+    initResponder(delegate)
+    discard delegate.withProtocol(GrowingMenuDelegateHooks)
+    submenu.delegate = delegate
+    discard submenu.add(item)
+    parent.submenu = submenu
+    discard menu.add(parent)
+    button.popupPresentation = ppInline
+    root.addSubview(button)
+    window.setContentView(root)
+    button.openPopup()
+    require root.subviews()[^1] of PopupListView
+    let parentList = PopupListView(root.subviews()[^1])
+    discard window.mouseMovedAt(
+      parentList.pointToWindow(
+        parentList.popupListItemRect(parentList.bounds(), 0).center()
+      )
+    )
+    require not button.activeSubmenuButton().isNil
+    require parentList.subviews().len > 0
+    require parentList.subviews()[^1] of PopupListView
+    let
+      child = PopupListView(parentList.subviews()[^1])
+      childRect = child.rectToView(child.bounds(), root)
+      parentRect = parentList.rectToView(parentList.bounds(), root)
+    check childRect.minX >= root.bounds().minX
+    check childRect.maxX <= parentRect.minX + 2
 
   test "wheel scrolling a nested submenu redraws the window":
     let

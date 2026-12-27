@@ -219,6 +219,8 @@ type
     xHasGroupedUndo: bool
     xApplyingUndo: bool
     xSelectingWithMouse: bool
+    xMouseSelectionGranularity: TextSelectionGranularity
+    xMouseSelectionAnchorRange: TextRange
     xDraggingSession: DraggingSession
 
 const
@@ -278,6 +280,8 @@ proc moveWordLeftText*(textView: TextView, extending = false)
 proc moveWordRightText*(textView: TextView, extending = false)
 proc moveToBeginningOfLineText*(textView: TextView, extending = false)
 proc moveToEndOfLineText*(textView: TextView, extending = false)
+proc moveToBeginningOfParagraphText*(textView: TextView)
+proc moveToEndOfParagraphText*(textView: TextView)
 proc moveToBeginningOfDocumentText*(textView: TextView, extending = false)
 proc moveToEndOfDocumentText*(textView: TextView, extending = false)
 proc attributedSubstringForRange*(
@@ -2686,6 +2690,27 @@ proc moveToEndOfLineText*(textView: TextView, extending = false) =
     return
   textView.setCursor(textView.currentVisualLineBounds().last, extending)
 
+proc currentParagraphBounds(textView: TextView): tuple[first, last: int] =
+  let
+    storage = textView.xTextStorage
+    paragraph =
+      storage.paragraphRangeForRange(initTextRange(textView.xInsertionPoint, 0))
+  result = (first: int(paragraph.location), last: paragraph.maxIndex)
+  if result.last > result.first and
+      storage.substring(initTextRange(result.last - 1, 1)) == "\n":
+    dec result.last
+    if result.last > result.first and
+        storage.substring(initTextRange(result.last - 1, 1)) == "\r":
+      dec result.last
+
+proc moveToBeginningOfParagraphText*(textView: TextView) =
+  if textView.editable or textView.selectable:
+    textView.setCursor(textView.currentParagraphBounds().first)
+
+proc moveToEndOfParagraphText*(textView: TextView) =
+  if textView.editable or textView.selectable:
+    textView.setCursor(textView.currentParagraphBounds().last)
+
 proc moveToBeginningOfDocumentText*(textView: TextView, extending = false) =
   if (not textView.editable and not textView.selectable):
     return
@@ -3279,13 +3304,13 @@ proc validateTextCommand*(textView: TextView, action: ActionSelector): bool =
     textView.editable or textView.isFieldEditor
   of "selectText", "selectAll", "moveLeft", "moveRight", "moveUp", "moveDown",
       "moveWordLeft", "moveWordRight", "moveWordBackward", "moveWordForward",
-      "moveToBeginningOfLine", "moveToEndOfLine", "moveToBeginningOfDocument",
-      "moveToEndOfDocument", "moveLeftAndModifySelection",
-      "moveRightAndModifySelection", "moveUpAndModifySelection",
-      "moveDownAndModifySelection", "moveWordLeftAndModifySelection",
-      "moveWordRightAndModifySelection", "moveWordBackwardAndModifySelection",
-      "moveWordForwardAndModifySelection", "moveToBeginningOfLineAndModifySelection",
-      "moveToEndOfLineAndModifySelection",
+      "moveToBeginningOfLine", "moveToEndOfLine", "moveToBeginningOfParagraph",
+      "moveToEndOfParagraph", "moveToBeginningOfDocument", "moveToEndOfDocument",
+      "moveLeftAndModifySelection", "moveRightAndModifySelection",
+      "moveUpAndModifySelection", "moveDownAndModifySelection",
+      "moveWordLeftAndModifySelection", "moveWordRightAndModifySelection",
+      "moveWordBackwardAndModifySelection", "moveWordForwardAndModifySelection",
+      "moveToBeginningOfLineAndModifySelection", "moveToEndOfLineAndModifySelection",
       "moveToBeginningOfDocumentAndModifySelection",
       "moveToEndOfDocumentAndModifySelection":
     textView.editable or textView.selectable
@@ -3346,20 +3371,40 @@ protocol DefaultTextViewDrawing of ViewDrawingProtocol:
 protocol DefaultTextViewMouseEvents of ResponderEventProtocol:
   method mouseDown(textView: TextView, event: MouseEvent): bool =
     if event.button == mbPrimary and (textView.editable or textView.selectable):
-      if textView.clickTextAtPoint(event.location):
+      if event.clickCount < 2 and textView.clickTextAtPoint(event.location):
         return true
       textView.xSelectingWithMouse = true
       let index = textView.textIndexAtPoint(event.location)
-      if textView.xSelectionGranularity == tsgCharacter:
+      textView.xMouseSelectionGranularity = (
+        if event.clickCount >= 3: tsgParagraph
+        elif event.clickCount == 2: tsgWord
+        else: textView.xSelectionGranularity
+      )
+      if textView.xMouseSelectionGranularity == tsgCharacter:
         textView.setCursor(index)
       else:
-        textView.selectRange(index, textView.xSelectionGranularity)
+        textView.selectRange(index, textView.xMouseSelectionGranularity)
+      textView.xMouseSelectionAnchorRange = textView.selectedRange()
       return true
 
   method mouseDragged(textView: TextView, event: MouseEvent): bool =
     if event.button == mbPrimary and textView.xSelectingWithMouse and
         (textView.editable or textView.selectable):
-      textView.setCursor(textView.textIndexAtPoint(event.location), extending = true)
+      let index = textView.textIndexAtPoint(event.location)
+      if textView.xMouseSelectionGranularity == tsgCharacter:
+        textView.setCursor(index, extending = true)
+      else:
+        let
+          anchor = textView.xMouseSelectionAnchorRange
+          selected = textView.selectionRangeForGranularity(
+            index, textView.xMouseSelectionGranularity
+          )
+        if index < int(anchor.location):
+          textView.xSelectionAnchor = anchor.maxIndex
+          textView.setCursor(int(selected.location), extending = true)
+        else:
+          textView.xSelectionAnchor = int(anchor.location)
+          textView.setCursor(max(anchor.maxIndex, selected.maxIndex), extending = true)
       return true
 
   method mouseUp(textView: TextView, event: MouseEvent): bool =
@@ -3566,6 +3611,12 @@ protocol DefaultTextViewCommands of TextEditingCommandProtocol:
 
   method moveToEndOfLine(textView: TextView, args: ActionArgs) =
     textView.moveToEndOfLineText()
+
+  method moveToBeginningOfParagraph(textView: TextView, args: ActionArgs) =
+    textView.moveToBeginningOfParagraphText()
+
+  method moveToEndOfParagraph(textView: TextView, args: ActionArgs) =
+    textView.moveToEndOfParagraphText()
 
   method moveToBeginningOfDocument(textView: TextView, args: ActionArgs) =
     textView.moveToBeginningOfDocumentText()

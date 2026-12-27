@@ -303,6 +303,12 @@ protocol DefaultFieldEditorCommands of TextEditingCommandProtocol:
   method moveToEndOfLine(editor: FieldEditor, args: ActionArgs) =
     editor.moveToEndOfLineText()
 
+  method moveToBeginningOfParagraph(editor: FieldEditor, args: ActionArgs) =
+    editor.moveToBeginningOfParagraphText()
+
+  method moveToEndOfParagraph(editor: FieldEditor, args: ActionArgs) =
+    editor.moveToEndOfParagraphText()
+
   method moveToBeginningOfDocument(editor: FieldEditor, args: ActionArgs) =
     editor.moveToBeginningOfDocumentText()
 
