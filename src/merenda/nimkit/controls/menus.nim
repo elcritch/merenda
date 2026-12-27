@@ -1291,19 +1291,20 @@ proc ownerWindow(button: PopupMenuButton): Window =
 proc cascadeSuperview(button: PopupMenuButton): View =
   if not button.xParentPopup.isNil:
     return View(button.xParentPopup.popupList())
-  if button.xPopupPresentation == ppInline and not button.xMenu.isNil:
-    let owner = button.ownerWindow()
-    if not owner.isNil:
-      for item in button.xMenu.items():
-        if not item.submenu().isNil or not item.optionSubmenu().isNil:
-          return owner.contentView()
+  let owner = button.ownerWindow()
+  if not owner.isNil and not owner.contentView().isNil:
+    return owner.contentView()
   button.superview()
 
 proc popupAppearance(button: PopupMenuButton): Appearance =
   ## The appearance the open popup draws with, which its host supplies.
   let
     owner = button.ownerWindow()
-    parent = button.cascadeSuperview()
+    parent =
+      if button.xParentPopup.isNil:
+        button.superview()
+      else:
+        button.cascadeSuperview()
     windowPopup =
       not owner.isNil and button.xParentPopup.isNil and
       owner.resolvedPopupPresentation(button.xPopupPresentation) == ppWindow and
@@ -1698,6 +1699,9 @@ proc openPopupHost(button: PopupMenuButton): bool =
   let owner = button.ownerWindow()
   if owner.isNil:
     return false
+  # The root popup is hosted above clipped ancestors, but retains the appearance
+  # of the view that contains its button.
+  button.popupList().appearance = button.popupAppearance()
   let size = button.popupSize()
   let host = newPopupHost(
     owner,

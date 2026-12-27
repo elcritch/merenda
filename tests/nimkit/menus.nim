@@ -1322,6 +1322,62 @@ suite "nimkit menus":
     check popupList.frame().minY >= root.bounds().minY
     button.closePopup()
 
+  test "inline popup rows remain selectable outside a clipped composer":
+    let
+      window = newWindow("Clipped menu", frame = rect(0, 0, 500, 400))
+      root = newView(frame = rect(0, 0, 500, 400))
+      transcript = newView(frame = rect(0, 0, 500, 240))
+      composer = newView(frame = rect(0, 240, 500, 160))
+      menu = newMenu("Models")
+      button = newPopupMenuButton("Model", menu, rect(12, 115, 180, 24))
+      spy = newMenuModelSpy()
+    defer:
+      window.close()
+
+    for i in 0 ..< 10:
+      discard menu.add(
+        newMenuItem(
+          initMenuItemModel(identifier = $i, title = "Model " & $i, validates = false)
+        )
+      )
+    spy.observeProtocol(menu, MenuEvents)
+    var appearance = initAppearance(initTheme())
+    appearance.setStyle(initStyleSelector(srComboBoxItem), StyleRowHeight, 19.0'f32)
+    composer.appearance = appearance
+    button.popupPresentation = ppInline
+    composer.clipsToBounds = true
+    composer.addSubview(button)
+    root.addSubview(transcript)
+    root.addSubview(composer)
+    window.setContentView(root)
+
+    proc findPopup(view: View): PopupListView =
+      for child in view.subviews():
+        if child of PopupListView:
+          return PopupListView(child)
+        let nested = findPopup(child)
+        if not nested.isNil:
+          return nested
+
+    for presentation in [ppInline, ppAutomatic, ppWindow]:
+      button.closePopup()
+      spy.events.setLen(0)
+      button.popupPresentation = presentation
+      button.openPopup()
+      let popup = findPopup(root)
+      require not popup.isNil
+      check popup.rowHeight() == 19.0'f32
+      check popup.effectiveAppearance().resolveLength(
+        controlStyle(srComboBoxItem), StyleRowHeight, 0.0'f32
+      ) == 19.0'f32
+      let point =
+        popup.pointToWindow(popup.popupListItemRect(popup.bounds(), 1).center())
+      check point.y < composer.rectToWindow(composer.bounds()).minY
+      discard window.mouseMovedAt(point)
+      check button.highlightedIndex() == 1
+      check window.clickAt(point)
+      check spy.events == @["activate:1"]
+
   test "wheel scrolling a nested submenu redraws the window":
     let
       window = newWindow("Nested submenu scroll", frame = rect(0, 0, 800, 600))

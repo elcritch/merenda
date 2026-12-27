@@ -2,6 +2,7 @@
 
 ## 0.40.2
 
+- Inline menus remain selectable when they extend beyond clipped containers.
 - Double-click selects a word and triple-click selects a paragraph in text
   editors and terminals, including across wrapped lines.
 - Terminal links and compiler diagnostics remain clickable across soft wraps.
