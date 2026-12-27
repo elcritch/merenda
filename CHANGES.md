@@ -2,7 +2,7 @@
 
 ## 0.40.2
 
-- Update Sigils to 0.44.0.
+- Update Sigils to 0.44.1 to share protocol descriptors across NimKit factories.
 - Inline menus and submenus adjust their placement at window edges; submenus
   open to the left when there is no room on the right.
 - Inline menus remain selectable when they extend beyond clipped containers.
