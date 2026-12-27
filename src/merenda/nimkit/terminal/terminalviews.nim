@@ -719,16 +719,18 @@ proc terminalLinkAt(view: TerminalView, row, column: int): TerminalLink =
     dec tokenLast
   if index notin tokenFirst ..< tokenLast:
     return
+  let token = cells.terminalLinkText(tokenFirst, tokenLast)
+  var offset = 0
   for first in tokenFirst .. index:
-    let target = cells.terminalLinkText(first, tokenLast)
-    if (target.startsWith("http://") or target.startsWith("https://")) and
-        target.initUrl().isHttpUrl():
-      return line.terminalLink(first, tokenLast, target)
-  let
-    target = cells.terminalLinkText(tokenFirst, tokenLast)
-    location = resolveTerminalFileLocation(target, workingDirectory)
+    if token.continuesWith("http://", offset) or token.continuesWith("https://", offset):
+      let target = token[offset .. ^1]
+      if target.initUrl().isHttpUrl():
+        return line.terminalLink(first, tokenLast, target)
+    if not cells[first].continuation:
+      offset += cells[first].text.len
+  let location = resolveTerminalFileLocation(token, workingDirectory)
   if location.isSome:
-    return line.terminalLink(tokenFirst, tokenLast, target, location.get())
+    return line.terminalLink(tokenFirst, tokenLast, token, location.get())
 
 proc refreshHoveredLink(view: TerminalView): bool =
   let next =

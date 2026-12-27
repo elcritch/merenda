@@ -2248,6 +2248,27 @@ suite "nimkit terminal views":
     check window.mouseDownAt(point, clickCount = 1, modifiers = terminalLinkModifiers())
     check spy.links == @["https://example.com/docs"]
 
+  test "wrapped URL after a long unbroken prefix activates intact":
+    const columns = 40
+    let
+      prefix = repeat('h', 2000)
+      target = "https://example.com/long/path"
+      session = newTerminalViewSession(columns = columns, rows = 60)
+      view = newTerminalView(session, frame = rect(0, 0, 500, 1400))
+      window = newWindow("Long terminal URL", frame = rect(0, 0, 500, 1400))
+      spy = TerminalInteractionSpy()
+    defer:
+      view.close()
+      window.close()
+    session.processOutput(prefix & target)
+    discard view.pollSettled()
+    view.connect(terminalHyperlinkWasActivated, spy, rememberTerminalLink)
+    window.setContentView(view)
+    let point = view.terminalCellPoint(prefix.len div columns, 4)
+    check window.mouseDownAt(point, modifiers = terminalLinkModifiers())
+    check window.mouseUpAt(point, modifiers = terminalLinkModifiers())
+    check spy.links == @[target]
+
   test "wrapped plain and OSC hyperlinks activate from every row":
     const columns = 16
     let
