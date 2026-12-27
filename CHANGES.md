@@ -2,6 +2,8 @@
 
 ## 0.40.2
 
+- `nim buildDynlib` uses Nim's incremental compiler by default on Nim 2.4.4
+  and later. Pass `-d:merenda.nimkitBackend=c` to use the normal C backend.
 - In Fixpoint, the right arrow opens the selected story, and unread stories
   display a dot in the list.
 - Fixpoint adds responsive side margins to articles and comments on wide readers.

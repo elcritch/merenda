@@ -7,8 +7,9 @@ const
   nimkitDynlibDir* = merendaRoot / "build"
   nimkitBindingsDir* = nimkitDynlibDir / "libmerenda_nimkit_bindings"
   urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
-  # `-d:merenda.nimkitBackend=ic` compiles the library with `nim ic`.
-  nimkitBackend {.strdefine: "merenda.nimkitBackend".} = "c"
+  # Binny's incremental backend requires Nim 2.4.4 or newer.
+  nimkitBackend {.strdefine: "merenda.nimkitBackend".} =
+    (when (NimMajor, NimMinor, NimPatch) >= (2, 4, 4): "ic" else: "c")
   terminalEnabled = defined(features.merenda.terminal)
 
 proc addDownloadFlags(args: var seq[string]) =
@@ -55,8 +56,7 @@ proc buildNimkitDynlib*() =
     args.add "-d:merenda.bindingsOnly"
   when defined(merenda.nimkitDebugInfo):
     args.add "-d:merenda.nimkitDebugInfo"
-  when nimkitBackend != "c":
-    args.add "-d:merenda.nimkitBackend=" & nimkitBackend
+  args.add "-d:merenda.nimkitBackend=" & nimkitBackend
   args.addDownloadFlags()
   args.addDependencyFeatureFlags()
   when terminalEnabled:

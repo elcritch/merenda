@@ -16,7 +16,9 @@
 
 ## Build, Test, and Development
 - Install deps (atlas workspace): `atlas install -tuk` (ensure `atlas` is installed and configured for your environment). *Never* use Nimble - it's horrible. *Always* use Atlas and it's `deps/` folder and `nim.cfg` file to see paths. Don't use atlas lock files.
+- Use `atlas link --only` when linking a local dependency; do not use filesystem symlinks for dependencies.
 - Ask the user before modifying dependency source code to fix an issue, including when the dependency is maintained in a fork.
+- When modifying the NimKit dynamic library, prefer runtime configuration such as `getEnv` over compile-time defines for configurable behavior. Compile-time defines create additional IC configurations and slow dynamic-library builds. Tests and programs may use compile-time flags.
 - Use `nim c` for local development builds and testing by default. Use `-r` to run the compiled program, and run `atlas-run build` or `atlas-run tests` with their default backend. Use `nim ic` or `--backend:ic` only when asked for incremental compilation. Leave CI's compiler backend unchanged.
 - `nim test` runs the non-integration suites and `nim integration` the full suite, including integration tests. Both tasks currently build with `nim ic -r`; for a default `nim c` run, use `atlas-run tests` as below.
 - For focused test selections, use `atlas-run tests [test-selections]`. Selectors match as `foo` -> `tests/tfoo*.nim`, `foo.nim` -> `tests/tfoo.nim`, and `examples/foo*.nim` -> `examples/foo*.nim`. Let `atlas-run` choose the nimcache location; do not pass `--nimcache`. Do not adjust the `--jobs` count.

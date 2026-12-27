@@ -45,11 +45,11 @@ them if they are missing or NimKit sources changed. Run `nim buildDynlib` to ref
 after changing dependencies or compiler flags. Each app installs a copy of
 the library inside its macOS bundle or beside its executable on other platforms.
 
-While working on NimKit itself, `nim -d:merenda.nimkitBackend=ic buildDynlib`
-rebuilds the library with Nim's incremental compiler. It rechecks and compiles
-only the changed modules. Run it from the repository root: `nim ic` names its
-generated C files relative to the working directory, so a build started from
-another directory recompiles every C file once.
+With Nim 2.4.4 or later, `nim buildDynlib` uses Nim's incremental compiler.
+Rebuilds recheck and compile only changed modules. To use the normal C backend,
+run `nim -d:merenda.nimkitBackend=c buildDynlib` instead. Run incremental builds
+from the repository root: `nim ic` names generated C files relative to the
+working directory, so a build started elsewhere recompiles every C file once.
 
 For the Kosmo editor, see its [installation guide](https://github.com/elcritch/kosmo/blob/main/docs/releasing-kosmo.md).
 
