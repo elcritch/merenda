@@ -60,8 +60,6 @@ jobs:
     - name: Test release download and source-build fallback
       run: python3 .github/scripts/test-dynlib-download.py
 
-    # Nim IC rebuilds inputs newer than its outputs. Install dependencies afresh
-    # in this job, so a restored cache never treats a changed source as current.
     - name: Restore compiler cache
       uses: actions/cache/restore@v4
       with:
@@ -70,6 +68,11 @@ jobs:
         restore-keys: |
           nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
           ${{ github.ref != 'refs/heads/main' && 'nimcache-dynlib-nim2.4.4-' || '' }}
+
+    # Nim IC rebuilds inputs newer than its outputs, and a checkout makes every
+    # file new. Mark only the files that changed since the cached build as new.
+    - name: Restore source times
+      run: python3 .github/scripts/restore-source-times.py deps/.nimcache/merenda-native
 
     - name: Build NimKit shared library
       run: nim buildDynlib
@@ -531,6 +534,23 @@ jobs:
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         bash .github/scripts/install-atlas.sh
         "$HOME/.local/bin/atlas" env "$NIM_VERSION" --binary --github-path
+
+    - name: Restore the faster Windows compiler
+      id: windows-nim
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/windows-nim
+        key: windows-nim-${{ env.NIM_VERSION }}-${{ hashFiles('.github/scripts/build-windows-nim.sh') }}
+
+    - name: Install the faster Windows compiler
+      run: bash .github/scripts/build-windows-nim.sh
+
+    - name: Save the faster Windows compiler
+      if: github.ref == 'refs/heads/main' && matrix.group == 'nimkit' && steps.windows-nim.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/windows-nim
+        key: windows-nim-${{ env.NIM_VERSION }}-${{ hashFiles('.github/scripts/build-windows-nim.sh') }}
 
     - name: Install dependencies
       run: |
