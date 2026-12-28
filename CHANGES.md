@@ -1,7 +1,8 @@
 # Changes
 
-## Unreleased
+## 0.40.5
 
+- `nim test` and `nim integration` use Atlas to report failed unittest checks.
 - The NimKit shared library exposes terminal session I/O and state, native
   window access and close operations, and `hasImage` and `clearImageCache` for
   its render cache.
