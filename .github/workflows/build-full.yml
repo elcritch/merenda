@@ -129,6 +129,9 @@ jobs:
         key: nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
         restore-keys: nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
 
+    - name: Prepare compiler cache
+      run: bash .github/scripts/prepare-nimcache.sh
+
     - name: Install latest Atlas and set up Nim
       run: |
         mkdir -p "$HOME/.local/bin"
@@ -221,7 +224,7 @@ jobs:
     - name: Test intrinsic cache diagnostics
       if: matrix.suite == 'tests' && runner.os == 'Linux'
       run: |
-        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/ nimkit -- \
+        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/profile/ nimkit -- \
           -d:merendaProfile
 
     - name: Compile Tekton tests
@@ -332,6 +335,9 @@ jobs:
         key: nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
         restore-keys: nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
 
+    - name: Prepare compiler cache
+      run: bash .github/scripts/prepare-nimcache.sh
+
     - name: Install latest Atlas and set up Nim
       run: |
         mkdir -p "$HOME/.local/bin"
@@ -373,7 +379,7 @@ jobs:
         UBSAN_OPTIONS: halt_on_error=1
         LSAN_OPTIONS: suppressions=.github/lsan.supp
       run: |
-        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/ nimkit -- --cc:clang --mm:arc \
+        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/arc/ nimkit -- --cc:clang --mm:arc \
           -d:nimkitOwnershipTests -d:nimkitSanitizers
 
     - name: Check ORC ownership with sanitizers
@@ -382,7 +388,7 @@ jobs:
         UBSAN_OPTIONS: halt_on_error=1:suppressions=.github/ubsan.supp
         LSAN_OPTIONS: suppressions=.github/lsan.supp
       run: |
-        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/ nimkit -- --cc:clang --mm:orc \
+        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/orc/ nimkit -- --cc:clang --mm:orc \
           -d:nimkitOwnershipTests -d:nimkitSanitizers
 
     - name: Save compiler cache
@@ -421,6 +427,9 @@ jobs:
         path: deps/.nimcache
         key: nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
         restore-keys: nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+
+    - name: Prepare compiler cache
+      run: bash .github/scripts/prepare-nimcache.sh
 
     - name: Install latest Atlas and set up Nim
       run: |
@@ -494,6 +503,9 @@ jobs:
         path: deps/.nimcache
         key: nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
         restore-keys: nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+
+    - name: Prepare compiler cache
+      run: bash .github/scripts/prepare-nimcache.sh
 
     # Atlas resolves dependencies on Linux. The Windows compiler builds them.
     - name: Install Atlas and Nim
