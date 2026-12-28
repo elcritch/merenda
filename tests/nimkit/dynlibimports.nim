@@ -23,6 +23,11 @@ suite "NimKit shared-library area imports":
     check button.superview == root
     check button.title == "Apply"
 
+  test "a date-time picker button can start without a selection":
+    let button = controls.newDateTimePickerButton("At")
+    check not button.hasSelectedDateTime()
+    check button.title == "At · Any date and time"
+
   test "the container area exposes collapsible sections":
     let
       content = view.newView()

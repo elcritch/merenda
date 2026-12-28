@@ -167,7 +167,9 @@ func sharedEventCadence*(): AnimationCadence =
 func sharedFrameCadence*(every: uint16 = 1): AnimationCadence =
   ## Run a visual loop every N frames of the shared 12 Hz clock. For example,
   ## every = 6 schedules two updates per second, even with faster animations.
-  doAssert every > 0
+  ## Raises `ValueError` if `every` is zero.
+  if every == 0:
+    raise newException(ValueError, "shared frame cadence must be at least one frame")
   AnimationCadence(
     kind: ackInterval,
     sharedFrameStride: every,

@@ -106,8 +106,10 @@ when isMainModule:
   )
   # Binny matches the Nim C backend's names when it promotes archive symbols.
   # Register Sigils declarations here so Merenda controls the Binny revision.
+  # Binny transfers CatchableErrors to the client. A Defect must stop the host
+  # before an export can return a default result.
   config.nimArgs = @[
-    "--mm:arc", "--exceptions:goto", "-d:useMalloc", "--mangle:nim",
+    "--mm:arc", "--exceptions:goto", "--panics:on", "-d:useMalloc", "--mangle:nim",
     "-d:features.sigils.binny", "-d:merendaBuildingNimkit",
   ]
   # Release archives ship native debug info separately for crash reports.

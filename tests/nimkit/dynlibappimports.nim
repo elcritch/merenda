@@ -7,6 +7,11 @@ static:
   doAssert not declared(newButton)
 
 suite "NimKit shared-library application import":
+  test "zero shared frame cadence raises a recoverable error":
+    expect ValueError:
+      discard sharedFrameCadence(0)
+    check sharedFrameCadence().sharedFrameStride == 1
+
   test "nimkit/app creates applications and windows on its own":
     let
       application = newApplication("Area import")
