@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Update to Sigils 0.45.0 and use Thetos `Box` for background text layout sources.
+
 ## 0.40.5
 
 - `nim test` and `nim integration` use Atlas to report failed unittest checks.

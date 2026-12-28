@@ -1,7 +1,7 @@
 import std/[algorithm, hashes, isolation, options, sets, unicode]
 
 import sigils/[core, threads]
-from thetos/box import Box, isEmpty, unsafeGet
+from thetos/box import Box, box, isEmpty, unsafeGet
 import thetos/sharedptr
 
 import figdraw except Hash, TextCaretPosition, parseSomePaint
@@ -1304,8 +1304,7 @@ proc startBackgroundTextLayout(manager: TextLayoutManager) =
     containers = request.effectiveContainers()
     layoutRect = containers.virtualLayoutRect()
     generation = manager.xBackgroundGeneration
-  var sourceValue = request.storage.textLayoutSource()
-  let source = newConstPtr(unsafeIsolate(move sourceValue))
+  let source = box(request.storage.textLayoutSource())
   manager.xPendingBackgroundGeneration = generation
   emit manager.xBackgroundWorker.requestTextLayout(
     generation,

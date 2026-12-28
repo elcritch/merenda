@@ -3,6 +3,7 @@
 import std/[isolation, unicode]
 
 import sigils/[core, threads]
+from thetos/box import Box, `[]`
 import thetos/sharedptr
 
 import figdraw except parseSomePaint
@@ -41,7 +42,7 @@ proc requestTextLayout*(
   worker: AgentProxy[TextLayoutWorker],
   generation: uint64,
   layoutRect: Rect,
-  source: ConstPtr[TextLayoutSource],
+  source: Box[TextLayoutSource],
   style: TextStyle,
   alignment: TextAlignment,
   wraps: bool,
@@ -80,7 +81,7 @@ proc requestTextLayout(
     worker: TextLayoutWorker,
     generation: uint64,
     layoutRect: Rect,
-    source: ConstPtr[TextLayoutSource],
+    source: Box[TextLayoutSource],
     style: TextStyle,
     alignment: TextAlignment,
     wraps: bool,
