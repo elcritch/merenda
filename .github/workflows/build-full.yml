@@ -19,6 +19,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   nimkit-dynlib:
     name: NimKit shared library (Linux, Nim 2.4.4)
@@ -83,6 +87,13 @@ jobs:
       with:
         path: deps/.nimcache/merenda-native
         key: nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+
+    - name: Prune older compiler caches
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash .github/scripts/prune-compiler-caches.sh nimcache-dynlib- 'nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}'
 
     - name: Run shared library smoke tests
       run: |
@@ -281,6 +292,13 @@ jobs:
         path: deps/.nimcache
         key: nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
 
+    - name: Prune older compiler caches
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash .github/scripts/prune-compiler-caches.sh nimcache-tests- 'nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}'
+
     - name: Collect macOS test crash reports
       if: failure() && runner.os == 'macOS'
       run: |
@@ -405,6 +423,13 @@ jobs:
         path: deps/.nimcache
         key: nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
 
+    - name: Prune older compiler caches
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash .github/scripts/prune-compiler-caches.sh nimcache-sanitizers- 'nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}'
+
   examples:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -470,6 +495,13 @@ jobs:
       with:
         path: deps/.nimcache
         key: nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+
+    - name: Prune older compiler caches
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash .github/scripts/prune-compiler-caches.sh nimcache-examples- 'nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}'
 
   windows-build:
     name: Build Windows ${{ matrix.group }} (Linux, Wine)
@@ -555,6 +587,13 @@ jobs:
       with:
         path: deps/.nimcache
         key: nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+
+    - name: Prune older compiler caches
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash .github/scripts/prune-compiler-caches.sh 'nimcache-wine-${{ matrix.group }}-' 'nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}'
 
     # Font tests read these files from dependencies while they run.
     - name: Upload test programs
