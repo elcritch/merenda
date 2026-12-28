@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   NIM_VERSION: 2.4.4
@@ -85,6 +86,8 @@ jobs:
       - name: Build NimKit and bindings
         env:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           flags=(--nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo)
           if [[ "${{ matrix.platform }}" == macos ]]; then
@@ -97,8 +100,30 @@ jobs:
             ln -s "$GITHUB_WORKSPACE" /tmp/m
             /usr/lib/wine/wine64 cmd.exe /c 'Z: && cd \tmp\m && nim.exe --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=c -d:merenda.nimkitDebugInfo buildDynlib'
           elif [[ "${{ matrix.platform }}" == macos && "${{ matrix.arch }}" == arm64 && "$(uname -m)" == x86_64 ]]; then
-            nim "${flags[@]}" buildDynlib
-            cp build/libmerenda_nimkit.dylib "$RUNNER_TEMP/nimkit-layout.dylib"
+            layout="$RUNNER_TEMP/nimkit-layout.dylib"
+            artifact="$RUNNER_TEMP/nimkit-intel"
+            mkdir -p "$artifact"
+            if gh run download "$GITHUB_RUN_ID" --name nimkit-macos-amd64 --dir "$artifact" &&
+                unzip -q "$artifact/nimkit-macos-amd64.zip" -d "$artifact/package" &&
+                [[ "$(cat "$artifact/package/merenda-revision")" == "$(git rev-parse HEAD)" ]] &&
+                [[ "$(cat "$artifact/package/nim-version")" == "$NIM_VERSION" ]] &&
+                [[ "$(cat "$artifact/package/build-source-path")" == "$PWD" ]]; then
+              for repo in deps/*; do
+                if [[ -d "$repo/.git" || -f "$repo/.git" ]]; then
+                  printf '%s %s\n' "${repo##*/}" "$(git -C "$repo" rev-parse HEAD)"
+                fi
+              done | LC_ALL=C sort > "$artifact/dependency-revisions"
+              if cmp -s "$artifact/dependency-revisions" "$artifact/package/dependency-revisions" &&
+                  xcrun lipo "$artifact/package/libmerenda_nimkit.dylib" -verify_arch x86_64; then
+                cp "$artifact/package/libmerenda_nimkit.dylib" "$layout"
+                echo "Using the Intel library from this workflow run for binding layouts."
+              fi
+            fi
+            if [[ ! -s "$layout" ]]; then
+              echo "A matching Intel package is unavailable; building the layout library."
+              nim "${flags[@]}" buildDynlib
+              cp build/libmerenda_nimkit.dylib "$layout"
+            fi
             MERENDA_MACOS_ARCH=arm64 MERENDA_LAYOUT_LIBRARY="$RUNNER_TEMP/nimkit-layout.dylib" \
               nim "${flags[@]}" buildDynlib
           else

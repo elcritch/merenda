@@ -27,6 +27,7 @@ mkdir -p "$dist" "$stage" "$symbols"
 cp "build/$library" LICENSE "$stage/"
 cp -R build/libmerenda_nimkit_bindings "$stage/"
 git rev-parse HEAD > "$stage/merenda-revision"
+printf '%s\n' "$PWD" > "$stage/build-source-path"
 printf '%s\n' "${NIM_VERSION:?}" > "$stage/nim-version"
 for repo in deps/*; do
   if [[ -d "$repo/.git" || -f "$repo/.git" ]]; then
