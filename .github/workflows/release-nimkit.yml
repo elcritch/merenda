@@ -11,6 +11,7 @@ on:
       - .github/scripts/test-relocated-nimkit.py
       - .github/scripts/setup-windows-nimkit.sh
       - .github/scripts/build-windows-nim.sh
+      - .github/scripts/test-windows-nimkit.sh
       - .github/scripts/setup-freebsd-nim.sh
       - merenda.nimble
       - src/merenda/build/dynlib.nim
@@ -91,11 +92,10 @@ jobs:
             [[ "$arch" == amd64 ]] && arch=x86_64
           fi
           if [[ "${{ matrix.platform }}" == windows ]]; then
-            # Keep the project and compiler on Wine's Z: drive: Nim IC's
-            # planner and backend disagree on artifact paths across drives.
-            # A short path also keeps generated object names within Windows limits.
+            # A short path on Wine's Z: drive keeps generated object names within
+            # Windows limits.
             ln -s "$GITHUB_WORKSPACE" /tmp/m
-            /usr/lib/wine/wine64 cmd.exe /c 'Z: && cd \tmp\m && nim.exe --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=ic -d:merenda.nimkitDebugInfo buildDynlib'
+            /usr/lib/wine/wine64 cmd.exe /c 'Z: && cd \tmp\m && nim.exe --nimcache:deps/.nimcache/ -d:merenda.nimkitBackend=c -d:merenda.nimkitDebugInfo buildDynlib'
           elif [[ "${{ matrix.platform }}" == macos && "${{ matrix.arch }}" == arm64 && "$(uname -m)" == x86_64 ]]; then
             nim "${flags[@]}" buildDynlib
             cp build/libmerenda_nimkit.dylib "$RUNNER_TEMP/nimkit-layout.dylib"
@@ -107,6 +107,10 @@ jobs:
           if [[ "${{ matrix.platform }}" == macos ]]; then
             xcrun lipo build/libmerenda_nimkit.dylib -verify_arch "$arch"
           fi
+
+      - name: Check startup without Vulkan
+        if: matrix.platform == 'windows'
+        run: bash .github/scripts/test-windows-nimkit.sh
 
       - name: Package library, bindings and debug symbols
         run: bash .github/scripts/package-nimkit.sh ${{ matrix.platform }} ${{ matrix.arch }}
