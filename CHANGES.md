@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- The NimKit shared library exposes terminal session polling and state,
-  `nativeWindowOrNil`, and `hasImage` and `clearImageCache` for its render cache.
+- The NimKit shared library exposes terminal session I/O and state, native
+  window access and close operations, and `hasImage` and `clearImageCache` for
+  its render cache.
+- Tekton now lives under `apps/tekton` and builds against the NimKit shared
+  library. Its CI tests run on Linux.
 
 ## 0.40.4
 

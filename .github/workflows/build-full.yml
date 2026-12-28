@@ -88,6 +88,12 @@ jobs:
       run: |
         xvfb-run -a atlas-run tests --backend:c --compiler-output tnimkit.nim
 
+    - name: Compile Tekton against the shared library
+      run: atlas-run tests --compile-only --compiler-output apps/tekton/tekton.nim
+
+    - name: Run Tekton tests against the shared library
+      run: xvfb-run -a atlas-run tests --compiler-output ttekton.nim tintegrations.nim
+
     - name: Compile controls showcase against the shared library
       run: |
         atlas-run tests --backend:c --compile-only --compiler-output \
@@ -244,23 +250,6 @@ jobs:
         xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/profile/ nimkit -- \
           -d:merendaProfile
 
-    - name: Compile Tekton tests
-      if: matrix.suite == 'tests'
-      run: |
-        atlas-run tests --nimcache:deps/.nimcache/ --compile-only --compiler-output ttekton.nim \
-          $ATLAS_TEST_NIM_ARGS
-
-    - name: Run Tekton tests
-      if: matrix.suite == 'tests'
-      timeout-minutes: 5
-      run: |
-        testExecutable=./deps/.nimcache/tests/ttekton/ttekton
-        if [[ "$RUNNER_OS" == "Linux" ]]; then
-          xvfb-run -a "$testExecutable"
-        else
-          "$testExecutable"
-        fi
-
     - name: Compile integration tests
       if: matrix.suite == 'tests'
       run: |
@@ -303,7 +292,7 @@ jobs:
         reportDeadline=$((SECONDS + 30))
         while (( SECONDS < reportDeadline )); do
           for reportDirectory in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-            for report in "$reportDirectory"/{tnimkit,ttekton,tintegrations}*.{ips,crash}; do
+            for report in "$reportDirectory"/{tnimkit,tintegrations}*.{ips,crash}; do
               if [[ -f "$report" && -f "$reportBoundary" && "$report" -nt "$reportBoundary" ]]; then
                 cp "$report" "$reportOutput/"
               fi
@@ -497,7 +486,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [nimkit, tekton, apps, integrations, renderers, examples]
+        group: [nimkit, apps, integrations, renderers, examples]
     steps:
     - uses: actions/checkout@v5
 
@@ -597,9 +586,6 @@ jobs:
         include:
           - group: nimkit
             programs: tnimkit
-            forceOpenGl: '1'
-          - group: tekton
-            programs: ttekton
             forceOpenGl: '1'
           - group: apps
             programs: tapps

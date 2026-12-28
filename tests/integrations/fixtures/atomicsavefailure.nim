@@ -3,10 +3,11 @@
 when defined(posix):
   import std/[os, posix, strutils]
 
-  import merenda/nimkit/app/documents
   import merenda/foundation/atomicfiles
-  import merenda/nimkit/resources/resrccore
-  import merenda/tekton/editor
+
+  when defined(linux) and defined(merendaNimkitDynlib):
+    import merenda/nimkit
+    import tekton/editor
 
   const AtomicSaveFailureProbe* = "--merenda-atomic-save-failure"
 
@@ -29,16 +30,19 @@ when defined(posix):
         failed = true
       doAssert failed, "the file-size limit must reject the save"
     of "tekton":
-      let originalUrl = path & ".original.cbor"
-      let document = newResourceEditorDocument(
-        namespace = "draft".repeat(16_384), fileUrl = originalUrl
-      )
-      document.documentEdited = true
-      doAssert not document.saveAs(path)
-      doAssert document.isDocumentEdited()
-      doAssert document.fileUrl() == originalUrl
-      doAssert document.ioDiagnostics().hasErrors()
-      doAssert document.ioDiagnostics().entries[0].code == "resource.file.unavailable"
+      when defined(linux) and defined(merendaNimkitDynlib):
+        let originalUrl = path & ".original.cbor"
+        let document = newResourceEditorDocument(
+          namespace = "draft".repeat(16_384), fileUrl = originalUrl
+        )
+        document.documentEdited = true
+        doAssert not document.saveAs(path)
+        doAssert document.isDocumentEdited()
+        doAssert document.fileUrl() == originalUrl
+        doAssert document.ioDiagnostics().hasErrors()
+        doAssert document.ioDiagnostics().entries[0].code == "resource.file.unavailable"
+      else:
+        doAssert false, "the Tekton probe requires the NimKit shared library on Linux"
     else:
       doAssert false, "unknown atomic save probe: " & kind
 

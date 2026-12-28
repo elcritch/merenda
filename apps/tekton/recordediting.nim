@@ -2,9 +2,7 @@
 
 import std/[options, strutils, typetraits]
 
-import ../nimkit/core/types
-import ../nimkit/themes
-import ../nimkit/resources/[resrccore, resrcdocument, resrcregistry]
+import merenda/nimkit
 import ./valueediting
 
 type
@@ -120,7 +118,7 @@ proc parseField[T](text: string, field: var T): ResourceValueParseResult =
   elif T is Color:
     field = value.colorValue
 
-proc editField[T: ResourceRecord](
+proc editField[T](
     document: ResourceDocument, record: T, propertyName, text: string, commit: bool
 ): ResourceRecordFieldEdit =
   var candidate = record

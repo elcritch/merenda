@@ -4,7 +4,7 @@ import sigils/[core, selectors]
 
 import merenda/nimkit
 import merenda/nimkit/resources
-import merenda/tekton
+import tekton/tekton
 
 proc previewBundle(): ResourceBundle =
   result = initResourceBundle("tests.resource-preview")

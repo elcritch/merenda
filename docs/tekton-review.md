@@ -27,7 +27,8 @@ its identity maps so the preview does not retain an unused second view graph.
 
 ## Measurements
 
-`nim r tests/benchmarks/tekton.nim` creates a document, selects 40 widgets, performs
+`nim c -r -d:merenda.nimkitDynlib tests/benchmarks/tekton.nim` creates a document,
+selects 40 widgets, performs
 10 title edits, and synchronizes an unchanged document 40 times. These are model and
 editor timings, without a native window or GPU rendering. Measured on macOS arm64,
 Nim 2.2.12, release ARC, using the same Atlas dependencies for both revisions.
@@ -46,7 +47,8 @@ construction work and preserved identities independently of machine speed.
 
 ## Authoring workflow
 
-1. Run `nim r src/merenda/tekton.nim`, or pass an existing CBOR document path.
+1. Build the NimKit shared library with `nim buildDynlib`, then run
+   `nim c -r -d:merenda.nimkitDynlib apps/tekton/tekton.nim`. You can pass an existing CBOR document path.
 2. Select a container and insert controls. Inspect default and authored properties.
 3. Use the resource picker to add guides, constraints, windows, commands, or assets.
 4. Edit layout endpoints, anchors, relation, multiplier, constant, priority, and

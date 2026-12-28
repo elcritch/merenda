@@ -1,7 +1,7 @@
 import std/[options, os, strutils, unittest]
 
 import merenda/nimkit
-import merenda/tekton
+import tekton/tekton
 
 proc editorBundle(): ResourceBundle =
   result = initResourceBundle("tests.resource-editor-window")

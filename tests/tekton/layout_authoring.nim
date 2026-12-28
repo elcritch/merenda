@@ -1,7 +1,7 @@
 import std/[options, os, unittest]
 
 import merenda/nimkit
-import merenda/tekton
+import tekton/tekton
 
 proc layoutBundle(): ResourceBundle =
   result = initResourceBundle("tests.tekton.layout-authoring")

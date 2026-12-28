@@ -1,8 +1,8 @@
 ## Repeatable editor workloads; timings are diagnostic rather than CI thresholds.
-## Run: nim r tests/benchmarks/tekton.nim
+## Run: nim c -r -d:merenda.nimkitDynlib tests/benchmarks/tekton.nim
 import std/[monotimes, strformat, times]
 import merenda/nimkit
-import merenda/tekton
+import tekton/tekton
 
 proc measure(count: int) =
   var bundle = initResourceBundle("bench.tekton")

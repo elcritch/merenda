@@ -2,9 +2,7 @@
 
 import std/[math, sequtils, strutils]
 
-import ../nimkit/core/types
-import ../nimkit/resources/resrccore
-import ../nimkit/themes
+import merenda/nimkit
 
 type ResourceValueParseResult* = object
   parsed*: bool

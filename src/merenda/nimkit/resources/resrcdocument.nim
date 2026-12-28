@@ -447,6 +447,11 @@ iterator items*(document: ResourceDocument): ResourceNodePath =
   for entry in entries:
     yield entry.path
 
+proc nodePaths*(document: ResourceDocument): seq[ResourceNodePath] =
+  ## Returns identified records in current structural order.
+  for path in document:
+    result.add path
+
 iterator viewNodes*(document: ResourceDocument): ViewNodeResource =
   ## Iterates view records depth-first as values.
   var stack: seq[ViewNodeResource]
@@ -1184,6 +1189,39 @@ proc replaceResource*[T: ResourceRecord](
   document.apply(
     ResourceReplaceOperation[T](id: id, node: node, actionName: actionName)
   )
+
+when defined(merendaBuildingNimkit):
+  template exportRecordEdits(Record: typedesc) =
+    proc insertResource*(
+        document: ResourceDocument,
+        node: Record,
+        index = none(Natural),
+        actionName = "Insert Resource",
+    ): ResourceEditResult {.discardable.} =
+      document.apply(
+        ResourceInsertOperation[Record](
+          node: node, index: index, actionName: actionName
+        )
+      )
+
+    proc replaceResource*(
+        document: ResourceDocument,
+        id: ResourceId,
+        node: Record,
+        actionName = "Change Resource",
+    ): ResourceEditResult {.discardable.} =
+      document.apply(
+        ResourceReplaceOperation[Record](id: id, node: node, actionName: actionName)
+      )
+
+  exportRecordEdits(ResourceLayoutGuide)
+  exportRecordEdits(ResourceLayoutConstraint)
+  exportRecordEdits(WindowResource)
+  exportRecordEdits(CommandResource)
+  exportRecordEdits(ImageAssetResource)
+  exportRecordEdits(LocalizedCatalogResource)
+  exportRecordEdits(KeyBindingTableResource)
+  exportRecordEdits(ThemeFragmentResource)
 
 proc editRecordSequence[T](
     records: var seq[T], id: ResourceId, kind: ResourceEditKind, index: Natural
