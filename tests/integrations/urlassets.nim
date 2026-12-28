@@ -184,8 +184,10 @@ proc waitForFlag(loader: UrlAssetLoader, flag: var Atomic[bool]): bool =
   flag.load(moAcquire)
 
 proc partialFileCount(cache: string): int =
-  for path in walkFiles(cache / "*.part-*"):
-    inc result
+  # On Windows, walkFiles never matches a wildcard inside a file extension.
+  for kind, path in walkDir(cache):
+    if kind == pcFile and ".part-" in path.extractFilename():
+      inc result
 
 suite "URL asset loader":
   test "uses the platform application cache directory":

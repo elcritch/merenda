@@ -17,21 +17,24 @@ suite "Source app builds":
     )
     writeFile(root / "probe.nims", "import backend_helper\ntestBuild()\n")
     let compiler = findExe("nim")
-    require compiler.len > 0
-    for (flag, expected) in [
-      ("", (when (NimMajor, NimMinor, NimPatch) >= (2, 4, 4): "ic" else: "c")),
-      ("-d:merenda.nimkitBackend=c", "c"),
-      ("-d:merenda.nimkitBackend=ic", "ic"),
-    ]:
-      let run = execCmdEx(
-        compiler.quoteShell() & " e --skipParentCfg --skipProjCfg " & flag &
-          " probe.nims",
-        workingDir = root,
-      )
-      checkpoint(run.output)
-      require run.exitCode == 0
-      let command = readFile(root / "backend-command.txt")
-      check ("-d:merenda.nimkitBackend=" & expected) in command
+    # Windows CI runs tests that were built on another machine, without Nim.
+    if compiler.len == 0:
+      skip()
+    else:
+      for (flag, expected) in [
+        ("", (when (NimMajor, NimMinor, NimPatch) >= (2, 4, 4): "ic" else: "c")),
+        ("-d:merenda.nimkitBackend=c", "c"),
+        ("-d:merenda.nimkitBackend=ic", "ic"),
+      ]:
+        let run = execCmdEx(
+          compiler.quoteShell() & " e --skipParentCfg --skipProjCfg " & flag &
+            " probe.nims",
+          workingDir = root,
+        )
+        checkpoint(run.output)
+        require run.exitCode == 0
+        let command = readFile(root / "backend-command.txt")
+        check ("-d:merenda.nimkitBackend=" & expected) in command
 
   test "A terminal app reuses a current NimKit build with terminal bindings":
     let

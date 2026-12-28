@@ -117,13 +117,18 @@ suite "Development control MCP adapter":
         sent.add (path, request)
         reply,
     )
-    let click = server.call(
-      "merenda_pointer",
-      %*{"pid": 4242, "window": "w1", "action": "click", "x": 12.5, "y": 8},
-    )
+    let clickArguments = %*{"window": "w1", "action": "click", "x": 12.5, "y": 8}
+    # A PID only maps to a socket path on Unix.
+    when defined(posix):
+      let target = devSocketPath(4242)
+      clickArguments["pid"] = %4242
+    else:
+      let target = "/tmp/other.sock"
+      clickArguments["socket"] = %target
+    let click = server.call("merenda_pointer", clickArguments)
     check not click["result"].hasKey("isError")
     require sent.len == 1
-    check sent[0][0] == devSocketPath(4242)
+    check sent[0][0] == target
     check sent[0][1].command == dcPointer
     check sent[0][1].x == 12.5
 

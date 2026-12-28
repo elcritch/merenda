@@ -9,6 +9,12 @@ on:
 
 # A newer push to a pull request supersedes its earlier runs. Every push to
 # main, release and manual build still runs to completion.
+#
+# Jobs share one dependency cache and keep separate compiler caches. Only main
+# saves them, so every pull request starts from the latest main build and cannot
+# push main's caches out of GitHub's 10 GB limit. A changed merenda.nimble makes
+# main build from scratch, which drops stale files from its caches. Pull requests
+# that change it still start from main's latest compiler cache.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -54,8 +60,26 @@ jobs:
     - name: Test release download and source-build fallback
       run: python3 .github/scripts/test-dynlib-download.py
 
+    # Nim IC rebuilds inputs newer than its outputs. Install dependencies afresh
+    # in this job, so a restored cache never treats a changed source as current.
+    - name: Restore compiler cache
+      uses: actions/cache/restore@v4
+      with:
+        path: deps/.nimcache/merenda-native
+        key: nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+        restore-keys: |
+          nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+          ${{ github.ref != 'refs/heads/main' && 'nimcache-dynlib-nim2.4.4-' || '' }}
+
     - name: Build NimKit shared library
       run: nim buildDynlib
+
+    - name: Save compiler cache
+      if: github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v4
+      with:
+        path: deps/.nimcache/merenda-native
+        key: nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
 
     - name: Run shared library smoke tests
       run: |
@@ -92,11 +116,26 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
-    - name: Cache packages
-      uses: actions/cache@v4
+    - name: Restore dependencies
+      id: deps
+      uses: actions/cache/restore@v4
       with:
-        path: deps/
-        key: ${{ runner.os }}-${{ runner.arch }}-nim${{ matrix.nimversion }}-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
+        path: |
+          deps/*
+          !deps/.nimcache
+        key: deps-linux-nim2.4.4-${{ hashFiles('merenda.nimble') }}
+
+    - name: Restore compiler cache
+      uses: actions/cache/restore@v4
+      with:
+        path: deps/.nimcache
+        key: nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+        restore-keys: |
+          nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+          ${{ github.ref != 'refs/heads/main' && 'nimcache-tests-nim2.4.4-' || '' }}
+
+    - name: Prepare compiler cache
+      run: bash .github/scripts/prepare-nimcache.sh
 
     - name: Install latest Atlas and set up Nim
       run: |
@@ -120,18 +159,6 @@ jobs:
     - name: Install tmux on macOS
       if: runner.os == 'macOS'
       run: brew install tmux
-
-    - name: Setup software OpenGL (Mesa)
-      if: runner.os == 'Windows'
-      uses: ssciwr/setup-mesa-dist-win@v3.0.0
-      with:
-        version: '26.0.3'
-        build-type: 'release-mingw'
-        deployment-choice: '1'
-
-    - name: Force OpenGL for Windows tests
-      if: runner.os == 'Windows'
-      run: echo "FIGDRAW_FORCE_OPENGL=1" >> "$GITHUB_ENV"
 
     - name: Setup software OpenGL/Vulkan (Mesa) + Xvfb (X11)
       if: runner.os == 'Linux' && matrix.display == 'x11'
@@ -164,6 +191,15 @@ jobs:
     - name: Install Deps
       run: bash .github/scripts/install-deps.sh -tu --features:${{ matrix.features }}
 
+    - name: Save dependencies
+      if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          deps/*
+          !deps/.nimcache
+        key: deps-linux-nim2.4.4-${{ hashFiles('merenda.nimble') }}
+
     - name: Clean generated examples
       run: bash .github/scripts/clean_generated_examples.sh
 
@@ -193,9 +229,6 @@ jobs:
       timeout-minutes: 5
       run: |
         testExecutable=./deps/.nimcache/tests/tnimkit/tnimkit
-        if [[ "$RUNNER_OS" == "Windows" ]]; then
-          testExecutable+=".exe"
-        fi
         if [[ "$RUNNER_OS" == "Linux" ]]; then
           xvfb-run -a "$testExecutable"
         else
@@ -205,7 +238,7 @@ jobs:
     - name: Test intrinsic cache diagnostics
       if: matrix.suite == 'tests' && runner.os == 'Linux'
       run: |
-        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/ nimkit -- \
+        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/profile/ nimkit -- \
           -d:merendaProfile
 
     - name: Compile Tekton tests
@@ -219,9 +252,6 @@ jobs:
       timeout-minutes: 5
       run: |
         testExecutable=./deps/.nimcache/tests/ttekton/ttekton
-        if [[ "$RUNNER_OS" == "Windows" ]]; then
-          testExecutable+=".exe"
-        fi
         if [[ "$RUNNER_OS" == "Linux" ]]; then
           xvfb-run -a "$testExecutable"
         else
@@ -244,9 +274,6 @@ jobs:
       timeout-minutes: 5
       run: |
         testExecutable=./deps/.nimcache/tests/tintegrations/tintegrations
-        if [[ "$RUNNER_OS" == "Windows" ]]; then
-          testExecutable+=".exe"
-        fi
         if [[ "${{ matrix.display }}" == "x11" ]]; then
           xvfb-run -a -s "-screen 0 1280x1024x24" "$testExecutable"
         elif [[ "$RUNNER_OS" == "Linux" ]]; then
@@ -254,6 +281,13 @@ jobs:
         else
           "$testExecutable"
         fi
+
+    - name: Save compiler cache
+      if: github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v4
+      with:
+        path: deps/.nimcache
+        key: nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
 
     - name: Collect macOS test crash reports
       if: failure() && runner.os == 'macOS'
@@ -299,11 +333,25 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
-    - name: Cache packages
-      uses: actions/cache@v4
+    - name: Restore dependencies
+      uses: actions/cache/restore@v4
       with:
-        path: deps/
-        key: ${{ runner.os }}-nim2.4.4-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
+        path: |
+          deps/*
+          !deps/.nimcache
+        key: deps-linux-nim2.4.4-${{ hashFiles('merenda.nimble') }}
+
+    - name: Restore compiler cache
+      uses: actions/cache/restore@v4
+      with:
+        path: deps/.nimcache
+        key: nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+        restore-keys: |
+          nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+          ${{ github.ref != 'refs/heads/main' && 'nimcache-sanitizers-nim2.4.4-' || '' }}
+
+    - name: Prepare compiler cache
+      run: bash .github/scripts/prepare-nimcache.sh
 
     - name: Install latest Atlas and set up Nim
       run: |
@@ -346,7 +394,7 @@ jobs:
         UBSAN_OPTIONS: halt_on_error=1
         LSAN_OPTIONS: suppressions=.github/lsan.supp
       run: |
-        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/ nimkit -- --cc:clang --mm:arc \
+        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/arc/ nimkit -- --cc:clang --mm:arc \
           -d:nimkitOwnershipTests -d:nimkitSanitizers
 
     - name: Check ORC ownership with sanitizers
@@ -355,11 +403,18 @@ jobs:
         UBSAN_OPTIONS: halt_on_error=1:suppressions=.github/ubsan.supp
         LSAN_OPTIONS: suppressions=.github/lsan.supp
       run: |
-        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/ nimkit -- --cc:clang --mm:orc \
+        xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/orc/ nimkit -- --cc:clang --mm:orc \
           -d:nimkitOwnershipTests -d:nimkitSanitizers
 
+    - name: Save compiler cache
+      if: github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v4
+      with:
+        path: deps/.nimcache
+        key: nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+
   examples:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
@@ -369,33 +424,35 @@ jobs:
       matrix:
         nimversion:
           - '2.4.4'
-        os:
-          - ubuntu-latest
-          - windows-2022
     steps:
     - uses: actions/checkout@v5
 
-    - name: Cache packages
-      uses: actions/cache@v4
+    - name: Restore dependencies
+      uses: actions/cache/restore@v4
       with:
-        path: deps/
-        key: ${{ runner.os }}-${{ runner.arch }}-nim${{ matrix.nimversion }}-${{ hashFiles('merenda.nimble', 'nim.cfg') }}
+        path: |
+          deps/*
+          !deps/.nimcache
+        key: deps-linux-nim2.4.4-${{ hashFiles('merenda.nimble') }}
+
+    - name: Restore compiler cache
+      uses: actions/cache/restore@v4
+      with:
+        path: deps/.nimcache
+        key: nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+        restore-keys: |
+          nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+          ${{ github.ref != 'refs/heads/main' && 'nimcache-examples-nim2.4.4-' || '' }}
+
+    - name: Prepare compiler cache
+      run: bash .github/scripts/prepare-nimcache.sh
 
     - name: Install latest Atlas and set up Nim
       run: |
         mkdir -p "$HOME/.local/bin"
-        if [[ "$RUNNER_OS" == "Windows" ]]; then
-          cygpath -w "$HOME/.local/bin" >> "$GITHUB_PATH"
-        else
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        fi
-        export PATH="$HOME/.local/bin:$PATH"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         bash .github/scripts/install-atlas.sh
         "$HOME/.local/bin/atlas" env "${{ matrix.nimversion }}" --binary --github-path
-
-    - name: Set up MinGW
-      if: runner.os == 'Windows'
-      uses: ./.github/actions/setup-mingw
 
     - name: Verify Nim
       run: |
@@ -408,50 +465,152 @@ jobs:
     - name: Install Deps
       run: bash .github/scripts/install-deps.sh -t --update --features:nifDemo
 
-    - name: Install Mesa OpenGL for Windows renderer tests
-      if: runner.os == 'Windows'
+    - name: Clean generated examples
+      run: bash .github/scripts/clean_generated_examples.sh
+
+    - name: Compile Examples
+      run: |
+        atlas-run tests --nimcache:deps/.nimcache/ --jobs:2 --compile-only --only-errors "examples/all_compile.nim"
+
+    - name: Save compiler cache
+      if: github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v4
+      with:
+        path: deps/.nimcache
+        key: nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+
+  windows-build:
+    name: Build Windows ${{ matrix.group }} (Linux, Wine)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NIM_VERSION: 2.4.4
+      WINEARCH: win64
+      WINEDEBUG: -all
+      WINEDLLOVERRIDES: mscoree,mshtml=
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [nimkit, tekton, apps, integrations, renderers, examples]
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Install Wine and Windows toolchain
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends wine wine64 xvfb xauth unzip
+        bash .github/scripts/setup-windows-nimkit.sh
+
+    - name: Restore dependencies
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          deps/*
+          !deps/.nimcache
+        key: deps-linux-nim2.4.4-${{ hashFiles('merenda.nimble') }}
+
+    - name: Restore compiler cache
+      uses: actions/cache/restore@v4
+      with:
+        path: deps/.nimcache
+        key: nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+        restore-keys: |
+          nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+          ${{ github.ref != 'refs/heads/main' && format('nimcache-wine-{0}-nim2.4.4-', matrix.group) || '' }}
+
+    - name: Prepare compiler cache
+      run: bash .github/scripts/prepare-nimcache.sh
+
+    # Atlas resolves dependencies on Linux. The Windows compiler builds them.
+    - name: Install Atlas and Nim
+      run: |
+        mkdir -p "$HOME/.local/bin"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        bash .github/scripts/install-atlas.sh
+        "$HOME/.local/bin/atlas" env "$NIM_VERSION" --binary --github-path
+
+    - name: Install dependencies
+      run: |
+        bash .github/scripts/install-deps.sh -tu \
+          --features:terminal,mermaid,nifDemo,windowsCrossBuild
+
+    - name: Compile
+      run: bash .github/scripts/build-windows-tests.sh ${{ matrix.group }}
+
+    - name: Save compiler cache
+      if: github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v4
+      with:
+        path: deps/.nimcache
+        key: nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
+
+    # Font tests read these files from dependencies while they run.
+    - name: Upload test programs
+      if: matrix.group != 'examples'
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-tests-${{ matrix.group }}
+        path: |
+          build/windows-tests/*.exe
+          deps/pixie/tests/fonts/PTSans.ttc
+          deps/figdraw/data/HackNerdFont-Regular.ttf
+          deps/figdraw/examples/fonts/NotoNaskhArabic-wght.ttf
+        if-no-files-found: error
+        retention-days: 1
+
+  windows-tests:
+    name: Run Windows ${{ matrix.group }}
+    needs: windows-build
+    # Run the groups that did build, even when another group failed.
+    if: ${{ !cancelled() }}
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: nimkit
+            programs: tnimkit
+            forceOpenGl: '1'
+          - group: tekton
+            programs: ttekton
+            forceOpenGl: '1'
+          - group: apps
+            programs: tapps
+            forceOpenGl: '1'
+          - group: integrations
+            programs: tintegrations
+            forceOpenGl: '1'
+          - group: renderers
+            programs: backend_opengl,backend_software,textbackends
+            forceOpenGl: '0'
+    steps:
+    - uses: actions/checkout@v5
+
+    - uses: actions/download-artifact@v4
+      with:
+        name: windows-tests-${{ matrix.group }}
+
+    - name: Set up software OpenGL (Mesa)
       uses: ssciwr/setup-mesa-dist-win@v3.0.0
       with:
         version: '26.0.3'
         build-type: 'release-mingw'
         deployment-choice: '1'
 
-    - name: Test Windows renderer fallbacks
-      if: runner.os == 'Windows'
-      shell: pwsh
+    - name: Run tests
+      env:
+        FIGDRAW_FORCE_OPENGL: ${{ matrix.forceOpenGl }}
       run: |
-        $env:FIGDRAW_FORCE_OPENGL = '0'
-        nim c --cc:gcc --stackTrace:on --lineTrace:on -d:figdrawTestVulkanInitFailure tests/nimkit/backend.nim
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & .\tests\nimkit\backend.exe
-        $openGlExit = $LASTEXITCODE
-        Write-Host "Vulkan to OpenGL test exit code: $openGlExit"
-        nim c --cc:gcc --stackTrace:on --lineTrace:on -d:figdrawTestVulkanInitFailure -d:merendaTestGpuFailure tests/nimkit/backend.nim
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & .\tests\nimkit\backend.exe
-        $testExit = $LASTEXITCODE
-        Write-Host "GPU to software test exit code: $testExit"
-        if ($testExit -ne 0) { exit $testExit }
-        if ($openGlExit -ne 0) { exit $openGlExit }
-
-    - name: Clean generated examples
-      run: bash .github/scripts/clean_generated_examples.sh
-
-    - name: Compile Examples
-      if: runner.os != 'Windows'
-      run: |
-        atlas-run tests --nimcache:deps/.nimcache/ --jobs:2 --compile-only --only-errors "examples/all_compile.nim"
-
-    - name: Compile Windows Examples with MinGW
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        atlas-run tests --nimcache:deps/.nimcache/ --jobs:2 --compile-only --only-errors "examples/all_compile.nim" -- --cc:gcc
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    - name: Verify the HarfNim default and missing Vulkan loader on Windows
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        atlas-run tests --nimcache:deps/.nimcache/ tests/nimkit/textbackends.nim -- --cc:gcc "-d:merendaTestTextBackend=harfnim" "-d:figdrawTestMissingVulkan" "-d:figdrawVulkanDynlib=merenda-missing-vulkan"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $failed = @()
+        foreach ($program in '${{ matrix.programs }}'.Split(',')) {
+          ./.github/scripts/run-windows-tests.ps1 $program
+          if ($LASTEXITCODE -ne 0) { $failed += $program }
+        }
+        if ($failed) { throw "Failed: $($failed -join ', ')" }

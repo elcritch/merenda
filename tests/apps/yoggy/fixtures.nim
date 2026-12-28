@@ -77,7 +77,9 @@ proc writeFixtureWebsite*(directory: string) =
   )
 
 proc fileUrl*(path: string): string =
-  "file://" & path.replace('\\', '/')
+  let urlPath = path.replace('\\', '/')
+  # A Windows drive letter needs its own leading slash.
+  "file://" & (if urlPath.startsWith('/'): "" else: "/") & urlPath
 
 proc fixtureGuides*(): seq[(string, string)] =
   ## Markdown guides in which `tables` appears in body text above its heading.

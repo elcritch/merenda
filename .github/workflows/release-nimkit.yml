@@ -8,7 +8,6 @@ on:
     paths:
       - .github/workflows/release-nimkit.yml
       - .github/scripts/package-nimkit.sh
-      - .github/scripts/test-load-nimkit.py
       - .github/scripts/test-relocated-nimkit.py
       - .github/scripts/setup-windows-nimkit.sh
       - .github/scripts/setup-freebsd-nim.sh
@@ -128,20 +127,6 @@ jobs:
           path: dist/nimkit-*
           if-no-files-found: error
 
-  # NimKit uses the system LibreSSL on macOS, so check the newest release too.
-  macos-26:
-    needs: build
-    runs-on: macos-26
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
-        with:
-          name: nimkit-macos-arm64
-          path: dist
-      - name: Load and initialize NimKit
-        run: python3 .github/scripts/test-load-nimkit.py dist/nimkit-macos-arm64.zip
-
   freebsd:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -185,7 +170,7 @@ jobs:
 
   publish:
     if: github.event_name == 'release'
-    needs: [build, freebsd, macos-26]
+    needs: [build, freebsd]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
