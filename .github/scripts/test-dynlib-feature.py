@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory(prefix="merenda-atlas-feature-") as directory:
         encoding="utf-8",
     )
     (project / "consumer.nim").write_text(consumer, encoding="utf-8")
-    subprocess.run(["atlas", "link", str(root)], cwd=project, check=True)
+    # Resolve named dependency branches from Git in the consumer's workspace.
+    subprocess.run(["atlas", "link", "--only", str(root)], cwd=project, check=True)
     assert '--define:"features.merenda.dynlib"' in (project / "nim.cfg").read_text(
         encoding="utf-8"
     )

@@ -13,6 +13,11 @@ Compile with ARC and the C allocator, which must match the shared library's ABI:
 nim c --mm:arc -d:useMalloc myapp.nim
 ```
 
+The shared library uses `--panics:on`. A `Defect` raised by the library
+terminates the host process. Client projects choose their own panic setting
+and can catch exceptions derived from `CatchableError` through the generated
+Nim bindings.
+
 The first compilation downloads the platform's matching NimKit release and its
 generated bindings. It verifies the archive checksum, Merenda revision, Nim
 version and active dependency revisions. If a compatible release is unavailable

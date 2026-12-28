@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Update to Sigils 0.45.0 and use Thetos `Box` for background text layout sources.
+- Defects in the NimKit shared library terminate the host process. Its Nim
+  bindings continue to forward catchable exceptions to the caller.
+- Update FigDraw and Siwin so Windows programs load Vulkan when a Vulkan window
+  is created.
 
 ## 0.40.5
 

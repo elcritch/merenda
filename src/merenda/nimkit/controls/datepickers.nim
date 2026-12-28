@@ -1433,13 +1433,11 @@ proc newTimePickerButton*(
   )
 
 func isValidDateTime*(value: DateTime): bool =
-  try:
-    let date = initCalendarDate(value.year, value.month.ord, value.monthday)
-    result =
-      date.isValidCalendarDate() and value.hour in 0 .. 23 and value.minute in 0 .. 59 and
-      value.second in 0 .. 59 and value.nanosecond in 0 .. 999_999_999
-  except AssertionDefect:
-    result = false
+  if not value.isInitialized:
+    return
+  let date = initCalendarDate(value.year, value.month.ord, value.monthday)
+  date.isValidCalendarDate() and value.hour in 0 .. 23 and value.minute in 0 .. 59 and
+    value.second in 0 .. 59 and value.nanosecond in 0 .. 999_999_999
 
 func isValidDateTimeValue*(value: DateTime): bool =
   value.isValidDateTime()

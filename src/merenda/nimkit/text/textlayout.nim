@@ -1,4 +1,7 @@
-import std/[algorithm, hashes, isolation, options, sets, unicode]
+import std/[algorithm, hashes, options, sets, unicode]
+
+when defined(merendaTests):
+  import std/isolation
 
 import sigils/[core, threads]
 from thetos/box import Box, box, isEmpty, unsafeGet
