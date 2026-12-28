@@ -1,6 +1,7 @@
 import std/unittest
 import figdraw/windowing/siwinshim
 import nimkit/app
+from nimkit/view import newView
 
 static:
   doAssert not declared(newButton)
@@ -22,12 +23,15 @@ suite "NimKit shared-library application import":
       window.close()
 
     check window.nativeWindowOrNil().isNil
+    window.setContentView(newView())
     application.addWindow(window)
     window.orderFront()
     require application.runForFrames(1) == 1
     let native: siwinshim.Window = window.nativeWindowOrNil()
     require not native.isNil
     when defined(macosx):
-      check not siwinshim.WindowCocoa(native).nativeWindowHandle().isNil
-    siwinshim.close(native)
+      let handle = window.nativeWindowHandleOrNil()
+      check not handle.isNil
+      check handle == siwinshim.WindowCocoa(native).nativeWindowHandle()
+    window.closeNativeWindow()
     check window.isClosed

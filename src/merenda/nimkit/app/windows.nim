@@ -1791,6 +1791,19 @@ proc nativeWindowOrNil*(window: Window): siwinshim.Window =
     return nil
   window.xHostWindow.nativeWindowOrNil()
 
+proc closeNativeWindow*(window: Window) =
+  ## Close through Siwin and deliver the native close event to NimKit.
+  let native = window.nativeWindowOrNil()
+  if not native.isNil:
+    native.close()
+
+when defined(macosx) and not defined(ios):
+  proc nativeWindowHandleOrNil*(window: Window): pointer =
+    ## Borrow the Cocoa window handle from the native backend.
+    let native = window.nativeWindowOrNil()
+    if native of siwinshim.WindowCocoa:
+      result = siwinshim.WindowCocoa(native).nativeWindowHandle()
+
 proc rendererOrNil*(
     window: Window
 ): figrender.FigRenderer[siwinshim.SiwinRenderBackend] =

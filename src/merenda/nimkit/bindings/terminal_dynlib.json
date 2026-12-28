@@ -10,6 +10,8 @@
     {"source": "$pkg/terminex/threaded.nim", "name": "state"},
     {"source": "$pkg/terminex/threaded.nim", "name": "running"},
     {"source": "$pkg/terminex/threaded.nim", "name": "exitCode"},
+    {"source": "$pkg/terminex/threaded.nim", "name": "start"},
+    {"source": "$pkg/terminex/threaded.nim", "name": "write"},
     {"source": "$pkg/terminex/threaded.nim", "name": "lineAtAbsolute"},
     {"source": "$pkg/terminex/threaded.nim", "name": "close"},
     {"source": "$pkg/terminex/threaded.nim", "name": "resize"},
