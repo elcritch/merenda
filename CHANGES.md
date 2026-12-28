@@ -5,7 +5,8 @@
 - Windows CI builds its test programs and examples on Linux under Wine, then
   runs the test programs on Windows.
 - CI jobs share one dependency cache and keep separate compiler caches,
-  including one for the incremental NimKit library build.
+  including one for the incremental NimKit library build. Only main saves them,
+  and pull requests start from its latest build.
 - NimKit releases no longer wait for a separate macOS 26 load check.
 
 ## 0.40.2

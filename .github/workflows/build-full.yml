@@ -10,9 +10,11 @@ on:
 # A newer push to a pull request supersedes its earlier runs. Every push to
 # main, release and manual build still runs to completion.
 #
-# Jobs share one dependency cache and keep separate compiler caches. Main refreshes
-# the compiler caches. A pull request saves its own only when none matched, which
-# keeps the repository within GitHub's 10 GB cache limit.
+# Jobs share one dependency cache and keep separate compiler caches. Only main
+# saves them, so every pull request starts from the latest main build and cannot
+# push main's caches out of GitHub's 10 GB limit. A changed merenda.nimble makes
+# main build from scratch, which drops stale files from its caches. Pull requests
+# that change it still start from main's latest compiler cache.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -61,18 +63,19 @@ jobs:
     # Nim IC rebuilds inputs newer than its outputs. Install dependencies afresh
     # in this job, so a restored cache never treats a changed source as current.
     - name: Restore compiler cache
-      id: nimcache
       uses: actions/cache/restore@v4
       with:
         path: deps/.nimcache/merenda-native
         key: nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
-        restore-keys: nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+        restore-keys: |
+          nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+          ${{ github.ref != 'refs/heads/main' && 'nimcache-dynlib-nim2.4.4-' || '' }}
 
     - name: Build NimKit shared library
       run: nim buildDynlib
 
     - name: Save compiler cache
-      if: github.ref == 'refs/heads/main' || steps.nimcache.outputs.cache-matched-key == ''
+      if: github.ref == 'refs/heads/main'
       uses: actions/cache/save@v4
       with:
         path: deps/.nimcache/merenda-native
@@ -113,8 +116,9 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
-    - name: Cache dependencies
-      uses: actions/cache@v4
+    - name: Restore dependencies
+      id: deps
+      uses: actions/cache/restore@v4
       with:
         path: |
           deps/*
@@ -122,12 +126,13 @@ jobs:
         key: deps-linux-nim2.4.4-${{ hashFiles('merenda.nimble') }}
 
     - name: Restore compiler cache
-      id: nimcache
       uses: actions/cache/restore@v4
       with:
         path: deps/.nimcache
         key: nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
-        restore-keys: nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+        restore-keys: |
+          nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+          ${{ github.ref != 'refs/heads/main' && 'nimcache-tests-nim2.4.4-' || '' }}
 
     - name: Prepare compiler cache
       run: bash .github/scripts/prepare-nimcache.sh
@@ -185,6 +190,15 @@ jobs:
 
     - name: Install Deps
       run: bash .github/scripts/install-deps.sh -tu --features:${{ matrix.features }}
+
+    - name: Save dependencies
+      if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          deps/*
+          !deps/.nimcache
+        key: deps-linux-nim2.4.4-${{ hashFiles('merenda.nimble') }}
 
     - name: Clean generated examples
       run: bash .github/scripts/clean_generated_examples.sh
@@ -269,7 +283,7 @@ jobs:
         fi
 
     - name: Save compiler cache
-      if: github.ref == 'refs/heads/main' || steps.nimcache.outputs.cache-matched-key == ''
+      if: github.ref == 'refs/heads/main'
       uses: actions/cache/save@v4
       with:
         path: deps/.nimcache
@@ -319,8 +333,8 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
-    - name: Cache dependencies
-      uses: actions/cache@v4
+    - name: Restore dependencies
+      uses: actions/cache/restore@v4
       with:
         path: |
           deps/*
@@ -328,12 +342,13 @@ jobs:
         key: deps-linux-nim2.4.4-${{ hashFiles('merenda.nimble') }}
 
     - name: Restore compiler cache
-      id: nimcache
       uses: actions/cache/restore@v4
       with:
         path: deps/.nimcache
         key: nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
-        restore-keys: nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+        restore-keys: |
+          nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+          ${{ github.ref != 'refs/heads/main' && 'nimcache-sanitizers-nim2.4.4-' || '' }}
 
     - name: Prepare compiler cache
       run: bash .github/scripts/prepare-nimcache.sh
@@ -392,7 +407,7 @@ jobs:
           -d:nimkitOwnershipTests -d:nimkitSanitizers
 
     - name: Save compiler cache
-      if: github.ref == 'refs/heads/main' || steps.nimcache.outputs.cache-matched-key == ''
+      if: github.ref == 'refs/heads/main'
       uses: actions/cache/save@v4
       with:
         path: deps/.nimcache
@@ -412,8 +427,8 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
-    - name: Cache dependencies
-      uses: actions/cache@v4
+    - name: Restore dependencies
+      uses: actions/cache/restore@v4
       with:
         path: |
           deps/*
@@ -421,12 +436,13 @@ jobs:
         key: deps-linux-nim2.4.4-${{ hashFiles('merenda.nimble') }}
 
     - name: Restore compiler cache
-      id: nimcache
       uses: actions/cache/restore@v4
       with:
         path: deps/.nimcache
         key: nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
-        restore-keys: nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+        restore-keys: |
+          nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+          ${{ github.ref != 'refs/heads/main' && 'nimcache-examples-nim2.4.4-' || '' }}
 
     - name: Prepare compiler cache
       run: bash .github/scripts/prepare-nimcache.sh
@@ -457,7 +473,7 @@ jobs:
         atlas-run tests --nimcache:deps/.nimcache/ --jobs:2 --compile-only --only-errors "examples/all_compile.nim"
 
     - name: Save compiler cache
-      if: github.ref == 'refs/heads/main' || steps.nimcache.outputs.cache-matched-key == ''
+      if: github.ref == 'refs/heads/main'
       uses: actions/cache/save@v4
       with:
         path: deps/.nimcache
@@ -488,8 +504,8 @@ jobs:
         sudo apt-get install -y --no-install-recommends wine wine64 xvfb xauth unzip
         bash .github/scripts/setup-windows-nimkit.sh
 
-    - name: Cache dependencies
-      uses: actions/cache@v4
+    - name: Restore dependencies
+      uses: actions/cache/restore@v4
       with:
         path: |
           deps/*
@@ -497,12 +513,13 @@ jobs:
         key: deps-linux-nim2.4.4-${{ hashFiles('merenda.nimble') }}
 
     - name: Restore compiler cache
-      id: nimcache
       uses: actions/cache/restore@v4
       with:
         path: deps/.nimcache
         key: nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
-        restore-keys: nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+        restore-keys: |
+          nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-
+          ${{ github.ref != 'refs/heads/main' && format('nimcache-wine-{0}-nim2.4.4-', matrix.group) || '' }}
 
     - name: Prepare compiler cache
       run: bash .github/scripts/prepare-nimcache.sh
@@ -524,7 +541,7 @@ jobs:
       run: bash .github/scripts/build-windows-tests.sh ${{ matrix.group }}
 
     - name: Save compiler cache
-      if: github.ref == 'refs/heads/main' || steps.nimcache.outputs.cache-matched-key == ''
+      if: github.ref == 'refs/heads/main'
       uses: actions/cache/save@v4
       with:
         path: deps/.nimcache
