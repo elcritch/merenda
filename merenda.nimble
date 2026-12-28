@@ -12,7 +12,7 @@ requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
 # FigDraw shares HarfNim typefaces across render threads.
-requires "gh:elcritch/figdraw#fed75121511492f270feff5fb6f8548b7e650cba [siwin]"
+requires "gh:elcritch/figdraw#bd521b78e65e02c8b6ea6e8aec79cf37a89915c3 [siwin]"
 requires "gh:nimbase/harfnim >= 0.4.0"
 requires "gh:elcritch/harfbuzzy >= 0.8.5 [runtime]"
 requires "gh:elcritch/sigils ^= 0.44.1 [binny, sigNameAsString, closures, siwin]"
