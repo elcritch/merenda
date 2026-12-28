@@ -1,6 +1,7 @@
 import std/unittest
+import pixie/common as pixels
 import sigils/core
-import merenda/nimkit/[containers, controls, view, viewgeometry]
+import merenda/nimkit/[containers, controls, drawing, view, viewgeometry]
 from merenda/nimkit/core import rect, size
 
 static:
@@ -42,6 +43,16 @@ suite "NimKit shared-library area imports":
     check scope.isActive()
     scope.dispose()
     check not scope.isActive()
+
+  test "drawing queries and clears the library's image cache":
+    let image = newImageResource(pixels.newImage(1, 1))
+    image.preloadImage()
+    defer:
+      image.unpreloadImage()
+
+    check drawing.hasImage(image.imageId())
+    drawing.clearImageCache()
+    check not drawing.hasImage(image.imageId())
 
   test "a custom container can lay out shared search controls":
     let

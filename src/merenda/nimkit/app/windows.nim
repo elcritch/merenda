@@ -7,7 +7,6 @@ import pkg/vmath as vmath
 import figdraw as figrender except parseSomePaint
 from figdraw import Renders, ZLevel
 import figdraw/windowing as siwinshim except parseSomePaint
-type SiwinWindow = siwinshim.Window
 import sigils/core
 from sigils/hom import findFirst, findFirstReply, get, isSome
 
@@ -1787,7 +1786,7 @@ proc buildRenderScene*(window: Window, theme: Theme): RenderScene =
   window.refreshAutomaticContentMinSize()
   nimkitRendering.buildRenderScene(window.xContentView, theme)
 
-proc nativeWindowOrNil*(window: Window): SiwinWindow =
+proc nativeWindowOrNil*(window: Window): siwinshim.Window =
   if window.xHostWindow.isNil:
     return nil
   window.xHostWindow.nativeWindowOrNil()

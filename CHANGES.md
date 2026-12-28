@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- The NimKit shared library exposes terminal session polling and state,
+  `nativeWindowOrNil`, and `hasImage` and `clearImageCache` for its render cache.
+
 ## 0.40.4
 
 - The Windows NimKit library starts on PCs without Vulkan and uses OpenGL there.

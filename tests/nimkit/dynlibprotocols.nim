@@ -5,6 +5,7 @@ import merenda/nimkit/resources
 
 when declared(TerminalView):
   import std/[monotimes, os, times]
+  from terminex/termsessions import tssIdle
 
 type
   ChangeObserver = ref object of Agent
@@ -34,6 +35,9 @@ suite "NimKit shared-library protocols":
 
       check not terminal.session().isNil
       check terminal.session().workerIdentity() == session.workerIdentity()
+      check session.state() == tssIdle
+      check not session.running()
+      check session.exitCode() == -1
       var written: string
       terminal.inputWriter = proc(bytes: string): bool =
         written.add bytes
@@ -50,10 +54,15 @@ suite "NimKit shared-library protocols":
 
       session.processOutput("\e]0;Shared library\a")
       let deadline = getMonoTime() + initDuration(seconds = 60)
-      while session.screenInfo().title != "Shared library" and getMonoTime() < deadline:
+      while getMonoTime() < deadline:
         discard terminal.poll()
+        if session.pendingCommands() == 0 and
+            session.screenInfo().title == "Shared library":
+          break
         sleep(5)
+      check session.pendingCommands() == 0
       check session.screenInfo().title == "Shared library"
+      check not session.poll().processExited
 
   test "client search patterns and the library return the same rune ranges":
     let
