@@ -1,6 +1,9 @@
 ## Resource-document editing and identity-preserving previews for NimKit.
 
-import ./tekton/[editor, preview, valueediting, tkapp]
+when not defined(merendaNimkitDynlib):
+  {.error: "Tekton requires the NimKit shared library. Build it with nim buildDynlib and pass -d:merenda.nimkitDynlib.".}
+
+import ./[editor, preview, valueediting, tkapp]
 
 export editor, preview, valueediting, tkapp
 

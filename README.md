@@ -579,7 +579,8 @@ Build an interface with Tekton's widget palette, property inspector, and live
 preview, then save it for your Merenda app.
 
 ```sh
-nim ic -r src/merenda/tekton.nim
+nim buildDynlib
+nim c -r -d:merenda.nimkitDynlib apps/tekton/tekton.nim
 ```
 
 See [Tekton's authoring guide](docs/resources.md#tekton-resource-editor) to get started.

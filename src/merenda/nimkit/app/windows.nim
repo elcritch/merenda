@@ -7,7 +7,6 @@ import pkg/vmath as vmath
 import figdraw as figrender except parseSomePaint
 from figdraw import Renders, ZLevel
 import figdraw/windowing as siwinshim except parseSomePaint
-type SiwinWindow = siwinshim.Window
 import sigils/core
 from sigils/hom import findFirst, findFirstReply, get, isSome
 
@@ -1787,10 +1786,23 @@ proc buildRenderScene*(window: Window, theme: Theme): RenderScene =
   window.refreshAutomaticContentMinSize()
   nimkitRendering.buildRenderScene(window.xContentView, theme)
 
-proc nativeWindowOrNil*(window: Window): SiwinWindow =
+proc nativeWindowOrNil*(window: Window): siwinshim.Window =
   if window.xHostWindow.isNil:
     return nil
   window.xHostWindow.nativeWindowOrNil()
+
+proc closeNativeWindow*(window: Window) =
+  ## Close through Siwin and deliver the native close event to NimKit.
+  let native = window.nativeWindowOrNil()
+  if not native.isNil:
+    native.close()
+
+when defined(macosx) and not defined(ios):
+  proc nativeWindowHandleOrNil*(window: Window): pointer =
+    ## Borrow the Cocoa window handle from the native backend.
+    let native = window.nativeWindowOrNil()
+    if native of siwinshim.WindowCocoa:
+      result = siwinshim.WindowCocoa(native).nativeWindowHandle()
 
 proc rendererOrNil*(
     window: Window

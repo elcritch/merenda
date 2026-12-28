@@ -1,6 +1,6 @@
 ## Tekton, Merenda's resource-document builder application.
 
-import ../nimkit
+import merenda/nimkit
 import ./editor
 
 const
@@ -78,7 +78,7 @@ proc newTektonDocument*(fileUrl = ""): ResourceEditorDocument =
   elif fileUrl.len == 0:
     result.displayName = "Tekton — Untitled Resources"
   if not result.resources().selectResource(TektonRootResourceId):
-    for path in result.resources():
+    for path in result.resources().nodePaths():
       discard result.resources().selectResource(path.id)
       break
 

@@ -1,8 +1,7 @@
 import std/[algorithm, options, os, unittest]
 
 import merenda/nimkit
-import merenda/tekton
-import merenda/tekton/tkapp
+import tekton/tekton
 
 proc propertyRowIndex(editor: ResourceEditor, name: string): int =
   for index, row in editor.propertyRows():

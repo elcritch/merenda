@@ -126,24 +126,22 @@ proc platforms(): seq[string] =
       if not forceOpenGlOnly:
         result.add "XDG_SESSION_TYPE=x11 FIGDRAW_FORCE_OPENGL=0 "
       result.add "XDG_SESSION_TYPE=x11 FIGDRAW_FORCE_OPENGL=1 "
+    if result.len == 0:
+      result.add ""
   else:
     @[""]
 
-task test, "run unit test":
+task test, "run unit tests":
   for platformArg in platforms():
     if platformArg != "":
       echo "Running platform args: ", platformArg
-    for file in listFiles("tests"):
-      if file.nimFileStemHasPrefix("t") and extractFilename(file) != "tintegrations.nim":
-        nimExec("ic", file, extraFlags = "-r", platform = platformArg)
+    exec(platformArg & "atlas-run tests --unittest-failures=on --skip integrations.nim")
 
 task integration, "run integration tests":
   for platformArg in platforms():
     if platformArg != "":
       echo "Running platform args: ", platformArg
-    for file in listFiles("tests"):
-      if file.nimFileStemHasPrefix("t"):
-        nimExec("ic", file, extraFlags = "-r", platform = platformArg)
+    exec(platformArg & "atlas-run tests --unittest-failures=on")
 
 task test_compile, "compile unit tests without running":
   for file in listFiles("tests"):

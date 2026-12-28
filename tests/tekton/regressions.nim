@@ -1,7 +1,7 @@
 import std/[options, os, unittest]
 
 import merenda/nimkit
-import merenda/tekton
+import tekton/tekton
 
 proc regressionBundle(title = "Original"): ResourceBundle =
   result = initResourceBundle("tests.tekton.regressions")

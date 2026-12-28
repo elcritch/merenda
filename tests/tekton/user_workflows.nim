@@ -1,7 +1,7 @@
 import std/unittest
 
 import merenda/nimkit
-import merenda/tekton
+import tekton/tekton
 
 proc blankCanvasBundle(): ResourceBundle =
   result = initResourceBundle("tests.tekton.user-workflows")

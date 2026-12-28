@@ -1,9 +1,10 @@
 import std/[os, sequtils, tempfiles, unittest]
 
-import merenda/nimkit/app/documents
 import merenda/foundation/atomicfiles
-import merenda/nimkit/resources/resrccore
-import merenda/tekton/editor
+
+when defined(linux) and defined(merendaNimkitDynlib):
+  import merenda/nimkit
+  import tekton/editor
 
 when defined(posix):
   import std/[monotimes, osproc, posix, streams, times]
@@ -56,23 +57,24 @@ suite "Atomic file saves":
     check readFile(path / "original") == "keep this"
     check toSeq(walkDir(root)) == @[(pcDir, path)]
 
-  test "Tekton preserves dirty state and diagnostics when replacement fails":
-    let root = createTempDir("merenda-atomic-document-", "")
-    defer:
-      removeDir(root)
-    let
-      path = root / "occupied.cbor"
-      originalUrl = root / "original.cbor"
-      document = newResourceEditorDocument("atomic-save", fileUrl = originalUrl)
-    createDir(path)
-    writeFile(path / "original", "keep this")
-    document.documentEdited = true
-    check not document.saveAs(path)
-    check document.isDocumentEdited()
-    check document.fileUrl() == originalUrl
-    check document.ioDiagnostics().hasErrors()
-    check readFile(path / "original") == "keep this"
-    check toSeq(walkDir(root)) == @[(pcDir, path)]
+  when defined(linux) and defined(merendaNimkitDynlib):
+    test "Tekton preserves dirty state and diagnostics when replacement fails":
+      let root = createTempDir("merenda-atomic-document-", "")
+      defer:
+        removeDir(root)
+      let
+        path = root / "occupied.cbor"
+        originalUrl = root / "original.cbor"
+        document = newResourceEditorDocument("atomic-save", fileUrl = originalUrl)
+      createDir(path)
+      writeFile(path / "original", "keep this")
+      document.documentEdited = true
+      check not document.saveAs(path)
+      check document.isDocumentEdited()
+      check document.fileUrl() == originalUrl
+      check document.ioDiagnostics().hasErrors()
+      check readFile(path / "original") == "keep this"
+      check toSeq(walkDir(root)) == @[(pcDir, path)]
 
   when defined(posix):
     test "replacement preserves existing permission bits":
@@ -160,14 +162,15 @@ suite "Atomic file saves":
       check not fileExists(path)
       check toSeq(walkDir(root)).len == 0
 
-    test "Tekton preserves saved CBOR and document state when a partial write fails":
-      let root = createTempDir("merenda-atomic-document-failure-", "")
-      defer:
-        removeDir(root)
-      let path = root / "document.cbor"
-      let document = newResourceEditorDocument("original", fileUrl = path)
-      require document.save()
-      let contents = readFile(path)
-      runSaveFailureProbe("tekton", path)
-      check readFile(path) == contents
-      check toSeq(walkDir(root)) == @[(pcFile, path)]
+    when defined(linux) and defined(merendaNimkitDynlib):
+      test "Tekton preserves saved CBOR and document state when a partial write fails":
+        let root = createTempDir("merenda-atomic-document-failure-", "")
+        defer:
+          removeDir(root)
+        let path = root / "document.cbor"
+        let document = newResourceEditorDocument("original", fileUrl = path)
+        require document.save()
+        let contents = readFile(path)
+        runSaveFailureProbe("tekton", path)
+        check readFile(path) == contents
+        check toSeq(walkDir(root)) == @[(pcFile, path)]

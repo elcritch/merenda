@@ -1,8 +1,11 @@
 import std/[hashes, os, tables]
 
 import figdraw except parseSomePaint
+from figdraw/common/imgutils import clearImageCache, hasImage
 
 import ../core/types
+
+export clearImageCache, hasImage
 
 type
   ImageCachePolicy* = enum

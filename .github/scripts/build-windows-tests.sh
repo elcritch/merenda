@@ -4,7 +4,7 @@
 # run-windows-tests.ps1 runs them on a Windows runner.
 set -euo pipefail
 
-group=${1:?expected a group: nimkit, tekton, apps, integrations, renderers or examples}
+group=${1:?expected a group: nimkit, apps, integrations, renderers or examples}
 output=build/windows-tests
 
 # Tests embed source paths. A short checkout path on Wine's Z: drive keeps object
@@ -23,7 +23,7 @@ compile() {
 }
 
 case "$group" in
-  nimkit | tekton | apps | integrations)
+  nimkit | apps | integrations)
     compile "t$group" --opt:none "tests/t$group.nim"
     ;;
   renderers)

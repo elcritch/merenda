@@ -19,6 +19,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   nimkit-dynlib:
     name: NimKit shared library (Linux, Nim 2.4.4)
@@ -84,9 +88,22 @@ jobs:
         path: deps/.nimcache/merenda-native
         key: nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
 
+    - name: Prune older compiler caches
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash .github/scripts/prune-compiler-caches.sh nimcache-dynlib- 'nimcache-dynlib-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}'
+
     - name: Run shared library smoke tests
       run: |
         xvfb-run -a atlas-run tests --backend:c --compiler-output tnimkit.nim
+
+    - name: Compile Tekton against the shared library
+      run: atlas-run tests --compile-only --compiler-output apps/tekton/tekton.nim
+
+    - name: Run Tekton tests against the shared library
+      run: xvfb-run -a atlas-run tests --compiler-output ttekton.nim tintegrations.nim
 
     - name: Compile controls showcase against the shared library
       run: |
@@ -244,23 +261,6 @@ jobs:
         xvfb-run -a atlas-run tests --nimcache:deps/.nimcache/profile/ nimkit -- \
           -d:merendaProfile
 
-    - name: Compile Tekton tests
-      if: matrix.suite == 'tests'
-      run: |
-        atlas-run tests --nimcache:deps/.nimcache/ --compile-only --compiler-output ttekton.nim \
-          $ATLAS_TEST_NIM_ARGS
-
-    - name: Run Tekton tests
-      if: matrix.suite == 'tests'
-      timeout-minutes: 5
-      run: |
-        testExecutable=./deps/.nimcache/tests/ttekton/ttekton
-        if [[ "$RUNNER_OS" == "Linux" ]]; then
-          xvfb-run -a "$testExecutable"
-        else
-          "$testExecutable"
-        fi
-
     - name: Compile integration tests
       if: matrix.suite == 'tests'
       run: |
@@ -292,6 +292,13 @@ jobs:
         path: deps/.nimcache
         key: nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
 
+    - name: Prune older compiler caches
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash .github/scripts/prune-compiler-caches.sh nimcache-tests- 'nimcache-tests-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}'
+
     - name: Collect macOS test crash reports
       if: failure() && runner.os == 'macOS'
       run: |
@@ -303,7 +310,7 @@ jobs:
         reportDeadline=$((SECONDS + 30))
         while (( SECONDS < reportDeadline )); do
           for reportDirectory in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-            for report in "$reportDirectory"/{tnimkit,ttekton,tintegrations}*.{ips,crash}; do
+            for report in "$reportDirectory"/{tnimkit,tintegrations}*.{ips,crash}; do
               if [[ -f "$report" && -f "$reportBoundary" && "$report" -nt "$reportBoundary" ]]; then
                 cp "$report" "$reportOutput/"
               fi
@@ -416,6 +423,13 @@ jobs:
         path: deps/.nimcache
         key: nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
 
+    - name: Prune older compiler caches
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash .github/scripts/prune-compiler-caches.sh nimcache-sanitizers- 'nimcache-sanitizers-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}'
+
   examples:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -482,6 +496,13 @@ jobs:
         path: deps/.nimcache
         key: nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
 
+    - name: Prune older compiler caches
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash .github/scripts/prune-compiler-caches.sh nimcache-examples- 'nimcache-examples-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}'
+
   windows-build:
     name: Build Windows ${{ matrix.group }} (Linux, Wine)
     runs-on: ubuntu-24.04
@@ -497,7 +518,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [nimkit, tekton, apps, integrations, renderers, examples]
+        group: [nimkit, apps, integrations, renderers, examples]
     steps:
     - uses: actions/checkout@v5
 
@@ -567,6 +588,13 @@ jobs:
         path: deps/.nimcache
         key: nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}
 
+    - name: Prune older compiler caches
+      if: github.ref == 'refs/heads/main'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash .github/scripts/prune-compiler-caches.sh 'nimcache-wine-${{ matrix.group }}-' 'nimcache-wine-${{ matrix.group }}-nim2.4.4-${{ hashFiles('merenda.nimble') }}-${{ github.sha }}'
+
     # Font tests read these files from dependencies while they run.
     - name: Upload test programs
       if: matrix.group != 'examples'
@@ -597,9 +625,6 @@ jobs:
         include:
           - group: nimkit
             programs: tnimkit
-            forceOpenGl: '1'
-          - group: tekton
-            programs: ttekton
             forceOpenGl: '1'
           - group: apps
             programs: tapps

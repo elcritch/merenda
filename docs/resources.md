@@ -590,7 +590,8 @@ center, and the generic property inspector and path-addressed diagnostics are on
 the right.
 
 ```nim
-import merenda/tekton
+import merenda/nimkit
+import tekton/tekton
 
 let
   document = newResourceEditorDocument(bundle, fileUrl = "ui.cbor")
@@ -652,17 +653,19 @@ and **Open** opens a file in a separate editor window. Save commits the active f
 first and stops if its text is invalid. Resource image paths are resolved relative to
 the opened document unless the caller supplies an explicit asset base directory.
 
-Run the complete vertical slice with:
+Build the NimKit shared library and run Tekton from the repository root:
 
 ```sh
-nim r src/merenda/tekton.nim
+nim buildDynlib
+nim c -r -d:merenda.nimkitDynlib apps/tekton/tekton.nim
 ```
 
 The app module exports `tektonStarterBundle`, `newTektonDocument`, and `runTekton`, so
 applications and tests can host the builder without relying on example-only code. Pass
-an existing CBOR path to load it at startup. The reusable editor, preview reconciler,
-and resource-value editing APIs are available through `import merenda/tekton`; they are
-kept separate from the backend-neutral `merenda/nimkit/resources` API.
+an existing CBOR path to load it at startup. Add `apps/` to the Nim import path
+to use the editor, preview reconciler, and resource-value editing APIs through
+`import tekton/tekton`. On Linux, run its tests with
+`atlas-run tests ttekton.nim -- -d:merenda.nimkitDynlib`.
 
 For typed operations, `ResourceDocument.insertResource`, `replaceResource`,
 `removeResource`, and `moveResource` support flat resource records. Insert and replace

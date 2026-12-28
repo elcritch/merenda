@@ -4,25 +4,8 @@ import std/[algorithm, options, os, sets, strutils, tables]
 
 import sigils/[core, selectors]
 
-import ../nimkit/accessibility/accessibility
-import ../nimkit/app/[application, documents, panels, windowcontrollers, windows]
-import ../nimkit/containers/[gridviews, outlineviews, scrollviews]
-import ../nimkit/tables/tableviews
-import ../nimkit/controls/[buttons, colorpicker, comboboxes]
-import ../nimkit/debug/selectionrings
-import ../foundation/[atomicfiles, urls]
-import ../nimkit/core/events
-import ../nimkit/core/[selectors as nimkitSelectors, types]
-import ../foundation/undomanagers
-import ../nimkit/responder/keybindings
-import
-  ../nimkit/resources/[
-    resrccbor, resrcconstruction, resrccore, resrcdocument, resrcregistry,
-    resrcvalidation,
-  ]
-import ../nimkit/text/textfields
-import ../nimkit/themes
-import ../nimkit/view/views
+import merenda/nimkit
+import merenda/foundation/[atomicfiles, urls]
 import ./[preview, recordediting, valueediting]
 
 export valueediting
@@ -431,7 +414,7 @@ proc refreshHierarchy(editor: ResourceEditor) =
         parent = document.findParentPath(parent.get())
   var paths: seq[ResourceNodePath]
   if editor.xHierarchyRevision != document.revision().int:
-    for path in document:
+    for path in document.nodePaths():
       paths.add path
 
   var parents = initHashSet[ResourceId]()
@@ -764,7 +747,7 @@ proc updatePreviewHover*(
 
 protocol ResourceEditorPreviewSurfacePicking of ViewProtocol:
   method hitTest(surface: ResourceEditorPreviewSurface, point: Point): View =
-    if surface.isHidden() or not views.pointInside(surface, point):
+    if surface.isHidden() or not nimkit.pointInside(surface, point):
       return
     if not surface.xEditor.isNil and surface.xEditor.xInteractivePreview:
       let hit = surface.xEditor.previewHitTest(point)
@@ -1715,7 +1698,7 @@ proc removeSelectedView*(editor: ResourceEditor): ResourceEditResult =
     discard
   else:
     document.clearSelection()
-    for candidate in document:
+    for candidate in document.nodePaths():
       if candidate.kind == rnkView:
         discard document.selectResource(candidate.id)
         break
@@ -1734,7 +1717,7 @@ proc newPropertyCheckBox(
   let
     checkBox = result
     propertyName = row.descriptor.name
-    action = nimkitSelectors.actionSelector("resourceEditorToggle" & propertyName)
+    action = nimkit.actionSelector("resourceEditorToggle" & propertyName)
   checkBox.target = newActionTarget(
     action,
     proc(sender: DynamicAgent) =
@@ -1756,7 +1739,7 @@ proc newPropertyComboBox(
   let
     comboBox = result
     propertyName = row.descriptor.name
-    action = nimkitSelectors.actionSelector("resourceEditorChoose" & propertyName)
+    action = nimkit.actionSelector("resourceEditorChoose" & propertyName)
   comboBox.target = newActionTarget(
     action,
     proc(sender: DynamicAgent) =
@@ -1788,7 +1771,7 @@ proc newPropertyColorWell(
   let
     colorWell = result
     propertyName = row.descriptor.name
-    action = nimkitSelectors.actionSelector("resourceEditorChoose" & propertyName)
+    action = nimkit.actionSelector("resourceEditorChoose" & propertyName)
   colorWell.target = newActionTarget(
     action,
     proc(sender: DynamicAgent) =
@@ -1948,7 +1931,7 @@ proc configureDiagnostics(tableView: TableView) =
   tableView.addColumn(newTableColumn("message", "Diagnostic", width = 260.0))
 
 proc newPaletteButton(editor: ResourceEditor, kind: string): Button =
-  let action = nimkitSelectors.actionSelector("resourceEditorInsert" & kind)
+  let action = nimkit.actionSelector("resourceEditorInsert" & kind)
   let title =
     case kind
     of "checkBox":
@@ -2020,13 +2003,13 @@ proc configureToolbar(
       moveEarlierButton, moveLaterButton: Button,
 ) =
   let
-    saveAction = nimkitSelectors.actionSelector(sig"resourceEditorSave")
-    undoAction = nimkitSelectors.actionSelector(sig"resourceEditorUndo")
-    redoAction = nimkitSelectors.actionSelector(sig"resourceEditorRedo")
-    deleteAction = nimkitSelectors.actionSelector(sig"resourceEditorDelete")
-    duplicateAction = nimkitSelectors.actionSelector(sig"resourceEditorDuplicate")
-    moveEarlierAction = nimkitSelectors.actionSelector(sig"resourceEditorMoveEarlier")
-    moveLaterAction = nimkitSelectors.actionSelector(sig"resourceEditorMoveLater")
+    saveAction = nimkit.actionSelector(sig"resourceEditorSave")
+    undoAction = nimkit.actionSelector(sig"resourceEditorUndo")
+    redoAction = nimkit.actionSelector(sig"resourceEditorRedo")
+    deleteAction = nimkit.actionSelector(sig"resourceEditorDelete")
+    duplicateAction = nimkit.actionSelector(sig"resourceEditorDuplicate")
+    moveEarlierAction = nimkit.actionSelector(sig"resourceEditorMoveEarlier")
+    moveLaterAction = nimkit.actionSelector(sig"resourceEditorMoveLater")
   saveButton.target = newActionTarget(
     saveAction,
     proc(sender: DynamicAgent) =
@@ -2167,7 +2150,7 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
   themePicker.editable = false
   themePicker.selectedIndex = 0
   themePicker.toolTip = "Preview theme (does not change the resource document)"
-  let themeAction = nimkitSelectors.actionSelector(sig"resourceEditorPreviewTheme")
+  let themeAction = nimkit.actionSelector(sig"resourceEditorPreviewTheme")
   themePicker.target = newActionTarget(
     themeAction,
     proc(sender: DynamicAgent) =
@@ -2182,7 +2165,7 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
     ,
   )
   themePicker.action = themeAction
-  let interactAction = nimkitSelectors.actionSelector(sig"resourceEditorInteract")
+  let interactAction = nimkit.actionSelector(sig"resourceEditorInteract")
   interactButton.target = newActionTarget(
     interactAction,
     proc(sender: DynamicAgent) =
@@ -2192,7 +2175,7 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
   interactButton.toolTip = "Run preview controls; uncheck to select and position views"
   resourcePicker.editable = false
   resourcePicker.selectedIndex = 0
-  let addAction = nimkitSelectors.actionSelector(sig"resourceEditorAddResource")
+  let addAction = nimkit.actionSelector(sig"resourceEditorAddResource")
   addResourceButton.target = newActionTarget(
     addAction,
     proc(sender: DynamicAgent) =
@@ -2206,7 +2189,7 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
     ,
   )
   addResourceButton.action = addAction
-  let pinAction = nimkitSelectors.actionSelector(sig"resourceEditorPin")
+  let pinAction = nimkit.actionSelector(sig"resourceEditorPin")
   pinButton.target = newActionTarget(
     pinAction,
     proc(sender: DynamicAgent) =
@@ -2216,14 +2199,14 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
     ,
   )
   pinButton.action = pinAction
-  let saveAsAction = nimkitSelectors.actionSelector(sig"resourceEditorSaveAs")
+  let saveAsAction = nimkit.actionSelector(sig"resourceEditorSaveAs")
   saveAsButton.target = newActionTarget(
     saveAsAction,
     proc(sender: DynamicAgent) =
       discard editor.saveEditorDocument(choosePath = true),
   )
   saveAsButton.action = saveAsAction
-  let openAction = nimkitSelectors.actionSelector(sig"resourceEditorOpen")
+  let openAction = nimkit.actionSelector(sig"resourceEditorOpen")
   openButton.target = newActionTarget(
     openAction,
     proc(sender: DynamicAgent) =
@@ -2232,7 +2215,7 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
       if sharedApplication().runModal(panel) == PanelResponseOk:
         let opened = newResourceEditorDocument()
         if opened.readFromFileUrl(panel.selectedUrl()):
-          for path in opened.resources():
+          for path in opened.resources().nodePaths():
             discard opened.resources().selectResource(path.id)
             break
           discard opened.showWindows(sharedApplication())
