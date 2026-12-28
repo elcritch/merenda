@@ -8,9 +8,13 @@ const
   nimkitBindingsDir* = nimkitDynlibDir / "libmerenda_nimkit_bindings"
   urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
   openSslPrefix {.strdefine: "sigilsOpenSSLPrefix".} = ""
-  # Binny's incremental backend requires Nim 2.4.4 or newer.
-  nimkitBackend {.strdefine: "merenda.nimkitBackend".} =
-    (when (NimMajor, NimMinor, NimPatch) >= (2, 4, 4): "ic" else: "c")
+  # Binny's incremental backend requires Nim 2.4.4 or newer. On Windows it keeps
+  # Siwin's unused Vulkan import, which stops the library from starting on PCs
+  # without vulkan-1.dll.
+  nimkitBackend {.strdefine: "merenda.nimkitBackend".} = (
+    when (NimMajor, NimMinor, NimPatch) >= (2, 4, 4) and not defined(windows): "ic"
+    else: "c"
+  )
   terminalEnabled = defined(features.merenda.terminal)
 
 proc addDownloadFlags(args: var seq[string]) =

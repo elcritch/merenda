@@ -47,7 +47,8 @@ them if they are missing or NimKit sources changed. Run `nim buildDynlib` to ref
 after changing dependencies or compiler flags. Each app installs a copy of
 the library inside its macOS bundle or beside its executable on other platforms.
 
-With Nim 2.4.4 or later, `nim buildDynlib` uses Nim's incremental compiler.
+With Nim 2.4.4 or later, `nim buildDynlib` uses Nim's incremental compiler,
+except on Windows, where the resulting library would require Vulkan.
 Rebuilds recheck and compile only changed modules. To use the normal C backend,
 run `nim -d:merenda.nimkitBackend=c buildDynlib` instead. Run incremental builds
 from the repository root: `nim ic` names generated C files relative to the

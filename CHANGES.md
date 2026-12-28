@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The Windows NimKit library starts on PCs without Vulkan and uses OpenGL there.
+  It is built with Nim's C backend, because the incremental one made
+  `vulkan-1.dll` a startup requirement.
 - Cached CI builds of the NimKit library only rebuild what changed since the
   cached build.
 - Windows CI and release builds use a faster build of the Nim compiler under
