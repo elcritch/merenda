@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- Cached CI builds of the NimKit library only rebuild what changed since the
+  cached build.
+- Windows CI and release builds use a faster build of the Nim compiler under
+  Wine.
+- NimKit builds that GitHub drops for lack of a macOS runner are rerun
+  automatically. Pull requests skip the macOS builds from the third attempt.
+
 ## 0.40.3
 
 - Windows CI builds its test programs and examples on Linux under Wine, then

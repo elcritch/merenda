@@ -10,6 +10,7 @@ on:
       - .github/scripts/package-nimkit.sh
       - .github/scripts/test-relocated-nimkit.py
       - .github/scripts/setup-windows-nimkit.sh
+      - .github/scripts/build-windows-nim.sh
       - .github/scripts/setup-freebsd-nim.sh
       - merenda.nimble
       - src/merenda/build/dynlib.nim
@@ -34,23 +35,16 @@ jobs:
           - os: ubuntu-24.04-arm
             platform: linux
             arch: arm64
-          - os: macos-15
-            platform: macos
-            arch: arm64
-          - os: macos-15-intel
-            platform: macos
-            arch: amd64
           - os: ubuntu-24.04
             platform: windows
             arch: amd64
-    # Retry the Apple silicon build on Intel when an ARM runner is unavailable.
-    runs-on: ${{ matrix.platform == 'macos' && matrix.arch == 'arm64' && github.run_attempt > 1 && 'macos-15-intel' || matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
       WINEARCH: win64
       WINEDEBUG: -all
       WINEDLLOVERRIDES: mscoree,mshtml=
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@v5
 
       - name: Install Linux libraries
@@ -74,6 +68,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           bash .github/scripts/install-atlas.sh
           "$HOME/.local/bin/atlas" env "$NIM_VERSION" --binary --github-path
+
+      - name: Install the faster Windows compiler
+        if: matrix.platform == 'windows'
+        run: bash .github/scripts/build-windows-nim.sh
 
       - name: Install dependencies
         run: |
@@ -127,6 +125,26 @@ jobs:
           path: dist/nimkit-*
           if-no-files-found: error
 
+  # GitHub cancels these jobs when it has no macOS runner. rerun-dropped-jobs.yml
+  # then starts another attempt. Pull requests skip macOS from the third attempt;
+  # releases keep trying, since they publish these libraries.
+  macos:
+    if: github.event_name != 'pull_request' || github.run_attempt < 3
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos
+            arch: arm64
+          - os: macos-15-intel
+            platform: macos
+            arch: amd64
+    # Retry the Apple silicon build on Intel when an ARM runner is unavailable.
+    runs-on: ${{ github.run_attempt > 1 && 'macos-15-intel' || matrix.os }}
+    timeout-minutes: 90
+    steps: *build-steps
+
   freebsd:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -170,7 +188,7 @@ jobs:
 
   publish:
     if: github.event_name == 'release'
-    needs: [build, freebsd]
+    needs: [build, macos, freebsd]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

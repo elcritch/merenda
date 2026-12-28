@@ -1,0 +1,28 @@
+name: Rerun dropped jobs
+
+# GitHub cancels a job that no hosted runner picks up, which happens to macOS
+# jobs when capacity is short. Try those jobs again, up to five attempts.
+on:
+  workflow_run:
+    workflows: [Release NimKit]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    if: >-
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rerun jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/rerun-dropped-jobs.sh ${{ github.event.workflow_run.id }}
