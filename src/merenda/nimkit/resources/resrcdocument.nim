@@ -1193,10 +1193,10 @@ proc replaceResource*[T: ResourceRecord](
 when defined(merendaBuildingNimkit):
   template exportRecordEdits(Record: typedesc) =
     proc insertResource*(
-        document: ResourceDocument,
-        node: Record,
-        index = none(Natural),
-        actionName = "Insert Resource",
+        document {.inject.}: ResourceDocument,
+        node {.inject.}: Record,
+        index {.inject.}: Option[Natural],
+        actionName {.inject.} = "Insert Resource",
     ): ResourceEditResult {.discardable.} =
       document.apply(
         ResourceInsertOperation[Record](
@@ -1204,11 +1204,18 @@ when defined(merendaBuildingNimkit):
         )
       )
 
+    proc insertResource*(
+        document {.inject.}: ResourceDocument,
+        node {.inject.}: Record,
+        actionName {.inject.} = "Insert Resource",
+    ): ResourceEditResult {.discardable.} =
+      document.insertResource(node, none(Natural), actionName)
+
     proc replaceResource*(
-        document: ResourceDocument,
-        id: ResourceId,
-        node: Record,
-        actionName = "Change Resource",
+        document {.inject.}: ResourceDocument,
+        id {.inject.}: ResourceId,
+        node {.inject.}: Record,
+        actionName {.inject.} = "Change Resource",
     ): ResourceEditResult {.discardable.} =
       document.apply(
         ResourceReplaceOperation[Record](id: id, node: node, actionName: actionName)

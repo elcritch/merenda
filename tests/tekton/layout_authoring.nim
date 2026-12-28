@@ -48,7 +48,7 @@ suite "Tekton layout authoring":
     check document.insertResource(initResourceLayoutGuide(ResourceId(""), owner)).error ==
       reeIdentifierMissing
     check document.insertResource(
-      initResourceLayoutGuide(resourceId("outside"), owner), some(9.Natural)
+      initResourceLayoutGuide(resourceId("outside"), owner), index = some(9.Natural)
     ).error == reeIndexOutOfBounds
     check document.replaceResource(first.id, second).error == reeIdentifierMismatch
     check document.moveResource(second.id, 2).error == reeIndexOutOfBounds
