@@ -12,12 +12,10 @@ requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
 # FigDraw shares HarfNim typefaces across render threads.
-# Use the release branch for the Siwin Vulkan startup fix until 0.55.1 is tagged.
-requires "gh:elcritch/figdraw#chore/siwin-optional-vulkan [siwin]"
+requires "gh:elcritch/figdraw ^= 0.55.1 [siwin]"
 requires "gh:nimbase/harfnim >= 0.4.0"
 requires "gh:elcritch/harfbuzzy >= 0.8.5 [runtime]"
-# Use Sigils PR #102 until 0.45.0 is tagged.
-requires "gh:elcritch/sigils#fix/teardown-frees-sources [binny, sigNameAsString, closures, siwin]"
+requires "gh:elcritch/sigils ^= 0.45.0 [binny, sigNameAsString, closures, siwin]"
 requires "gh:elcritch/thetos >= 0.17.3"
 requires "kiwiberry ^= 0.6.1"
 requires "cborious"
