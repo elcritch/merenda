@@ -593,12 +593,18 @@ suite "nimkit terminal sessions":
       check session.state == tssClosed
       check not session.running()
       session.close()
-  else:
-    test "unsupported platforms report a catchable spawn error":
-      let session = newCompactTerminalSession()
-      expect TerminexSessionError:
-        session.start()
-      check session.state == tssFailed
+  elif defined(windows):
+    test "Windows console drains output and reports the child exit status":
+      let session = spawnCompactTerminalSession(
+        initTerminalSpawnOptions(command = "echo ready& exit 7"), columns = 40, rows = 4
+      )
+      defer:
+        session.close()
+
+      check session.pollUntilExit(initDuration(seconds = 60))
+      check session.state == tssExited
+      check session.exitCode == 7
+      check "ready" in session.screen().plainText()
 
 suite "nimkit terminal views":
   test "terminal cells map colors attributes and decorations into mono cells":
