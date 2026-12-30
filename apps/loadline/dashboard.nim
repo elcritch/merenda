@@ -175,23 +175,19 @@ proc runDashboard*(initial: Preferences) =
 
   configure(false)
   window.setAppearance(initAppearance(initThemeByName(themeNames[settings.theme])))
-  devices.bindButton(
-    proc() =
-      hardware(snapshot, info, settings.fahrenheit)
-  )
-  pause.bindButton(
-    proc() =
-      paused = not paused
-      pause.title = (if paused: "Resume" else: "Pause")
-      if paused:
-        status.text = "Paused"
-      else:
-        if cancel != nil:
-          cancel()
-        prime = true
-        next = getMonoTime()
-        tick()
-  )
+  devices.bindButton() do ():
+    hardware(snapshot, info, settings.fahrenheit)
+  pause.bindButton() do ():
+    paused = not paused
+    pause.title = (if paused: "Resume" else: "Pause")
+    if paused:
+      status.text = "Paused"
+    else:
+      if cancel != nil:
+        cancel()
+      prime = true
+      next = getMonoTime()
+      tick()
   proc changePeriod(index: int) =
     if index notin 0 .. intervals.high or settings.interval == intervals[index]:
       return
@@ -208,51 +204,37 @@ proc runDashboard*(initial: Preferences) =
     proc(sender: DynamicAgent) =
       changePeriod(periods.selectedSegmentIndex),
   )
-  theme.bindButton(
-    proc() =
-      settings.theme = (settings.theme + 1) mod themeNames.len
-      window.setAppearance(initAppearance(initThemeByName(themeNames[settings.theme])))
-      configure(true)
-  )
-  unit.bindButton(
-    proc() =
-      settings.fahrenheit = not settings.fahrenheit
-      if snapshot.time > 0:
-        panel.update(snapshot, settings.fahrenheit, append = false)
-      configure(true)
-  )
-  commands.bindButton(
-    proc() =
-      settings.commands = commands.state == bsOn
-      configure(true)
-  )
-  ports.bindButton(
-    proc() =
-      settings.ports = ports.state == bsOn
-      configure(true)
-  )
-  tree.bindButton(
-    proc() =
-      ctrl.query.tree = not ctrl.query.tree
-      tree.title = (if ctrl.query.tree: "List" else: "Tree")
-      ctrl.refresh()
-  )
-  expand.bindButton(
-    proc() =
-      panel.hidden = not panel.hidden
-      if panel.hidden:
-        panelHeight.deactivate()
-        collapsedHeight.activate()
-      else:
-        collapsedHeight.deactivate()
-        panelHeight.activate()
-      expand.title = (if panel.hidden: "Restore" else: "Expand")
-  )
+  theme.bindButton() do ():
+    settings.theme = (settings.theme + 1) mod themeNames.len
+    window.setAppearance(initAppearance(initThemeByName(themeNames[settings.theme])))
+    configure(true)
+  unit.bindButton() do ():
+    settings.fahrenheit = not settings.fahrenheit
+    if snapshot.time > 0:
+      panel.update(snapshot, settings.fahrenheit, append = false)
+    configure(true)
+  commands.bindButton() do ():
+    settings.commands = commands.state == bsOn
+    configure(true)
+  ports.bindButton() do ():
+    settings.ports = ports.state == bsOn
+    configure(true)
+  tree.bindButton() do ():
+    ctrl.query.tree = not ctrl.query.tree
+    tree.title = (if ctrl.query.tree: "List" else: "Tree")
+    ctrl.refresh()
+  expand.bindButton() do ():
+    panel.hidden = not panel.hidden
+    if panel.hidden:
+      panelHeight.deactivate()
+      collapsedHeight.activate()
+    else:
+      collapsedHeight.deactivate()
+      panelHeight.activate()
+    expand.title = (if panel.hidden: "Restore" else: "Expand")
   proc bindProcess(button: Button) =
-    button.bindButton(
-      proc() =
-        ctrl.act(button.title)
-    )
+    button.bindButton() do ():
+      ctrl.act(button.title)
 
   for button in [details, reveal, polite, force]:
     bindProcess(button)
