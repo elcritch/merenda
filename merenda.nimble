@@ -1,4 +1,4 @@
-version       = "0.40.5"
+version       = "0.40.6"
 author        = "Jaremy Creechley"
 description   = "Nim-native UI toolkit"
 license       = "BSD-3-Clause"
@@ -26,6 +26,7 @@ requires "gh:elcritch/terminex == 0.5.1"
 requires "libbacktrace"
 requires "zippy >= 0.10.20"
 requires "stylus == 0.1.5"
+requires "gh:mrichman/loadline#a35c33cfc208feea1cab6ba84b841b4fedb7f2bb"
 # Builds the NimKit shared library and its Nim bindings.
 requires "gh:elcritch/binny >= 0.15.1"
 

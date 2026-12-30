@@ -1,4 +1,7 @@
 import std/unittest
+when defined(posix):
+  import std/[os, tempfiles]
+  from std/posix import access, F_OK
 import figdraw/windowing/siwinshim
 import nimkit/app
 from nimkit/view import newView
@@ -40,3 +43,19 @@ suite "NimKit shared-library application import":
       check handle == siwinshim.WindowCocoa(native).nativeWindowHandle()
     window.closeNativeWindow()
     check window.isClosed
+
+  when defined(posix):
+    test "development control can be started and stopped by a shared client":
+      let
+        application = newApplication("Control probe")
+        directory = createTempDir("nk-", "", "/tmp")
+        path = directory / "control.sock"
+      defer:
+        application.stopDevControl()
+        removeDir(directory)
+      application.startDevControl(DevControlOptions(socketPath: path))
+      check access(path.cstring, F_OK) == 0
+      expect ValueError:
+        application.startDevControl()
+      application.stopDevControl()
+      check access(path.cstring, F_OK) != 0

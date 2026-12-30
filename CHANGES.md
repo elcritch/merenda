@@ -1,12 +1,22 @@
 # Changes
 
-## Unreleased
+## 0.40.6
 
+- NimKit opens menus with submenus inside the app window by default so the
+  parent popup does not clip the submenu.
+- NimKit tables keep the first row visible when a theme changes the header height.
+- NimKit segmented controls keep the selected option visible when focus moves away.
 - Update to Sigils 0.45.0 and use Thetos `Box` for background text layout sources.
 - Defects in the NimKit shared library terminate the host process. Its Nim
   bindings continue to forward catchable exceptions to the caller.
 - Update FigDraw and Siwin so Windows programs load Vulkan when a Vulkan window
   is created.
+- The NimKit shared library now exposes the default table input handlers,
+  row and scrollbar geometry, chips, file browsers, user defaults and built-in
+  theme constructors.
+- Added [NimKit plots](docs/plots.md) for line and area charts, grids and rings.
+- Added Loadline-Nk under `apps/loadline`, a native NimKit system monitor with
+  live resource charts, a searchable process table and terminal and metrics modes.
 
 ## 0.40.5
 

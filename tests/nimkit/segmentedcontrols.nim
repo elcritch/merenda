@@ -1,6 +1,7 @@
 import std/unittest
 
 import sigils/core
+import figdraw except Rect, Point
 
 import merenda/nimkit
 
@@ -23,6 +24,19 @@ suite "nimkit segmented controls":
     check control.cellAtIndex(0).buttonType == btToggle
     check control.cellAtIndex(0).state == bsOn
     check control.cellAtIndex(1).state == bsOff
+
+  test "selection changes the segment fill without keyboard focus":
+    let control = newSegmentedControl(["A", "B"], frame = rect(0, 0, 180, 32))
+    for theme in [initMacOSTheme(), initMacOSDarkTheme()]:
+      proc firstFill(index: int): Fill =
+        control.selectedSegmentIndex = index
+        for node in control.buildRenders(theme)[DefaultDrawLevel].nodes:
+          if node.kind == nkRectangle and node.stroke.weight > 0:
+            return node.fill
+        raise newException(AssertionDefect, "expected a segment face")
+
+      let selected = firstFill(0)
+      check firstFill(1) != selected
 
   test "segments select one item and dispatch one matrix action":
     let

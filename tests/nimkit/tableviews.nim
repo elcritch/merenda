@@ -984,6 +984,23 @@ suite "NimKit TableView":
     check tableView.columnCount == 1
     check email.tableView.isNil
 
+  test "changing theme keeps the first row below the table header":
+    let tableView = newTableView(frame = rect(0, 0, 300, 160))
+    tableView.appearance = initAppearance(initAquaTheme())
+    tableView.addColumn(newTableColumn("name", "Name"))
+    tableView.dataSource = newTableDataSourceSpy(20)
+    tableView.layoutSubtreeIfNeeded()
+    let initialHeight = tableView.tableHeaderHeight()
+
+    tableView.appearance = initAppearance(initPunchTheme())
+    tableView.layoutSubtreeIfNeeded()
+    check tableView.tableHeaderHeight() > initialHeight
+    check tableView.scrollView().scrollerInsets().top == tableView.tableHeaderHeight()
+
+    tableView.appearance = initAppearance(initAquaTheme())
+    tableView.layoutSubtreeIfNeeded()
+    check tableView.scrollView().scrollerInsets().top == initialHeight
+
   test "table headers hit test resize reorder and sort columns":
     let
       tableView = newTableView(frame = rect(0, 0, 300, 160))

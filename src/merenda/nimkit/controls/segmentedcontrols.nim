@@ -1,4 +1,6 @@
 import ../core/types
+from ../themes/stylevalues import ToolbarButtonStyleClass
+from ../view/views import addStyleClass
 import ./matrices
 
 export matrices
@@ -16,6 +18,8 @@ proc newSegmentedControl*(
   prototype.buttonType = btToggle
   result =
     newMatrix(if titles.len == 0: 0 else: 1, max(titles.len, 1), prototype, frame)
+  # Keep the selected cell distinct even when the focus ring moves away.
+  result.addStyleClass(ToolbarButtonStyleClass)
   result.selectionMode = msmRadio
   result.intercellSpacing = initSize(2.0, 0.0)
   for index, title in titles:

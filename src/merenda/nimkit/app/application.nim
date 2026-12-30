@@ -1,3 +1,4 @@
+import ./devcontrolsupport
 import std/[monotimes, options, os, times]
 
 import sigils/selectors
@@ -37,7 +38,7 @@ import ./settings
 import ./workspaces
 import ../app/windows
 
-when defined(merenda.devControl):
+when devControlAvailable:
   import ./devcontrol
   export DevControlOptions
 
@@ -121,7 +122,7 @@ type
     xMerendaSettingsAutoSaveDefaults: bool
     xMerendaSettingsDefaults: MerendaSettings
     xHasMerendaSettingsDefaults: bool
-    when defined(merenda.devControl):
+    when devControlAvailable:
       xDevController: DevController
 
 const WindowDidOrderFrontSelector = "_nimkitWindowDidOrderFront"
@@ -1423,14 +1424,14 @@ proc windowBlockedByModal*(app: Application, window: Window): bool =
   of msmWindowModal:
     window == session.parentWindow
 
-when defined(merenda.devControl):
+when devControlAvailable:
   proc stopDevControl*(app: Application) =
     ## Closes the development socket and pending client connections.
     app.xDevController.close()
     app.xDevController = nil
 
   proc startDevControl*(app: Application, options = DevControlOptions()) =
-    ## Starts explicit local development control; requires -d:merenda.devControl.
+    ## Starts local development control on the application thread.
     if not app.xDevController.isNil:
       raise newException(ValueError, "Development control is already running")
     app.xDevController = newDevController(
@@ -1464,7 +1465,7 @@ proc runApplicationFrame(app: Application): int =
   recordTerminalTrace("application-signals-end")
   discard drainMainThreadWork()
   recordTerminalTrace("application-work-end")
-  when defined(merenda.devControl):
+  when devControlAvailable:
     app.xDevController.poll()
   let now = getMonoTime()
   discard app.drainAnimationsAt(now)
@@ -1540,7 +1541,7 @@ proc nextApplicationWait(app: Application): Duration =
   # The release event can wake us just before the worker finishes cleanup.
   if app.xRenderThreads.hasStoppingThreads():
     result = min(result, initDuration(milliseconds = 16))
-  when defined(merenda.devControl):
+  when devControlAvailable:
     if not app.xDevController.isNil:
       result = min(result, initDuration(milliseconds = 20))
 
@@ -1680,7 +1681,7 @@ proc run*(app: Application) =
       app.xRenderThreads = nil
       app.xRunning = false
       app.stopAnimationClock()
-      when defined(merenda.devControl):
+      when devControlAvailable:
         app.stopDevControl()
       if noVisibleWindows:
         var hasOpenWindows = false
