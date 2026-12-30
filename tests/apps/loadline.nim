@@ -38,7 +38,7 @@ suite "Loadline process table":
       ),
       Process(stats: ProcSnapshot(pid: 1, name: "a", mem: 1024, diskRead: some(0.0))),
     ]
-    fresh.smoothMetrics(old, 1000)
+    fresh.smoothMetrics(old, 2000)
     check fresh[1].cell("cpu") == "50.0%"
     check fresh[1].stats.cpu == 0
     check fresh[1].cell("mem") == "2.0 KB"
@@ -51,14 +51,14 @@ suite "Loadline process table":
     for column in ["cpu", "mem", "disk"]:
       check fresh.visibleRows(Query(column: column))[0].stats.pid == 2
 
-  test "two half-second readings decay once and missing rates stay unknown":
+  test "two one-second readings halve the prior value and missing rates stay unknown":
     let old = @[
       Process(stats: ProcSnapshot(pid: 1, name: "a", cpu: 120, diskRead: some(100.0)))
     ]
     var middle = @[Process(stats: ProcSnapshot(pid: 1, name: "a"))]
     var last = middle
-    middle.smoothMetrics(old, 500)
-    last.smoothMetrics(middle, 500)
+    middle.smoothMetrics(old, 1000)
+    last.smoothMetrics(middle, 1000)
     check last[0].cell("cpu") == "60.0%"
     check last[0].cell("disk") == "—"
     var reused = @[Process(stats: ProcSnapshot(pid: 1, name: "new", cpu: 5))]

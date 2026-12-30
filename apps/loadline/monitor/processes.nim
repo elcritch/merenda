@@ -31,11 +31,12 @@ proc clearSmoothing*(rows: var seq[Process]) =
     row.average = none(Metrics)
 
 proc smoothMetrics*(rows: var seq[Process], previous: seq[Process], elapsedMs: float) =
-  ## One second half-life regardless of sampling interval. Match only the
+  ## Two-second half-life regardless of sampling interval. Match only the
   ## adjacent batch so exited processes leave no history behind.
   if elapsedMs <= 0 or previous.len == 0:
     return
-  let weight = pow(0.5, elapsedMs / 1000)
+  const halfLifeMs = 2000.0
+  let weight = pow(0.5, elapsedMs / halfLifeMs)
   var byPid = initTable[int, int](previous.len)
   for i, row in previous:
     byPid[row.stats.pid] = i
