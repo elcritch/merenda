@@ -749,7 +749,7 @@ proc drawTab(tabView: TabView, context: DrawContext, index: int) =
     tabBorderValue,
     tabBorderWidth,
     tabCornerRadius,
-    maskContent = true,
+    lightMaskContent = true,
     roundedCorners = tabRoundedCorners(
       tabView.tabMode(), tabView.xTabPosition, index, tabView.xItems.high
     ),

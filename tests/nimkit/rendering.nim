@@ -603,7 +603,10 @@ suite "nimkit rendering":
           node.renderedRect().rectsClose(expectedButtonRect):
         buttonRoot = idx.FigIdx
 
-    check buttonRoot != (-1).FigIdx
+    require buttonRoot != (-1).FigIdx
+    # Lists of compact buttons shouldn't need a window-sized mask per row.
+    check NfRectMaskContent in list.resolvedNodes()[buttonRoot.int].flags
+    check NfClipContent notin list.resolvedNodes()[buttonRoot.int].flags
 
     var buttonChildCount = 0
     for _ in descendantIndex(list.resolvedNodes(), buttonRoot):

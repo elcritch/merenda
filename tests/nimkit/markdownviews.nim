@@ -2008,6 +2008,27 @@ echo "fenced"
     discard view.buildRenderScene()
     check scene.viewCaptureGeneration(document) > captured
 
+  test "tall documents refresh at the edge of the drawn padding":
+    let
+      view =
+        newMarkdownView("One paragraph.\n\n".repeat(240), frame = rect(0, 0, 720, 960))
+      scroll = view.scrollView()
+    require view.waitForMarkdownParsing()
+    discard view.buildRenderScene()
+    require view.waitForMarkdownLayout()
+    let
+      scene = view.buildRenderScene()
+      document = view.textView().renderViewId()
+      captured = scene.viewCaptureGeneration(document)
+    require scroll.viewportSize().height > 720
+    scroll.contentOffset = initPoint(0, 360)
+    discard view.buildRenderScene()
+    check scene.viewCaptureGeneration(document) == captured
+    # The next line must be ready even though we moved less than one screen.
+    scroll.contentOffset = initPoint(0, 361)
+    discard view.buildRenderScene()
+    check scene.viewCaptureGeneration(document) > captured
+
   test "scrolling retains line colors and applies display-only edits":
     let
       view = newMarkdownView(

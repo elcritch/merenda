@@ -4,7 +4,11 @@
 
 - NimKit reuses buffered lines while scrolling Markdown, HTML and long text
   documents. Nested views calculate their visible area in one pass through
-  the clipping ancestors. Rectangular leaf views use a cheaper clipping mask.
+  the clipping ancestors. Tall windows draw up to 360 extra points above
+  and below the viewport while embedded views still load a screen ahead.
+- Fixpoint avoids a full-window clipping pass for each upvote button in
+  the story list. NimKit also uses lighter masks for rectangular leaf
+  views, tab faces and collection backgrounds.
 - Markdown and HTML views submit the scroll position before preparing nearby
   embedded views in half-screen steps. Large jumps load the destination
   immediately.
