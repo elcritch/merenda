@@ -1,6 +1,7 @@
 import std/[times, monotimes, strutils, sequtils]
 import loadline/[sysinfo, traytext, tuiview]
-import merenda/nimkit
+import merenda/nimkit except performKeyEquivalent
+from merenda/nimkit/core import performKeyEquivalent
 import merenda/nimkit/mainthread
 import sigils/selectors
 import ./monitor/[worker, preferences, processes]
@@ -39,6 +40,18 @@ proc hardware(s: Snapshot, info: SystemInfo, fahrenheit: bool) =
 
 const LoadlineIcon = staticRead("../../deps/loadline/assets/icon.png")
 
+type DashboardView = ref object of View
+  filterField: TextField
+  pauseButton: Button
+
+# A native menu shortcut would consume Space before the field editor sees it.
+protocol DashboardShortcuts of ResponderCommandDispatchProtocol:
+  method performKeyEquivalent(view: DashboardView, event: KeyEvent): bool =
+    if event.key == keySpace and event.modifiers == {} and not view.filterField.editing:
+      if not event.repeated:
+        discard view.pauseButton.sendAction()
+      return true
+
 proc runDashboard*(initial: Preferences) =
   var
     settings = initial
@@ -52,7 +65,6 @@ proc runDashboard*(initial: Preferences) =
     info = readSystemInfo()
     app = sharedApplication()
     window = newWindow(displayName, frame = rect(100, 100, 1160, 950))
-    root = newView()
     header = newStackView(laHorizontal)
     icon = newImageResourceFromData(LoadlineIcon, name = "loadline")
     heading = newBrand(icon, info)
@@ -78,7 +90,10 @@ proc runDashboard*(initial: Preferences) =
     polite = newButton("Quit")
     force = newButton("Force Quit")
     table = ctrl.table
+    root = DashboardView(filterField: ctrl.search, pauseButton: pause)
 
+  root.initViewFields()
+  discard root.withProtocol(DashboardShortcuts)
   app.icon = icon
   periods.cellSize = initSize(62, 32)
   window.minSize = initSize(980, 820)
@@ -266,12 +281,12 @@ proc runDashboard*(initial: Preferences) =
     )
   find.target = findTarget
   discard viewMenu.add(find)
-  proc addAction(menu: Menu, button: Button, title: string, key = "") =
-    let item = newMenuItem(title, button.action, key)
+  proc addAction(menu: Menu, button: Button, title: string) =
+    let item = newMenuItem(title, button.action)
     item.target = button.target
     discard menu.add(item)
 
-  viewMenu.addAction(pause, "Pause or Resume", " ")
+  viewMenu.addAction(pause, "Pause or Resume")
   viewMenu.addAction(expand, "Expand or Restore Processes")
   viewMenu.addAction(tree, "Switch List or Tree")
   discard viewMenu.addSeparator()

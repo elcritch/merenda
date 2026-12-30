@@ -34,6 +34,8 @@ actual rate because the app runs one sample at a time.
 The temperature unit and theme buttons cycle through the options. The first
 launch uses the light theme.
 Use Hardware for a breakdown of cores, graphics adapters and mounted volumes.
+Press Space to pause or resume sampling. While editing the process filter,
+Space inserts a space.
 Drag the divider below the graphs to resize the process list. Expand hides
 the graphs and Restore returns to the previous divider position.
 Select Smoothed to average CPU, resident memory and Disk I/O with a four-second
