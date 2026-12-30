@@ -15,8 +15,9 @@ when (NimMajor, NimMinor, NimPatch) < (2, 4, 4):
   release
 --mangle:
   cpp
---debugger:
-  native
+when defined(debugSymbols) or defined(library) or defined(merendaBuildingNimkit) or
+    compileOption("noMain"):
+  switch("debugger", "native")
 --exceptions:
   goto
 --stacktrace:
@@ -60,7 +61,7 @@ when defined(linux) and defined(gcc):
   # GCC 15 promotes Siwin's generated typed-empty-sequence pointer warning to an error.
   switch("passC", "-Wno-error=incompatible-pointer-types")
 
-when not defined(merenda.fullDebug) and not defined(library) and
+when not defined(fullDebugSymbols) and not defined(library) and
     not defined(merendaBuildingNimkit) and not compileOption("noMain"):
   # Keep native source lines for libbacktrace, omit local variable details.
   for key in ["clang.options.debug", "clang.cpp.options.debug"]:
@@ -188,8 +189,11 @@ task download_references, "download local study copies of reference docs":
 
 proc localAppTask(action, apps: string) =
   var flags = (when defined(skipAtlas): " --skip-atlas" else: "")
-  let debugFlags =
-    (when defined(merenda.fullDebug): " -d:merenda.fullDebug" else: "")
+  var debugFlags = ""
+  when defined(debugSymbols):
+    debugFlags.add " -d:debugSymbols"
+    when defined(fullDebugSymbols):
+      debugFlags.add " -d:fullDebugSymbols"
   when defined(skipBuild):
     flags.add " --skip-build"
   exec(

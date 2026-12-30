@@ -2,7 +2,7 @@ import std/[os, osproc, strutils, tempfiles, times, unittest]
 import ../../packaging/install_local
 
 suite "Source app builds":
-  test "Apps default to compact symbols and can request full debug information":
+  test "App symbols are opt-in and default to compact information":
     let compiler = findExe("nim")
     if compiler.len == 0:
       skip()
@@ -30,14 +30,22 @@ suite "Source app builds":
           raise newException(IOError, run.output)
         readFile(root / "probe.json")
 
-      const fullDebug = "-d:merenda.fullDebug"
+      const
+        symbols = "-d:debugSymbols"
+        rich = "-d:fullDebugSymbols"
       let
-        full = plan("--os:macosx", "--cc:clang", fullDebug)
-        fullGcc = plan("--os:linux", "--cc:gcc", fullDebug)
-        library = plan("--os:linux", "--cc:gcc", "--app:staticlib")
-        linux = plan("--os:linux", "--cc:gcc", "--opt:size")
-        mac = plan("--os:macosx", "--cc:clang")
-        mingw = plan("--os:windows", "--cc:gcc", "-d:mingw")
+        plain = plan("--os:macosx", "--cc:clang")
+        detailOnly = plan("--os:macosx", "--cc:clang", rich)
+        full = plan("--os:macosx", "--cc:clang", symbols, rich)
+        fullGcc = plan("--os:linux", "--cc:gcc", symbols, rich)
+        library = plan("--os:linux", "--cc:gcc", "--app:staticlib", symbols)
+        linux = plan("--os:linux", "--cc:gcc", "--opt:size", "--debugger:native")
+        mac = plan("--os:macosx", "--cc:clang", symbols)
+        mingw = plan("--os:windows", "--cc:gcc", "-d:mingw", symbols)
+      check " -g " notin plain
+      check "-gline-tables-only" notin plain
+      check " -g " notin detailOnly
+      check " -g " in full
       check "-gline-tables-only" notin full
       check "-Wl,-dead_strip" notin full
       check " -g1 " notin fullGcc

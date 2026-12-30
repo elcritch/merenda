@@ -9,8 +9,10 @@
 --define:
   "merendaTests"
 
+# Keep source locations in test failures.
+switch("debugger", "native")
+
 when defined(nimkitSanitizers):
-  switch("debugger", "native")
   switch("define", "noSignalHandler")
   switch("define", "useMalloc")
   switch("passC", "-fsanitize=address,undefined -fno-omit-frame-pointer")

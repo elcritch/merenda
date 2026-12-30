@@ -69,19 +69,22 @@ symlink directory to your `PATH`.
 
 ## Debug symbols
 
-App builds keep compact native symbols by default so backtraces can show
-source files and line numbers. Clang emits line tables and GCC uses `-g1`.
-For detailed local variables and types in a debugger, pass
-`-d:merenda.fullDebug` to the compiler or before `build_apps` or `install_apps`.
+App builds and installs omit native debug symbols by default. Pass
+`-d:debugSymbols` to keep source lines and inlined frames in backtraces.
+For detailed local variables and types, also pass `-d:fullDebugSymbols`.
+The detail flag alone does not enable symbols.
 
 ```sh
-nim c -d:merenda.fullDebug apps/life/life.nim
-nim -d:merenda.fullDebug build_apps fixpoint --skip-atlas
+nim -d:debugSymbols build_apps fixpoint --skip-atlas
+nim -d:debugSymbols -d:fullDebugSymbols install_apps fixpoint --skip-atlas
+nim c -d:debugSymbols apps/life/life.nim
 ```
 
-With compact symbols, the linker removes unused code and data on macOS and
-Linux and compresses Linux debug sections with zlib. To optimize the machine
-code for size too, run `nim c --opt:size apps/life/life.nim`.
+Direct builds with `--debugger:native` also use compact symbols by default.
+Clang emits line tables and GCC uses `-g1`. Linux builds compress compact
+debug sections with zlib.
 
-The macOS app tasks include the matching dSYM beside the executable inside
-the signed bundle. The shared NimKit library keeps its own build settings.
+When symbols are enabled, macOS app tasks include the matching dSYM beside
+the executable inside the signed bundle. Rebuild when changing modes because
+`--skip-build` reuses the previous app. The shared NimKit library keeps its
+own build settings.
