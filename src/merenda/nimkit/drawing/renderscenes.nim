@@ -28,6 +28,16 @@ type
   RenderViewId* = distinct uint64
     ## Stable application-thread identity for a NimKit view.
 
+  RenderScrollPosition* = object
+    ## Absolute vertical scroll position, in clip-view coordinates.
+    clipId*, documentId*: RenderViewId
+    bounds*: Rect
+
+  RenderScrollCoverage* = object
+    ## Range of origins for which the retained drawing covers the viewport.
+    position*: RenderScrollPosition
+    minimumY*, maximumY*: float32
+
   RenderViewCacheKey* = object
     ## Drawing and placement inputs for one stable view identity.
     displayRevision*: uint64
@@ -91,6 +101,11 @@ type
     extraHandles: Table[ZLevel, RenderFragmentHandle]
     changeGeneration: uint64
 
+  ScrollDrawingDependency = enum
+    sddBounds
+    sddVisibleRect
+    sddEscapedDrawing
+
   ViewRenderEntry = object
     capturedVisibleRect: Rect
     cacheKey: RenderViewCacheKey
@@ -112,6 +127,8 @@ type
     captureGeneration: uint64
     changeGeneration: uint64
     captureChangeGeneration: uint64
+    scrollDependencies: set[ScrollDrawingDependency]
+    scrollPadding: float32
 
   RenderSlotCacheState* = object
     ## Cached slot metadata used to plan a partial view recapture.
@@ -142,6 +159,7 @@ type
     replicaMode: bool
     fullTransferGeneration: uint64
     placementOrderChangeGeneration: uint64
+    scrollCoverage: seq[RenderScrollCoverage]
 
   RenderSceneUpdate* = object
     ## Move-only cumulative update for a renderer-owned scene replica.
@@ -160,6 +178,7 @@ type
     placements: seq[ViewPlacement]
     frames: seq[RenderViewFrame]
     resources: RenderResourceSnapshot
+    scrollCoverage: seq[RenderScrollCoverage]
 
 var
   renderViewIdCounter: uint64
@@ -267,6 +286,7 @@ proc replaceContents*(
     scene.rootFragments = built.roots
   scene.viewEntries = move nextEntries
   scene.placements.setLen(0)
+  scene.scrollCoverage.setLen(0)
   scene.generation = nextGeneration
   scene.perViewMode = false
   scene.liveResources = resources
@@ -566,6 +586,73 @@ proc updatePlacementEntry(scene: RenderScene, entry: var ViewRenderEntry) =
   scene.tree.updateNode(entry.escapedTransformCursor, entry.escapedTransform)
   scene.updateLayerPlacements(entry)
 
+proc restrictScrollCoverage*(
+    scene: RenderScene,
+    coverage: var RenderScrollCoverage,
+    viewId: RenderViewId,
+    parentId: RenderViewId,
+    extent, visible: Rect,
+    contentOrigin: Point,
+): bool =
+  ## Intersects the clip's range with geometry captured for one descendant.
+  let entry = addr scene.viewEntries[viewId]
+  let clip = coverage.position.clipId == viewId
+  if entry[].cacheKey.visibleRect != visible or
+      {sddVisibleRect, sddEscapedDrawing} * entry[].scrollDependencies != {} or (
+    if clip: sddBounds in entry[].scrollDependencies or entry[].scrollPadding > 0
+    else: entry[].externalParent != parentId
+  ):
+    return false
+  let padding = entry[].scrollPadding
+  if padding > 0:
+    let
+      captured = entry[].capturedVisibleRect
+      top = contentOrigin.y + captured.minY - padding
+      bottom = contentOrigin.y + captured.maxY + padding
+    if extent.minY < top:
+      coverage.minimumY = max(coverage.minimumY, top)
+    if extent.maxY > bottom:
+      coverage.maximumY = min(coverage.maximumY, bottom - coverage.position.bounds.h)
+  true
+
+proc setScrollCoverage*(scene: RenderScene, coverage: sink seq[RenderScrollCoverage]) =
+  scene.scrollCoverage = coverage
+
+proc coversScrollPosition*(scene: RenderScene, position: RenderScrollPosition): bool =
+  if scene.isNil:
+    return
+  for coverage in scene.scrollCoverage:
+    if coverage.position.clipId == position.clipId:
+      return
+        coverage.position.documentId == position.documentId and
+        coverage.position.bounds.size == position.bounds.size and
+        coverage.position.bounds.x == position.bounds.x and
+        position.bounds.y >= coverage.minimumY and position.bounds.y <= coverage.maximumY
+
+proc hasCanonicalScrollPosition*(
+    scene: RenderScene, position: RenderScrollPosition
+): bool =
+  not scene.isNil and position.clipId in scene.viewEntries and
+    scene.viewEntries[position.clipId].cacheKey.bounds == position.bounds
+
+proc setCompositorScrollPosition*(
+    scene: RenderScene, position: RenderScrollPosition
+): bool {.discardable.} =
+  ## Updates only the renderer-local clipped transform. Keep the canonical
+  ## cache key and node intact for cumulative application-thread updates.
+  if not scene.replicaMode or not scene.coversScrollPosition(position):
+    return
+  let entry = addr scene.viewEntries[position.clipId]
+  var transform = entry[].contentTransform
+  transform.transform.translation = vec2(-position.bounds.x, -position.bounds.y)
+  scene.tree.updateNode(entry[].contentCursor, transform)
+  true
+
+proc resetCompositorScrollPosition*(scene: RenderScene, clipId: RenderViewId) =
+  if not scene.isNil and clipId in scene.viewEntries:
+    let entry = addr scene.viewEntries[clipId]
+    scene.tree.updateNode(entry[].contentCursor, entry[].contentTransform)
+
 proc updateCapturedSlot(scene: RenderScene, slot: var ViewRenderSlotEntry) =
   if scene.replicaMode:
     slot.handle = scene.tree.replaceFragment(slot.handle, move slot.contents)
@@ -800,6 +887,8 @@ proc reconcile*(
       entry[].contentTransform = move frame.contentTransform
       entry[].escapedTransform = move frame.escapedTransform
       entry[].slotOrder = nextSlotOrder
+      entry[].scrollDependencies = {}
+      entry[].scrollPadding = 0
       for slot in frame.slots.mitems:
         if slot.slotId notin entry[].slots:
           entry[].slots[slot.slotId] =
@@ -815,6 +904,16 @@ proc reconcile*(
           cachedSlot[].usesBounds = slot.usesBounds
           cachedSlot[].usesVisibleRect = slot.usesVisibleRect
           cachedSlot[].verticalBuffer = slot.verticalBuffer
+        if cachedSlot[].usesBounds:
+          entry[].scrollDependencies.incl sddBounds
+        if cachedSlot[].usesVisibleRect:
+          entry[].scrollDependencies.incl sddVisibleRect
+        if cachedSlot[].escapedContents.nodes.len > 0 or cachedSlot[].extraLayers.len > 0:
+          entry[].scrollDependencies.incl sddEscapedDrawing
+        let padding = cachedSlot[].verticalBuffer
+        if padding > 0 and
+            (entry[].scrollPadding == 0 or padding < entry[].scrollPadding):
+          entry[].scrollPadding = padding
       entry[].refreshPlacementNodes(frame.cacheKey)
       entry[].captureGeneration.advance()
       capturedViews.add frame.viewId
@@ -1011,6 +1110,7 @@ proc newRenderSceneUpdate*(
       full,
     )
   result.resources = scene.liveResources.snapshot()
+  result.scrollCoverage = scene.scrollCoverage
 
 func sceneIdentity*(scene: RenderScene): uint64 =
   if scene.isNil: 0 else: scene.identity
@@ -1111,6 +1211,7 @@ proc apply*(scene: RenderScene, update: var RenderSceneUpdate) =
   discard scene.reconcile(frames, update.baseLevel)
   scene.identity = update.sceneIdentity
   scene.generation = update.generation
+  scene.scrollCoverage = move update.scrollCoverage
 
 proc takeResources*(update: var RenderSceneUpdate): RenderResourceSnapshot =
   ## Moves the update's thread-safe live-resource identities to its receiver.

@@ -235,6 +235,9 @@ type
     xBackgroundColor*: Color
     xCornerRadius*: float32
     xClipsToBounds*: bool
+    xCompositorScrollTarget*: bool
+    xCompositorContentCoverage*: Rect
+    xHasCompositorContentCoverage*: bool
     xFocusRingType*: FocusRingType
     xAlphaValue*: float32
     xShadow*: seq[BoxShadow]

@@ -589,6 +589,22 @@ proc setBoundsOriginFromLayout*(view: View, origin: Point) =
   view.xBounds.origin = origin
   view.markRenderStructureChanged()
 
+proc setCompositorContentCoverage*(view: View, coverage: Rect) =
+  ## Bounds, in local coordinates, of the content currently mounted by a
+  ## virtualized view. The compositor must keep the viewport inside them.
+  when defined(macosx) and not defined(ios):
+    if not view.xHasCompositorContentCoverage or
+        view.xCompositorContentCoverage != coverage:
+      view.xHasCompositorContentCoverage = true
+      view.xCompositorContentCoverage = coverage
+      view.markRenderStructureChanged()
+
+proc clearCompositorContentCoverage*(view: View) =
+  when defined(macosx) and not defined(ios):
+    if view.xHasCompositorContentCoverage:
+      view.xHasCompositorContentCoverage = false
+      view.markRenderStructureChanged()
+
 proc viewCanBecomeKeyView*(view: View): bool =
   view.focusable() and not view.isHiddenOrHasHiddenAncestor()
 

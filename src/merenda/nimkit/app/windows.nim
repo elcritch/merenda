@@ -194,6 +194,10 @@ type
     xThreadRenderer: ThreadRendererClient
     xThreadHost: ThreadHostClient
     xDeferredNativeRender: bool
+    when defined(macosx) and not defined(ios):
+      xLastCompositorScroll: MonoTime
+      xCompositorRefreshPending: bool
+      xCompositorRefreshNeeded: bool
     xAfterRenderWork: seq[MainThreadWork]
     xInitialRepaintPending: bool
     when devControlAvailable:
@@ -2982,6 +2986,52 @@ when devControlAvailable:
     ## Includes popup hosts so development clients can inspect their render surfaces.
     window.xAuxiliaryWindows
 
+proc publishCompositorScroll*(window: Window, clip, document: View, immediate: bool) =
+  when defined(macosx) and not defined(ios):
+    if window.xThreadHost.isNil or window.xContentView.isNil:
+      return
+    let position = RenderScrollPosition(
+      clipId: clip.renderViewId(),
+      documentId: (if document.isNil: 0.RenderViewId
+      else: document.renderViewId()),
+      bounds: clip.bounds(),
+    )
+    if immediate:
+      window.xLastCompositorScroll = getMonoTime()
+    window.xThreadHost.publishScrollPosition(
+      window.xContentView.xCachedRenderScene,
+      position,
+      immediate and not window.xHostWindow.renderingResize(),
+    )
+
+when defined(macosx) and not defined(ios):
+  proc scheduleCompositorRefresh(window: Window) =
+    if window.xCompositorRefreshPending:
+      return
+    window.xCompositorRefreshPending = true
+    var owner: BackRef[Window]
+    owner.target = window
+    let remaining = max(
+      initDuration(milliseconds = 16) - (getMonoTime() - window.xLastCompositorScroll),
+      initDuration(),
+    )
+    discard scheduleMainThreadTimer(
+      remaining,
+      proc() =
+        let window = owner.target
+        if window.isNil:
+          return
+        window.xCompositorRefreshPending = false
+        if window.xCompositorRefreshNeeded and window.nativeReady and window.isVisible:
+          if getMonoTime() - window.xLastCompositorScroll <
+              initDuration(milliseconds = 16):
+            window.scheduleCompositorRefresh()
+          else:
+            window.xCompositorRefreshNeeded = false
+            window.requestNativeDisplayUpdate()
+      ,
+    )
+
 proc renderNativeWindow*(window: Window) =
   if not window.nativeReady:
     return
@@ -3016,6 +3066,7 @@ proc renderNativeWindow*(window: Window) =
     if needsFollowUpRender:
       window.requestNativeDisplayUpdate()
   else:
+    let scrollSerial = window.xThreadHost.scrollSerial()
     let renderScene = window.buildRenderScene()
     let needsFollowUpRender = window.needsDisplayUpdate()
     when devControlAvailable:
@@ -3023,7 +3074,10 @@ proc renderNativeWindow*(window: Window) =
         window.xThreadHost.requestFrameCapture(window.xDevCaptureId)
         window.xDevCaptureSubmitted = true
     window.xThreadHost.submitRenderScene(
-      renderScene, logicalSize, frame = window.xHostWindow.currentRenderFrame()
+      renderScene,
+      logicalSize,
+      frame = window.xHostWindow.currentRenderFrame(),
+      scrollSerial = scrollSerial,
     )
     window.xHostWindow.renderSubmitted()
     if needsFollowUpRender:
@@ -3929,6 +3983,10 @@ proc drainThreadHostEvents(window: Window): int =
       window.xThreadHost.renderCount = event.renderCount
       if event.resizeCompletionExpired and not window.xThreadHost.renderRequested:
         window.requestNativeDisplayUpdate()
+      when defined(macosx) and not defined(ios):
+        window.xCompositorRefreshNeeded = event.deferredScrollPresentation
+        if event.deferredScrollPresentation:
+          window.scheduleCompositorRefresh()
       when devControlAvailable:
         if event.capture.png.len > 0 or event.capture.error.len > 0:
           window.completeDevCapture(event.capture)

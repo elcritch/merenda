@@ -22,6 +22,8 @@ type
   VisibleRectSceneView = ref object of View
     drawCount: int
 
+  BufferedSceneView = ref object of View
+
   BoundsSceneView = ref object of View
     namedSlots: bool
     boundsDrawCount: int
@@ -99,6 +101,11 @@ protocol VisibleRectSceneDrawing of ViewDrawingProtocol:
     inc view.drawCount
     discard context.visibleRect()
     context.addRectangle(rect(1, 2, 9, 7), color(0.2, 0.4, 0.8))
+
+protocol BufferedSceneDrawing of ViewDrawingProtocol:
+  method draw(view: BufferedSceneView, context: DrawContext) =
+    discard context.bufferedVisibleRect(maximumPadding = 24)
+    context.addRectangle(rect(1, 20, 9, 60), color(0.2, 0.4, 0.8))
 
 protocol BoundsSceneDrawing of ViewDrawingProtocol:
   method draw(view: BoundsSceneView, context: DrawContext) =
@@ -363,6 +370,73 @@ proc testImage(width, height: int): Image =
   result.fill(rgba(64, 128, 192, 255))
 
 suite "NimKit render fragments":
+  test "compositor scroll moves the clipped transform within captured coverage":
+    let
+      root = newView(rect(0, 0, 100, 100))
+      viewport = newView(rect(0, 0, 100, 80))
+      document = BufferedSceneView()
+      culled = newView(rect(0, 94, 40, 20))
+    document.initViewFields(rect(0, 0, 100, 400))
+    discard document.withProtocol(BufferedSceneDrawing)
+    viewport.xCompositorScrollTarget = true
+    viewport.clipsToBounds = true
+    root.addSubview(viewport)
+    viewport.addSubview(document)
+    document.addSubview(culled)
+    defer:
+      root.releaseGeneratedLayoutInputs()
+
+    let
+      scene = root.buildRenderScene()
+      baseline = scene.frameGeneration()
+      sceneIdentity = retainedScenes.sceneIdentity(scene)
+      replica = retainedScenes.newRenderSceneReplica()
+    var first = retainedScenes.newRenderSceneUpdate(scene, 0, 0)
+    retainedScenes.apply(replica, first)
+    let
+      original = scene.materialize().canonicalNodes()
+      fragmentIds = replica.viewFragmentIds(viewport.renderViewId())
+    var position = RenderScrollPosition(
+      clipId: viewport.renderViewId(),
+      documentId: document.renderViewId(),
+      bounds: rect(0, 10, 100, 80),
+    )
+    check replica.setCompositorScrollPosition(position)
+    let fast = replica.materialize().canonicalNodes()
+    check fast != original
+    check scene.materialize().canonicalNodes() == original
+    check replica.frameGeneration() == baseline
+    check replica.viewFragmentIds(viewport.renderViewId()) == fragmentIds
+    position.bounds.y = 15
+    check not replica.setCompositorScrollPosition(position)
+    position.bounds.y = 10
+    position.bounds.x = 1
+    check not replica.setCompositorScrollPosition(position)
+    position.bounds.x = 0
+    position.documentId = culled.renderViewId()
+    check not replica.setCompositorScrollPosition(position)
+    position.documentId = document.renderViewId()
+    replica.resetCompositorScrollPosition(position.clipId)
+    check replica.materialize().canonicalNodes() == original
+
+    viewport.setBoundsOriginFromLayout(position.bounds.origin)
+    discard root.buildRenderScene()
+    var catchUp = retainedScenes.newRenderSceneUpdate(scene, sceneIdentity, baseline)
+    retainedScenes.apply(replica, catchUp)
+    let expected = scene.materialize().canonicalNodes()
+    check fast == expected
+    check replica.materialize().canonicalNodes() == expected
+    check replica.setCompositorScrollPosition(position)
+    check replica.materialize().canonicalNodes() == expected
+
+    culled.removeFromSuperview()
+    document.needsDisplay = true
+    discard root.buildRenderScene()
+    position.bounds.y = 34
+    check scene.coversScrollPosition(position)
+    position.bounds.y = 35
+    check not scene.coversScrollPosition(position)
+
   test "cumulative scene updates apply after coalescing and reject stale baselines":
     let
       root = newView(frame = rect(0, 0, 180, 120))

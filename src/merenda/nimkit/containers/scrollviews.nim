@@ -4,7 +4,8 @@ import sigils/core
 
 import ../../foundation/backrefs
 import ../app/animations
-from ../app/windows import Window, startAnimation, stopAnimation
+from ../app/windows import
+  Window, publishCompositorScroll, startAnimation, stopAnimation
 import ../accessibility/accessibilityprotocols
 import ../drawing
 import ./scrollergeometry
@@ -323,19 +324,32 @@ proc constrainScrollPoint*(clipView: ClipView, point: Point): Point =
   else:
     owner.clampContentOffset(point)
 
-proc scrollToPoint*(clipView: ClipView, point: Point) =
+proc publishScrollPosition(clipView: ClipView, immediate: bool) =
+  when defined(macosx) and not defined(ios):
+    if clipView.xCompositorScrollTarget:
+      let owner = clipView.window()
+      if owner of Window:
+        Window(owner).publishCompositorScroll(
+          clipView, clipView.xDocumentView, immediate
+        )
+
+proc applyScrollPoint(clipView: ClipView, point: Point, immediate: bool) =
   let
     nextPoint = clipView.constrainScrollPoint(point)
     nextBounds = rect(nextPoint, clipView.bounds().size)
   if clipView.bounds() == nextBounds:
     return
   clipView.setBoundsOriginFromLayout(nextPoint)
+  clipView.publishScrollPosition(immediate)
   # Scrolling bypasses the regular bounds setter, so notify observers that
   # depend on the visible region, including lazy content containers.
   emit clipView.geometryDidChange()
   let owner = clipView.xScrollView.target
   if not owner.isNil:
     owner.reflectScrolledClipView(clipView)
+
+proc scrollToPoint*(clipView: ClipView, point: Point) =
+  clipView.applyScrollPoint(point, immediate = false)
 
 proc autoscroll*(clipView: ClipView, event: MouseEvent): bool =
   let owner = clipView.xScrollView.target
@@ -378,6 +392,7 @@ protocol DefaultClipViewGeometry of ViewProtocol:
       return
     let previousBounds = clipView.xBounds
     clipView.xBounds = rect(constrained.origin, constrained.size)
+    clipView.publishScrollPosition(immediate = false)
     emit clipView.layoutInputChanged(lirBounds)
     emit clipView.geometryDidChange()
     if previousBounds.size == constrained.size:
@@ -460,11 +475,15 @@ proc applyChromeFrameFromLayout(view: View, frame: Rect) =
   view.setHiddenFromLayout(frame.size.width <= 0.0'f32 or frame.size.height <= 0.0'f32)
 
 proc tile*(scrollView: ScrollView) =
-  let layout = scrollView.resolvedScrollViewLayout()
+  let
+    layout = scrollView.resolvedScrollViewLayout()
+    clipBounds = scrollView.xClipView.bounds()
   scrollView.xClipView.setFrameFromLayout(layout.clipFrame)
   scrollView.xClipView.setBoundsOriginFromLayout(
     scrollView.xClipView.constrainScrollPoint(scrollView.contentOffset())
   )
+  if clipBounds != scrollView.xClipView.bounds():
+    scrollView.xClipView.publishScrollPosition(immediate = false)
   applyChromeFrameFromLayout(
     scrollView.xHeaderView[laHorizontal], layout.horizontalHeaderFrame
   )
@@ -493,6 +512,14 @@ proc clipView*(scrollView: ScrollView): ClipView =
 
 proc contentView*(scrollView: ScrollView): View =
   scrollView.clipView()
+
+proc `usesCompositorScrolling=`*(scrollView: ScrollView, enabled: bool) =
+  ## Opt a buffered document into the dedicated Cocoa transform path.
+  when defined(macosx) and not defined(ios):
+    let clip = scrollView.xClipView
+    if clip.xCompositorScrollTarget != enabled:
+      clip.xCompositorScrollTarget = enabled
+      clip.markRenderStructureChanged()
 
 proc horizontalScroller*(scrollView: ScrollView): Scroller =
   scrollView.xScroller[laHorizontal]
@@ -523,6 +550,7 @@ proc `documentView=`*(scrollView: ScrollView, documentView: View) =
     previous.removeFromSuperview()
   scrollView.xDocumentView = documentView
   scrollView.xClipView.xDocumentView = documentView
+  scrollView.xClipView.publishScrollPosition(immediate = false)
   if not documentView.isNil:
     documentView.autoresizingMaskConstraints = false
     scrollView.xClipView.addSubview(documentView)
@@ -537,7 +565,7 @@ proc `documentView=`*(scrollView: ScrollView, documentView: View) =
 proc contentOffset*(scrollView: ScrollView): Point =
   scrollView.xClipView.constrainScrollPoint(scrollView.xClipView.bounds().origin)
 
-proc `contentOffset=`*(scrollView: ScrollView, offset: Point) =
+proc applyContentOffset(scrollView: ScrollView, offset: Point, immediate: bool) =
   scrollView.tile()
   let nextOffset = scrollView.clampContentOffset(offset)
   let oldOffset = scrollView.contentOffset()
@@ -547,7 +575,10 @@ proc `contentOffset=`*(scrollView: ScrollView, offset: Point) =
   discard recordPropertyAnimation(
     DynamicAgent(scrollView), animContentOffset(), oldOffset, nextOffset
   )
-  scrollView.xClipView.scrollToPoint(nextOffset)
+  scrollView.xClipView.applyScrollPoint(nextOffset, immediate)
+
+proc `contentOffset=`*(scrollView: ScrollView, offset: Point) =
+  scrollView.applyContentOffset(offset, immediate = false)
 
 proc scrollTo*(scrollView: ScrollView, offset: Point) =
   scrollView.contentOffset = offset
@@ -1168,7 +1199,12 @@ protocol DefaultScrollViewEvents of ResponderEventProtocol:
   method scrollWheel(scrollView: ScrollView, event: ScrollEvent): bool =
     if scrollView.scrollWheelWouldMove(event):
       scrollView.cancelKeyboardScroll()
-      scrollView.scrollBy(scrollView.scrollWheelDelta(event))
+      let
+        current = scrollView.contentOffset()
+        delta = scrollView.scrollWheelDelta(event)
+      scrollView.applyContentOffset(
+        initPoint(current.x + delta.x, current.y + delta.y), immediate = true
+      )
       return true
 
 protocol DefaultScrollViewNavigation of ScrollNavigationProtocol:
