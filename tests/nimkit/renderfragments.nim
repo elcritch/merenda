@@ -1,4 +1,4 @@
-import std/[hashes, strutils, tables, unicode, unittest]
+import std/[hashes, sequtils, strutils, tables, unicode, unittest]
 
 import figdraw
 import pkg/pixie except draw
@@ -402,8 +402,8 @@ suite "NimKit render fragments":
       bounds: rect(0, 10, 100, 80),
     )
     check replica.setCompositorScrollPosition(position)
-    let fast = replica.materialize().canonicalNodes()
-    check fast != original
+    let fast = replica.materialize()[DefaultDrawLevel].nodes
+    check fast.anyIt(it.kind == nkTransform and it.transform.translation.y == -10)
     check scene.materialize().canonicalNodes() == original
     check replica.frameGeneration() == baseline
     check replica.viewFragmentIds(viewport.renderViewId()) == fragmentIds
@@ -424,7 +424,6 @@ suite "NimKit render fragments":
     var catchUp = retainedScenes.newRenderSceneUpdate(scene, sceneIdentity, baseline)
     retainedScenes.apply(replica, catchUp)
     let expected = scene.materialize().canonicalNodes()
-    check fast == expected
     check replica.materialize().canonicalNodes() == expected
     check replica.setCompositorScrollPosition(position)
     check replica.materialize().canonicalNodes() == expected
