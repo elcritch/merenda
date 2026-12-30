@@ -584,6 +584,8 @@ proc applyRowHeightResize*(tableView: TableView, row: int, height: float32) =
   tableView.syncHeaderTrackingAreas()
 
 proc layoutTableContent(tableView: TableView) =
+  # The effective theme can change after the columns were installed.
+  tableView.syncTableScrollChrome()
   tableView.xScrollView.lineScroll = tableView.rowHeight()
   let
     offset = tableView.listContentOffset()
