@@ -70,7 +70,7 @@ proc runDashboard*(initial: Preferences) =
     heading = newBrand(icon, info)
     periods = newSegmentedControl(["0.1s", "0.25s", "0.5s", "1s", "2s", "5s"])
     devices = newButton("Hardware")
-    animate = newCheckBox("Animate")
+    animate = newButton("")
     pause = newButton("Pause")
     theme = newButton("")
     unit = newButton("")
@@ -137,7 +137,7 @@ proc runDashboard*(initial: Preferences) =
 
   proc configure(save: bool) =
     periods.selectedSegmentIndex = intervals.find(settings.interval)
-    animate.state = (if settings.animate: bsOn else: bsOff)
+    animate.title = (if settings.animate: "Animate" else: "Static")
     panel.animate = settings.animate
     theme.title = themeLabels[settings.theme]
     unit.title = (if settings.fahrenheit: "°F" else: "°C")
@@ -201,12 +201,17 @@ proc runDashboard*(initial: Preferences) =
         handler(),
     )
 
+  proc applyTheme() =
+    let name = themeNames[settings.theme]
+    app.merendaSettingsThemeIdentifier = name
+    app.setAppearance(initAppearance(initThemeByName(name)))
+
   configure(false)
-  window.setAppearance(initAppearance(initThemeByName(themeNames[settings.theme])))
+  applyTheme()
   devices.bindButton() do ():
     hardware(snapshot, info, settings.fahrenheit)
   animate.bindButton() do ():
-    settings.animate = animate.state == bsOn
+    settings.animate = not settings.animate
     configure(true)
   pause.bindButton() do ():
     paused = not paused
@@ -237,7 +242,7 @@ proc runDashboard*(initial: Preferences) =
   )
   theme.bindButton() do ():
     settings.theme = (settings.theme + 1) mod themeNames.len
-    window.setAppearance(initAppearance(initThemeByName(themeNames[settings.theme])))
+    applyTheme()
     configure(true)
   unit.bindButton() do ():
     settings.fahrenheit = not settings.fahrenheit
@@ -312,10 +317,15 @@ proc runDashboard*(initial: Preferences) =
     processMenu.addAction(button, button.title)
     context.addAction(button, button.title)
   ctrl.table.menu = context
-  for menu in [viewMenu, processMenu]:
-    let item = newMenuItem(menu.title)
-    item.submenu = menu
-    discard main.add(item)
+  if app.mainMenu.isNil:
+    app.installStandardMainMenu()
+  for standard in app.mainMenu.items:
+    if standard.submenu == app.windowsMenu:
+      for menu in [viewMenu, processMenu]:
+        let item = newMenuItem(menu.title)
+        item.submenu = menu
+        discard main.add(item)
+    discard main.add(standard)
   app.mainMenu = main
   sampler.start()
   defer:
