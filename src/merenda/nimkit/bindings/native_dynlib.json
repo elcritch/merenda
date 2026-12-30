@@ -194,6 +194,7 @@
     {"source": "$pkg/merenda/nimkit/containers/scrollviews.nim", "name": "usesCompositorScrolling="},
     {"source": "$pkg/merenda/nimkit/text/textlayout.nim", "name": "setDocumentRangeQueries"},
     {"source": "$pkg/merenda/nimkit/text/textlayout.nim", "name": "documentRangeIndex"},
+    {"source": "$pkg/merenda/nimkit/text/textstorage.nim", "name": "copyTextStorageWithStyleRanges"},
     {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "setCompositorContentCoverage"},
     {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "clearCompositorContentCoverage"}
   ],

@@ -687,6 +687,21 @@ code block indexes, inline highlights and Mermaid SVGs by `DocPos`. For
 example, the renderer can retrieve the diagram for a particular code fence
 using its chunk id and local node index.
 
+### Syntax highlighting
+
+The built-in highlighter shares a code index between blocks with the same
+text and language. The worker sends batches of rune ranges and token classes.
+The view maps each class to a theme color and applies the ranges to the
+document. A block that fits the page uses those styles directly.
+
+When a block first needs a horizontal scroller, its text storage copies the
+document's compact style runs for that block. The renderer uses the same
+source-to-document ranges it recorded while rendering lists and quotes, so
+prefixes in the document do not shift the code's colors. Later highlight
+batches update both copies, even if the embedded view has scrolled offscreen.
+
+### Render caching
+
 Per-chunk render caching comes later. Its key needs more than the digest:
 
 - the render environment (theme, fonts, width, base URL, image resolution);
