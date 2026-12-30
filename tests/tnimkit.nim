@@ -3,6 +3,7 @@ import support/backgroundwindows
 import std/exitprocs
 import merenda/nimkit
 import nimkit/plots
+import nimkit/transitions
 
 when defined(merendaNimkitDynlib):
   import nimkit/dynlibappimports

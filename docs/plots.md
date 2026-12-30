@@ -26,3 +26,23 @@ filled quadrilateral between consecutive samples.
 For a circular gauge use `context.drawRing(frame, fraction, ink, track)`,
 with a fraction from zero to one. See [Loadline-Nk](../apps/loadline/charts.nim)
 for examples of all three chart types.
+
+## Animating gauges
+
+Import `merenda/nimkit/transitions` and `std/monotimes`. Store a
+`FloatTransition` per gauge and one `Animation` per view. Create the animation
+once with `newRedrawAnimation(view, 500.ms)`. When a reading arrives, update
+the target and restart the redraw schedule.
+
+```nim
+let now = getMonoTime()
+view.gauge.retarget(reading, 500.ms, easeOutTiming(), now)
+app.stopAnimation(view.redraw)
+app.startAnimation(view.redraw)
+```
+
+In `draw`, read `view.gauge.valueAt(getMonoTime())`. Use the same timestamp
+for all gauges in a frame. A new target starts from the interpolated value.
+An unchanged target keeps its original deadline. Use a zero duration to
+apply a value immediately. The redraw duration should cover the longest
+transition in the view. Keep the original samples for labels and history.

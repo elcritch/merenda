@@ -1,7 +1,7 @@
-import std/[strutils, sequtils]
+import std/[strutils, sequtils, monotimes]
 import loadline/[sysinfo, traytext, tuiview, appinfo]
 import merenda/nimkit
-import merenda/nimkit/plots
+import merenda/nimkit/[plots, transitions]
 import ./branding
 
 const
@@ -22,6 +22,9 @@ type
     info: SystemInfo
     current: Snapshot
     history: seq[Sample]
+    redraw: Animation
+    userBar, totalBar, memoryRing, gpuBar: FloatTransition
+    coreBars, diskBars: seq[FloatTransition]
     fahrenheit: bool
 
   Palette = object
@@ -147,7 +150,7 @@ proc historyPlot(v: Charts, ctx: DrawContext, r: Rect, p: Palette, series: Serie
     ctx.drawAreaPlot(plot, a, ink.faded(0.15))
     ctx.drawLinePlot(plot, a, ink)
 
-proc drawCpu(v: Charts, ctx: DrawContext, r: Rect, p: Palette) =
+proc drawCpu(v: Charts, ctx: DrawContext, r: Rect, p: Palette, now: MonoTime) =
   let
     s = v.current
     c = s.cpu
@@ -158,8 +161,8 @@ proc drawCpu(v: Charts, ctx: DrawContext, r: Rect, p: Palette) =
     r, p, "CPU", v.info.cpuModel & "   ·   " & groups.join("   ·   "), fmtPct(c.total)
   )
   ctx.box(rect(x, 58, w, 7), p.rule, 3)
-  ctx.box(rect(x, 58, w * c.total.float32 / 100, 7), pink, 3)
-  ctx.box(rect(x, 58, w * c.user.float32 / 100, 7), blue, 3)
+  ctx.box(rect(x, 58, w * v.totalBar.valueAt(now) / 100, 7), pink, 3)
+  ctx.box(rect(x, 58, w * v.userBar.valueAt(now) / 100, 7), blue, 3)
   for i, key in ["User", "System", "Idle"]:
     let left = x + i.float32 * min(133'f32, w / 3)
     ctx.box(rect(left, 77, 7, 7), [blue, pink, p.rule][i], 2)
@@ -212,7 +215,7 @@ proc drawCpu(v: Charts, ctx: DrawContext, r: Rect, p: Palette) =
       let col = x + index.float32 * step
       let bw = max(1'f32, step - 5)
       ctx.box(rect(col, r.h - 53, bw, 28), p.tile, 4)
-      let h = load * 0.28
+      let h = v.coreBars[id].valueAt(now) * 0.28
       if h > 0:
         ctx.box(
           rect(col, r.h - 25 - h, bw, h),
@@ -223,13 +226,13 @@ proc drawCpu(v: Charts, ctx: DrawContext, r: Rect, p: Palette) =
         ctx.label(rect(col, r.h - 24, bw, 16), $int(load), p.muted, 10, taCenter)
       inc index
 
-proc drawMemory(v: Charts, ctx: DrawContext, r: Rect, p: Palette) =
+proc drawMemory(v: Charts, ctx: DrawContext, r: Rect, p: Palette, now: MonoTime) =
   let m = v.current.mem
   let w = r.w - 36
   ctx.card(r, p, "Memory", fmtBytes(m.total.float) & " installed")
   let diameter = min(126'f32, r.h - 146)
   let ring = rect(r.x + (r.w - diameter) / 2, 52, diameter, diameter)
-  ctx.drawRing(ring, m.memPct.float32 / 100, purple, p.rule, 9)
+  ctx.drawRing(ring, v.memoryRing.valueAt(now) / 100, purple, p.rule, 9)
   ctx.label(
     rect(ring.x, ring.y + diameter / 2 - 18, diameter, 30),
     fmtPct(m.memPct),
@@ -262,7 +265,7 @@ proc drawSystem(v: Charts, ctx: DrawContext, r: Rect, p: Palette) =
       ][i],
     )
 
-proc drawLower(v: Charts, ctx: DrawContext, r: Rect, p: Palette) =
+proc drawLower(v: Charts, ctx: DrawContext, r: Rect, p: Palette, now: MonoTime) =
   let w = (r.w - 2 * gap) / 3
   let y = r.y
   let s = v.current
@@ -275,7 +278,10 @@ proc drawLower(v: Charts, ctx: DrawContext, r: Rect, p: Palette) =
     gpuName,
     (if g.util.isSome: fmtPct(g.util.get) else: "—"),
   )
-  v.historyPlot(ctx, rect(55, y + 62, w - 73, r.h - 107), p, graphics)
+  v.historyPlot(ctx, rect(55, y + 62, w - 73, r.h - 116), p, graphics)
+  if g.util.isSome:
+    ctx.box(rect(18, y + r.h - 43, w - 36, 5), p.rule, 2)
+    ctx.box(rect(18, y + r.h - 43, (w - 36) * v.gpuBar.valueAt(now) / 100, 5), pink, 2)
   ctx.label(
     rect(18, y + r.h - 35, w - 36, 18),
     (if g.memUsed.isSome: fmtBytes(g.memUsed.get.float) & " GPU memory"
@@ -319,7 +325,7 @@ proc drawLower(v: Charts, ctx: DrawContext, r: Rect, p: Palette) =
     )
     ctx.box(rect(sx + 18, top + 20, w - 36, 5), p.rule, 2)
     ctx.box(
-      rect(sx + 18, top + 20, (w - 36) * pct.float32 / 100, 5),
+      rect(sx + 18, top + 20, (w - 36) * v.diskBars[i].valueAt(now) / 100, 5),
       (if pct >= 90: pink elif pct >= 75: amber else: blue),
       2,
     )
@@ -336,18 +342,47 @@ protocol DashboardDrawing of ViewDrawingProtocol:
     let side = (b.w - 2 * gap) / 3
     let x = b.w - side
     let mem = top * 0.62
-    v.drawCpu(ctx, rect(0, 0, x - gap, top), p)
-    v.drawMemory(ctx, rect(x, 0, side, mem), p)
+    let now = getMonoTime()
+    v.drawCpu(ctx, rect(0, 0, x - gap, top), p, now)
+    v.drawMemory(ctx, rect(x, 0, side, mem), p, now)
     v.drawSystem(ctx, rect(x, mem + gap, side, top - mem - gap), p)
-    v.drawLower(ctx, rect(0, top + gap, b.w, lower), p)
+    v.drawLower(ctx, rect(0, top + gap, b.w, lower), p, now)
 
 proc newCharts*(info: SystemInfo): Charts =
   result = Charts(info: info)
   result.initViewFields()
   discard result.withProtocol(DashboardDrawing)
   result.accessibilityRole = arImage
+  result.redraw = newRedrawAnimation(result, 700.ms)
+  result.redraw.cadence = intervalCadence(33.ms)
+
+proc animateMeters(v: Charts, s: Snapshot) =
+  let
+    now = getMonoTime()
+    ease = cubicBezierTiming(initPoint(0.2, 0.8), initPoint(0.2, 1))
+  v.userBar.retarget(s.cpu.user.float32, 500.ms, ease, now)
+  v.totalBar.retarget(s.cpu.total.float32, 500.ms, ease, now)
+  v.memoryRing.retarget(s.mem.memPct.float32, 700.ms, ease, now)
+  if s.gpus.len > 0 and s.gpus[0].util.isSome:
+    v.gpuBar.retarget(s.gpus[0].util.get.float32, 600.ms, ease, now)
+  else:
+    v.gpuBar = FloatTransition()
+  v.coreBars.setLen(s.cpu.cores.len)
+  for i, load in s.cpu.cores:
+    v.coreBars[i].retarget(load.float32, 500.ms, ease, now)
+  v.diskBars.setLen(s.disks.len)
+  for i, disk in s.disks:
+    if i < v.current.disks.len and v.current.disks[i].mount != disk.mount:
+      v.diskBars[i] = FloatTransition()
+    v.diskBars[i].retarget(disk.usedPct.float32, 600.ms, ease, now)
+  let app = sharedApplication()
+  app.stopAnimation(v.redraw)
+  if v.bounds.h > 0:
+    app.startAnimation(v.redraw)
 
 proc update*(v: Charts, s: Snapshot, fahrenheit: bool, append = true) =
+  if append:
+    v.animateMeters(s)
   v.current = s
   v.fahrenheit = fahrenheit
   if append:
