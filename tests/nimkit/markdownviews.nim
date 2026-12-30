@@ -3314,8 +3314,10 @@ Press <kbd>Enter</kbd>.
           code.replace("\n", "\n> > ") & "\n> > let next = 2\n> > ```\n\n" &
           "- ```nim\n  " & code.replace("\n", "\n  ") & "\n  ```\n\n" & "> " & tableRow &
           "\n> | --- | --- | --- | --- | --- | --- |\n> " & tableRow
-        view = newMarkdownView(source, frame = rect(0, 0, 240, 200))
+        view = newMarkdownView(source, frame = rect(0, 0, 240, 600))
       require view.waitForMarkdownParsing(60_000)
+      require view.waitForMarkdownLayout(60_000)
+      discard buildRenders(view)
       let
         children = view.markdownEmbeddedStoragesForTest()
         parent = view.textStorage().textSnapshot()
@@ -3324,12 +3326,55 @@ Press <kbd>Enter</kbd>.
         check child.textRangeStorageStateForTest(parent).sharesSource
         check child.stringValue().startsWith("let value")
         check child.stringValue().contains(code)
-        check child.attributesFor("let value").foregroundColor ==
+      let scrolls = view.codeBlockScrollViews()
+      require scrolls.len == 3
+      for scroll in scrolls:
+        let storage = TextView(scroll.documentView()).textStorage()
+        check storage.attributesFor("let value").foregroundColor ==
           view.markdownStyle.syntaxTokenColors[stcKeyword]
       require children.tables.len == 1
       check children.tables[0].textRangeStorageStateForTest(parent).sharesSource
       check children.tables[0].stringValue().contains("linked")
       check not children.tables[0].stringValue().contains("│ │")
+
+    test "fitting code copies compact syntax styles only when narrowed":
+      let
+        code = "let value = \"" & repeat("αβxyz", 15) & "\""
+        source = "- item\n\n  > ```nim\n  > " & code & "\n  > ```"
+        view = newMarkdownView(source, frame = rect(0, 0, 1000, 240))
+      require view.waitForMarkdownParsing(60_000)
+      require view.waitForMarkdownLayout(60_000)
+      discard buildRenders(view)
+      check view.codeBlockScrollViews(includeHidden = true).len == 0
+      let fitting = view.markdownEmbeddedStoragesForTest().code
+      require fitting.len == 1
+      check fitting[0].attributeRuns().len == 1
+      let
+        keyword = color(0.13, 0.63, 0.24, 1)
+        stringColor = color(0.25, 0.44, 0.86, 1)
+      var style = view.markdownStyle()
+      style.syntaxTokenColors[stcKeyword] = keyword
+      style.syntaxTokenColors[stcString] = stringColor
+      view.markdownStyle = style
+      require view.waitForMarkdownRendering(60_000)
+      require view.waitForMarkdownLayout(60_000)
+      discard buildRenders(view)
+      check view.codeBlockScrollViews(includeHidden = true).len == 0
+      let rethemed = view.markdownEmbeddedStoragesForTest().code
+      require rethemed.len == 1
+      check rethemed[0].attributeRuns().len == 1
+      check view.textStorage().attributesFor("let value").foregroundColor == keyword
+      check view.textStorage().attributesFor("αβxyz").foregroundColor == stringColor
+
+      view.frame = rect(0, 0, 240, 240)
+      require view.waitForMarkdownLayout(60_000)
+      discard buildRenders(view)
+      let wide = view.codeBlockScrollViews()
+      require wide.len == 1
+      let embedded = TextView(wide[0].documentView()).textStorage()
+      check embedded.stringValue() == code
+      check embedded.attributesFor("let value").foregroundColor == keyword
+      check embedded.attributesFor("αβxyz").foregroundColor == stringColor
 
     test "offscreen embedded layouts release materialization and restore selection":
       let

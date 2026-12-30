@@ -215,7 +215,7 @@ type
     slices: seq[MarkdownCodeSlice]
 
   MarkdownCodeBlockScrollPresentation = object
-    wraps: bool
+    wraps, hasLocalCodeStyles: bool
     range: TextRange
     storage: TextStorage
     language: string
@@ -314,6 +314,7 @@ type
     codeBlockStyle: MarkdownBlockStyle
     markdownImages: seq[MarkdownImagePresentation]
     markdownCodeBlocks: seq[MarkdownCodeBlockScrollPresentation]
+    markdownCodeSource: TextSnapshot
     markdownTables: seq[MarkdownTableScrollPresentation]
     markdownTableGrids: seq[MarkdownTableGridPresentation]
     markdownHeadings: seq[MarkdownHeadingControlPresentation]
@@ -2375,7 +2376,11 @@ proc renderCodeBlock(
   if renderedCode.runeLength > 0:
     var presentation = MarkdownCodeBlockPresentation(
       range: initTextRange(0, renderedCode.runeLength),
-      storage: newTextStorage(renderedCode.text, renderedCode.runs),
+      storage:
+        if codeIndex >= 0:
+          newTextStorage(renderedCode.text, codeAttributes)
+        else:
+          newTextStorage(renderedCode.text, renderedCode.runs),
       language: info,
       sourceSlices: @[
         MarkdownCodeSlice(
@@ -3320,11 +3325,52 @@ proc cachedMarkdownContentSize(
     cacheValid = true
   cachedSize
 
-proc ensureMarkdownCodeBlockView(
-    textView: MarkdownTextView, presentation: var MarkdownCodeBlockScrollPresentation
-) =
+proc embedMarkdownCodeStyles(textView: MarkdownTextView, index: int) =
+  template embedded(): untyped =
+    textView.markdownCodeBlocks[index]
+
+  if embedded.hasLocalCodeStyles:
+    return
+  let view = textView.markdownCostOwner.target()
+  if view.isNil:
+    return
+  let
+    code {.cursor.} = view.xMarkdownCodePresentations[index]
+    source = textView.textStorage()
+  var ranges = newSeqOfCap[TextRange](code.slices.len)
+  for slice in code.slices:
+    ranges.add initTextRange(slice.documentStart, int(slice.sourceRange.length))
+  if source.textSnapshot() == textView.markdownCodeSource:
+    embedded.storage = embedded.storage.copyTextStorageWithStyleRanges(source, ranges)
+    view.xMarkdownCodePresentations[index].storage = embedded.storage
+  else:
+    # A caller replaced document text through the public storage. The
+    # presentation still uses its original code and cached token positions.
+    template cachedHighlights(): untyped =
+      (
+        if view.xDocumentOwner.isNil: view.xMatterHighlights
+        else: view.xDocumentOwner.xHighlights
+      )
+
+    if view.xMarkdownCommittedGeneration == view.xMarkdownRootGeneration and
+        code.codeIndex < cachedHighlights.len:
+      let spans {.cursor.} = cachedHighlights[code.codeIndex]
+      var colors = newSeqOfCap[TextAttributeRun](spans.len)
+      for span in spans:
+        var attributes = code.codeAttributes
+        attributes.foregroundColor =
+          view.xMarkdownStyle.syntaxTokenColors[span.tokenClass]
+        colors.add TextAttributeRun(range: span.range, attributes: attributes)
+      embedded.storage.overlayAttributeRanges(colors)
+  embedded.hasLocalCodeStyles = true
+
+proc mountMarkdownCodeBlockView(textView: MarkdownTextView, index: int) =
+  template presentation(): untyped =
+    textView.markdownCodeBlocks[index]
+
   if not presentation.scrollView.isNil:
     return
+  textView.embedMarkdownCodeStyles(index)
   let embedded = configureMarkdownEmbeddedTextView(
     presentation.storage, textView.codeBlockStyle.backgroundColor, "Markdown code block"
   )
@@ -3413,10 +3459,13 @@ template evictMarkdownEmbedded(textView: MarkdownTextView, presentation: untyped
 
 proc layoutMarkdownCodeBlock(
     textView: MarkdownTextView,
-    presentation: var MarkdownCodeBlockScrollPresentation,
+    index: int,
     viewportRight: float32,
     rightPadding: float32,
 ) =
+  template presentation(): untyped =
+    textView.markdownCodeBlocks[index]
+
   let codeRect = presentation.rangeLayout.rect
   if codeRect.isEmpty:
     return
@@ -3432,7 +3481,7 @@ proc layoutMarkdownCodeBlock(
   if presentation.scrollView.isNil and
       codeRect.maxX + max(rightPadding, 0.0'f32) <= viewportRight:
     return
-  textView.ensureMarkdownCodeBlockView(presentation)
+  textView.mountMarkdownCodeBlockView(index)
   let
     # The embedded copy indents its code like the parent, so its viewport
     # starts at the panel's edge rather than at the code.
@@ -3542,9 +3591,7 @@ proc layoutMarkdownCodeBlocks(
       if presentation.rangeLayout.rect.intersection(bufferedVisible).isEmpty:
         textView.evictMarkdownEmbedded(presentation)
       else:
-        textView.layoutMarkdownCodeBlock(
-          presentation, viewportRight, style.padding.right
-        )
+        textView.layoutMarkdownCodeBlock(index, viewportRight, style.padding.right)
     textView.layoutMarkdownCodeLanguage(presentation, bufferedVisible)
     if not presentation.scrollView.isNil or not presentation.languageLabel.isNil:
       textView.mountedMarkdownRanges[drkCode].incl index
@@ -3756,6 +3803,7 @@ proc clearMarkdownCodeBlocks(textView: MarkdownTextView) =
     if not presentation.languageLabel.isNil:
       presentation.languageLabel.removeFromSuperview()
   textView.markdownCodeBlocks.setLen(0)
+  textView.markdownCodeSource = nil
 
 proc installMarkdownHeadings(
     textView: MarkdownTextView, headings: openArray[MarkdownHeadingPresentation]
@@ -3800,13 +3848,18 @@ proc installMarkdownHeadings(
   textView.setNeedsLayout()
 
 proc installMarkdownCodeBlocks(
-    textView: MarkdownTextView, codeBlocks: openArray[MarkdownCodeBlockPresentation]
+    textView: MarkdownTextView,
+    codeBlocks: openArray[MarkdownCodeBlockPresentation],
+    source: TextSnapshot,
 ) =
   textView.clearMarkdownCodeBlocks()
+  if codeBlocks.len > 0:
+    textView.markdownCodeSource = source
   for codeBlock in codeBlocks:
     textView.markdownCodeBlocks.add MarkdownCodeBlockScrollPresentation(
       range: codeBlock.range,
       storage: codeBlock.storage,
+      hasLocalCodeStyles: codeBlock.codeIndex < 0,
       wraps: codeBlock.wraps,
       language: codeBlock.language,
       languageWidth:
@@ -4316,7 +4369,9 @@ proc applyMarkdownDocument(
   for index, presentation in view.xMarkdownCodePresentations.mpairs:
     if presentation.codeIndex >= 0:
       view.xMarkdownCodePresentationIndices[presentation.codeIndex].add index
-  textView.installMarkdownCodeBlocks(view.xMarkdownCodePresentations)
+  textView.installMarkdownCodeBlocks(
+    view.xMarkdownCodePresentations, document.storage.textSnapshot()
+  )
   textView.installMarkdownTables(document.tables)
   if textView.hasVirtualMarkdownContent():
     textView.setCompositorContentCoverage(Rect())
@@ -4637,8 +4692,10 @@ proc applyMarkdownCodeColors(
       codeIndex >= view.xMarkdownCodePresentationIndices.len:
     return
   var document: seq[TextAttributeRun]
+  let textView = MarkdownTextView(view.textView())
   for index in view.xMarkdownCodePresentationIndices[codeIndex]:
     let presentation {.cursor.} = view.xMarkdownCodePresentations[index]
+    let hasLocalStyles = textView.markdownCodeBlocks[index].hasLocalCodeStyles
     var embedded: seq[TextAttributeRun]
     var low = 0
     var high = presentation.slices.len
@@ -4655,12 +4712,13 @@ proc applyMarkdownCodeColors(
       var attributes = presentation.codeAttributes
       attributes.foregroundColor =
         view.xMarkdownStyle.syntaxTokenColors[span.tokenClass]
-      embedded.add TextAttributeRun(
-        range: initTextRange(
-          presentation.codeStart + int(span.range.location), int(span.range.length)
-        ),
-        attributes: attributes,
-      )
+      if hasLocalStyles:
+        embedded.add TextAttributeRun(
+          range: initTextRange(
+            presentation.codeStart + int(span.range.location), int(span.range.length)
+          ),
+          attributes: attributes,
+        )
       while sliceIndex < presentation.slices.len and
           presentation.slices[sliceIndex].sourceRange.maxIndex <=
           int(span.range.location)
@@ -4682,7 +4740,8 @@ proc applyMarkdownCodeColors(
             attributes: attributes,
           )
         inc index
-    presentation.storage.overlayAttributeRanges(embedded)
+    if hasLocalStyles:
+      presentation.storage.overlayAttributeRanges(embedded)
   view.textStorage.overlayAttributeRanges(document)
   view.textView().needsDisplay = true
 
