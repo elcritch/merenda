@@ -1,7 +1,8 @@
 # Changes
 
-## Unreleased
+## 0.40.6
 
+- NimKit tables keep the first row visible when a theme changes the header height.
 - NimKit segmented controls keep the selected option visible when focus moves away.
 - Update to Sigils 0.45.0 and use Thetos `Box` for background text layout sources.
 - Defects in the NimKit shared library terminate the host process. Its Nim
