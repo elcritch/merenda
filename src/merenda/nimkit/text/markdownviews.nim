@@ -3758,14 +3758,6 @@ proc layoutGridCells(
   if changed:
     grid.setNeedsDisplayInRenderSlot(MarkdownGridSelectionRenderSlot)
 
-proc markdownGridSelectionChanged(
-    textView: MarkdownTextView, ranges: seq[TextRange]
-) {.slot.} =
-  for index in textView.mountedMarkdownRanges[drkGrid]:
-    let grid = textView.markdownTableGrids[index].view
-    if not grid.isNil:
-      grid.setNeedsDisplayInRenderSlot(MarkdownGridSelectionRenderSlot)
-
 proc layoutMarkdownTableGrids(
     textView: MarkdownTextView, layout: DocumentRangeIndex, bufferedVisible: Rect
 ) =
@@ -4297,6 +4289,14 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
     if manager.hasLayoutForCurrentStorage():
       var gridLines: seq[Rect]
       if textView.markdownTableGrids.len > 0:
+        # A document selection or its color can change without remounting
+        # cells. Refresh the child slots before the capture walks them.
+        if context.cachedRenderSlotRevision(TextUnderlayRenderSlot) !=
+            textView.renderSlotRevision(TextUnderlayRenderSlot):
+          for index in textView.mountedMarkdownRanges[drkGrid]:
+            textView.markdownTableGrids[index].view.markRenderSlotNeedsDisplay(
+              MarkdownGridSelectionRenderSlot
+            )
         let ranges = manager.documentRangeIndex()
         if not ranges.isEmpty:
           let layout {.cursor.} = ranges.unsafeGet()
@@ -6243,7 +6243,6 @@ proc initMarkdownViewFields*(
   discard textView.withProtocol(MarkdownTextViewLayout)
   discard textView.withProtocol(MarkdownTextViewDrawing)
   discard textView.withProtocol(MarkdownTextViewHitTesting)
-  textView.connect(textSelectionDidChange, textView, markdownGridSelectionChanged)
   initTextEditorFields(
     view, frame = frame, richText = true, wraps = true, textView = textView
   )

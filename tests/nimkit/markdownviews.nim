@@ -2369,13 +2369,12 @@ Press <kbd>Enter</kbd>.
     check cell(6).maxX < cell(7).minX
 
   test "document selections follow the aligned glyphs of Markdown table cells":
-    let
-      view = newMarkdownView(
-        "Prose before the table.\n\n| Metric name | Numeric result |\n|--|--:|\n" &
-          "| Réponse | 85.4 ms |\n| Another measurement | 103.22 ms |\n\nAfter.",
-        frame = rect(0, 0, 640, 400),
-      )
-      tint = color(0.13, 0.57, 0.34, 0.45)
+    let view = newMarkdownView(
+      "Prose before the table.\n\n| Metric name | Numeric result |\n|--|--:|\n" &
+        "| Réponse | 85.4 ms |\n| Another measurement | 103.22 ms |\n\nAfter.",
+      frame = rect(0, 0, 640, 400),
+    )
+    var tint = color(0.13, 0.57, 0.34, 0.45)
     require view.waitForMarkdownParsing()
     require view.waitForMarkdownLayout()
     view.layoutSubtreeIfNeeded()
@@ -2406,6 +2405,9 @@ Press <kbd>Enter</kbd>.
     check abs(actual[0].minY - expectedFrame.minY) <= 0.5
     check abs(actual[0].maxX - expectedFrame.maxX) <= 0.5
     check cells[3].selectedRange().length == 0
+    tint = color(0.31, 0.24, 0.87, 0.5)
+    textView.selectionColor = tint
+    check selectionBands() == actual
 
     textView.selectedRange = initTextRange(0, 5)
     let prose = selectionBands()
