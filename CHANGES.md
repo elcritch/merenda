@@ -7,6 +7,9 @@
   bindings continue to forward catchable exceptions to the caller.
 - Update FigDraw and Siwin so Windows programs load Vulkan when a Vulkan window
   is created.
+- The NimKit shared library now exposes the default table input handlers,
+  row and scrollbar geometry, chips, file browsers, user defaults and built-in
+  theme constructors.
 - Added Loadline under `apps/loadline`, a native NimKit system monitor with
   live resource charts, a searchable process table and terminal and metrics modes.
 

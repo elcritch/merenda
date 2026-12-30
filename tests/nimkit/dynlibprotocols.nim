@@ -26,6 +26,33 @@ proc recordAction(observer: ActionObserver, sender: DynamicAgent) =
   observer.sender = sender
 
 suite "NimKit shared-library protocols":
+  test "a shared chip calls the client removal handler with its original label":
+    let chip = newChip("NimKit")
+    var removed = ""
+    chip.onRemove = proc(sender: Chip) =
+      removed = sender.label
+    check chip.remove()
+    check removed == "NimKit"
+    chip.onRemove = nil
+    check not chip.remove()
+
+  test "row scrolling updates a caller-owned viewport through the shared library":
+    var viewport = initRowViewport(2)
+    viewport.scrollBy(10, 8, 3)
+    check viewport.firstIndex == 5
+    check not viewport.canScrollBy(1, 8, 3)
+    check initScrollViewport(0, 3, 8).maxScrollOffset == 5
+
+  test "table overrides can forward pointer tracking and keys to NimKit":
+    let
+      table = newTableView()
+      mouse = MouseEvent(location: initPoint(20, 10), button: mbPrimary)
+    check table.defaultTableViewMouseDown(mouse)
+    check table.defaultTableViewMouseDragged(mouse)
+    check table.defaultTableViewMouseUp(mouse)
+    check not table.defaultTableViewMouseDragged(mouse)
+    check table.defaultTableViewKeyDown(KeyEvent(key: keyArrowDown))
+
   when declared(TerminalView):
     test "a terminal view uses the session created by the shared library":
       let session = newTerminalViewSession(20, 4)
