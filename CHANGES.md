@@ -2,6 +2,15 @@
 
 ## 0.40.7
 
+- On macOS, the dedicated renderer can scroll buffered Markdown and HTML
+  content as soon as the view accepts a wheel event. It waits for the next
+  scene when the destination needs new content.
+- Background text layout now indexes document elements by position so
+  scrolling can find nearby images, tables and code blocks without scanning
+  the entire document.
+- Fix a hang when quitting Fixpoint after an HTML view started the first
+  download. Shared-library clients and NimKit now use the same URL loader
+  implementation and message queue.
 - NimKit reuses buffered lines while scrolling Markdown, HTML and long text
   documents. Nested views calculate their visible area in one pass through
   the clipping ancestors. Tall windows draw up to 360 extra points above

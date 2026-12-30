@@ -189,7 +189,13 @@
     {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "initValueAnimationFields"},
     {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "initPropertyAnimationFields"},
     {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "applyValue"},
-    {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "interpolatedValue"}
+    {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "interpolatedValue"},
+    {"source": "$pkg/merenda/nimkit/app/windows.nim", "name": "publishCompositorScroll"},
+    {"source": "$pkg/merenda/nimkit/containers/scrollviews.nim", "name": "usesCompositorScrolling="},
+    {"source": "$pkg/merenda/nimkit/text/textlayout.nim", "name": "setDocumentRangeQueries"},
+    {"source": "$pkg/merenda/nimkit/text/textlayout.nim", "name": "documentRangeIndex"},
+    {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "setCompositorContentCoverage"},
+    {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "clearCompositorContentCoverage"}
   ],
   "excludeReturnTypes": [
     {"source": "$pkg/sigils/agents.nim", "name": "SigilLocalCall"}
