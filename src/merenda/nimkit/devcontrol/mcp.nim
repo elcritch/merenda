@@ -20,7 +20,7 @@ const
   McpInvalidParams = -32602
 
   McpInstructions =
-    """Controls a running Merenda app built with -d:merenda.devControl and
+    """Controls a Merenda app with app.startDevControl() or an instrumented build
 started with MERENDA_DEV_CONTROL=1 (or MERENDA_DEV_SOCKET=/abs/path).
 Pick a target with `pid` or `socket` on each call unless the server was started
 with a default; merenda_apps lists apps on the default per-user sockets.

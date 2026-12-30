@@ -1,3 +1,4 @@
+import ./devcontrolsupport
 import std/[math, monotimes, options, os, tables, times, unicode]
 from std/strutils import toLowerAscii
 
@@ -193,7 +194,7 @@ type
     xThreadHost: ThreadHostClient
     xDeferredNativeRender: bool
     xInitialRepaintPending: bool
-    when defined(merenda.devControl):
+    when devControlAvailable:
       xDevCapture: proc(capture: RenderCapture) {.closure.}
       xDevCaptureSubmitted: bool
       xDevCaptureId: uint64
@@ -393,7 +394,7 @@ proc resolvedPopupPresentation*(
 ): PopupPresentation
 
 proc supportsNativePopupWindows*(window: Window): bool
-when defined(merenda.devControl):
+when devControlAvailable:
   proc completeDevCapture(window: Window, capture: RenderCapture)
 
 proc close*(window: Window)
@@ -2344,7 +2345,7 @@ proc close*(window: Window) =
     return
   if not window.delegatePermitsClose():
     return
-  when defined(merenda.devControl):
+  when devControlAvailable:
     if not window.isNil:
       window.completeDevCapture(
         RenderCapture(id: window.xDevCaptureId, error: "Window closed during capture")
@@ -2924,7 +2925,7 @@ proc syncNativeGeometry(window: Window): Size =
         window.xContentView.frame = window.contentFrame()
       discard window.saveFrameUsingName()
 
-when defined(merenda.devControl):
+when devControlAvailable:
   proc requestScreenshot*(
       window: Window, complete: proc(capture: RenderCapture) {.closure.}
   ): bool =
@@ -2978,7 +2979,7 @@ proc renderNativeWindow*(window: Window) =
   if window.xThreadHost.isNil:
     let renderScene = window.buildRenderScene()
     let needsFollowUpRender = window.needsDisplayUpdate()
-    when defined(merenda.devControl):
+    when devControlAvailable:
       if not window.xDevCapture.isNil:
         window.xHostWindow.requestFrameCapture(window.xDevCaptureId)
     when defined(ios):
@@ -2987,7 +2988,7 @@ proc renderNativeWindow*(window: Window) =
       )
     else:
       window.xHostWindow.render(renderScene, logicalSize)
-    when defined(merenda.devControl):
+    when devControlAvailable:
       if not window.xDevCapture.isNil:
         window.completeDevCapture(window.xHostWindow.takeCapturedFrame())
     renderScene.acknowledgeRenderGeneration(renderScene.frameGeneration())
@@ -2996,7 +2997,7 @@ proc renderNativeWindow*(window: Window) =
   else:
     let renderScene = window.buildRenderScene()
     let needsFollowUpRender = window.needsDisplayUpdate()
-    when defined(merenda.devControl):
+    when devControlAvailable:
       if not window.xDevCapture.isNil and not window.xDevCaptureSubmitted:
         window.xThreadHost.requestFrameCapture(window.xDevCaptureId)
         window.xDevCaptureSubmitted = true
@@ -3725,7 +3726,7 @@ proc dispatchHostFocusChanged*(window: Window, focused: bool) =
 proc markHostClosed(window: Window) =
   if window.xClosed:
     return
-  when defined(merenda.devControl):
+  when devControlAvailable:
     if not window.isNil:
       window.completeDevCapture(
         RenderCapture(id: window.xDevCaptureId, error: "Window closed during capture")
@@ -3905,12 +3906,12 @@ proc drainThreadHostEvents(window: Window): int =
       window.xThreadHost.renderCount = event.renderCount
       if event.resizeCompletionExpired and not window.xThreadHost.renderRequested:
         window.requestNativeDisplayUpdate()
-      when defined(merenda.devControl):
+      when devControlAvailable:
         if event.capture.png.len > 0 or event.capture.error.len > 0:
           window.completeDevCapture(event.capture)
     of theRenderUpdateRejected:
       window.xThreadHost.rejectRenderUpdate(event.renderId)
-      when defined(merenda.devControl):
+      when devControlAvailable:
         if window.xDevCaptureSubmitted:
           window.completeDevCapture(
             RenderCapture(

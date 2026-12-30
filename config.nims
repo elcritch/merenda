@@ -209,5 +209,5 @@ task install_yoggy, "build and install Yoggy for the current user":
 when defined(nimkitTerminalTrace):
   switch("define", "terminexTrace")
 
-when defined(merenda.devControl):
+when defined(merenda.devControl) or (defined(merendaBuildingNimkit) and defined(posix)):
   switch("define", "figdraw.vulkanReadback=on")

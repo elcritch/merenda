@@ -1,6 +1,7 @@
 import
   std/[atomics, deques, isolation, locks, math, options, os, strutils, tables, times]
 
+import ./devcontrolsupport
 import thetos/sharedptr
 import sigils/rchannels
 import pkg/chronicles
@@ -151,7 +152,7 @@ when defined(linux) or defined(bsd):
       output*: int32
       namespace*: string
 
-when defined(merenda.devControl):
+when devControlAvailable:
   type RenderCapture* = object
     ## Owned readback result transferred from the renderer to the GUI thread.
     id*, renderId*: uint64
@@ -211,7 +212,7 @@ type
     renderCount*: Natural
     renderId*: uint64
     resizeCompletionExpired*: bool
-    when defined(merenda.devControl):
+    when devControlAvailable:
       capture*: RenderCapture
 
   ThreadHostEventQueueObj = object
@@ -236,7 +237,7 @@ type
     frame: PendingFrame
     usesFragments*: bool
     sceneUpdate*: RenderSceneUpdate
-    when defined(merenda.devControl):
+    when devControlAvailable:
       captureNextFrame*: uint64
       captureFirstRenderId: uint64
 
@@ -289,7 +290,7 @@ type
     activeResources: RenderResourceManifest
     pendingResources: Deque[ThreadRenderResourceLease]
     rendererWakeups: RChan[bool]
-    when defined(merenda.devControl):
+    when devControlAvailable:
       captureNextFrame: uint64
       captureFirstRenderId: uint64
 
@@ -311,7 +312,7 @@ type
     xSoftwareRendering: bool
     xRenderEvent: siwinshim.RenderEvent
     xResources: RenderResourceManager
-    when defined(merenda.devControl):
+    when devControlAvailable:
       captureNextFrame: uint64
       capturedFrame: RenderCapture
 
@@ -331,7 +332,7 @@ type
     lastSceneIdentity: uint64
     lastSceneGeneration: uint64
     lastFragmentResources: RenderResourceSnapshot
-    when defined(merenda.devControl):
+    when devControlAvailable:
       captureNextFrame: uint64
       lastCaptureFirstRenderId: uint64
 
@@ -440,7 +441,7 @@ proc post*(queue: ThreadHostEventQueue, event: sink ThreadHostEvent) =
     var coalesce =
       event.kind == theRendered and queue.raw[].pending.len > 0 and
       queue.raw[].pending.peekLast().kind == event.kind
-    when defined(merenda.devControl):
+    when devControlAvailable:
       if coalesce:
         coalesce =
           event.capture.id == 0 and queue.raw[].pending.peekLast().capture.id == 0
@@ -678,7 +679,7 @@ proc submitRenderScene*(
     usesFragments: true,
     sceneUpdate: ensureMove update,
   )
-  when defined(merenda.devControl):
+  when devControlAvailable:
     # A newer resize snapshot can replace this one before it reaches the worker.
     snapshot.captureNextFrame = host.captureNextFrame
     snapshot.captureFirstRenderId = host.captureFirstRenderId
@@ -713,7 +714,7 @@ proc clearRenderResources*(host: ThreadHostClient) =
 proc pollEvent*(host: ThreadHostClient, event: var ThreadHostEvent): bool =
   if host.isNil or not host.channels.events.poll(event):
     return false
-  when defined(merenda.devControl):
+  when devControlAvailable:
     if event.kind == theRendered and event.capture.id == host.captureNextFrame and
         event.renderId >= host.captureFirstRenderId:
       host.captureNextFrame = 0
@@ -1886,7 +1887,7 @@ proc setVisible*(host: HostWindow, visible: bool) =
     return
   host.xNativeWindow.visible = visible
 
-when defined(merenda.devControl):
+when devControlAvailable:
   proc captureFrame(
       renderer: figrender.FigRenderer[siwinshim.SiwinRenderBackend],
       id, renderId: uint64,
@@ -1969,7 +1970,7 @@ proc render*(host: HostWindow, renders: var Renders, logicalSize: Size) =
       host.xRenderer.renderFrame(renders, size, clearColor = clearColor)
     else:
       host.xRenderer.renderFrame(renders, size)
-  when defined(merenda.devControl):
+  when devControlAvailable:
     if host.captureNextFrame != 0:
       host.capturedFrame = captureFrame(
         host.xRenderer, host.captureNextFrame, host.xRenderCount.uint64 + 1, logicalSize
@@ -2010,7 +2011,7 @@ proc render*(
   else:
     scene.renderFrame(host.xRenderer, size, clearFrameColor = clearFrameColor)
   recordTerminalTrace("render-drawn", cast[uint64](host), host.xRenderCount.uint64 + 1)
-  when defined(merenda.devControl):
+  when devControlAvailable:
     if host.captureNextFrame != 0:
       host.capturedFrame = captureFrame(
         host.xRenderer, host.captureNextFrame, host.xRenderCount.uint64 + 1, logicalSize
@@ -2724,7 +2725,7 @@ proc acceptPendingRender(
     state.lastSceneIdentity = 0
     state.lastSceneGeneration = 0
     state.lastFragmentResources = default(RenderResourceSnapshot)
-  when defined(merenda.devControl):
+  when devControlAvailable:
     if snapshot.captureNextFrame != 0 and
         snapshot.captureFirstRenderId > state.lastCaptureFirstRenderId:
       state.captureNextFrame = snapshot.captureNextFrame
@@ -2764,7 +2765,7 @@ proc renderLatest(state: ThreadRendererHost, frame: siwinshim.Frame) =
   else:
     state.renderer.renderFrame(state.lastRenders, size)
   recordTerminalTrace("render-drawn", state.id, state.lastRenderId)
-  when defined(merenda.devControl):
+  when devControlAvailable:
     var capture: RenderCapture
     if state.captureNextFrame != 0:
       capture = captureFrame(
@@ -2786,7 +2787,7 @@ proc renderLatest(state: ThreadRendererHost, frame: siwinshim.Frame) =
     renderId: state.lastRenderId,
     resizeCompletionExpired: resizing and not accepted,
   )
-  when defined(merenda.devControl):
+  when devControlAvailable:
     event.capture = move capture
   state.postEvent(ensureMove event)
 

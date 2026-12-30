@@ -1,8 +1,32 @@
 # Development control
 
-Build any Merenda application with `-d:merenda.devControl` to include an optional
-local automation endpoint. Production builds omit the listener, dispatch adapter
-and capture queues. The environment cannot enable an uninstrumented build.
+## Runtime control with the NimKit shared library
+
+On macOS, Linux and BSD, the standard NimKit shared library includes the
+development endpoint. Call these methods on the application thread. The
+default socket works with MCP discovery.
+
+```nim
+import merenda/nimkit
+
+let app = sharedApplication()
+app.startDevControl()
+# Run the app or pump frames here.
+app.stopDevControl()
+```
+
+You can start or stop control while the app runs. `app.run()` stops it on
+exit. Set a custom socket with
+`app.startDevControl(DevControlOptions(socketPath: path))`. Starting twice
+raises `ValueError`. The standard library ignores the startup environment
+variables below. Only enable the endpoint when you trust other processes
+running as your user.
+
+## Environment-based startup
+
+Build with `-d:merenda.devControl` to opt into environment-based startup.
+Static builds without that flag omit the listener, dispatch adapter and
+capture queues.
 
 ```sh
 nim ic -d:merenda.devControl examples/controls_showcase.nim
@@ -27,11 +51,9 @@ commands while the application is running. Add `MERENDA_BACKGROUND=1` to keep
 those windows from taking focus; see [Background windows](#background-windows). The control transport uses Unix
 sockets on macOS, Linux, and BSD.
 
-The server starts when the application event loop is prepared and stops when
+With environment-based startup, the server starts when the application event loop is prepared and stops when
 `Application.run` exits normally. `runForFrames` also pumps control requests; users
-of that API must call `app.stopDevControl()` during teardown. Embedders can import
-`merenda/nimkit/app/devcontrol` and call
-`app.startDevControl(DevControlOptions(socketPath: path))` explicitly.
+of that API must call `app.stopDevControl()` during teardown.
 
 ## Addresses and transport
 
@@ -202,7 +224,7 @@ View selectors, OS-level input and native-menu automation are deferred.
 
 `tools/merenda_mcp.nim` serves the same commands to MCP clients such as Claude
 Code. It speaks MCP over stdio, one JSON-RPC message per line, and calls the app
-through `sendDevRequest`; the app needs no changes beyond `-d:merenda.devControl`.
+through `sendDevRequest` once development control is running.
 
 ```sh
 nim ic -o:deps/merenda-mcp tools/merenda_mcp.nim

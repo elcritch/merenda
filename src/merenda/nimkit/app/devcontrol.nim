@@ -1,5 +1,6 @@
 ## GUI-thread adapter for the optional development-control protocol.
-when not defined(merenda.devControl):
+import ./devcontrolsupport
+when not devControlAvailable:
   {.
     error:
       "Compile applications with -d:merenda.devControl to enable development control"
