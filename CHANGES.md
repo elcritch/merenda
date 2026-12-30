@@ -31,6 +31,8 @@
   Pass `-d:debugSymbols` for compact backtraces or add `-d:fullDebugSymbols`
   for detailed local variables and types.
 - MinGW backtraces under Wine resolve source locations from the Windows executable.
+- The font settings no longer block the main thread by rebuilding the picker
+  for every font family while the list loads.
 
 ## 0.40.6
 
