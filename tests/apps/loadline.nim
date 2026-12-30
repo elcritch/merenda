@@ -23,7 +23,7 @@ suite "Loadline process table":
     check sorted[1].stats.pid == 123
     check sorted[2].stats.pid == 23
 
-  test "smoothing follows identity across reordered rows and sorts by displayed values":
+  test "smoothing follows identity across reordered rows and sorts by averaged values":
     let old = @[
       Process(
         stats:
@@ -38,7 +38,7 @@ suite "Loadline process table":
       ),
       Process(stats: ProcSnapshot(pid: 1, name: "a", mem: 1024, diskRead: some(0.0))),
     ]
-    fresh.smoothMetrics(old, 2000)
+    fresh.smoothMetrics(old, 4000)
     check fresh[1].cell("cpu") == "50.0%"
     check fresh[1].stats.cpu == 0
     check fresh[1].cell("mem") == "2.0 KB"
@@ -51,16 +51,36 @@ suite "Loadline process table":
     for column in ["cpu", "mem", "disk"]:
       check fresh.visibleRows(Query(column: column))[0].stats.pid == 2
 
-  test "two one-second readings halve the prior value and missing rates stay unknown":
+  test "four seconds halve the prior value across two samples and missing rates stay unknown":
     let old = @[
       Process(stats: ProcSnapshot(pid: 1, name: "a", cpu: 120, diskRead: some(100.0)))
     ]
     var middle = @[Process(stats: ProcSnapshot(pid: 1, name: "a"))]
     var last = middle
-    middle.smoothMetrics(old, 1000)
-    last.smoothMetrics(middle, 1000)
+    middle.smoothMetrics(old, 2000)
+    last.smoothMetrics(middle, 2000)
     check last[0].cell("cpu") == "60.0%"
     check last[0].cell("disk") == "—"
     var reused = @[Process(stats: ProcSnapshot(pid: 1, name: "new", cpu: 5))]
     reused.smoothMetrics(last, 100)
     check reused[0].cell("cpu") == "5.0%"
+
+  test "smoothed sorting ignores repeated crossings but follows sustained changes":
+    proc pair(a, b: float): seq[Process] =
+      @[
+        Process(stats: ProcSnapshot(pid: 1, cpu: a)),
+        Process(stats: ProcSnapshot(pid: 2, cpu: b)),
+      ]
+
+    var previous = pair(10.1, 10.0)
+    for i in 0 ..< 20:
+      var fresh = (if i mod 2 == 0: pair(9.6, 10.4) else: pair(10.4, 9.6))
+      fresh.smoothMetrics(previous, 4000)
+      check fresh.visibleRows(Query(column: "cpu"))[0].stats.pid == 1
+      check fresh.visibleRows(Query(column: "cpu", ascending: true))[0].stats.pid == 2
+      previous = move(fresh)
+    for i in 0 ..< 6:
+      var fresh = pair(10, 12)
+      fresh.smoothMetrics(previous, 1000)
+      previous = move(fresh)
+    check previous.visibleRows(Query(column: "cpu"))[0].stats.pid == 2

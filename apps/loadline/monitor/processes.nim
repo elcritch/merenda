@@ -10,6 +10,7 @@ type
     command*, ports*: string
     depth*: int
     average: Option[Metrics]
+    sortKey: Metrics
 
   Query* = object
     filter*, column*: string
@@ -26,16 +27,27 @@ func metrics(p: Process): Metrics =
     return p.average.get
   Metrics(cpu: p.stats.cpu, memory: p.stats.mem.float, disk: p.stats.diskRate)
 
+func sortMetrics(p: Process): Metrics =
+  if p.average.isSome: p.sortKey else: p.metrics
+
+func stableKey(previous, current, minimum, fraction: float): float =
+  ## Hold each key independently so comparisons remain transitive. Compare
+  ## against the last accepted key so small changes can accumulate.
+  if previous < 0 or current < 0 or
+      abs(current - previous) >= max(minimum, abs(previous) * fraction):
+    return current
+  previous
+
 proc clearSmoothing*(rows: var seq[Process]) =
   for row in rows.mitems:
     row.average = none(Metrics)
 
 proc smoothMetrics*(rows: var seq[Process], previous: seq[Process], elapsedMs: float) =
-  ## Two-second half-life regardless of sampling interval. Match only the
+  ## Four-second half-life regardless of sampling interval. Match only the
   ## adjacent batch so exited processes leave no history behind.
   if elapsedMs <= 0 or previous.len == 0:
     return
-  const halfLifeMs = 2000.0
+  const halfLifeMs = 4000.0
   let weight = pow(0.5, elapsedMs / halfLifeMs)
   var byPid = initTable[int, int](previous.len)
   for i, row in previous:
@@ -51,6 +63,12 @@ proc smoothMetrics*(rows: var seq[Process], previous: seq[Process], elapsedMs: f
     if value.disk >= 0 and old.disk >= 0:
       value.disk += weight * (old.disk - value.disk)
     row.average = some(value)
+    let key = previous[i].sortMetrics
+    row.sortKey = Metrics(
+      cpu: stableKey(key.cpu, value.cpu, 1, 0.08),
+      memory: stableKey(key.memory, value.memory, 1024 * 1024, 0.02),
+      disk: stableKey(key.disk, value.disk, 4096, 0.10),
+    )
 
 func cell*(p: Process, column: string): string =
   let s = p.stats
@@ -82,15 +100,15 @@ func compare(a, b: Process, q: Query): int =
     of "pid":
       cmp(x.pid, y.pid)
     of "mem":
-      cmp(a.metrics.memory, b.metrics.memory)
+      cmp(a.sortMetrics.memory, b.sortMetrics.memory)
     of "disk":
-      cmp(a.metrics.disk, b.metrics.disk)
+      cmp(a.sortMetrics.disk, b.sortMetrics.disk)
     of "command":
       cmpIgnoreCase(a.command, b.command)
     of "ports":
       cmp(a.ports, b.ports)
     else:
-      cmp(a.metrics.cpu, b.metrics.cpu)
+      cmp(a.sortMetrics.cpu, b.sortMetrics.cpu)
   if result == 0:
     result = cmp(x.pid, y.pid)
   if not q.ascending:
