@@ -66,3 +66,25 @@ desktop and graphics driver. FreeBSD builds also use the system
 
 To run the installed commands by name in a terminal, add the executable or
 symlink directory to your `PATH`.
+
+## Compact debug symbols
+
+Full native debug information is the default. For smaller executables and
+macOS dSYMs with source locations for backtraces, pass `-d:merenda.compactDebug`
+when compiling an app or before the `build_apps` or `install_apps` task.
+
+```sh
+nim c -d:merenda.compactDebug apps/life/life.nim
+nim -d:merenda.compactDebug build_apps fixpoint --skip-atlas
+```
+
+Clang emits line tables and GCC uses `-g1`. Both omit detailed local variable
+and type information. Omit the flag when you need to inspect those in a
+debugger. On macOS and Linux the linker also removes unused code and data.
+On Linux it compresses the debug sections with zlib. For compact builds on
+macOS, the app tasks include the dSYM beside the executable inside the signed
+bundle so installed apps can resolve backtraces. The shared NimKit library
+keeps its own build settings.
+
+To shrink the machine code as well, combine the flag with `--opt:size` on
+direct builds, as in `nim c --opt:size -d:merenda.compactDebug apps/life/life.nim`.

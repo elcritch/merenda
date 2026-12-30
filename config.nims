@@ -44,6 +44,9 @@ else:
   switch("import", "libbacktrace")
 
 when defined(windows) and defined(gcc):
+  # Let libbacktrace open the MinGW executable via _pgmptr. Under Wine,
+  # falling back to /proc/self/exe opens the Linux loader instead.
+  put("backtrace_all.always", get("backtrace_all.always") & " -DHAVE_DECL__PGMPTR=1")
   # The C linker needs libstdc++ for libbacktrace's demangler. Select the
   # static archives explicitly: -static-libstdc++ only affects g++'s own link.
   switch("passL", "-static-libgcc")
@@ -56,6 +59,20 @@ when defined(freebsd):
 when defined(linux) and defined(gcc):
   # GCC 15 promotes Siwin's generated typed-empty-sequence pointer warning to an error.
   switch("passC", "-Wno-error=incompatible-pointer-types")
+
+when defined(merenda.compactDebug) and not defined(library) and
+    not defined(merendaBuildingNimkit) and not compileOption("noMain"):
+  # Keep native source lines for libbacktrace, omit local variable details.
+  for key in ["clang.options.debug", "clang.cpp.options.debug"]:
+    put(key, get(key) & " -gline-tables-only")
+  for key in ["gcc.options.debug", "gcc.cpp.options.debug"]:
+    put(key, get(key) & " -g1")
+  when defined(macosx) and not defined(ios):
+    switch("passL", "-Wl,-dead_strip")
+  elif defined(linux):
+    switch("passC", "-ffunction-sections -fdata-sections")
+    switch("passL", "-Wl,--gc-sections")
+    switch("passL", "-Wl,--compress-debug-sections=zlib")
 
 # FigDraw owns Vulkan dispatch and loads the driver lazily. Disable the Vulkan
 # bindings' process-wide eager loader so missing drivers can fall back to OpenGL.
@@ -171,10 +188,12 @@ task download_references, "download local study copies of reference docs":
 
 proc localAppTask(action, apps: string) =
   var flags = (when defined(skipAtlas): " --skip-atlas" else: "")
+  let debugFlags =
+    (when defined(merenda.compactDebug): " -d:merenda.compactDebug" else: "")
   when defined(skipBuild):
     flags.add " --skip-build"
   exec(
-    quoteShell(getCurrentCompilerExe()) &
+    quoteShell(getCurrentCompilerExe()) & debugFlags &
       " r --skipParentCfg --hints:off --nimcache:deps/.nimcache/local-apps" &
       " packaging/install_local.nim " & action & apps & flags
   )

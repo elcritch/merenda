@@ -107,6 +107,9 @@ when defined(macosx):
     createDir(binaries)
     createDir(resources)
     copyFileWithPermissions(binary, binaries / app.command)
+    when defined(merenda.compactDebug):
+      # libbacktrace looks for the matching dSYM beside the executable.
+      copyDir(binary & ".dSYM", binaries / (app.command & ".dSYM"))
     copyFile("packaging/macos" / (app.name & ".icns"), resources / "AppIcon.icns")
     writeFile(
       contents / "Info.plist",
@@ -249,6 +252,8 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
     binary = cacheDir / addFileExt(app.command, ExeExt)
   createDir(cacheDir)
   var flags = @["c", "--hints:off"]
+  when defined(merenda.compactDebug):
+    flags.add "-d:merenda.compactDebug"
   if forRelease:
     flags.add "--opt:size"
     when defined(macosx):

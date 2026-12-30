@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- Apps can opt into [compact debug symbols](docs/install-apps.md#compact-debug-symbols)
+  with `-d:merenda.compactDebug`. Full debug information remains the default.
+- MinGW backtraces under Wine resolve source locations from the Windows executable.
+
 ## 0.40.6
 
 - NimKit opens menus with submenus inside the app window by default so the
