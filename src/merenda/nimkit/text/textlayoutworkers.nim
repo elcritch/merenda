@@ -3,7 +3,7 @@
 import std/[isolation, unicode]
 
 import sigils/[core, threads]
-from thetos/box import Box, `[]`
+from thetos/box import Box, `[]`, box, isEmpty
 import thetos/sharedptr
 
 import figdraw except parseSomePaint
@@ -12,6 +12,7 @@ import ../drawing
 import ../core/types
 import ../../foundation/backgroundworkers
 import ../themes
+import ./documentrangegeometry
 import ./textstorage
 import ./textsnapshots
 import ./textlayouttypes
@@ -23,6 +24,7 @@ type
     arrangement*: GlyphArrangement
     snapshot*: TextLayoutSnapshot
     snapshotThreadId*: int
+    documentRanges*: Box[DocumentRangeIndex]
     partial*: bool
     failed*: bool
     errorMessage*: string
@@ -49,6 +51,7 @@ proc requestTextLayout*(
   containers: seq[TextContainer],
   buildSnapshot: bool,
   firstViewportHeight: float32,
+  documentRanges: Box[DocumentRangeQueries],
 ) {.signal.}
 
 proc textLayoutFinished*(
@@ -88,6 +91,7 @@ proc requestTextLayout(
     containers: seq[TextContainer],
     buildSnapshot: bool,
     firstViewportHeight: float32,
+    documentRanges: Box[DocumentRangeQueries],
 ) {.slot.} =
   # A shared pool worker can retire after this request. Release its text
   # caches while the worker still owns them.
@@ -106,6 +110,11 @@ proc requestTextLayout(
         var snapshot =
           worker.snapshotBuilder(arrangement, prefix, containers, style, alignment)
         if snapshot.contentSize.height >= firstViewportHeight:
+          let geometry =
+            if documentRanges.isEmpty:
+              default(Box[DocumentRangeIndex])
+            else:
+              box(buildDocumentRangeIndex(snapshot, documentRanges[], arrangement))
           emit worker.textLayoutFinished(
             newSharedPtr(
               unsafeIsolate(
@@ -114,6 +123,7 @@ proc requestTextLayout(
                   arrangement: move arrangement,
                   snapshot: move snapshot,
                   snapshotThreadId: getThreadId(),
+                  documentRanges: geometry,
                   partial: true,
                 )
               )
@@ -126,6 +136,12 @@ proc requestTextLayout(
         layoutResult.arrangement, storage, containers, style, alignment
       )
       layoutResult.snapshotThreadId = getThreadId()
+      if not documentRanges.isEmpty:
+        layoutResult.documentRanges = box(
+          buildDocumentRangeIndex(
+            layoutResult.snapshot, documentRanges[], layoutResult.arrangement
+          )
+        )
   except CatchableError as error:
     layoutResult.failed = true
     layoutResult.errorMessage = error.msg

@@ -16,6 +16,7 @@
     "merenda_nimkit_themes": ["../themes.nim"],
     "merenda_nimkit_view": ["../view.nim"],
     "merenda_nimkit_viewgeometry": ["../view/viewgeometry.nim"],
+    "merenda_nimkit_urlassets": ["../../services/urlassetdownloads.nim"],
     "merenda_nimkit_mainthread": [
       "../../foundation/mainthreadwork.nim",
       "../../foundation/sourcedispatch.nim"
@@ -38,6 +39,7 @@
     ]
   },
   "includeProcs": [
+    {"source": "$pkg/merenda/services/urlassetdownloads.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/app/notifications.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/app/userdefaults.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/containers/compacttabviews.nim", "name": "*"},
@@ -187,7 +189,15 @@
     {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "initValueAnimationFields"},
     {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "initPropertyAnimationFields"},
     {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "applyValue"},
-    {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "interpolatedValue"}
+    {"source": "$pkg/merenda/nimkit/app/animations.nim", "name": "interpolatedValue"},
+    {"source": "$pkg/merenda/nimkit/app/windows.nim", "name": "publishCompositorScroll"},
+    {"source": "$pkg/merenda/nimkit/containers/scrollviews.nim", "name": "usesCompositorScrolling="},
+    {"source": "$pkg/merenda/nimkit/text/textlayout.nim", "name": "setDocumentRangeQueries"},
+    {"source": "$pkg/merenda/nimkit/text/textlayout.nim", "name": "documentRangeIndex"},
+    {"source": "$pkg/merenda/nimkit/text/textstorage.nim", "name": "copyTextStorageWithStyleRanges"},
+    {"source": "$pkg/merenda/nimkit/text/textviews.nim", "name": "drawTextViewUnderlayWithSelectionFilter"},
+    {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "setCompositorContentCoverage"},
+    {"source": "$pkg/merenda/nimkit/view/viewprotos.nim", "name": "clearCompositorContentCoverage"}
   ],
   "excludeReturnTypes": [
     {"source": "$pkg/sigils/agents.nim", "name": "SigilLocalCall"}
@@ -254,7 +264,10 @@
     {"name": "SysCond", "module": "std/private/syslocks", "export": false},
     {"name": "AgentDelivery", "module": "sigils/agents", "source": "$pkg/sigils/agents.nim", "export": false},
     {"name": "Url", "module": "merenda/foundation/urls", "source": "$pkg/merenda/foundation/urls.nim"},
-    {"name": "UrlAssetLoader", "module": "merenda/services/urlassets", "source": "$pkg/merenda/services/urlassets.nim", "export": false},
+    {"name": "UrlAssetHandle", "module": "merenda/services/urlassettypes", "source": "$pkg/merenda/services/urlassettypes.nim"},
+    {"name": "UrlAssetLoadState", "module": "merenda/services/urlassettypes", "source": "$pkg/merenda/services/urlassettypes.nim"},
+    {"name": "UrlAssetResult", "module": "merenda/services/urlassettypes", "source": "$pkg/merenda/services/urlassettypes.nim"},
+    {"name": "UrlAssetLoader", "source": "$pkg/merenda/services/urlassetdownloads.nim", "standIn": true},
     {"name": "Agent", "module": "sigils/agents", "source": "$pkg/sigils/agents.nim", "export": false},
     {"name": "Rect", "module": "bumpy", "source": "$pkg/bumpy.nim"},
     {"name": "Color", "module": "chroma", "source": "$pkg/chroma/colortypes.nim"},

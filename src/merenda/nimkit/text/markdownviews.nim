@@ -23,13 +23,15 @@ from figdraw/extras/systemfonttypes import initSystemTypeface
 from figdraw/common/fonttypes import FontVariation
 from figdraw/common/typefaceinfos import parseTypefaceInfo
 from pkg/vmath import x, y
+from thetos/box import Box, box, isEmpty, sameBox, unsafeGet
 import thetos/sharedptr
 
 import sigils/[core, threadProxies, threads]
 from sigils/scheduledselectors import ScheduledSend, cancel, sendAfter
 
 import ../accessibility/accessibility
-from ../app/windows import Window, firstResponder, makeFirstResponder
+from ../app/windows import
+  Window, firstResponder, makeFirstResponder, scheduleAfterNextRender
 import ../containers/outlineviews
 import ../controls/buttons
 import ../drawing
@@ -43,6 +45,7 @@ import ../../services/urlassets
 import ../../foundation/urls
 import ../themes
 from ../view/viewgeometry import setFrameFromLayout
+import ./documentrangegeometry
 import ./textruneutils
 import ./doctrees/[doctree, htmlparsing]
 import ../view/views
@@ -68,6 +71,8 @@ export texttypes
 
 const
   MarkdownUnderlayRenderSlot = initRenderSlotId(0x4d41524b'u32, 1)
+  MarkdownGridSelectionRenderSlot = initRenderSlotId(0x4d41524b'u32, 2)
+  MarkdownGridRulesRenderSlot = initRenderSlotId(0x4d41524b'u32, 3)
   MarkdownImageBlockSpacing = 12.0'f32
     ## Fixed separation around image attachment lines, independent of image size.
   MarkdownTableDefaultColumnLimit = 100
@@ -190,13 +195,11 @@ type
     layoutHash: int
     rect: Rect
     firstLineRect: Rect
-    resolved: bool
 
   MarkdownQuotePresentation = object
     range: TextRange
     contentIndent: float32 ## Paragraph indent of the quoted text.
     opacity: float32 ## Applied to the bar color; 1 for quotes.
-    rangeLayout: MarkdownRangeLayout
 
   MarkdownCodeSlice = object
     sourceRange: TextRange
@@ -214,7 +217,7 @@ type
     slices: seq[MarkdownCodeSlice]
 
   MarkdownCodeBlockScrollPresentation = object
-    wraps: bool
+    wraps, hasLocalCodeStyles: bool
     range: TextRange
     storage: TextStorage
     language: string
@@ -248,6 +251,7 @@ type
 
   MarkdownTableGridRow = object
     frame: Rect
+    firstCell: int
     header, shaded: bool
 
   MarkdownTableGridLayout = object
@@ -259,12 +263,12 @@ type
 
   MarkdownTableGridView = ref object of View
     layout: MarkdownTableGridLayout
-    cellViews: seq[TextView]
+    documentRange: TextRange
+    cellViews: Table[int, TextView]
 
   MarkdownTableGridPresentation = object
     range: TextRange
     layout: MarkdownTableGridLayout
-    rangeLayout: MarkdownRangeLayout
     view: MarkdownTableGridView
 
   MarkdownTableScrollPresentation = object
@@ -306,7 +310,6 @@ type
   MarkdownHeadingControlPresentation = object
     heading: MarkdownHeadingPresentation
     button: MarkdownHeadingDisclosureButton
-    rangeLayout: MarkdownRangeLayout
 
   MarkdownTextView = ref object of TextView
     markdownView: WeakRef[MarkdownView]
@@ -314,6 +317,7 @@ type
     codeBlockStyle: MarkdownBlockStyle
     markdownImages: seq[MarkdownImagePresentation]
     markdownCodeBlocks: seq[MarkdownCodeBlockScrollPresentation]
+    markdownCodeSource: TextSnapshot
     markdownTables: seq[MarkdownTableScrollPresentation]
     markdownTableGrids: seq[MarkdownTableGridPresentation]
     markdownHeadings: seq[MarkdownHeadingControlPresentation]
@@ -323,12 +327,15 @@ type
     codeLanguageStyle: TextStyle
     markdownEmbeddedViewport: Rect
     hasMarkdownEmbeddedViewport: bool
-    hasDeferredMarkdownMedia: bool
+    hasDeferredMarkdownMedia, hasMarkdownSvgMedia: bool
+    mountedMarkdownRanges: array[DocumentRangeKind, HashSet[int]]
+    headingGeometry: Box[DocumentRangeIndex]
     markdownViewportLayoutPending: bool
     markdownEvictionRetryPending: bool
 
   MarkdownDocument = object
     storage: TextStorage
+    rangeQueries: Box[DocumentRangeQueries]
     codeBlocks: seq[MarkdownCodeBlockPresentation]
     images: seq[MarkdownImagePresentation]
     imageUrls: seq[string]
@@ -1049,9 +1056,8 @@ proc retainedMarkdownCost*(view: MarkdownView): MarkdownRetainedCost =
     for cell in grid.layout.cells:
       payload.addTextStoragePayload(cell.storage)
     if not grid.view.isNil:
-      for cell in grid.view.cellViews:
-        if not cell.isNil:
-          payload.addTextLayoutPayload(cell.layoutManager())
+      for cell in grid.view.cellViews.values:
+        payload.addTextLayoutPayload(cell.layoutManager())
   payload.addTextPayloadBytes(
     view.xMarkdownCodePresentations.len * sizeof(MarkdownCodeBlockPresentation)
   )
@@ -1994,6 +2000,7 @@ proc layoutTableGrid(
     height += 2 * MarkdownTableRowPadding
     grid.rows.add MarkdownTableGridRow(
       frame: rect(0, y, grid.size.width, height),
+      firstCell: cellIndex,
       header: row.header,
       shaded: not row.header and bodyRow mod 2 == 1,
     )
@@ -2372,7 +2379,11 @@ proc renderCodeBlock(
   if renderedCode.runeLength > 0:
     var presentation = MarkdownCodeBlockPresentation(
       range: initTextRange(0, renderedCode.runeLength),
-      storage: newTextStorage(renderedCode.text, renderedCode.runs),
+      storage:
+        if codeIndex >= 0:
+          newTextStorage(renderedCode.text, codeAttributes)
+        else:
+          newTextStorage(renderedCode.text, renderedCode.runs),
       language: info,
       sourceSlices: @[
         MarkdownCodeSlice(
@@ -3145,13 +3156,13 @@ proc codeBlockRect(
   textView.codeBlockRect(content, style)
 
 proc imageRect(
-    textView: MarkdownTextView, presentation: MarkdownImagePresentation
+    textView: MarkdownTextView,
+    presentation: MarkdownImagePresentation,
+    mediaAnchor = Rect(),
 ): Rect =
-  var anchor: Rect
-  for selectionRect in textView.selectionRects(presentation.range):
-    if anchor.isEmpty:
-      anchor = selectionRect
-    else:
+  var anchor = mediaAnchor
+  if anchor.isEmpty:
+    for selectionRect in textView.selectionRects(presentation.range):
       anchor = anchor.union(selectionRect)
   if anchor.isEmpty:
     return
@@ -3236,92 +3247,17 @@ func verticallyBuffered(source: Rect, screens = 1.0'f32): Rect =
     source.size.height + padding * 2.0'f32,
   )
 
-func textRangesIntersect(left, right: TextRange): bool =
-  let
-    leftStart = int(left.location)
-    rightStart = int(right.location)
-  if left.length == 0:
-    return leftStart >= rightStart and leftStart <= right.maxIndex
-  if right.length == 0:
-    return rightStart >= leftStart and rightStart <= left.maxIndex
-  leftStart < right.maxIndex and rightStart < left.maxIndex
+func rangeLayout(
+    layout: DocumentRangeIndex, kind: DocumentRangeKind, index: int
+): MarkdownRangeLayout =
+  let geometry = layout.geometry[kind][index]
+  MarkdownRangeLayout(
+    layoutHash: int(layout.layoutHash),
+    rect: geometry.rect,
+    firstLineRect: geometry.firstLineRect,
+  )
 
-func textRangeIntersectsRect(
-    range: TextRange, snapshot: TextLayoutSnapshot, bounds: Rect
-): bool =
-  for fragment in snapshot.lineFragments:
-    if fragment.textRange.textRangesIntersect(range) and
-        not fragment.fragmentRect.intersection(bounds).isEmpty:
-      return true
-
-proc resolveMarkdownRangeLayout(
-    presentation: var MarkdownRangeLayout,
-    range: TextRange,
-    snapshot: TextLayoutSnapshot,
-    fillsLine = false,
-) =
-  let layoutHash = int(snapshot.layoutHash)
-  if presentation.resolved and presentation.layoutHash == layoutHash:
-    return
-
-  presentation = MarkdownRangeLayout(layoutHash: layoutHash, resolved: true)
-  # A blank line has no used width and starts at the margin rather than at
-  # the paragraph's indent, so it only extends the rect vertically.
-  var
-    lines, blanks: Rect
-    firstLine = true
-  for fragment in snapshot.lineFragments:
-    if fragment.textRange.textRangesIntersect(range):
-      if fragment.usedRect.isEmpty:
-        blanks = (
-          if blanks.isEmpty: fragment.fragmentRect
-          else: blanks.union(fragment.fragmentRect)
-        )
-        continue
-      var fragmentRect = fragment.usedRect
-      if fillsLine:
-        fragmentRect = rect(
-          fragmentRect.origin,
-          initSize(
-            max(fragment.fragmentRect.maxX - fragmentRect.minX, 0),
-            fragmentRect.size.height,
-          ),
-        )
-      if firstLine:
-        firstLine = false
-        lines = fragmentRect
-        presentation.firstLineRect = fragmentRect
-      else:
-        lines = lines.union(fragmentRect)
-  if lines.isEmpty:
-    presentation.rect = blanks
-    presentation.firstLineRect = blanks
-  elif blanks.isEmpty:
-    presentation.rect = lines
-  else:
-    let
-      top = min(lines.minY, blanks.minY)
-      bottom = max(lines.maxY, blanks.maxY)
-    presentation.rect = rect(lines.minX, top, lines.size.width, bottom - top)
-
-proc quoteBarRect(
-    presentation: var MarkdownQuotePresentation, snapshot: TextLayoutSnapshot
-): Rect =
-  ## Bars span the quote's full lines in the margin its indent reserves.
-  let layoutHash = int(snapshot.layoutHash)
-  if not presentation.rangeLayout.resolved or
-      presentation.rangeLayout.layoutHash != layoutHash:
-    var lines: Rect
-    for fragment in snapshot.lineFragments:
-      if fragment.textRange.textRangesIntersect(presentation.range):
-        lines =
-          if lines.isEmpty:
-            fragment.fragmentRect
-          else:
-            lines.union(fragment.fragmentRect)
-    presentation.rangeLayout =
-      MarkdownRangeLayout(layoutHash: layoutHash, resolved: true, rect: lines)
-  let lines = presentation.rangeLayout.rect
+func quoteBarRect(presentation: MarkdownQuotePresentation, lines: Rect): Rect =
   if not lines.isEmpty:
     result = rect(
       lines.minX + presentation.contentIndent - MarkdownQuoteIndent,
@@ -3329,6 +3265,31 @@ proc quoteBarRect(
       MarkdownQuoteBarWidth,
       lines.size.height,
     )
+
+func codeVisibilityRect(bounds: Rect, style: MarkdownBlockStyle): Rect =
+  bounds.inset(insets(-max(style.padding.bottom, 0), 0, -max(style.padding.top, 0), 0))
+
+proc visibleMarkdownRanges(
+    layout: DocumentRangeIndex, kind: DocumentRangeKind, visible: Rect
+): seq[int] =
+  result = layout.documentRangesInViewport(kind, visible)
+  # The rendering and media queues follow source order.
+  result.sort()
+
+template updateMountedMarkdownRanges(
+    textView: MarkdownTextView,
+    kind: DocumentRangeKind,
+    visibleIndices: seq[int],
+    index: untyped,
+    body: untyped,
+) =
+  block:
+    var previous = move textView.mountedMarkdownRanges[kind]
+    for index in visibleIndices:
+      previous.excl index
+      body
+    for index in previous:
+      body
 
 proc configureMarkdownEmbeddedTextView(
     storage: TextStorage, backgroundColor: Color, accessibilityLabel: string
@@ -3367,11 +3328,52 @@ proc cachedMarkdownContentSize(
     cacheValid = true
   cachedSize
 
-proc ensureMarkdownCodeBlockView(
-    textView: MarkdownTextView, presentation: var MarkdownCodeBlockScrollPresentation
-) =
+proc embedMarkdownCodeStyles(textView: MarkdownTextView, index: int) =
+  template embedded(): untyped =
+    textView.markdownCodeBlocks[index]
+
+  if embedded.hasLocalCodeStyles:
+    return
+  let view = textView.markdownCostOwner.target()
+  if view.isNil:
+    return
+  let
+    code {.cursor.} = view.xMarkdownCodePresentations[index]
+    source = textView.textStorage()
+  var ranges = newSeqOfCap[TextRange](code.slices.len)
+  for slice in code.slices:
+    ranges.add initTextRange(slice.documentStart, int(slice.sourceRange.length))
+  if source.textSnapshot() == textView.markdownCodeSource:
+    embedded.storage = embedded.storage.copyTextStorageWithStyleRanges(source, ranges)
+    view.xMarkdownCodePresentations[index].storage = embedded.storage
+  else:
+    # A caller replaced document text through the public storage. The
+    # presentation still uses its original code and cached token positions.
+    template cachedHighlights(): untyped =
+      (
+        if view.xDocumentOwner.isNil: view.xMatterHighlights
+        else: view.xDocumentOwner.xHighlights
+      )
+
+    if view.xMarkdownCommittedGeneration == view.xMarkdownRootGeneration and
+        code.codeIndex < cachedHighlights.len:
+      let spans {.cursor.} = cachedHighlights[code.codeIndex]
+      var colors = newSeqOfCap[TextAttributeRun](spans.len)
+      for span in spans:
+        var attributes = code.codeAttributes
+        attributes.foregroundColor =
+          view.xMarkdownStyle.syntaxTokenColors[span.tokenClass]
+        colors.add TextAttributeRun(range: span.range, attributes: attributes)
+      embedded.storage.overlayAttributeRanges(colors)
+  embedded.hasLocalCodeStyles = true
+
+proc mountMarkdownCodeBlockView(textView: MarkdownTextView, index: int) =
+  template presentation(): untyped =
+    textView.markdownCodeBlocks[index]
+
   if not presentation.scrollView.isNil:
     return
+  textView.embedMarkdownCodeStyles(index)
   let embedded = configureMarkdownEmbeddedTextView(
     presentation.storage, textView.codeBlockStyle.backgroundColor, "Markdown code block"
   )
@@ -3412,7 +3414,7 @@ proc retryMarkdownEmbeddedEviction(textView: MarkdownTextView) =
         codeRight =
           textView.bounds().maxX - max(textView.codeBlockStyle.outlineWidth, 0.0'f32)
       var waiting = false
-      for index in 0 ..< textView.markdownCodeBlocks.len:
+      for index in textView.mountedMarkdownRanges[drkCode]:
         let item {.cursor.} = textView.markdownCodeBlocks[index]
         if not item.textView.isNil and (
           item.rangeLayout.rect.intersection(visible).isEmpty or
@@ -3420,7 +3422,7 @@ proc retryMarkdownEmbeddedEviction(textView: MarkdownTextView) =
           max(textView.codeBlockStyle.padding.right, 0.0'f32) <= codeRight
         ) and item.textView.layoutManager().isBackgroundLayoutPending():
           waiting = true
-      for index in 0 ..< textView.markdownTables.len:
+      for index in textView.mountedMarkdownRanges[drkTable]:
         let item {.cursor.} = textView.markdownTables[index]
         if not item.textView.isNil and
             item.rangeLayout.rect.intersection(visible).isEmpty and
@@ -3460,10 +3462,13 @@ template evictMarkdownEmbedded(textView: MarkdownTextView, presentation: untyped
 
 proc layoutMarkdownCodeBlock(
     textView: MarkdownTextView,
-    presentation: var MarkdownCodeBlockScrollPresentation,
+    index: int,
     viewportRight: float32,
     rightPadding: float32,
 ) =
+  template presentation(): untyped =
+    textView.markdownCodeBlocks[index]
+
   let codeRect = presentation.rangeLayout.rect
   if codeRect.isEmpty:
     return
@@ -3479,7 +3484,7 @@ proc layoutMarkdownCodeBlock(
   if presentation.scrollView.isNil and
       codeRect.maxX + max(rightPadding, 0.0'f32) <= viewportRight:
     return
-  textView.ensureMarkdownCodeBlockView(presentation)
+  textView.mountMarkdownCodeBlockView(index)
   let
     # The embedded copy indents its code like the parent, so its viewport
     # starts at the panel's edge rather than at the code.
@@ -3571,40 +3576,45 @@ proc layoutMarkdownCodeLanguage(
   )
 
 proc layoutMarkdownCodeBlocks(
-    textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
+    textView: MarkdownTextView, layout: DocumentRangeIndex, bufferedVisible: Rect
 ) =
   let
     style = textView.codeBlockStyle
     viewportRight = textView.bounds().maxX - max(style.outlineWidth, 0.0'f32)
   if viewportRight <= 0.0'f32:
     return
-  for presentation in textView.markdownCodeBlocks.mitems:
+  let visible =
+    layout.visibleMarkdownRanges(drkCode, bufferedVisible.codeVisibilityRect(style))
+  textView.updateMountedMarkdownRanges(drkCode, visible, index):
+    template presentation(): untyped =
+      textView.markdownCodeBlocks[index]
+
+    presentation.rangeLayout = layout.rangeLayout(drkCode, index)
     if not presentation.wraps:
-      presentation.rangeLayout.resolveMarkdownRangeLayout(presentation.range, snapshot)
       if presentation.rangeLayout.rect.intersection(bufferedVisible).isEmpty:
         textView.evictMarkdownEmbedded(presentation)
       else:
-        textView.layoutMarkdownCodeBlock(
-          presentation, viewportRight, style.padding.right
-        )
-    elif presentation.language.len > 0:
-      presentation.rangeLayout.resolveMarkdownRangeLayout(
-        presentation.range, snapshot, fillsLine = true
-      )
+        textView.layoutMarkdownCodeBlock(index, viewportRight, style.padding.right)
     textView.layoutMarkdownCodeLanguage(presentation, bufferedVisible)
+    if not presentation.scrollView.isNil or not presentation.languageLabel.isNil:
+      textView.mountedMarkdownRanges[drkCode].incl index
 
 proc layoutMarkdownTables(
-    textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
+    textView: MarkdownTextView, layout: DocumentRangeIndex, bufferedVisible: Rect
 ) =
   let tableViewportRight = textView.bounds().maxX
   if tableViewportRight <= 0.0'f32:
     return
-  for presentation in textView.markdownTables.mitems:
-    presentation.rangeLayout.resolveMarkdownRangeLayout(presentation.range, snapshot)
+  let visible = layout.visibleMarkdownRanges(drkTable, bufferedVisible)
+  textView.updateMountedMarkdownRanges(drkTable, visible, index):
+    template presentation(): untyped =
+      textView.markdownTables[index]
+
+    presentation.rangeLayout = layout.rangeLayout(drkTable, index)
     let tableRect = presentation.rangeLayout.rect
     if tableRect.intersection(bufferedVisible).isEmpty:
       textView.evictMarkdownEmbedded(presentation)
-    elif not tableRect.isEmpty:
+    else:
       textView.ensureMarkdownTableView(presentation)
       let
         tableOrigin = tableRect.origin
@@ -3639,74 +3649,134 @@ proc layoutMarkdownTables(
         presentation.hasSavedState = false
         presentation.savedSelection.setLen(0)
       scrollView.setHiddenFromLayout(false)
+    if not presentation.scrollView.isNil:
+      textView.mountedMarkdownRanges[drkTable].incl index
+
+func embeddedMarkdownRange(range, blockRange: TextRange): TextRange =
+  let first = max(int(range.location), int(blockRange.location))
+  let last = min(range.maxIndex, blockRange.maxIndex)
+  if last > first:
+    result = initTextRange(first - int(blockRange.location), last - first)
 
 protocol MarkdownTableGridDrawing of ViewDrawingProtocol:
   method draw(grid: MarkdownTableGridView, context: DrawContext) =
-    let rule = grid.layout.ruleColor
-    var stripe = rule
-    stripe.a *= MarkdownTableStripeAlpha
-    for row in grid.layout.rows:
-      if row.shaded:
-        discard context.addRectangle(row.frame, stripe)
-    for x in grid.layout.dividers:
-      discard context.addRectangle(rect(x, 0, 1, grid.layout.size.height), rule)
-    for row in grid.layout.rows:
-      if row.header:
-        discard context.addRectangle(
-          rect(0, row.frame.maxY - 1, grid.layout.size.width, 1), rule
-        )
+    if context.beginRenderSlot(
+      MarkdownGridRulesRenderSlot, grid.renderSlotRevision(MarkdownGridRulesRenderSlot)
+    ):
+      let rule = grid.layout.ruleColor
+      var stripe = rule
+      stripe.a *= MarkdownTableStripeAlpha
+      for row in grid.layout.rows:
+        if row.shaded:
+          discard context.addRectangle(row.frame, stripe)
+      for x in grid.layout.dividers:
+        discard context.addRectangle(rect(x, 0, 1, grid.layout.size.height), rule)
+      for row in grid.layout.rows:
+        if row.header:
+          discard context.addRectangle(
+            rect(0, row.frame.maxY - 1, grid.layout.size.width, 1), rule
+          )
+    let revision = grid.renderSlotRevision(MarkdownGridSelectionRenderSlot)
+    if not context.beginRenderSlot(MarkdownGridSelectionRenderSlot, revision):
+      return
+    let parent = MarkdownTextView(grid.superviewBacklink())
+    if parent.isNil or parent.selectionDisplay() != tsdHighlight:
+      return
+    let tint = parent.selectionColor()
+    for selected in parent.selectedRanges():
+      let local = embeddedMarkdownRange(selected, grid.documentRange)
+      if local.length == 0:
+        continue
+      for index, cellView in grid.cellViews.pairs:
+        let range = embeddedMarkdownRange(local, grid.layout.cells[index].range)
+        if range.length > 0:
+          for band in cellView.selectionRects(range):
+            let frame = cellView.rectToView(band, grid).intersection(cellView.frame())
+            if not frame.isEmpty:
+              discard context.addRectangle(frame, tint)
 
-proc newMarkdownTableGridView(layout: MarkdownTableGridLayout): MarkdownTableGridView =
-  result = MarkdownTableGridView(layout: layout)
+proc newMarkdownTableGridView(
+    layout: MarkdownTableGridLayout, documentRange: TextRange
+): MarkdownTableGridView =
+  result = MarkdownTableGridView(layout: layout, documentRange: documentRange)
   result.initViewFields()
   result.clipsToBounds = true
   discard result.withProtocol(MarkdownTableGridDrawing)
-  result.cellViews.setLen(layout.cells.len)
 
 proc layoutGridCells(
     grid: MarkdownTableGridView, visible: Rect, delegate: DynamicAgent
 ) =
-  for index, cell in grid.layout.cells:
-    let existing = grid.cellViews[index]
-    if cell.frame.intersection(visible).isEmpty:
-      if not existing.isNil and not existing.isFocused:
-        existing.removeFromSuperview()
-        grid.cellViews[index] = nil
-      continue
-    if not existing.isNil:
-      continue
-    let view = newTextView(frame = cell.frame)
-    discard view.withProtocol(MarkdownEmbeddedTextHitTesting)
-    view.textStorage = cell.storage
-    view.textContainer = initTextContainer(
-      size = cell.frame.size,
-      widthTracksTextView = true,
-      heightTracksTextView = true,
-      wraps = true,
-      lineBreakMode = tlbmCharWrapping,
+  var
+    rowIndex = grid.layout.rows.upperBound(
+      visible.minY,
+      proc(row: MarkdownTableGridRow, y: float32): int =
+        cmp(row.frame.maxY, y),
     )
-    view.alignment = cell.alignment
-    view.editable = false
-    view.delegate = delegate
-    view.propagatesIntrinsicContentSizeChanges = false
-    view.focusRingType = frtNone
-    view.clipsToBounds = true
-    grid.addSubview(view)
-    grid.cellViews[index] = view
+    offscreen: seq[int]
+    changed = false
+  for index, view in grid.cellViews.pairs:
+    if grid.layout.cells[index].frame.intersection(visible).isEmpty and
+        not view.isFocused:
+      offscreen.add index
+  for index in offscreen:
+    grid.cellViews[index].removeFromSuperview()
+    grid.cellViews.del index
+    changed = true
+  while not visible.isEmpty and rowIndex < grid.layout.rows.len and
+      grid.layout.rows[rowIndex].frame.minY < visible.maxY:
+    let
+      first = grid.layout.rows[rowIndex].firstCell
+      stop =
+        if rowIndex < grid.layout.rows.high:
+          grid.layout.rows[rowIndex + 1].firstCell
+        else:
+          grid.layout.cells.len
+    for index in first ..< stop:
+      let cell {.cursor.} = grid.layout.cells[index]
+      if index in grid.cellViews or cell.frame.intersection(visible).isEmpty:
+        continue
+      let view = newTextView(frame = cell.frame)
+      discard view.withProtocol(MarkdownEmbeddedTextHitTesting)
+      view.textStorage = cell.storage
+      view.textContainer = initTextContainer(
+        size = cell.frame.size,
+        widthTracksTextView = true,
+        heightTracksTextView = true,
+        wraps = true,
+        lineBreakMode = tlbmCharWrapping,
+      )
+      view.alignment = cell.alignment
+      view.editable = false
+      view.delegate = delegate
+      view.propagatesIntrinsicContentSizeChanges = false
+      view.focusRingType = frtNone
+      view.clipsToBounds = true
+      grid.addSubview(view)
+      grid.cellViews[index] = view
+      changed = true
+    inc rowIndex
+  if changed:
+    grid.setNeedsDisplayInRenderSlot(MarkdownGridSelectionRenderSlot)
 
 proc layoutMarkdownTableGrids(
-    textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
+    textView: MarkdownTextView, layout: DocumentRangeIndex, bufferedVisible: Rect
 ) =
-  for item in textView.markdownTableGrids.mitems:
-    item.rangeLayout.resolveMarkdownRangeLayout(item.range, snapshot)
-    let frame = rect(item.rangeLayout.firstLineRect.origin, item.layout.size)
-    if frame.intersection(bufferedVisible).isEmpty:
+  let indices = layout.visibleMarkdownRanges(drkGrid, bufferedVisible)
+  textView.updateMountedMarkdownRanges(drkGrid, indices, index):
+    template item(): untyped =
+      textView.markdownTableGrids[index]
+
+    let line = layout.geometry[drkGrid][index].firstLineRect
+    let frame = rect(line.origin, item.layout.size)
+    if line.isEmpty or frame.intersection(bufferedVisible).isEmpty:
       if not item.view.isNil:
         item.view.setHiddenFromLayout(true)
         item.view.layoutGridCells(Rect(), textView.delegate())
+        if item.view.cellViews.len > 0:
+          textView.mountedMarkdownRanges[drkGrid].incl index
     else:
       if item.view.isNil:
-        item.view = newMarkdownTableGridView(item.layout)
+        item.view = newMarkdownTableGridView(item.layout, item.range)
         textView.addSubview(item.view)
       item.view.setFrameFromLayout(frame)
       let visible = rect(
@@ -3715,13 +3785,17 @@ proc layoutMarkdownTableGrids(
       )
       item.view.layoutGridCells(visible, textView.delegate())
       item.view.setHiddenFromLayout(false)
+      textView.mountedMarkdownRanges[drkGrid].incl index
 
-proc layoutMarkdownHeadings(textView: MarkdownTextView, snapshot: TextLayoutSnapshot) =
-  for presentation in textView.markdownHeadings.mitems:
-    presentation.rangeLayout.resolveMarkdownRangeLayout(
-      presentation.heading.range, snapshot
-    )
-    let lineRect = presentation.rangeLayout.firstLineRect
+proc layoutMarkdownHeadings(
+    textView: MarkdownTextView, layout: Box[DocumentRangeIndex]
+) =
+  if textView.headingGeometry.sameBox(layout):
+    return
+  textView.headingGeometry = layout
+  for index, presentation in textView.markdownHeadings.mpairs:
+    let geometry = layout.unsafeGet().geometry[drkHeading][index]
+    let lineRect = geometry.firstLineRect
     if lineRect.isEmpty:
       presentation.button.setHiddenFromLayout(true)
     else:
@@ -3735,7 +3809,7 @@ proc layoutMarkdownHeadings(textView: MarkdownTextView, snapshot: TextLayoutSnap
       let buttonRect =
         if not textView.markdownView.isNil and
             textView.markdownView[].xHeadingsToggleOnClick:
-          disclosureRect.union(presentation.rangeLayout.rect)
+          disclosureRect.union(geometry.rect)
         else:
           disclosureRect
       presentation.button.disclosureFrame = rect(
@@ -3764,11 +3838,13 @@ proc clearMarkdownCodeBlocks(textView: MarkdownTextView) =
     if not presentation.languageLabel.isNil:
       presentation.languageLabel.removeFromSuperview()
   textView.markdownCodeBlocks.setLen(0)
+  textView.markdownCodeSource = nil
 
 proc installMarkdownHeadings(
     textView: MarkdownTextView, headings: openArray[MarkdownHeadingPresentation]
 ) =
   textView.markdownHeadings.setLen(0)
+  textView.headingGeometry = default(Box[DocumentRangeIndex])
   if textView.markdownView.isNil:
     return
   let view = textView.markdownView[]
@@ -3807,13 +3883,18 @@ proc installMarkdownHeadings(
   textView.setNeedsLayout()
 
 proc installMarkdownCodeBlocks(
-    textView: MarkdownTextView, codeBlocks: openArray[MarkdownCodeBlockPresentation]
+    textView: MarkdownTextView,
+    codeBlocks: openArray[MarkdownCodeBlockPresentation],
+    source: TextSnapshot,
 ) =
   textView.clearMarkdownCodeBlocks()
+  if codeBlocks.len > 0:
+    textView.markdownCodeSource = source
   for codeBlock in codeBlocks:
     textView.markdownCodeBlocks.add MarkdownCodeBlockScrollPresentation(
       range: codeBlock.range,
       storage: codeBlock.storage,
+      hasLocalCodeStyles: codeBlock.codeIndex < 0,
       wraps: codeBlock.wraps,
       language: codeBlock.language,
       languageWidth:
@@ -3845,9 +3926,12 @@ when defined(merendaTests):
   proc markdownTableGridCellsForTest*(view: MarkdownView): seq[TextView] =
     for item in MarkdownTextView(view.textView()).markdownTableGrids:
       if not item.view.isNil:
-        for cell in item.view.cellViews:
-          if not cell.isNil:
-            result.add cell
+        var indices: seq[int]
+        for index in item.view.cellViews.keys:
+          indices.add index
+        indices.sort()
+        for index in indices:
+          result.add item.view.cellViews[index]
 
   proc markdownEmbeddedStoragesForTest*(
       view: MarkdownView
@@ -3871,11 +3955,11 @@ when defined(merendaTests):
     ## The shaded panels of the code blocks, resolved as drawing resolves them.
     let
       textView = MarkdownTextView(view.textView())
-      snapshot = textView.layoutManager().layoutSnapshot()
-    for item in textView.markdownCodeBlocks.mitems:
-      item.rangeLayout.resolveMarkdownRangeLayout(
-        item.range, snapshot, fillsLine = item.wraps
-      )
+      ranges = textView.layoutManager().documentRangeIndex()
+    if ranges.isEmpty:
+      return
+    for index, item in textView.markdownCodeBlocks.mpairs:
+      item.rangeLayout = ranges.unsafeGet().rangeLayout(drkCode, index)
       result.add textView.codeBlockRect(item, textView.codeBlockStyle)
 
   proc markdownQuoteBarsForTest*(
@@ -3972,24 +4056,21 @@ func containsRect(outer, inner: Rect): bool =
   inner.minX >= outer.minX and inner.maxX <= outer.maxX and inner.minY >= outer.minY and
     inner.maxY <= outer.maxY
 
-func hasMarkdownSvgViews(textView: MarkdownTextView): bool =
-  for presentation in textView.markdownImages:
-    if not presentation.svgView.isNil:
-      return true
-
 proc loadVisibleMarkdownMedia(
-  view: MarkdownView, snapshot: TextLayoutSnapshot, visible: Rect
+  view: MarkdownView, layout: DocumentRangeIndex, visible: Rect
 )
 
 proc layoutMarkdownSvgViews(
-    textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
+    textView: MarkdownTextView, layout: DocumentRangeIndex, bufferedVisible: Rect
 ) =
-  for presentation in textView.markdownImages:
+  let visible = layout.visibleMarkdownRanges(drkMedia, bufferedVisible)
+  textView.updateMountedMarkdownRanges(drkMedia, visible, index):
+    let presentation {.cursor.} = textView.markdownImages[index]
     let preview = presentation.svgView
     if not preview.isNil:
       let frame =
-        if presentation.range.textRangeIntersectsRect(snapshot, bufferedVisible):
-          textView.imageRect(presentation)
+        if not layout.geometry[drkMedia][index].lineBounds.intersection(bufferedVisible).isEmpty:
+          textView.imageRect(presentation, layout.geometry[drkMedia][index].mediaAnchor)
         else:
           Rect()
       if frame.isEmpty:
@@ -3998,55 +4079,103 @@ proc layoutMarkdownSvgViews(
         if preview.superviewBacklink() != textView:
           textView.addSubview(preview)
         preview.setFrameFromLayout(frame)
+        textView.mountedMarkdownRanges[drkMedia].incl index
+
+func hasVirtualMarkdownContent(textView: MarkdownTextView): bool =
+  textView.markdownCodeBlocks.len > 0 or textView.markdownTables.len > 0 or
+    textView.markdownTableGrids.len > 0 or textView.hasDeferredMarkdownMedia or
+    textView.hasMarkdownSvgMedia
+
+proc layoutMarkdownEmbeddedViews(
+    textView: MarkdownTextView, layout: DocumentRangeIndex, bufferedVisible: Rect
+) =
+  textView.markdownEmbeddedViewport = bufferedVisible
+  textView.hasMarkdownEmbeddedViewport = true
+  if textView.hasVirtualMarkdownContent():
+    textView.setCompositorContentCoverage(bufferedVisible)
+  textView.layoutMarkdownCodeBlocks(layout, bufferedVisible)
+  textView.layoutMarkdownTables(layout, bufferedVisible)
+  textView.layoutMarkdownTableGrids(layout, bufferedVisible)
+  if textView.hasMarkdownSvgMedia:
+    textView.layoutMarkdownSvgViews(layout, bufferedVisible)
+  if textView.hasDeferredMarkdownMedia and
+      not textView.layoutManager().isBackgroundLayoutPending():
+    let view = textView.markdownCostOwner.target()
+    if not view.isNil:
+      view.loadVisibleMarkdownMedia(layout, bufferedVisible)
+
+const MarkdownPrefetchStep = 0.5'f32
+
+proc needsMarkdownPrefetch(textView: MarkdownTextView, visible: Rect): bool =
+  not visible.isEmpty and
+    not textView.markdownEmbeddedViewport.containsRect(
+      visible.verticallyBuffered(1.0'f32 - MarkdownPrefetchStep)
+    )
 
 proc markdownViewportGeometryDidChange(textView: MarkdownTextView) {.slot.} =
-  if textView.markdownCodeBlocks.len == 0 and textView.markdownTables.len == 0 and
-      textView.markdownTableGrids.len == 0 and not textView.hasDeferredMarkdownMedia and
-      not textView.hasMarkdownSvgViews():
+  if not textView.hasVirtualMarkdownContent():
     return
   let visible = textView.visibleRect()
+  if visible.isEmpty:
+    return
+  # A jump can outrun a queued prefetch. Mount the destination on this layout.
+  if not textView.hasMarkdownEmbeddedViewport or
+      not textView.markdownEmbeddedViewport.containsRect(visible):
+    textView.setNeedsLayout()
+    return
   if textView.markdownViewportLayoutPending or
-      textView.hasMarkdownEmbeddedViewport and
-      textView.markdownEmbeddedViewport.containsRect(visible):
+      not textView.needsMarkdownPrefetch(visible):
     return
   textView.markdownViewportLayoutPending = true
-  scheduleMainThreadWork(
-    proc(): bool =
-      textView.markdownViewportLayoutPending = false
-      let currentVisible = textView.visibleRect()
-      if not textView.hasMarkdownEmbeddedViewport or
-          not textView.markdownEmbeddedViewport.containsRect(currentVisible):
-        textView.setNeedsLayout()
-      false
-  )
+  proc prefetch(): bool =
+    textView.markdownViewportLayoutPending = false
+    let current = textView.visibleRect()
+    if not textView.hasMarkdownEmbeddedViewport or
+        not textView.needsMarkdownPrefetch(current):
+      return
+    let manager = textView.layoutManager()
+    if not manager.hasLayoutForCurrentStorage() or
+        not textView.markdownEmbeddedViewport.containsRect(current):
+      textView.setNeedsLayout()
+      return
+    # Advance one strip at a time, using the latest offset if input coalesced.
+    var next = current.verticallyBuffered()
+    let
+      step = current.size.height * MarkdownPrefetchStep
+      start = textView.markdownEmbeddedViewport.minY
+    next.y = clamp(next.minY, start - step, start + step)
+    let ranges = manager.documentRangeIndex()
+    if not ranges.isEmpty:
+      textView.layoutMarkdownEmbeddedViews(ranges.unsafeGet(), next)
+      textView.layoutSubtreeIfNeeded()
+
+  let owner = textView.window()
+  if owner of Window:
+    Window(owner).scheduleAfterNextRender(prefetch)
+  else:
+    scheduleMainThreadWork(prefetch)
 
 proc markdownClipGeometryDidChange(view: MarkdownView) {.slot.} =
-  if view.xDefersMedia:
-    MarkdownTextView(view.textView()).markdownViewportGeometryDidChange()
+  # Embedded views may need mounting before the buffered text redraws.
+  MarkdownTextView(view.textView()).markdownViewportGeometryDidChange()
 
 protocol MarkdownTextViewLayout of ViewLayoutProtocol:
   method layoutSubviews(textView: MarkdownTextView) =
-    if textView.markdownCodeBlocks.len == 0 and textView.markdownTables.len == 0 and
-        textView.markdownTableGrids.len == 0 and textView.markdownHeadings.len == 0 and
-        not textView.hasDeferredMarkdownMedia and not textView.hasMarkdownSvgViews():
+    if not textView.hasVirtualMarkdownContent() and textView.markdownHeadings.len == 0:
       return
-    let
-      snapshot = textView.layoutManager().layoutSnapshot()
-      bufferedVisible = textView.visibleRect().verticallyBuffered()
-    if not textView.layoutManager().hasLayoutForCurrentStorage():
+    let manager = textView.layoutManager()
+    let ranges = manager.documentRangeIndex()
+    if ranges.isEmpty or not manager.hasLayoutForCurrentStorage():
       return
-    textView.markdownEmbeddedViewport = bufferedVisible
-    textView.hasMarkdownEmbeddedViewport = true
-    textView.layoutMarkdownHeadings(snapshot)
-    textView.layoutMarkdownCodeBlocks(snapshot, bufferedVisible)
-    textView.layoutMarkdownTables(snapshot, bufferedVisible)
-    textView.layoutMarkdownTableGrids(snapshot, bufferedVisible)
-    textView.layoutMarkdownSvgViews(snapshot, bufferedVisible)
-    if textView.hasDeferredMarkdownMedia and
-        not textView.layoutManager().isBackgroundLayoutPending():
-      let view = textView.markdownCostOwner.target()
-      if not view.isNil:
-        view.loadVisibleMarkdownMedia(snapshot, bufferedVisible)
+    textView.layoutMarkdownHeadings(ranges)
+    let visible = textView.visibleRect()
+    var buffered = visible.verticallyBuffered()
+    # Adding a child can trigger layout again. Keep the same prefetch boundary.
+    if textView.hasMarkdownEmbeddedViewport and
+        textView.markdownEmbeddedViewport.size == buffered.size and
+        textView.markdownEmbeddedViewport.containsRect(visible):
+      buffered = textView.markdownEmbeddedViewport
+    textView.layoutMarkdownEmbeddedViews(ranges.unsafeGet(), buffered)
 
 protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
   method drawUnderlay(textView: MarkdownTextView, context: DrawContext) =
@@ -4058,17 +4187,24 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
       if not manager.hasLayoutForCurrentStorage():
         return
       let
-        bufferedVisible = context.visibleRect().verticallyBuffered()
-        snapshot = manager.layoutSnapshot()
+        bufferedVisible = context.bufferedVisibleRect()
+        ranges = manager.documentRangeIndex()
         style = textView.codeBlockStyle
       textView.markdownViewportGeometryDidChange()
+      if ranges.isEmpty:
+        TextView(textView).drawTextViewUnderlayInViewport(context)
+        return
+      let layout {.cursor.} = ranges.unsafeGet()
       if style.backgroundColor.a > 0.0'f32 or
           (style.outlineColor.a > 0.0'f32 and style.outlineWidth > 0.0'f32):
         var blockRects: seq[Rect]
-        for presentation in textView.markdownCodeBlocks.mitems:
-          presentation.rangeLayout.resolveMarkdownRangeLayout(
-            presentation.range, snapshot, fillsLine = presentation.wraps
-          )
+        for index in layout.documentRangesInViewport(
+          drkCode, bufferedVisible.codeVisibilityRect(style)
+        ):
+          template presentation(): untyped =
+            textView.markdownCodeBlocks[index]
+
+          presentation.rangeLayout = layout.rangeLayout(drkCode, index)
           let blockRect = textView.codeBlockRect(presentation, style)
           if not blockRect.intersection(bufferedVisible).isEmpty:
             blockRects.add blockRect
@@ -4085,8 +4221,11 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
             max(style.cornerRadius, 0.0'f32),
           )
       if textView.quoteBarColor.a > 0 or textView.quoteBackgroundColor.a > 0:
-        for presentation in textView.markdownQuotes.mitems:
-          let barRect = presentation.quoteBarRect(snapshot)
+        for index in layout.visibleMarkdownRanges(drkQuote, bufferedVisible):
+          let
+            presentation {.cursor.} = textView.markdownQuotes[index]
+            barRect =
+              presentation.quoteBarRect(layout.geometry[drkQuote][index].lineBounds)
           if not barRect.isEmpty and not barRect.intersection(bufferedVisible).isEmpty:
             if textView.quoteBackgroundColor.a > 0:
               var tint = textView.quoteBackgroundColor
@@ -4106,12 +4245,18 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
               fill(barColor),
               cornerRadius = MarkdownQuoteBarWidth / 2.0'f32,
             )
-      for presentation in textView.markdownImages:
+      for index in layout.visibleMarkdownRanges(drkMedia, bufferedVisible):
+        let presentation {.cursor.} = textView.markdownImages[index]
         if (
           not presentation.image.isNil or
           (presentation.deferredSource.len > 0 and presentation.svgView.isNil)
-        ) and presentation.range.textRangeIntersectsRect(snapshot, bufferedVisible):
-          let imageRect = textView.imageRect(presentation)
+        ) and
+            not layout.geometry[drkMedia][index].lineBounds.intersection(
+              bufferedVisible
+            ).isEmpty:
+          let imageRect = textView.imageRect(
+            presentation, layout.geometry[drkMedia][index].mediaAnchor
+          )
           if not imageRect.isEmpty:
             if not presentation.image.isNil:
               discard context.addImage(
@@ -4142,18 +4287,55 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
                   ),
                 )
     if manager.hasLayoutForCurrentStorage():
-      TextView(textView).drawTextViewUnderlayInViewport(context)
+      var gridLines: seq[Rect]
+      if textView.markdownTableGrids.len > 0:
+        # A document selection or its color can change without remounting
+        # cells. Refresh the child slots before the capture walks them.
+        if context.cachedRenderSlotRevision(TextUnderlayRenderSlot) !=
+            textView.renderSlotRevision(TextUnderlayRenderSlot):
+          for index in textView.mountedMarkdownRanges[drkGrid]:
+            textView.markdownTableGrids[index].view.markRenderSlotNeedsDisplay(
+              MarkdownGridSelectionRenderSlot
+            )
+        let ranges = manager.documentRangeIndex()
+        if not ranges.isEmpty:
+          let layout {.cursor.} = ranges.unsafeGet()
+          for index in layout.documentRangesInViewport(
+            drkGrid, context.bufferedVisibleRect()
+          ):
+            gridLines.add layout.geometry[drkGrid][index].lineBounds
+      if gridLines.len == 0:
+        TextView(textView).drawTextViewUnderlayInViewport(context)
+      else:
+        TextView(textView).drawTextViewUnderlayWithSelectionFilter(
+          context,
+          1.0'f32,
+          proc(band: Rect): bool =
+            # Grid rows have a separate layout. The parent only reserves
+            # their height and keeps the text in document order for copying.
+            let centerY = band.minY + band.size.height / 2
+            for lines in gridLines:
+              if centerY >= lines.minY and centerY < lines.maxY:
+                return false
+            true,
+        )
 
   method draw(textView: MarkdownTextView, context: DrawContext) =
     if textView.layoutManager().hasLayoutForCurrentStorage():
       if textView.markdownTableGrids.len == 0:
         TextView(textView).drawTextViewTextInViewport(context)
       else:
+        let ranges = textView.layoutManager().documentRangeIndex()
+        if ranges.isEmpty:
+          TextView(textView).drawTextViewTextInViewport(context)
+          return
+        let visible = context.bufferedVisibleRect()
+        let candidates = ranges.unsafeGet().visibleMarkdownRanges(drkGrid, visible)
         TextView(textView).drawTextViewTextInViewport(
           context,
           drawsRange = proc(range: TextRange): bool =
-            for table in textView.markdownTableGrids:
-              if table.range.textRangesIntersect(range):
+            for index in candidates:
+              if textView.markdownTableGrids[index].range.rangesOverlap(range):
                 return false
             true,
         )
@@ -4182,23 +4364,53 @@ proc pruneMarkdownImageCache(view: MarkdownView, imageUrls: openArray[string]) =
   for url in obsoleteUrls:
     view.xPendingUrlAssets.del(url)
 
+proc documentRangeQueries(document: var MarkdownDocument): Box[DocumentRangeQueries] =
+  if document.rangeQueries.isEmpty:
+    var queries: DocumentRangeQueries
+    for item in document.codeBlocks:
+      queries[drkCode].add DocumentRange(range: item.range, fillsLine: item.wraps)
+    for item in document.tables:
+      if item.grid.rows.len > 0:
+        queries[drkGrid].add DocumentRange(
+          range: item.range, embeddedSize: item.grid.size
+        )
+      elif item.overflowing:
+        queries[drkTable].add DocumentRange(range: item.range)
+    for item in document.headings:
+      queries[drkHeading].add DocumentRange(range: item.range)
+    for item in document.quotes:
+      queries[drkQuote].add DocumentRange(range: item.range)
+    for item in document.images:
+      queries[drkMedia].add DocumentRange(range: item.range)
+    for group in queries:
+      if group.len > 0:
+        document.rangeQueries = box(move queries)
+        break
+  document.rangeQueries
+
 proc applyMarkdownDocument(
     view: MarkdownView,
     document: sink MarkdownDocument,
     synchronousLayout = false,
     preparedLayout: TextLayoutManager = nil,
 ) =
-  let textView = MarkdownTextView(view.textView())
+  let
+    textView = MarkdownTextView(view.textView())
+    queries = document.documentRangeQueries()
   textView.codeBlockStyle = view.xMarkdownStyle.codeBlockStyle
   for image in textView.markdownImages:
     if not image.svgView.isNil:
       image.svgView.removeFromSuperview()
   textView.markdownImages = move document.images
   textView.hasDeferredMarkdownMedia = false
+  textView.hasMarkdownSvgMedia = false
   for image in textView.markdownImages:
-    if image.deferredSource.len > 0:
-      textView.hasDeferredMarkdownMedia = true
-      break
+    textView.hasDeferredMarkdownMedia =
+      textView.hasDeferredMarkdownMedia or image.deferredSource.len > 0
+    textView.hasMarkdownSvgMedia =
+      textView.hasMarkdownSvgMedia or not image.svgView.isNil
+  for mounted in textView.mountedMarkdownRanges.mitems:
+    mounted.clear()
   # A previous document can still own the coalesced transfer. Forget its
   # handle here so it cannot block media from the new document.
   view.xMarkdownMediaDownload = nil
@@ -4212,6 +4424,26 @@ proc applyMarkdownDocument(
   textView.codeLanguageStyle = view.xMarkdownStyle.codeLanguageTextStyle()
   view.xHasMarkdownTables = document.hasTables
   view.minimumWrappedDocumentWidth = 0.0'f32
+  textView.installMarkdownHeadings(document.headings)
+  view.xMarkdownCodePresentations = move document.codeBlocks
+  let codeCount =
+    if view.xDocumentOwner.isNil:
+      view.xMatterHighlights.len
+    else:
+      view.xDocumentOwner.xHighlights.len
+  view.xMarkdownCodePresentationIndices = newSeq[seq[int]](codeCount)
+  for index, presentation in view.xMarkdownCodePresentations.mpairs:
+    if presentation.codeIndex >= 0:
+      view.xMarkdownCodePresentationIndices[presentation.codeIndex].add index
+  textView.installMarkdownCodeBlocks(
+    view.xMarkdownCodePresentations, document.storage.textSnapshot()
+  )
+  textView.installMarkdownTables(document.tables)
+  if textView.hasVirtualMarkdownContent():
+    textView.setCompositorContentCoverage(Rect())
+  else:
+    textView.clearCompositorContentCoverage()
+  textView.layoutManager().setDocumentRangeQueries(queries)
   let newDocument = view.xMarkdownCommittedGeneration != view.xMarkdownRootGeneration
   if not synchronousLayout and textView.layoutManager().usesBackgroundLayout() and
       document.storage.len > 0 and
@@ -4230,19 +4462,6 @@ proc applyMarkdownDocument(
     view.setNeedsLayout()
   else:
     view.textStorage = document.storage
-  textView.installMarkdownHeadings(document.headings)
-  view.xMarkdownCodePresentations = move document.codeBlocks
-  let codeCount =
-    if view.xDocumentOwner.isNil:
-      view.xMatterHighlights.len
-    else:
-      view.xDocumentOwner.xHighlights.len
-  view.xMarkdownCodePresentationIndices = newSeq[seq[int]](codeCount)
-  for index, presentation in view.xMarkdownCodePresentations.mpairs:
-    if presentation.codeIndex >= 0:
-      view.xMarkdownCodePresentationIndices[presentation.codeIndex].add index
-  textView.installMarkdownCodeBlocks(view.xMarkdownCodePresentations)
-  textView.installMarkdownTables(document.tables)
   view.xMarkdownNavigationItems = move document.navigationItems
   if view.xPendingMarkdownHeadingSelection.len > 0:
     let identifier = move view.xPendingMarkdownHeadingSelection
@@ -4388,6 +4607,7 @@ proc markdownMediaPrepared(
         )
         presentation.svgView =
           newSvgView(svg, accessibilityLabel = presentation.deferredLabel)
+        textView.hasMarkdownSvgMedia = true
       else:
         presentation.image = newImageResourceFromPixels(prepared.pixels)
     except CatchableError:
@@ -4415,16 +4635,19 @@ proc queueMarkdownMedia(
   )
 
 proc loadVisibleMarkdownMedia(
-    view: MarkdownView, snapshot: TextLayoutSnapshot, visible: Rect
+    view: MarkdownView, layout: DocumentRangeIndex, visible: Rect
 ) =
   if view.xSuspended or visible.isEmpty or view.xMarkdownMediaPreparing or
       not view.xMarkdownMediaDownload.isNil or
       view.xMarkdownCommittedGeneration != view.xMarkdownGeneration:
     return
   let textView = MarkdownTextView(view.textView())
-  for index, presentation in textView.markdownImages.mpairs:
+  for index in layout.visibleMarkdownRanges(drkMedia, visible):
+    template presentation(): untyped =
+      textView.markdownImages[index]
+
     if presentation.deferredSource.len == 0 or presentation.attempted or
-        not presentation.range.textRangeIntersectsRect(snapshot, visible):
+        layout.geometry[drkMedia][index].lineBounds.intersection(visible).isEmpty:
       continue
     presentation.attempted = true
     view.xMarkdownMediaStorage = view.textStorage().unsafeWeakRef()
@@ -4535,8 +4758,10 @@ proc applyMarkdownCodeColors(
       codeIndex >= view.xMarkdownCodePresentationIndices.len:
     return
   var document: seq[TextAttributeRun]
+  let textView = MarkdownTextView(view.textView())
   for index in view.xMarkdownCodePresentationIndices[codeIndex]:
     let presentation {.cursor.} = view.xMarkdownCodePresentations[index]
+    let hasLocalStyles = textView.markdownCodeBlocks[index].hasLocalCodeStyles
     var embedded: seq[TextAttributeRun]
     var low = 0
     var high = presentation.slices.len
@@ -4553,12 +4778,13 @@ proc applyMarkdownCodeColors(
       var attributes = presentation.codeAttributes
       attributes.foregroundColor =
         view.xMarkdownStyle.syntaxTokenColors[span.tokenClass]
-      embedded.add TextAttributeRun(
-        range: initTextRange(
-          presentation.codeStart + int(span.range.location), int(span.range.length)
-        ),
-        attributes: attributes,
-      )
+      if hasLocalStyles:
+        embedded.add TextAttributeRun(
+          range: initTextRange(
+            presentation.codeStart + int(span.range.location), int(span.range.length)
+          ),
+          attributes: attributes,
+        )
       while sliceIndex < presentation.slices.len and
           presentation.slices[sliceIndex].sourceRange.maxIndex <=
           int(span.range.location)
@@ -4580,7 +4806,8 @@ proc applyMarkdownCodeColors(
             attributes: attributes,
           )
         inc index
-    presentation.storage.overlayAttributeRanges(embedded)
+    if hasLocalStyles:
+      presentation.storage.overlayAttributeRanges(embedded)
   view.textStorage.overlayAttributeRanges(document)
   view.textView().needsDisplay = true
 
@@ -4695,6 +4922,7 @@ proc continueMarkdownRendering(view: MarkdownView, generation: uint64): bool =
         manager.textStyle(),
       )
       job.preparedLayout.usesBackgroundLayout = true
+      job.preparedLayout.setDocumentRangeQueries(job.replacement.documentRangeQueries())
       job.preparedLayout.requestBackgroundLayout(allowUncachedLayout = true)
       job.maximumChunkDuration =
         max(job.maximumChunkDuration, getMonoTime() - chunkStarted)
@@ -5262,12 +5490,6 @@ proc selectEmbeddedMarkdownRange(
     if not bounds.isEmpty:
       discard scrollView.scrollRectToVisible(bounds)
 
-func embeddedMarkdownRange(range, blockRange: TextRange): TextRange =
-  let first = max(int(range.location), int(blockRange.location))
-  let last = min(range.maxIndex, blockRange.maxIndex)
-  if last > first:
-    result = initTextRange(first - int(blockRange.location), last - first)
-
 proc selectMarkdownRange*(view: MarkdownView, range: TextRange) =
   ## Select a rendered document range, including its overflowing code/table views.
   ## The caller controls vertical scrolling; embedded views reveal it horizontally.
@@ -5297,13 +5519,6 @@ proc selectMarkdownRange*(view: MarkdownView, range: TextRange) =
     selectEmbeddedMarkdownRange(
       table.textView, table.scrollView, embeddedMarkdownRange(range, table.range)
     )
-  for table in textView.markdownTableGrids:
-    if not table.view.isNil:
-      let local = embeddedMarkdownRange(range, table.range)
-      for index, cell in table.layout.cells:
-        if not table.view.cellViews[index].isNil:
-          table.view.cellViews[index].selectedRange =
-            embeddedMarkdownRange(local, cell.range)
 
 proc editable*(view: MarkdownView): bool =
   ## Markdown views are deliberately read-only.
@@ -5701,7 +5916,9 @@ proc `headingsToggleOnClick=`*(view: MarkdownView, enabled: bool) =
   if view.xHeadingsToggleOnClick == enabled:
     return
   view.xHeadingsToggleOnClick = enabled
-  view.textView().needsLayout = true
+  let textView = MarkdownTextView(view.textView())
+  textView.headingGeometry = default(Box[DocumentRangeIndex])
+  textView.needsLayout = true
   view.needsDisplay = true
 
 proc updateMarkdown*(
@@ -6051,6 +6268,7 @@ proc initMarkdownViewFields*(
   view.selectable = true
   view.allowsUndo = false
   view.scrollView().borderType = svbNoBorder
+  view.scrollView().usesCompositorScrolling = true
   discard view.withProtocol(MarkdownViewKeyEquivalents)
   discard view.withProto()
   view.connect(geometryDidChange, view, markdownViewGeometryDidChange)

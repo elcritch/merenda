@@ -1,4 +1,4 @@
-import std/[algorithm, heapqueue, options, unicode]
+import std/[algorithm, heapqueue, options, tables, unicode]
 
 from figdraw import SystemTypeface
 
@@ -1367,6 +1367,50 @@ iterator runs*(storage: TextStorage, range: TextRange): TextAttributeRun =
             range: run.range, attributes: storage.styleAttributes(run.styleId)
           )
         inc index
+
+proc copyTextStorageWithStyleRanges*(
+    text, source: TextStorage, ranges: openArray[TextRange]
+): TextStorage =
+  ## Copy storage text and give it compact styles from another storage.
+  ## The source ranges map in order to the result, starting at zero.
+  source.materialize()
+  text.materialize()
+  result = text.newEmptyStorageCopy()
+  text.copyStorageTextTo(result)
+  result.xMaterialized = true
+  var
+    offset = 0
+    styleIds: Table[uint32, uint32]
+  let length = source.storageLength()
+  for range in ranges:
+    let
+      first = int(range.location)
+      stop = range.maxIndex
+    if stop > length:
+      raise newException(ValueError, "style range exceeds source storage")
+    var index = source.firstStyleRunAfter(first)
+    while index < source.xRuns.len:
+      let run = source.xRuns[index]
+      if int(run.range.location) >= stop:
+        break
+      let
+        start = max(first, int(run.range.location))
+        finish = min(stop, run.range.maxIndex)
+      if finish > start:
+        let nextId = uint32(result.xStyles.len)
+        let id = styleIds.mgetOrPut(run.styleId, nextId)
+        if id == nextId:
+          result.xStyles.add source.styleAttributes(run.styleId)
+          result.xStyleUses.add 0
+        result.xRuns.add TextStyleRun(
+          range: initTextRange(offset + start - first, finish - start), styleId: id
+        )
+        inc result.xStyleUses[int(id)]
+      inc index
+    offset += int(range.length)
+  if offset != text.storageLength():
+    raise newException(ValueError, "style ranges must cover the copy's full length")
+  result.xOverlappingRuns = source.xOverlappingRuns
 
 proc attributeRunAt*(storage: TextStorage, index: int): TextAttributeRun =
   ## Returns the attributes and effective rune range at the clamped index.

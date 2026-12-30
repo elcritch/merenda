@@ -681,6 +681,30 @@ proc pointFromSuperview(view: View, point: Point): Point =
         bounds.maxY - (point.y - frame.origin.y)
   initPoint(bounds.origin.x + point.x - frame.origin.x, y)
 
+proc clippedBounds*(view: View): Rect =
+  ## Map each ancestor clip back to local coordinates in a single walk.
+  ## View transforms translate and may reverse the vertical axis.
+  result = view.xBounds
+  var
+    current = view
+    origin: Point
+    reversed = false
+  while not current.isNil:
+    let parent = current.superviewBacklink()
+    if parent.isNil:
+      break
+    origin = current.pointToSuperview(origin)
+    if vipFlipped notin current.xPrivProps:
+      reversed = not reversed
+    if parent.xClipsToBounds:
+      let
+        bounds = parent.xBounds
+        y = (if reversed: origin.y - bounds.maxY else: bounds.y - origin.y)
+      result = result.intersection(rect(bounds.x - origin.x, y, bounds.w, bounds.h))
+      if result.isEmpty:
+        return
+    current = parent
+
 proc pointToWindow*(view: View, point: Point): Point =
   var resultPoint = point
   var current = view

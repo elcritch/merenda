@@ -381,14 +381,7 @@ protocol ViewProtocol {.setterStyle: nim.} from View:
   method visibleRect*(self: View): Rect =
     if self.isHiddenOrHasHiddenAncestor():
       return
-    result = self.xBounds
-    var ancestor = self.superviewBacklink()
-    while not ancestor.isNil:
-      if ancestor.xClipsToBounds:
-        result = result.intersection(self.rectFromView(ancestor.xBounds, ancestor))
-        if result.isEmpty:
-          return
-      ancestor = ancestor.superviewBacklink()
+    self.clippedBounds()
 
   method superview*(self: View): View =
     self.superviewBacklink()
@@ -595,6 +588,22 @@ proc setBoundsOriginFromLayout*(view: View, origin: Point) =
     return
   view.xBounds.origin = origin
   view.markRenderStructureChanged()
+
+proc setCompositorContentCoverage*(view: View, coverage: Rect) =
+  ## Bounds, in local coordinates, of the content currently mounted by a
+  ## virtualized view. The compositor must keep the viewport inside them.
+  when defined(macosx) and not defined(ios):
+    if not view.xHasCompositorContentCoverage or
+        view.xCompositorContentCoverage != coverage:
+      view.xHasCompositorContentCoverage = true
+      view.xCompositorContentCoverage = coverage
+      view.markRenderStructureChanged()
+
+proc clearCompositorContentCoverage*(view: View) =
+  when defined(macosx) and not defined(ios):
+    if view.xHasCompositorContentCoverage:
+      view.xHasCompositorContentCoverage = false
+      view.markRenderStructureChanged()
 
 proc viewCanBecomeKeyView*(view: View): bool =
   view.focusable() and not view.isHiddenOrHasHiddenAncestor()

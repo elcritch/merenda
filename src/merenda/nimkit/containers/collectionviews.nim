@@ -2549,7 +2549,7 @@ protocol DefaultCollectionViewDrawing of ViewDrawingProtocol:
       style.box.borderWidth,
       style.box.cornerRadius,
       style.box.shadows,
-      clips = true,
+      lightMaskContent = true,
     )
     if collectionView.isFocusVisible() and collectionView.focusRingType() != frtNone:
       # The ring a scroll view draws around a focused document, drawn here

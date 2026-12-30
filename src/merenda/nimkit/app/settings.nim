@@ -1,6 +1,6 @@
 ## Built-in Merenda settings panel.
 
-import std/[algorithm, os, strutils, tables]
+import std/[algorithm, monotimes, os, strutils, tables, times]
 
 import sigils
 
@@ -72,7 +72,7 @@ type
     childIndexes: Table[string, Table[string, int]]
     fontPicker: CascadingView
     needsFontPickerReload: bool
-    pendingFontPickerBatchCount: int
+    nextFontPickerReload: MonoTime ## Earliest reload while fonts are loading.
     desiredSelectedFont: SelectedFont
     fontFilter: FontPickerFilter
     onlyDisplayableFonts: bool
@@ -141,7 +141,7 @@ type
 
 const
   FontCatalogBatchSize = 1
-  FontCatalogBatchesPerReload = 1
+  FontPickerReloadInterval = initDuration(milliseconds = 250)
   SettingsMinimumFontSize = 6.0'f32
   SettingsMaximumFontSize = 120.0'f32
   SettingsDefaultFontSize = 14.0'f32
@@ -342,7 +342,6 @@ proc setFontFilter(controller: FontPickerController, value: FontPickerFilter) =
     controller.fontPicker.reloadData()
     controller.restoreFontPickerSelection()
   controller.needsFontPickerReload = false
-  controller.pendingFontPickerBatchCount = 0
 
 proc setOnlyDisplayableFonts(controller: FontPickerController, value: bool) =
   if controller.onlyDisplayableFonts == value:
@@ -353,7 +352,6 @@ proc setOnlyDisplayableFonts(controller: FontPickerController, value: bool) =
     controller.fontPicker.reloadData()
     controller.restoreFontPickerSelection()
   controller.needsFontPickerReload = false
-  controller.pendingFontPickerBatchCount = 0
 
 proc reportFontLoadingProgress(
     controller: FontPickerController,
@@ -383,7 +381,8 @@ proc reloadFontPickerIfVisible(controller: FontPickerController) =
     if not tableView.isNil:
       tableView.scrollView().contentOffset = offset
   controller.needsFontPickerReload = false
-  controller.pendingFontPickerBatchCount = 0
+  # Count from the end of the reload so slow reloads leave time for other work.
+  controller.nextFontPickerReload = getMonoTime() + FontPickerReloadInterval
 
 when defined(merendaTests):
   proc rebuildFontPickerItemsForTests*(controller: FontPickerController) =
@@ -442,8 +441,9 @@ proc didLoadFontCatalogBatch(
   if entries.len > 0:
     controller.restoreFontPickerSelection()
     controller.needsFontPickerReload = true
-    inc controller.pendingFontPickerBatchCount
-    if controller.pendingFontPickerBatchCount >= FontCatalogBatchesPerReload:
+    # A reload rebuilds every column. Reloading for each family would block the
+    # main thread while a large catalog loads.
+    if getMonoTime() >= controller.nextFontPickerReload:
       controller.reloadFontPickerIfVisible()
     controller.reportFontLoadingProgress(loadedEntryCount, loadedFaceCount)
   emit controller.fontCatalogLoadRequested()
@@ -460,8 +460,22 @@ proc didFinishLoadingFontCatalog(
 proc didFailLoadingFontCatalog(
     controller: FontPickerController, message: string
 ) {.slot.} =
+  if controller.needsFontPickerReload:
+    controller.reloadFontPickerIfVisible()
   if not controller.progressHandler.isNil:
     controller.progressHandler("Font loading failed: " & message)
+
+when defined(merendaTests):
+  proc loadFontCatalogEntryForTests*(
+      controller: FontPickerController, entry: FontCatalogEntry
+  ) =
+    controller.didLoadFontCatalogBatch(@[entry], 1, entry.faces.len)
+
+  proc finishFontCatalogForTests*(controller: FontPickerController, failed = false) =
+    if failed:
+      controller.didFailLoadingFontCatalog("test")
+    else:
+      controller.didFinishLoadingFontCatalog(0, 0)
 
 protocol FontPickerTabDelegate of TabViewDelegate:
   method didSelectTabViewItem(

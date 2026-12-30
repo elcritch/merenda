@@ -1,5 +1,8 @@
 import
-  std/[atomics, deques, isolation, locks, math, options, os, strutils, tables, times]
+  std/[
+    atomics, deques, isolation, locks, math, monotimes, options, os, strutils, tables,
+    times,
+  ]
 
 import ./devcontrolsupport
 import thetos/sharedptr
@@ -212,6 +215,9 @@ type
     renderCount*: Natural
     renderId*: uint64
     resizeCompletionExpired*: bool
+    deferredScrollPresentation*: bool
+      ## The scene lease is acknowledged and the newest retained scene needs
+      ## an idle presentation if input stops.
     when devControlAvailable:
       capture*: RenderCapture
 
@@ -237,6 +243,7 @@ type
     frame: PendingFrame
     usesFragments*: bool
     sceneUpdate*: RenderSceneUpdate
+    scrollSerial: uint64
     when devControlAvailable:
       captureNextFrame*: uint64
       captureFirstRenderId: uint64
@@ -247,9 +254,14 @@ type
     trssStaleRender
     trssSceneGap
 
+  ThreadScrollUpdate = object
+    position: RenderScrollPosition
+    serial, targetGeneration, sceneIdentity, sceneGeneration: uint64
+
   ThreadHostChannels* = object
     events*: ThreadHostEventQueue
     renders*: RChan[ThreadRenderSnapshot]
+    scrolls: RChan[ThreadScrollUpdate]
 
   ThreadRendererCommandKind* = enum
     trcAttachRenderHost
@@ -284,6 +296,7 @@ type
     renderTargetAttached: bool
     renderTargetReleasePending: bool
     targetGeneration: uint64
+    scrollSerial: uint64
     acknowledgedSceneIdentity: uint64
     acknowledgedSceneGeneration: uint64
     forceFullSceneUpdate: bool
@@ -331,6 +344,10 @@ type
     lastScene: RenderScene
     lastSceneIdentity: uint64
     lastSceneGeneration: uint64
+    sceneScrollSerial: uint64
+    scrollOverrides: Table[RenderViewId, ThreadScrollUpdate]
+    lastPresentedScroll: ThreadScrollUpdate
+    lastScrollPresentation: MonoTime
     lastFragmentResources: RenderResourceSnapshot
     when devControlAvailable:
       captureNextFrame: uint64
@@ -565,12 +582,38 @@ proc newThreadHostClient*(renderer: ThreadRendererClient): ThreadHostClient =
     channels: ThreadHostChannels(
       events: newThreadHostEventQueue(),
       renders: newRChan[ThreadRenderSnapshot](ThreadRenderCapacity),
+      scrolls: newRChan[ThreadScrollUpdate](1),
     ),
     rendererWakeups: renderer.wakeups,
     pendingResources: initDeque[ThreadRenderResourceLease](),
     targetGeneration: 1,
     forceFullSceneUpdate: true,
   )
+
+proc scrollSerial*(host: ThreadHostClient): uint64 =
+  if not host.isNil:
+    result = host.scrollSerial
+
+proc publishScrollPosition*(
+    host: ThreadHostClient,
+    scene: RenderScene,
+    position: RenderScrollPosition,
+    immediate: bool,
+) =
+  if host.isNil or not host.renderTargetAttached:
+    return
+  inc host.scrollSerial
+  var update = ThreadScrollUpdate(
+    serial: host.scrollSerial,
+    targetGeneration: host.targetGeneration,
+    position: position,
+  )
+  if immediate and scene.coversScrollPosition(position):
+    update.sceneIdentity = scene.sceneIdentity()
+    update.sceneGeneration = scene.frameGeneration()
+    recordTerminalTrace("scroll-publish", host.id, update.serial)
+  host.channels.scrolls.push(isolate(move update))
+  host.rendererWakeups.wakeRenderer()
 
 proc submitRenders*(
     host: ThreadHostClient,
@@ -639,6 +682,7 @@ proc submitRenderScene*(
     logicalSize: Size,
     pixelScale = figUiScale(),
     frame: siwinshim.Frame = default(siwinshim.Frame),
+    scrollSerial = 0'u64,
 ): bool {.discardable.} =
   ## Submits a cumulative, independently owned fragment update. `pixelScale`
   ## defaults to the scale of the window whose geometry was synchronized last.
@@ -678,6 +722,7 @@ proc submitRenderScene*(
     frame: PendingFrame(token: frame),
     usesFragments: true,
     sceneUpdate: ensureMove update,
+    scrollSerial: scrollSerial,
   )
   when devControlAvailable:
     # A newer resize snapshot can replace this one before it reaches the worker.
@@ -2711,6 +2756,8 @@ proc acceptPendingRender(
         ThreadHostEvent(kind: theRenderUpdateRejected, renderId: snapshot.renderId)
       )
       return
+    for clipId in state.scrollOverrides.keys:
+      destination.resetCompositorScrollPosition(clipId)
     try:
       destination.apply(update)
     except CatchableError:
@@ -2729,6 +2776,7 @@ proc acceptPendingRender(
     state.lastSceneIdentity = 0
     state.lastSceneGeneration = 0
     state.lastFragmentResources = default(RenderResourceSnapshot)
+  state.sceneScrollSerial = snapshot.scrollSerial
   when devControlAvailable:
     if snapshot.captureNextFrame != 0 and
         snapshot.captureFirstRenderId > state.lastCaptureFirstRenderId:
@@ -2739,7 +2787,7 @@ proc acceptPendingRender(
   state.pixelScale = snapshot.pixelScale
   true
 
-proc renderLatest(state: ThreadRendererHost, frame: siwinshim.Frame) =
+proc renderLatest(state: ThreadRendererHost, frame: siwinshim.Frame): bool =
   if state.isNil or state.renderer.isNil:
     return
   if state.lastScene.isNil and state.lastRenders.isNil:
@@ -2794,11 +2842,74 @@ proc renderLatest(state: ThreadRendererHost, frame: siwinshim.Frame) =
   when devControlAvailable:
     event.capture = move capture
   state.postEvent(ensureMove event)
+  not resizing or accepted
 
 proc drainHostChannels(state: ThreadRendererHost) =
+  let
+    previousSize = state.logicalSize
+    previousScale = state.pixelScale
   var snapshot: ThreadRenderSnapshot
-  if state.acceptPendingRender(snapshot):
-    state.renderLatest(snapshot.frame.token)
+  let hasSnapshot = state.acceptPendingRender(snapshot)
+  var update: ThreadScrollUpdate
+  let hasScroll =
+    state.channels.scrolls.tryRecv(update) and
+    update.targetGeneration == state.targetGeneration and
+    update.serial > state.sceneScrollSerial and update.sceneIdentity != 0 and
+    update.sceneIdentity == state.lastSceneIdentity and
+    update.sceneGeneration <= state.lastSceneGeneration and
+    state.lastScene.coversScrollPosition(update.position)
+  if hasScroll:
+    state.scrollOverrides[update.position.clipId] = update
+  if not hasSnapshot and not hasScroll:
+    return
+
+  var
+    retired: seq[RenderViewId]
+    canPresent = true
+  for clipId, overlay in state.scrollOverrides:
+    if overlay.serial <= state.sceneScrollSerial or
+        overlay.sceneIdentity != state.lastSceneIdentity or
+        not state.lastScene.containsView(clipId) or
+        not state.lastScene.containsView(overlay.position.documentId):
+      retired.add clipId
+    elif not state.lastScene.setCompositorScrollPosition(overlay.position) and
+        not state.lastScene.hasCanonicalScrollPosition(overlay.position):
+      # This older snapshot cannot show a position already on screen. Wait
+      # for the next snapshot, which will include the later scroll input.
+      canPresent = false
+  for clipId in retired:
+    state.scrollOverrides.del(clipId)
+
+  let
+    resizing = snapshot.frame.token.renderingResize
+    previousScroll = state.lastPresentedScroll
+    recentCatchUp =
+      hasSnapshot and not hasScroll and previousScroll.serial != 0 and
+      previousScroll.serial == state.sceneScrollSerial and
+      previousScroll.sceneIdentity == state.lastSceneIdentity and
+      state.lastScene.hasCanonicalScrollPosition(previousScroll.position) and
+      previousSize == state.logicalSize and previousScale == state.pixelScale and
+      getMonoTime() - state.lastScrollPresentation < initDuration(milliseconds = 8)
+  var forcePresent = resizing
+  when devControlAvailable:
+    forcePresent = forcePresent or state.captureNextFrame != 0
+  if forcePresent or (canPresent and not recentCatchUp):
+    if state.renderLatest(snapshot.frame.token) and hasScroll:
+      state.lastPresentedScroll = update
+      state.lastScrollPresentation = getMonoTime()
+      recordTerminalTrace("scroll-present", state.id, update.serial)
+  elif hasSnapshot:
+    # The scene was accepted, so release the normal submission's lease and
+    # frame token even though this pass didn't need a second GPU draw.
+    snapshot.frame.token.cancel()
+    state.postEvent(
+      ThreadHostEvent(
+        kind: theRendered,
+        renderCount: state.renderCount,
+        renderId: state.lastRenderId,
+        deferredScrollPresentation: true,
+      )
+    )
 
 proc releaseRenderHost(state: ThreadRendererHost) =
   if state.isNil:

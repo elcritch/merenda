@@ -376,7 +376,8 @@ proc needsNimkitBuild*(buildRoot: string, needsTerminal: bool): bool =
   let
     library = buildRoot / nimkitLibraryName
     bindings = buildRoot / "libmerenda_nimkit_bindings"
-  if not fileExists(library) or not fileExists(bindings / "merenda_nimkit_abi.nim"):
+  if not fileExists(library) or not fileExists(bindings / "merenda_nimkit_abi.nim") or
+      not fileExists(bindings / "merenda_nimkit_urlassets.nim"):
     return true
   if needsTerminal:
     # Builds without the terminal feature still export file link helpers.
@@ -387,7 +388,13 @@ proc needsNimkitBuild*(buildRoot: string, needsTerminal: bool): bool =
   # A checkout can change the exported API without removing the old bindings.
   # Only changes to the producer should invalidate an otherwise usable library.
   let src = buildRoot.parentDir / "src" / "merenda"
-  for path in [src / "nimkit.nim", src / "build" / "dynlib.nim"]:
+  for path in [
+    src / "nimkit.nim",
+    src / "build" / "dynlib.nim",
+    src / "services" / "urlassets.nim",
+    src / "services" / "urlassettypes.nim",
+    src / "services" / "urlassetdownloads.nim",
+  ]:
     if fileNewer(path, library):
       return true
   for path in walkDirRec(src / "nimkit"):

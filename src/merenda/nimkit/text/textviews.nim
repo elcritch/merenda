@@ -3036,15 +3036,6 @@ proc drawGlyphLine(
     line.contentHash = cast[Hash](revision)
     discard context.addText(textRect, move line)
 
-func verticallyBuffered(source: Rect, screens: float32): Rect =
-  let padding = source.size.height * max(screens, 0.0'f32)
-  result = rect(
-    source.origin.x,
-    source.origin.y - padding,
-    source.size.width,
-    source.size.height + padding * 2.0'f32,
-  )
-
 func firstFragmentEndingAfter(
   fragments: openArray[TextLineFragment], minimumY: float32
 ): int
@@ -3076,7 +3067,11 @@ proc drawLineBackgrounds(textView: TextView, context: DrawContext, visible: Rect
     inc index
 
 proc drawSelection(
-    textView: TextView, context: DrawContext, selected: TextRange, visible: Rect
+    textView: TextView,
+    context: DrawContext,
+    selected: TextRange,
+    visible: Rect,
+    drawsSelectionRect: proc(rect: Rect): bool {.closure.} = nil,
 ) =
   ## Paint one selected range where it meets `visible`, highlighted or as a
   ## bar in the margin left of the text that spans its lines.
@@ -3086,7 +3081,8 @@ proc drawSelection(
   case textView.xSelectionDisplay
   of tsdHighlight:
     for selectionRect in rects:
-      if not selectionRect.intersection(visible).isEmpty:
+      if not selectionRect.intersection(visible).isEmpty and
+          (drawsSelectionRect.isNil or drawsSelectionRect(selectionRect)):
         discard context.addRectangle(selectionRect, textView.selectionColor())
   of tsdMarginBar:
     var lines: Rect
@@ -3128,14 +3124,17 @@ proc drawTextViewUnderlay*(textView: TextView, context: DrawContext) =
   for selected in textView.selectedRanges():
     textView.drawSelection(context, selected, textView.bounds)
 
-proc drawTextViewUnderlayInViewport*(
-    textView: TextView, context: DrawContext, verticalBufferScreens = 1.0'f32
+proc drawTextViewUnderlayWithSelectionFilter*(
+    textView: TextView,
+    context: DrawContext,
+    verticalBufferScreens: float32,
+    drawsSelectionRect: proc(rect: Rect): bool {.closure.},
 ) =
   ## Draws find and selection decorations only near the clipped viewport.
   let revision = textView.renderSlotRevision(TextUnderlayRenderSlot)
   if not context.beginRenderSlot(TextUnderlayRenderSlot, revision):
     return
-  let visible = context.visibleRect().verticallyBuffered(verticalBufferScreens)
+  let visible = context.bufferedVisibleRect(verticalBufferScreens)
   textView.updateTextContainer()
   textView.drawLineBackgrounds(context, visible)
   for indicator in textView.xFindIndicators:
@@ -3149,7 +3148,12 @@ proc drawTextViewUnderlayInViewport*(
         if not indicatorRect.intersection(visible).isEmpty:
           discard context.addRectangle(indicatorRect, indicator.color)
   for selected in textView.selectedRanges():
-    textView.drawSelection(context, selected, visible)
+    textView.drawSelection(context, selected, visible, drawsSelectionRect)
+
+proc drawTextViewUnderlayInViewport*(
+    textView: TextView, context: DrawContext, verticalBufferScreens = 1.0'f32
+) =
+  textView.drawTextViewUnderlayWithSelectionFilter(context, verticalBufferScreens, nil)
 
 proc drawTextViewText*(textView: TextView, context: DrawContext) =
   textView.updateTextContainer()
@@ -3229,7 +3233,7 @@ proc drawTextViewTextInViewport*(
     glyphCount =
       if layout.arrangedGlyphs.len > 0: layout.arrangedGlyphs.len else: layout.runes.len
   discard context.beginRenderSlot(TextViewportRenderSlot, viewportRevision)
-  let visible = context.visibleRect().verticallyBuffered(verticalBufferScreens)
+  let visible = context.bufferedVisibleRect(verticalBufferScreens)
   var index = fragments.firstFragmentEndingAfter(visible.minY)
   while index < fragments.len and fragments[index].fragmentRect.minY <= visible.maxY:
     let fragment = fragments[index]

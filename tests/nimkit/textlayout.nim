@@ -4,12 +4,12 @@ import sigils/core
 import sigils/threads
 from figdraw import
   GlyphArrangement, len, sameUtf8Runes, sourceRunes, spanColors, utf8RunesFromText, `[]`
-from thetos/box import `[]`
+from thetos/box import `[]`, box, isEmpty, sameBox
 import merenda/foundation/backrefs
 import merenda/foundation/mainthreadwork
 
 import merenda/nimkit
-import merenda/nimkit/text/textlayoutworkers
+import merenda/nimkit/text/[documentrangegeometry, textlayoutworkers]
 
 const TextLayoutEpsilon = 0.01'f32
 
@@ -677,6 +677,39 @@ suite "nimkit text layout":
         check actual.usedRect == expected.usedRect
         check actual.contentSize == expected.contentSize
 
+  test "worker reflow replaces decoration geometry for the current text width":
+    let
+      source =
+        "A paragraph that is wide enough to wrap in a narrow layout.\n".repeat(40)
+      storage = newTextStorage(source)
+      wide = initTextContainer(initSize(560, 8000), wraps = true)
+      narrow = initTextContainer(initSize(160, 8000), wraps = true)
+      manager = newTextLayoutManager(storage, wide)
+    var ranges: DocumentRangeQueries
+    ranges[drkQuote] = @[
+      DocumentRange(range: initTextRange(0, source.len)),
+      DocumentRange(range: initTextRange(source.len - 30, 25)),
+    ]
+    manager.setDocumentRangeQueries(box(move ranges))
+    manager.usesBackgroundLayout = true
+    manager.requestBackgroundLayout(allowUncachedLayout = true)
+    require manager.waitForBackgroundSnapshot()
+    let previous = manager.documentRangeIndex()
+    require not previous.isEmpty
+    let previousLast = previous[].geometry[drkQuote][1].lineBounds
+
+    manager.textContainer = narrow
+    check manager.documentRangeIndex().sameBox(previous)
+    require manager.waitForBackgroundSnapshot()
+    let current = manager.documentRangeIndex()
+    require not current.isEmpty
+    check not current.sameBox(previous)
+    check manager.snapshotBuildThreadId() != getThreadId()
+    check current[].geometry[drkQuote][1].lineBounds.minY > previousLast.minY
+    check previous[].geometry[drkQuote][1].lineBounds == previousLast
+    let visible = current[].geometry[drkQuote][1].lineBounds
+    check current[].documentRangesInViewport(drkQuote, visible) == @[0, 1]
+
   test "background layout accepts missing storage":
     let manager =
       newTextLayoutManager(nil, initTextContainer(initSize(120, 200), wraps = true))
@@ -1311,10 +1344,17 @@ suite "nimkit text layout":
         storage, initTextContainer(initSize(180.0, 1000.0), wraps = true)
       )
       wide = manager.layoutSnapshot()
+      selection = initTextRange(0, storage.len)
+      wideRects = manager.selectionRects(selection)
+    require wideRects.len > 1
+    var changed = manager.selectionRects(selection)
+    changed[0] = Rect()
+    check manager.selectionRects(selection) == wideRects
 
     manager.textContainer = initTextContainer(initSize(72.0, 1000.0), wraps = true)
     let narrow = manager.layoutSnapshot()
 
+    check manager.selectionRects(selection).len > wideRects.len
     check narrow.lineFragments.len > wide.lineFragments.len
     check narrow.contentSize.height > wide.contentSize.height
     for snapshot in [wide, narrow]:

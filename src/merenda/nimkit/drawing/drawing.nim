@@ -92,6 +92,7 @@ type
     resources*: RenderResourceManifest
     usesBounds*: bool
     usesVisibleRect*: bool
+    verticalBuffer*: float32
 
   DrawContext* = ref object
     xRenders: Renders
@@ -1382,6 +1383,26 @@ proc visibleRect*(context: DrawContext): nimkitTypes.Rect =
   if context.xCapturesSlots and context.xActiveSlot >= 0:
     context.xSlotCaptures[context.xActiveSlot].usesVisibleRect = true
   context.xVisibleRect
+
+proc bufferedVisibleRect*(
+    context: DrawContext, screens = 1.0'f32, maximumPadding = 360.0'f32
+): nimkitTypes.Rect =
+  ## Draw the entire returned region. A retained slot may be reused while
+  ## vertical scrolling stays inside it. Exact visibleRect reads still win.
+  ## Cap both sides in logical points. The renderer visits every buffered
+  ## glyph each frame, even when the viewport clips its pixels.
+  if screens <= 0 or maximumPadding <= 0:
+    return context.visibleRect()
+  context.ensureDefaultRenderSlot()
+  context.xUsesVisibleRect = true
+  result = context.xVisibleRect
+  let padding = min(result.h * screens, maximumPadding)
+  if context.xCapturesSlots and context.xActiveSlot >= 0:
+    let slot = addr context.xSlotCaptures[context.xActiveSlot]
+    if slot[].verticalBuffer == 0 or padding < slot[].verticalBuffer:
+      slot[].verticalBuffer = padding
+  result.y -= padding
+  result.h += 2 * padding
 
 proc drawingDependsOnVisibleRect*(context: DrawContext): bool =
   ## Reports whether the current drawing read its dynamically clipped bounds.

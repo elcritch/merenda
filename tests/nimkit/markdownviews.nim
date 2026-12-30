@@ -10,6 +10,7 @@ from thetos/box import `[]`, unsafeGet
 import pkg/pixie
 
 import merenda/nimkit
+from merenda/nimkit/drawing/renderscenes import viewCaptureGeneration
 import merenda/foundation/mainthreadwork
 import merenda/nimkit/text/doctrees/[htmlparsing, markdowntrees]
 import ../fixtures/nimbindings
@@ -1982,6 +1983,52 @@ echo "fenced"
         inc selectionRectCount
     check selectionRectCount < totalLines div 3
 
+  test "small scrolls reuse buffered lines until cumulative movement leaves the buffer":
+    let
+      view =
+        newMarkdownView("One paragraph.\n\n".repeat(120), frame = rect(0, 0, 360, 180))
+      scroll = view.scrollView()
+    require view.waitForMarkdownParsing()
+    discard view.buildRenderScene()
+    require view.waitForMarkdownLayout()
+    let
+      scene = view.buildRenderScene()
+      document = view.textView().renderViewId()
+      captured = scene.viewCaptureGeneration(document)
+      height = scroll.viewportSize().height
+    for step in 1 .. 3:
+      let y = height * step.float32 / 4
+      scroll.contentOffset = initPoint(0, y)
+      discard view.buildRenderScene()
+      check scroll.contentOffset.y == y
+      check scene.viewCaptureGeneration(document) == captured
+
+    # Compare against the original draw, even when each step is small.
+    scroll.contentOffset = initPoint(0, height * 1.25)
+    discard view.buildRenderScene()
+    check scene.viewCaptureGeneration(document) > captured
+
+  test "tall documents refresh at the edge of the drawn padding":
+    let
+      view =
+        newMarkdownView("One paragraph.\n\n".repeat(240), frame = rect(0, 0, 720, 960))
+      scroll = view.scrollView()
+    require view.waitForMarkdownParsing()
+    discard view.buildRenderScene()
+    require view.waitForMarkdownLayout()
+    let
+      scene = view.buildRenderScene()
+      document = view.textView().renderViewId()
+      captured = scene.viewCaptureGeneration(document)
+    require scroll.viewportSize().height > 720
+    scroll.contentOffset = initPoint(0, 360)
+    discard view.buildRenderScene()
+    check scene.viewCaptureGeneration(document) == captured
+    # The next line must be ready even though we moved less than one screen.
+    scroll.contentOffset = initPoint(0, 361)
+    discard view.buildRenderScene()
+    check scene.viewCaptureGeneration(document) > captured
+
   test "scrolling retains line colors and applies display-only edits":
     let
       view = newMarkdownView(
@@ -2069,6 +2116,30 @@ echo "fenced"
     discard view.buildRenderScene()
     check view.codeBlockScrollViews(includeHidden = true).len == 0
 
+  test "a scroll submits the existing code views before prefetching one strip":
+    let
+      source = ("```text\n" & "wide code ".repeat(20) & "\n```\n\n").repeat(60)
+      view = newMarkdownView(source, frame = rect(0, 0, 320, 640))
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    discard view.buildRenderScene()
+    let
+      initial = view.codeBlockScrollViews()
+      height = view.scrollView().viewportSize().height
+    require initial.len > 0
+    view.scrollView().contentOffset = initPoint(0, height * 0.75'f32)
+    discard view.buildRenderScene()
+    check view.codeBlockScrollViews() == initial
+
+    discard drainMainThreadWork()
+    view.layoutSubtreeIfNeeded()
+    let mounted = view.codeBlockScrollViews()
+    require mounted.len > initial.len
+    for index in initial.len ..< mounted.len:
+      let frame = mounted[index].frame()
+      check frame.minY > view.textView().visibleRect().maxY
+      check frame.minY < height * 2.5'f32
+
   test "offscreen code and table scroll views are created near the viewport":
     let source =
       "introductory paragraph\n\n".repeat(160) & "```text\n" & "wide code ".repeat(80) &
@@ -2083,10 +2154,10 @@ echo "fenced"
     check view.codeBlockScrollViews(includeHidden = true).len == 0
     check view.tableScrollViews().len == 0
 
-    view.scrollView().contentOffset = view.scrollView().maximumContentOffset()
-    discard view.buildRenderScene()
-    discard view.pollMarkdownParsing()
-    view.layoutSubtreeIfNeeded()
+    # A jump must not wait for an earlier speculative batch to drain.
+    let scroll = view.scrollView()
+    scroll.contentOffset = initPoint(0, scroll.viewportSize().height * 0.75'f32)
+    scroll.contentOffset = scroll.maximumContentOffset()
     discard view.buildRenderScene()
 
     check view.codeBlockScrollViews(includeHidden = true).len == 1
@@ -2296,6 +2367,54 @@ Press <kbd>Enter</kbd>.
       check abs(cell(3 * row + 2).maxX - last.maxX) <= 0.5
     # Columns never overlap: the widest name still ends before the next column.
     check cell(6).maxX < cell(7).minX
+
+  test "document selections follow the aligned glyphs of Markdown table cells":
+    let view = newMarkdownView(
+      "Prose before the table.\n\n| Metric name | Numeric result |\n|--|--:|\n" &
+        "| Réponse | 85.4 ms |\n| Another measurement | 103.22 ms |\n\nAfter.",
+      frame = rect(0, 0, 640, 400),
+    )
+    var tint = color(0.13, 0.57, 0.34, 0.45)
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    view.layoutSubtreeIfNeeded()
+    let cells = view.markdownTableGridCellsForTest()
+    require cells.len == 6
+    let textView = view.textView()
+    textView.selectionColor = tint
+
+    proc selectionBands(): seq[Rect] =
+      let list = view.buildRenders()[DefaultDrawLevel]
+      for index, node in list.nodes:
+        if node.kind == nkRectangle and node.fill.kind == flColor and
+            node.fill.color == tint.rgba:
+          result.add list.translatedRenderRect(index)
+
+    let rendered = textView.textStorage().stringValue()
+    let start = rendered.runeIndexOf("85.4")
+    require start >= 0
+    textView.selectedRange = initTextRange(start + 1, 3)
+    check textView.selectedText() == "5.4"
+    let
+      expected = cells[3].selectionRects(initTextRange(1, 3))
+      actual = selectionBands()
+    require expected.len == 1
+    require actual.len == 1
+    let expectedFrame = cells[3].rectToView(expected[0], view)
+    check abs(actual[0].minX - expectedFrame.minX) <= 0.5
+    check abs(actual[0].minY - expectedFrame.minY) <= 0.5
+    check abs(actual[0].maxX - expectedFrame.maxX) <= 0.5
+    check cells[3].selectedRange().length == 0
+    tint = color(0.31, 0.24, 0.87, 0.5)
+    textView.selectionColor = tint
+    check selectionBands() == actual
+
+    textView.selectedRange = initTextRange(0, 5)
+    let prose = selectionBands()
+    require prose.len == 1
+    check prose[0].maxY < actual[0].minY
+    textView.selectedRange = initTextRange(0, 0)
+    check selectionBands().len == 0
 
   test "GFM table Unicode styling and attachments survive cell wrapping":
     let image = newImageResourceFromFile(TestImagePath)
@@ -3243,8 +3362,10 @@ Press <kbd>Enter</kbd>.
           code.replace("\n", "\n> > ") & "\n> > let next = 2\n> > ```\n\n" &
           "- ```nim\n  " & code.replace("\n", "\n  ") & "\n  ```\n\n" & "> " & tableRow &
           "\n> | --- | --- | --- | --- | --- | --- |\n> " & tableRow
-        view = newMarkdownView(source, frame = rect(0, 0, 240, 200))
+        view = newMarkdownView(source, frame = rect(0, 0, 240, 600))
       require view.waitForMarkdownParsing(60_000)
+      require view.waitForMarkdownLayout(60_000)
+      discard buildRenders(view)
       let
         children = view.markdownEmbeddedStoragesForTest()
         parent = view.textStorage().textSnapshot()
@@ -3253,12 +3374,55 @@ Press <kbd>Enter</kbd>.
         check child.textRangeStorageStateForTest(parent).sharesSource
         check child.stringValue().startsWith("let value")
         check child.stringValue().contains(code)
-        check child.attributesFor("let value").foregroundColor ==
+      let scrolls = view.codeBlockScrollViews()
+      require scrolls.len == 3
+      for scroll in scrolls:
+        let storage = TextView(scroll.documentView()).textStorage()
+        check storage.attributesFor("let value").foregroundColor ==
           view.markdownStyle.syntaxTokenColors[stcKeyword]
       require children.tables.len == 1
       check children.tables[0].textRangeStorageStateForTest(parent).sharesSource
       check children.tables[0].stringValue().contains("linked")
       check not children.tables[0].stringValue().contains("│ │")
+
+    test "fitting code copies compact syntax styles only when narrowed":
+      let
+        code = "let value = \"" & repeat("αβxyz", 15) & "\""
+        source = "- item\n\n  > ```nim\n  > " & code & "\n  > ```"
+        view = newMarkdownView(source, frame = rect(0, 0, 1000, 240))
+      require view.waitForMarkdownParsing(60_000)
+      require view.waitForMarkdownLayout(60_000)
+      discard buildRenders(view)
+      check view.codeBlockScrollViews(includeHidden = true).len == 0
+      let fitting = view.markdownEmbeddedStoragesForTest().code
+      require fitting.len == 1
+      check fitting[0].attributeRuns().len == 1
+      let
+        keyword = color(0.13, 0.63, 0.24, 1)
+        stringColor = color(0.25, 0.44, 0.86, 1)
+      var style = view.markdownStyle()
+      style.syntaxTokenColors[stcKeyword] = keyword
+      style.syntaxTokenColors[stcString] = stringColor
+      view.markdownStyle = style
+      require view.waitForMarkdownRendering(60_000)
+      require view.waitForMarkdownLayout(60_000)
+      discard buildRenders(view)
+      check view.codeBlockScrollViews(includeHidden = true).len == 0
+      let rethemed = view.markdownEmbeddedStoragesForTest().code
+      require rethemed.len == 1
+      check rethemed[0].attributeRuns().len == 1
+      check view.textStorage().attributesFor("let value").foregroundColor == keyword
+      check view.textStorage().attributesFor("αβxyz").foregroundColor == stringColor
+
+      view.frame = rect(0, 0, 240, 240)
+      require view.waitForMarkdownLayout(60_000)
+      discard buildRenders(view)
+      let wide = view.codeBlockScrollViews()
+      require wide.len == 1
+      let embedded = TextView(wide[0].documentView()).textStorage()
+      check embedded.stringValue() == code
+      check embedded.attributesFor("let value").foregroundColor == keyword
+      check embedded.attributesFor("αβxyz").foregroundColor == stringColor
 
     test "offscreen embedded layouts release materialization and restore selection":
       let
