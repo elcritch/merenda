@@ -1,0 +1,296 @@
+import std/[times, monotimes, strutils, sequtils]
+import loadline/[sysinfo, traytext, tuiview]
+import merenda/nimkit
+import merenda/nimkit/mainthread
+import sigils/selectors
+import ./monitor/[worker, preferences, processes]
+import ./[charts, processtable]
+
+proc hardware(s: Snapshot, info: SystemInfo, fahrenheit: bool) =
+  var text =
+    info.hostname & "    " & info.os & "    " & info.kernel & "    " & info.arch & "\n" &
+    info.cpuModel & "    " & $info.physicalCores & " physical cores" & "\nUptime " &
+    fmtUptime(s.uptime) & "\nLoad averages " &
+    s.load.mapIt(formatFloat(it, ffDecimal, 2)).join(" / ") & "\n"
+  for group in s.cpu.groups:
+    text.add "\n" & group.name & "    " & fmtPct(group.load)
+    if group.freq.isSome:
+      text.add "    " & fmtFreq(group.freq.get)
+    for i in group.cores:
+      text.add "\n    Core " & $i & "    " & fmtPct(s.cpu.cores[i])
+  for g in s.gpus:
+    text.add "\n\n" & g.name
+    if g.util.isSome:
+      text.add "    " & fmtPct(g.util.get)
+    if g.temp.isSome:
+      text.add "    " & fmtTemp(g.temp.get, fahrenheit)
+    if g.memUsed.isSome:
+      text.add "    " & fmtBytes(g.memUsed.get.float)
+  text.add "\n\nStorage"
+  for d in s.disks:
+    text.add "\n" & d.mount & " (" & d.fs & ")    " & fmtPct(d.usedPct) & "    " &
+      fmtBytes(d.free.float) & " free of " & fmtBytes(d.total.float)
+  if s.drive.isSome:
+    let drive = s.drive.get
+    text.add "\nRead " & fmtRate(drive.readRate) & "    Write " &
+      fmtRate(drive.writeRate)
+  showReport("Hardware", text)
+
+proc runDashboard*(initial: Preferences) =
+  var
+    settings = initial
+    charts: Charts
+    sampler: Worker
+    snapshot: Snapshot
+    paused, waiting: bool
+    prime = true
+    next: MonoTime
+    cancel: proc() {.closure.}
+  let
+    info = readSystemInfo()
+    app = sharedApplication()
+    window = newWindow("Loadline", frame = rect(100, 100, 1160, 810))
+    root = newView()
+    header = newStackView(laHorizontal)
+    heading = newTitleLabel(info.cpuModel & "   ·   " & info.os)
+    devices = newButton("Hardware")
+    interval = newButton("")
+    pause = newButton("Pause")
+    theme = newButton("")
+    unit = newButton("")
+    panel = charts.build()
+    ctrl = newProcessController()
+    toolbar = newStackView(laHorizontal)
+    tree = newButton("Tree")
+    commands = newCheckBox("Command line")
+    ports = newCheckBox("Ports")
+    expand = newButton("Expand")
+    footer = newStackView(laHorizontal)
+    status = newStatusLabel("Sampling…")
+    details = newButton("Details")
+    reveal = newButton("Reveal")
+    polite = newButton("Quit")
+    force = newButton("Force Quit")
+    table = ctrl.table
+
+  window.minSize = initSize(940, 640)
+  for bar in [header, toolbar, footer]:
+    bar.spacing = 10
+    bar.alignment = svaFill
+  header.fillAvailableSpace(heading)
+  header.addArrangedSubview(devices, theme, unit, interval, pause)
+  toolbar.addArrangedSubview(ctrl.count)
+  toolbar.fillAvailableSpace(ctrl.search)
+  toolbar.addArrangedSubview(tree, commands, ports, expand)
+  footer.fillAvailableSpace(status)
+  footer.addArrangedSubview(details, reveal, polite, force)
+  root.addSubviews(autoNames(header, panel, toolbar, table, footer))
+  let panelHeight = panel[atHeight].equalTo(256)
+  panelHeight.activate()
+  activateConstraints:
+    header[atTop] == root[atTop] + 16
+    header[atLeft] == root[atLeft] + 20
+    header[atRight] == root[atRight] - 20
+    header[atHeight] == 30
+    panel[atTop] == header[atBottom] + 16
+    panel[atLeft] == header[atLeft]
+    panel[atRight] == header[atRight]
+    toolbar[atTop] == panel[atBottom] + 14
+    toolbar[atLeft] == header[atLeft]
+    toolbar[atRight] == header[atRight]
+    table[atTop] == toolbar[atBottom] + 14
+    table[atLeft] == header[atLeft]
+    table[atRight] == header[atRight]
+    table[atBottom] == footer[atTop] - 12
+    toolbar[atHeight] == 30
+    footer[atLeft] == header[atLeft]
+    footer[atRight] == header[atRight]
+    footer[atHeight] == 30
+    footer[atBottom] == root[atBottom] - 14
+
+  proc configure(save: bool) =
+    interval.title =
+      (if settings.interval == 500: "0.5 s"
+      else: $(settings.interval div 1000) & " s")
+    theme.title = themeLabels[settings.theme]
+    unit.title = (if settings.fahrenheit: "°F" else: "°C")
+    ctrl.query.commands = settings.commands
+    ctrl.query.ports = settings.ports
+    commands.state = (if settings.commands: bsOn else: bsOff)
+    ports.state = (if settings.ports: bsOn else: bsOff)
+    ctrl.table.columnWithIdentifier("command").hidden = not settings.commands
+    ctrl.table.columnWithIdentifier("ports").hidden = not settings.ports
+    ctrl.refresh()
+    if save:
+      try:
+        settings.save()
+      except IOError, OSError:
+        discard
+          app.runModal(newAlert("Could not save settings", getCurrentExceptionMsg()))
+
+  proc tick() =
+    if waiting:
+      var reply = sampler.poll()
+      if reply.dataAvailable:
+        waiting = false
+        if not paused:
+          if prime:
+            prime = false
+            next = getMonoTime() + initDuration(milliseconds = 300)
+          else:
+            snapshot = move(reply.msg.snapshot)
+            charts.update(snapshot, settings.fahrenheit)
+            ctrl.processes = move(reply.msg.processes)
+            ctrl.refresh()
+            status.text =
+              info.hostname & "    ·    Up " & fmtUptime(snapshot.uptime) & "    ·    " &
+              $snapshot.procVisible & " of " & $snapshot.procCount & " visible"
+    let now = getMonoTime()
+    if not paused and not waiting and now >= next:
+      sampler.request(
+        Request(prime: prime, commands: settings.commands, ports: settings.ports)
+      )
+      waiting = true
+      next = now + initDuration(milliseconds = settings.interval)
+    if waiting or not paused:
+      cancel = scheduleMainThreadTimer(
+        (
+          if waiting: initDuration(milliseconds = 35)
+          else: max(initDuration(), next - now)
+        ),
+        tick,
+      )
+
+  proc bindButton(button: Button, handler: proc() {.closure.}) =
+    button.action = actionSelector("loadline" & button.title.replace(" ", ""))
+    button.target = newActionTarget(
+      button.action,
+      proc(sender: DynamicAgent) =
+        handler(),
+    )
+
+  configure(false)
+  window.setAppearance(initAppearance(initThemeByName(themeNames[settings.theme])))
+  devices.bindButton(
+    proc() =
+      hardware(snapshot, info, settings.fahrenheit)
+  )
+  pause.bindButton(
+    proc() =
+      paused = not paused
+      pause.title = (if paused: "Resume" else: "Pause")
+      if paused:
+        status.text = "Paused"
+      else:
+        if cancel != nil:
+          cancel()
+        prime = true
+        next = getMonoTime()
+        tick()
+  )
+  interval.bindButton(
+    proc() =
+      settings.interval =
+        intervals[(intervals.find(settings.interval) + 1) mod intervals.len]
+      configure(true)
+      if not paused and not waiting:
+        cancel()
+        next = getMonoTime()
+        tick()
+  )
+  theme.bindButton(
+    proc() =
+      settings.theme = (settings.theme + 1) mod themeNames.len
+      window.setAppearance(initAppearance(initThemeByName(themeNames[settings.theme])))
+      configure(true)
+  )
+  unit.bindButton(
+    proc() =
+      settings.fahrenheit = not settings.fahrenheit
+      if snapshot.time > 0:
+        charts.update(snapshot, settings.fahrenheit, append = false)
+      configure(true)
+  )
+  commands.bindButton(
+    proc() =
+      settings.commands = commands.state == bsOn
+      configure(true)
+  )
+  ports.bindButton(
+    proc() =
+      settings.ports = ports.state == bsOn
+      configure(true)
+  )
+  tree.bindButton(
+    proc() =
+      ctrl.query.tree = not ctrl.query.tree
+      tree.title = (if ctrl.query.tree: "List" else: "Tree")
+      ctrl.refresh()
+  )
+  expand.bindButton(
+    proc() =
+      panel.hidden = not panel.hidden
+      panelHeight.constant = (if panel.hidden: 0.0'f32 else: 256.0'f32)
+      expand.title = (if panel.hidden: "Restore" else: "Expand")
+  )
+  proc bindProcess(button: Button) =
+    button.bindButton(
+      proc() =
+        ctrl.act(button.title)
+    )
+
+  for button in [details, reveal, polite, force]:
+    bindProcess(button)
+  let
+    main = newMenu("Main")
+    viewMenu = newMenu("View")
+    processMenu = newMenu("Process")
+    context = newMenu("Process")
+    find = newMenuItem(
+      "Find Process",
+      actionSelector("loadlineFind"),
+      "f",
+      (when defined(macosx): {kmCommand} else: {kmControl}),
+    )
+    findTarget = newActionTarget(
+      find.action,
+      proc(sender: DynamicAgent) =
+        discard window.makeFirstResponder(ctrl.search),
+    )
+  find.target = findTarget
+  discard viewMenu.add(find)
+  proc addAction(menu: Menu, button: Button, title: string, key = "") =
+    let item = newMenuItem(title, button.action, key)
+    item.target = button.target
+    discard menu.add(item)
+
+  viewMenu.addAction(pause, "Pause or Resume", " ")
+  viewMenu.addAction(expand, "Expand or Restore Processes")
+  viewMenu.addAction(tree, "Switch List or Tree")
+  discard viewMenu.addSeparator()
+  viewMenu.addAction(devices, "Hardware")
+  viewMenu.addAction(theme, "Cycle Theme")
+  viewMenu.addAction(unit, "Switch Temperature Unit")
+  viewMenu.addAction(interval, "Cycle Refresh Interval")
+  for button in [details, reveal, polite, force]:
+    processMenu.addAction(button, button.title)
+    context.addAction(button, button.title)
+  ctrl.table.menu = context
+  for menu in [viewMenu, processMenu]:
+    let item = newMenuItem(menu.title)
+    item.submenu = menu
+    discard main.add(item)
+  app.mainMenu = main
+  sampler.start()
+  defer:
+    if cancel != nil:
+      cancel()
+    sampler.stop()
+    app.mainMenu = nil
+    for button in [
+      devices, theme, unit, interval, pause, tree, commands, ports, expand, details,
+      reveal, polite, force,
+    ]:
+      button.target = nil
+  tick()
+  app.runWindow(window, root)

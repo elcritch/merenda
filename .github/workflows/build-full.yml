@@ -99,8 +99,8 @@ jobs:
       run: |
         xvfb-run -a atlas-run tests --backend:c --compiler-output tnimkit.nim
 
-    - name: Compile Tekton against the shared library
-      run: atlas-run tests --compile-only --compiler-output apps/tekton/tekton.nim
+    - name: Compile Tekton and Loadline against the shared library
+      run: atlas-run tests --compile-only --compiler-output apps/tekton/tekton.nim apps/loadline/loadline.nim
 
     - name: Run Tekton tests against the shared library
       run: xvfb-run -a atlas-run tests --compiler-output ttekton.nim tintegrations.nim

@@ -121,6 +121,7 @@
     {"source": "$pkg/merenda/nimkit/tables/tablecells.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/tables/tablecore.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/tables/tabledragging.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/tables/tableinput.nim", "name": "defaultTableViewMouseUp"},
     {"source": "$pkg/merenda/nimkit/tables/tablemodels.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/tables/tablepresentation.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/tables/tablerows.nim", "name": "*"},

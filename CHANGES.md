@@ -7,6 +7,8 @@
   bindings continue to forward catchable exceptions to the caller.
 - Update FigDraw and Siwin so Windows programs load Vulkan when a Vulkan window
   is created.
+- Added Loadline under `apps/loadline`, a native NimKit system monitor with
+  live resource charts, a searchable process table and terminal and metrics modes.
 
 ## 0.40.5
 
