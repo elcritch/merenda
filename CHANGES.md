@@ -10,6 +10,8 @@
   the entire document.
 - Code blocks reuse the document's syntax colors until they first need
   their own horizontal scroller.
+- Scrolling with a large selection reuses its highlight rectangles until
+  the text layout changes.
 - Fix a hang when quitting Fixpoint after an HTML view started the first
   download. Shared-library clients and NimKit now use the same URL loader
   implementation and message queue.

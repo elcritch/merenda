@@ -66,6 +66,8 @@ type
     xFontRefs: seq[FontRef]
     xLayoutRect: Rect
     xSnapshot: TextLayoutSnapshot
+    xCachedSelection: TextRange
+    xCachedSelectionRects: seq[Rect]
     xInvalidatedRanges: seq[TextRange]
     xInvalidatedGlyphRanges: seq[GlyphRange]
     xInvalidatedContainers: seq[TextContainerIndex]
@@ -129,6 +131,7 @@ proc addTextLayoutPayload*(
   if not estimate.claimTextPayloadOwner(tpoLayoutManager, cast[pointer](manager)):
     return
   estimate.addArrangementPayload(manager.xMutableLayout)
+  estimate.addTextPayloadBytes(manager.xCachedSelectionRects.len * sizeof(Rect))
   if not manager.xSharedLayout.isEmpty:
     let identity = cast[pointer](unsafeAddr(manager.xSharedLayout.unsafeGet()))
     if estimate.claimTextPayloadOwner(tpoLayout, identity):
@@ -931,6 +934,7 @@ proc markLayoutInvalid(manager: TextLayoutManager, containerOnly: bool) =
   let hadReusableLayout =
     manager.xCanUseBackgroundLayout or (manager.xHasCachedLayout and manager.xHasLayout)
   inc manager.xBackgroundGeneration
+  manager.xCachedSelectionRects = @[]
   manager.xHasLayout = false
   manager.xCanUseBackgroundLayout = containerOnly and hadReusableLayout
   if not containerOnly:
@@ -1290,6 +1294,7 @@ proc finishLayout(
     else:
       move documentRanges
   manager.xSnapshot = snapshot
+  manager.xCachedSelectionRects = @[]
   manager.xLayoutMatchesStorage = true
   manager.xSnapshotThreadId =
     if snapshotThreadId == 0:
@@ -2261,10 +2266,19 @@ proc defaultSelectionRects(manager: TextLayoutManager, range: TextRange): seq[Re
     return @[]
   manager.updateLayout()
   let clamped = clampTextRange(manager.xLayout.sourceRuneCount(), range)
+  # A viewport change redraws the selection but does not move its glyphs.
+  # Keep one range for the current layout, bounded to 64 KiB of rectangles.
+  const MaxCachedRects = 64 * 1024 div sizeof(Rect)
+  if manager.xHasLayout and manager.xCachedSelectionRects.len > 0 and
+      manager.xCachedSelection == clamped:
+    return manager.xCachedSelectionRects
   for rect in manager.xLayout.selectionRectsFor(clamped.sourceSlice):
     result.add manager.actualRectForVirtualRect(
       rect.toContainerRect(manager.xLayoutRect)
     )
+  if manager.xHasLayout and result.len in 2 .. MaxCachedRects:
+    manager.xCachedSelection = clamped
+    manager.xCachedSelectionRects = result
 
 proc selectionRects*(manager: TextLayoutManager, range: TextRange): seq[Rect] =
   manager.lmSelectionRects(range)

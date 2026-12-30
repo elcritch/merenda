@@ -1344,10 +1344,17 @@ suite "nimkit text layout":
         storage, initTextContainer(initSize(180.0, 1000.0), wraps = true)
       )
       wide = manager.layoutSnapshot()
+      selection = initTextRange(0, storage.len)
+      wideRects = manager.selectionRects(selection)
+    require wideRects.len > 1
+    var changed = manager.selectionRects(selection)
+    changed[0] = Rect()
+    check manager.selectionRects(selection) == wideRects
 
     manager.textContainer = initTextContainer(initSize(72.0, 1000.0), wraps = true)
     let narrow = manager.layoutSnapshot()
 
+    check manager.selectionRects(selection).len > wideRects.len
     check narrow.lineFragments.len > wide.lineFragments.len
     check narrow.contentSize.height > wide.contentSize.height
     for snapshot in [wide, narrow]:
