@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- NimKit segmented controls keep the selected option visible when focus moves away.
 - Update to Sigils 0.45.0 and use Thetos `Box` for background text layout sources.
 - Defects in the NimKit shared library terminate the host process. Its Nim
   bindings continue to forward catchable exceptions to the caller.
