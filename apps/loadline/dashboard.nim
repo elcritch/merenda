@@ -61,7 +61,9 @@ proc runDashboard*(initial: Preferences) =
     pause = newButton("Pause")
     theme = newButton("")
     unit = newButton("")
+    split = newSplitView(laVertical)
     panel = newCharts(info)
+    processes = newView()
     ctrl = newProcessController()
     toolbar = newStackView(laHorizontal)
     tree = newButton("Tree")
@@ -89,25 +91,27 @@ proc runDashboard*(initial: Preferences) =
   toolbar.addArrangedSubview(tree, commands, ports, expand)
   footer.fillAvailableSpace(status)
   footer.addArrangedSubview(details, reveal, polite, force)
-  root.addSubviews(autoNames(header, panel, toolbar, table, footer))
-  let panelHeight = panel[atHeight].equalTo(root[atHeight], multiplier = 0.64)
-  let collapsedHeight = panel[atHeight].equalTo(0)
-  panelHeight.activate()
+  root.addSubviews(autoNames(header, split, footer))
+  processes.addSubviews(autoNames(toolbar, table))
+  split.addPane(panel, minSize = 520, collapsible = true)
+  split.addPane(processes, minSize = 150)
+  split.restoreState(SplitViewState(fractions: @[0.74'f32, 0.26'f32]))
   activateConstraints:
     header[atTop] == root[atTop] + 16
     header[atLeft] == root[atLeft] + 20
     header[atRight] == root[atRight] - 20
     header[atHeight] == 36
-    panel[atTop] == header[atBottom] + 16
-    panel[atLeft] == header[atLeft]
-    panel[atRight] == header[atRight]
-    toolbar[atTop] == panel[atBottom] + 14
-    toolbar[atLeft] == header[atLeft]
-    toolbar[atRight] == header[atRight]
+    split[atTop] == header[atBottom] + 16
+    split[atLeft] == header[atLeft]
+    split[atRight] == header[atRight]
+    split[atBottom] == footer[atTop] - 12
+    toolbar[atTop] == processes[atTop] + 8
+    toolbar[atLeft] == processes[atLeft]
+    toolbar[atRight] == processes[atRight]
     table[atTop] == toolbar[atBottom] + 14
-    table[atLeft] == header[atLeft]
-    table[atRight] == header[atRight]
-    table[atBottom] == footer[atTop] - 12
+    table[atLeft] == processes[atLeft]
+    table[atRight] == processes[atRight]
+    table[atBottom] == processes[atBottom]
     toolbar[atHeight] == 30
     footer[atLeft] == header[atLeft]
     footer[atRight] == header[atRight]
@@ -224,14 +228,9 @@ proc runDashboard*(initial: Preferences) =
     tree.title = (if ctrl.query.tree: "List" else: "Tree")
     ctrl.refresh()
   expand.bindButton() do ():
-    panel.hidden = not panel.hidden
-    if panel.hidden:
-      panelHeight.deactivate()
-      collapsedHeight.activate()
-    else:
-      collapsedHeight.deactivate()
-      panelHeight.activate()
-    expand.title = (if panel.hidden: "Restore" else: "Expand")
+    let expanded = not split.isPaneCollapsed(0)
+    split.setPaneCollapsed(0, expanded)
+    expand.title = (if expanded: "Restore" else: "Expand")
   proc bindProcess(button: Button) =
     button.bindButton() do ():
       ctrl.act(button.title)

@@ -30,6 +30,8 @@ tsysinfo.nim:154 (no average CPU frequency). Keep that reading optional.
 
 Choose a sampling interval in the toolbar. The temperature unit and theme buttons cycle through the options. The first launch uses the light theme.
 Use Hardware for a breakdown of cores, graphics adapters and mounted volumes.
+Drag the divider below the graphs to resize the process list. Expand hides
+the graphs and Restore returns to the previous divider position.
 Click a column heading to sort, or switch to Tree to keep matching processes
 under their parents. Command line and Ports opt into additional OS queries and
 extend the filter. Double-click a process for its details. Quit and Force Quit
