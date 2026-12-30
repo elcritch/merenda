@@ -27,6 +27,7 @@ proc preferences*(): Preferences =
   except CatchableError:
     discard
   result.interval = 1000
+  result.theme = 1
 
 proc save*(settings: Preferences) =
   let path = settingsPath()

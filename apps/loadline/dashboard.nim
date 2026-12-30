@@ -36,10 +36,11 @@ proc hardware(s: Snapshot, info: SystemInfo, fahrenheit: bool) =
       fmtRate(drive.writeRate)
   showReport("Hardware", text)
 
+const LoadlineIcon = staticRead("../../deps/loadline/assets/icon.png")
+
 proc runDashboard*(initial: Preferences) =
   var
     settings = initial
-    charts: Charts
     sampler: Worker
     snapshot: Snapshot
     paused, waiting: bool
@@ -49,16 +50,17 @@ proc runDashboard*(initial: Preferences) =
   let
     info = readSystemInfo()
     app = sharedApplication()
-    window = newWindow("Loadline", frame = rect(100, 100, 1160, 810))
+    window = newWindow("Loadline", frame = rect(100, 100, 1160, 950))
     root = newView()
     header = newStackView(laHorizontal)
-    heading = newTitleLabel(info.cpuModel & "   ·   " & info.os)
+    icon = newImageResourceFromData(LoadlineIcon, name = "loadline")
+    heading = newBrand(icon, info)
+    periods = newSegmentedControl(["0.5s", "1s", "2s", "5s"])
     devices = newButton("Hardware")
-    interval = newButton("")
     pause = newButton("Pause")
     theme = newButton("")
     unit = newButton("")
-    panel = charts.build()
+    panel = newCharts(info)
     ctrl = newProcessController()
     toolbar = newStackView(laHorizontal)
     tree = newButton("Tree")
@@ -73,25 +75,28 @@ proc runDashboard*(initial: Preferences) =
     force = newButton("Force Quit")
     table = ctrl.table
 
-  window.minSize = initSize(940, 640)
+  app.icon = icon
+  periods.cellSize = initSize(56, 32)
+  window.minSize = initSize(980, 820)
   for bar in [header, toolbar, footer]:
     bar.spacing = 10
     bar.alignment = svaFill
   header.fillAvailableSpace(heading)
-  header.addArrangedSubview(devices, theme, unit, interval, pause)
+  header.addArrangedSubview(periods, pause, theme, unit, devices)
   toolbar.addArrangedSubview(ctrl.count)
   toolbar.fillAvailableSpace(ctrl.search)
   toolbar.addArrangedSubview(tree, commands, ports, expand)
   footer.fillAvailableSpace(status)
   footer.addArrangedSubview(details, reveal, polite, force)
   root.addSubviews(autoNames(header, panel, toolbar, table, footer))
-  let panelHeight = panel[atHeight].equalTo(256)
+  let panelHeight = panel[atHeight].equalTo(root[atHeight], multiplier = 0.64)
+  let collapsedHeight = panel[atHeight].equalTo(0)
   panelHeight.activate()
   activateConstraints:
     header[atTop] == root[atTop] + 16
     header[atLeft] == root[atLeft] + 20
     header[atRight] == root[atRight] - 20
-    header[atHeight] == 30
+    header[atHeight] == 36
     panel[atTop] == header[atBottom] + 16
     panel[atLeft] == header[atLeft]
     panel[atRight] == header[atRight]
@@ -109,9 +114,7 @@ proc runDashboard*(initial: Preferences) =
     footer[atBottom] == root[atBottom] - 14
 
   proc configure(save: bool) =
-    interval.title =
-      (if settings.interval == 500: "0.5 s"
-      else: $(settings.interval div 1000) & " s")
+    periods.selectedSegmentIndex = intervals.find(settings.interval)
     theme.title = themeLabels[settings.theme]
     unit.title = (if settings.fahrenheit: "°F" else: "°C")
     ctrl.query.commands = settings.commands
@@ -139,7 +142,7 @@ proc runDashboard*(initial: Preferences) =
             next = getMonoTime() + initDuration(milliseconds = 300)
           else:
             snapshot = move(reply.msg.snapshot)
-            charts.update(snapshot, settings.fahrenheit)
+            panel.update(snapshot, settings.fahrenheit)
             ctrl.processes = move(reply.msg.processes)
             ctrl.refresh()
             status.text =
@@ -188,15 +191,21 @@ proc runDashboard*(initial: Preferences) =
         next = getMonoTime()
         tick()
   )
-  interval.bindButton(
-    proc() =
-      settings.interval =
-        intervals[(intervals.find(settings.interval) + 1) mod intervals.len]
-      configure(true)
-      if not paused and not waiting:
-        cancel()
-        next = getMonoTime()
-        tick()
+  proc changePeriod(index: int) =
+    if index notin 0 .. intervals.high or settings.interval == intervals[index]:
+      return
+    settings.interval = intervals[index]
+    configure(true)
+    if not paused and not waiting:
+      cancel()
+      next = getMonoTime()
+      tick()
+
+  periods.action = actionSelector("loadlinePeriod")
+  periods.target = newActionTarget(
+    periods.action,
+    proc(sender: DynamicAgent) =
+      changePeriod(periods.selectedSegmentIndex),
   )
   theme.bindButton(
     proc() =
@@ -208,7 +217,7 @@ proc runDashboard*(initial: Preferences) =
     proc() =
       settings.fahrenheit = not settings.fahrenheit
       if snapshot.time > 0:
-        charts.update(snapshot, settings.fahrenheit, append = false)
+        panel.update(snapshot, settings.fahrenheit, append = false)
       configure(true)
   )
   commands.bindButton(
@@ -230,7 +239,12 @@ proc runDashboard*(initial: Preferences) =
   expand.bindButton(
     proc() =
       panel.hidden = not panel.hidden
-      panelHeight.constant = (if panel.hidden: 0.0'f32 else: 256.0'f32)
+      if panel.hidden:
+        panelHeight.deactivate()
+        collapsedHeight.activate()
+      else:
+        collapsedHeight.deactivate()
+        panelHeight.activate()
       expand.title = (if panel.hidden: "Restore" else: "Expand")
   )
   proc bindProcess(button: Button) =
@@ -271,7 +285,15 @@ proc runDashboard*(initial: Preferences) =
   viewMenu.addAction(devices, "Hardware")
   viewMenu.addAction(theme, "Cycle Theme")
   viewMenu.addAction(unit, "Switch Temperature Unit")
-  viewMenu.addAction(interval, "Cycle Refresh Interval")
+  let cycle =
+    newMenuItem("Cycle Refresh Interval", actionSelector("loadlineCycleInterval"))
+  let cycleTarget = newActionTarget(
+    cycle.action,
+    proc(sender: DynamicAgent) =
+      changePeriod((intervals.find(settings.interval) + 1) mod intervals.len),
+  )
+  cycle.target = cycleTarget
+  discard viewMenu.add(cycle)
   for button in [details, reveal, polite, force]:
     processMenu.addAction(button, button.title)
     context.addAction(button, button.title)
@@ -286,10 +308,11 @@ proc runDashboard*(initial: Preferences) =
     if cancel != nil:
       cancel()
     sampler.stop()
+    periods.target = nil
     app.mainMenu = nil
     for button in [
-      devices, theme, unit, interval, pause, tree, commands, ports, expand, details,
-      reveal, polite, force,
+      devices, theme, unit, pause, tree, commands, ports, expand, details, reveal,
+      polite, force,
     ]:
       button.target = nil
   tick()

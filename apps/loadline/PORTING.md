@@ -26,7 +26,7 @@ tsysinfo.nim:154 (no average CPU frequency). Keep that reading optional.
 
 ## Using the dashboard
 
-The interval, temperature unit and theme buttons cycle through the options.
+Choose a sampling interval in the toolbar. The temperature unit and theme buttons cycle through the options. The first launch uses the light theme.
 Use Hardware for a breakdown of cores, graphics adapters and mounted volumes.
 Click a column heading to sort, or switch to Tree to keep matching processes
 under their parents. Command line and Ports opt into additional OS queries and
@@ -40,7 +40,7 @@ The metrics server defaults to loopback. Use `--help` for the remaining flags.
 
 - NimKit owns the window and menus. Settings live in the Merenda folder under
   the Nim configuration directory, separate from the upstream app.
-- The dashboard keeps 90 samples. It charts the first GPU and shows all GPUs
+- The dashboard charts the last 60 seconds with [NimKit plots](../../docs/plots.md). It charts the first GPU and shows all GPUs
   in Hardware. Process details open as a snapshot in a scrollable window.
 - The webview-specific tray and background mode, web inspector and TypeScript
   bridge are omitted. Closing the last window exits the application.
