@@ -56,6 +56,7 @@ type
     resources*: RenderResourceManifest
     usesBounds*: bool
     usesVisibleRect*: bool
+    verticalBuffer*: float32
 
   RenderViewFrame* = object
     ## One visible view's changed placement and optional drawing contribution.
@@ -84,12 +85,14 @@ type
     resources: RenderResourceManifest
     usesBounds: bool
     usesVisibleRect: bool
+    verticalBuffer: float32
     handle: RenderFragmentHandle
     escapedHandle: RenderFragmentHandle
     extraHandles: Table[ZLevel, RenderFragmentHandle]
     changeGeneration: uint64
 
   ViewRenderEntry = object
+    capturedVisibleRect: Rect
     cacheKey: RenderViewCacheKey
     placement: Fig
     shell: Fig
@@ -117,6 +120,7 @@ type
     revision*: uint64
     usesBounds*: bool
     usesVisibleRect*: bool
+    verticalBuffer*: float32
 
   RetiredRenderResources = object
     releaseGeneration: uint64
@@ -295,6 +299,7 @@ proc viewSlotCacheStates*(
       revision: slot[].revision,
       usesBounds: slot[].usesBounds,
       usesVisibleRect: slot[].usesVisibleRect,
+      verticalBuffer: slot[].verticalBuffer,
     )
 
 func geometryChanged(
@@ -310,11 +315,16 @@ proc forcedGeometrySlots*(
   if scene.isNil or not scene.perViewMode or viewId notin scene.viewEntries:
     return
   let entry = addr scene.viewEntries[viewId]
+  # Even a partial redraw enumerates all line slots. Refresh buffered slots
+  # together so their coverage stays anchored to the same captured viewport.
   if entry[].cacheKey.bounds == cacheKey.bounds and
-      entry[].cacheKey.visibleRect == cacheKey.visibleRect:
+      entry[].capturedVisibleRect == cacheKey.visibleRect:
     return
   for slotId in entry[].slotOrder:
-    if entry[].slots[slotId].geometryChanged(entry[].cacheKey, cacheKey):
+    let slot = addr entry[].slots[slotId]
+    if slot[].geometryChanged(entry[].cacheKey, cacheKey) or (
+      slot[].verticalBuffer > 0 and entry[].capturedVisibleRect != cacheKey.visibleRect
+    ):
       result.add slotId
 
 proc needsViewCapture*(
@@ -329,8 +339,16 @@ proc needsViewCapture*(
   if entry[].cacheKey.bounds != cacheKey.bounds or
       entry[].cacheKey.visibleRect != cacheKey.visibleRect:
     for slotId in entry[].slotOrder:
-      if entry[].slots[slotId].geometryChanged(entry[].cacheKey, cacheKey):
+      let slot = addr entry[].slots[slotId]
+      if slot[].geometryChanged(entry[].cacheKey, cacheKey):
         return true
+      if slot[].verticalBuffer > 0:
+        # The placement key advances on every scroll, the buffer only on draw.
+        let previous = entry[].capturedVisibleRect
+        if previous.size != cacheKey.visibleRect.size or
+            previous.x != cacheKey.visibleRect.x or
+            abs(previous.y - cacheKey.visibleRect.y) > slot[].verticalBuffer:
+          return true
 
 proc needsViewPlacementUpdate*(
     scene: RenderScene, viewId: RenderViewId, cacheKey: RenderViewCacheKey
@@ -613,7 +631,10 @@ proc moveViewEntry(
   entry.externalParent = parent
 
 proc reconcileOrders(
-    scene: RenderScene, frames: openArray[RenderViewFrame], levels: openArray[ZLevel]
+    scene: RenderScene,
+    frames: openArray[RenderViewFrame],
+    levels: openArray[ZLevel],
+    placementsChanged: bool,
 ) =
   var
     viewLevels = initTable[RenderViewId, ZLevel]()
@@ -624,6 +645,10 @@ proc reconcileOrders(
     rootOrders[level] = @[]
   for frame in frames:
     viewLevels[frame.viewId] = frame.cacheKey.level
+    # When scrolling replaces just the buffered line slots, other views
+    # keep both their slot order and their child placement order.
+    if not placementsChanged and not frame.captured:
+      continue
     childOrders[frame.viewId] = @[]
     let entry = addr scene.viewEntries[frame.viewId]
     for slotId in entry[].slotOrder:
@@ -636,7 +661,7 @@ proc reconcileOrders(
       parent = frame.externalParent(viewLevels)
     if parent.uint64 == 0:
       rootOrders[frame.cacheKey.level].add entry[].placementHandle
-    else:
+    elif parent in childOrders:
       childOrders[parent].add entry[].placementHandle
     for slotId in entry[].slotOrder:
       let slot = addr entry[].slots[slotId]
@@ -644,6 +669,8 @@ proc reconcileOrders(
         rootOrders[extra.level].add slot[].extraHandles[extra.level]
 
   for frame in frames:
+    if frame.viewId notin childOrders:
+      continue
     let entry = addr scene.viewEntries[frame.viewId]
     var escapedOrder: seq[RenderFragmentHandle]
     for slotId in entry[].slotOrder:
@@ -766,6 +793,7 @@ proc reconcile*(
           if not slot.captured:
             raise newException(ValueError, "a new render view needs every slot capture")
 
+      entry[].capturedVisibleRect = frame.cacheKey.visibleRect
       entry[].cacheKey = frame.cacheKey
       entry[].placement = move frame.placement
       entry[].shell = move frame.shell
@@ -786,6 +814,7 @@ proc reconcile*(
           cachedSlot[].resources = move slot.resources
           cachedSlot[].usesBounds = slot.usesBounds
           cachedSlot[].usesVisibleRect = slot.usesVisibleRect
+          cachedSlot[].verticalBuffer = slot.verticalBuffer
       entry[].refreshPlacementNodes(frame.cacheKey)
       entry[].captureGeneration.advance()
       capturedViews.add frame.viewId
@@ -878,7 +907,7 @@ proc reconcile*(
       scene.viewEntries.del(viewId)
 
   if rebuild or topologyChanged:
-    scene.reconcileOrders(frames, levels)
+    scene.reconcileOrders(frames, levels, rebuild or placementOrderChanged)
   if not scene.perViewMode or capturedViews.len > 0 or removed.len > 0:
     let resources = scene.mergeEntryResources(frames)
     if not scene.liveResources.isNil:
@@ -933,6 +962,7 @@ proc transferFrame(
         captured: slotCaptured,
         usesBounds: slot.usesBounds,
         usesVisibleRect: slot.usesVisibleRect,
+        verticalBuffer: slot.verticalBuffer,
       )
       if slotCaptured:
         frameSlot.contents = slot.contents.copyRenderList()

@@ -1154,6 +1154,21 @@ suite "nimkit views":
     view.setNeedsUpdateConstraints(false)
     check view.needsUpdateConstraints
 
+  test "nested clips respect fractional scroll offsets and reversed vertical axes":
+    let
+      root = newView(frame = rect(40, 20, 100, 80))
+      viewport = newView(frame = rect(15, 20, 100, 90))
+      document = newView(frame = rect(0, 0, 150, 300))
+    root.addSubview(viewport)
+    viewport.addSubview(document)
+    root.clipsToBounds = true
+    viewport.clipsToBounds = true
+    viewport.bounds = rect(4, 12.5, 100, 90)
+    viewport.flipped = false
+    check document.visibleRect == rect(4, 42.5, 85, 60)
+    document.flipped = false
+    check document.visibleRect == rect(4, 197.5, 85, 60)
+
   test "setNeedsDisplayInRect clips and unions dirty rects":
     let view = newView(frame = rect(0, 0, 100, 80))
     view.needsDisplay = false

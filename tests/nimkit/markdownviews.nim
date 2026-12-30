@@ -10,6 +10,7 @@ from thetos/box import `[]`, unsafeGet
 import pkg/pixie
 
 import merenda/nimkit
+from merenda/nimkit/drawing/renderscenes import viewCaptureGeneration
 import merenda/foundation/mainthreadwork
 import merenda/nimkit/text/doctrees/[htmlparsing, markdowntrees]
 import ../fixtures/nimbindings
@@ -1981,6 +1982,31 @@ echo "fenced"
           node.fill.color == view.selectionColor().rgba:
         inc selectionRectCount
     check selectionRectCount < totalLines div 3
+
+  test "small scrolls reuse buffered lines until cumulative movement leaves the buffer":
+    let
+      view =
+        newMarkdownView("One paragraph.\n\n".repeat(120), frame = rect(0, 0, 360, 180))
+      scroll = view.scrollView()
+    require view.waitForMarkdownParsing()
+    discard view.buildRenderScene()
+    require view.waitForMarkdownLayout()
+    let
+      scene = view.buildRenderScene()
+      document = view.textView().renderViewId()
+      captured = scene.viewCaptureGeneration(document)
+      height = scroll.viewportSize().height
+    for step in 1 .. 3:
+      let y = height * step.float32 / 4
+      scroll.contentOffset = initPoint(0, y)
+      discard view.buildRenderScene()
+      check scroll.contentOffset.y == y
+      check scene.viewCaptureGeneration(document) == captured
+
+    # Compare against the original draw, even when each step is small.
+    scroll.contentOffset = initPoint(0, height * 1.25)
+    discard view.buildRenderScene()
+    check scene.viewCaptureGeneration(document) > captured
 
   test "scrolling retains line colors and applies display-only edits":
     let

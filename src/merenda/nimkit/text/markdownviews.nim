@@ -4021,8 +4021,8 @@ proc markdownViewportGeometryDidChange(textView: MarkdownTextView) {.slot.} =
   )
 
 proc markdownClipGeometryDidChange(view: MarkdownView) {.slot.} =
-  if view.xDefersMedia:
-    MarkdownTextView(view.textView()).markdownViewportGeometryDidChange()
+  # Embedded views may need mounting before the buffered text redraws.
+  MarkdownTextView(view.textView()).markdownViewportGeometryDidChange()
 
 protocol MarkdownTextViewLayout of ViewLayoutProtocol:
   method layoutSubviews(textView: MarkdownTextView) =
@@ -4058,7 +4058,7 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
       if not manager.hasLayoutForCurrentStorage():
         return
       let
-        bufferedVisible = context.visibleRect().verticallyBuffered()
+        bufferedVisible = context.bufferedVisibleRect()
         snapshot = manager.layoutSnapshot()
         style = textView.codeBlockStyle
       textView.markdownViewportGeometryDidChange()

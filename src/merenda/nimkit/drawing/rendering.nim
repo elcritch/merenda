@@ -283,6 +283,7 @@ proc captureViewFrame(
       resources: move capture.resources,
       usesBounds: capture.usesBounds,
       usesVisibleRect: capture.usesVisibleRect,
+      verticalBuffer: capture.verticalBuffer,
     )
     if capture.captured:
       var ownLayer = move capture.renders.layers[cacheKey.level]

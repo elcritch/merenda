@@ -3036,15 +3036,6 @@ proc drawGlyphLine(
     line.contentHash = cast[Hash](revision)
     discard context.addText(textRect, move line)
 
-func verticallyBuffered(source: Rect, screens: float32): Rect =
-  let padding = source.size.height * max(screens, 0.0'f32)
-  result = rect(
-    source.origin.x,
-    source.origin.y - padding,
-    source.size.width,
-    source.size.height + padding * 2.0'f32,
-  )
-
 func firstFragmentEndingAfter(
   fragments: openArray[TextLineFragment], minimumY: float32
 ): int
@@ -3135,7 +3126,7 @@ proc drawTextViewUnderlayInViewport*(
   let revision = textView.renderSlotRevision(TextUnderlayRenderSlot)
   if not context.beginRenderSlot(TextUnderlayRenderSlot, revision):
     return
-  let visible = context.visibleRect().verticallyBuffered(verticalBufferScreens)
+  let visible = context.bufferedVisibleRect(verticalBufferScreens)
   textView.updateTextContainer()
   textView.drawLineBackgrounds(context, visible)
   for indicator in textView.xFindIndicators:
@@ -3229,7 +3220,7 @@ proc drawTextViewTextInViewport*(
     glyphCount =
       if layout.arrangedGlyphs.len > 0: layout.arrangedGlyphs.len else: layout.runes.len
   discard context.beginRenderSlot(TextViewportRenderSlot, viewportRevision)
-  let visible = context.visibleRect().verticallyBuffered(verticalBufferScreens)
+  let visible = context.bufferedVisibleRect(verticalBufferScreens)
   var index = fragments.firstFragmentEndingAfter(visible.minY)
   while index < fragments.len and fragments[index].fragmentRect.minY <= visible.maxY:
     let fragment = fragments[index]

@@ -381,14 +381,7 @@ protocol ViewProtocol {.setterStyle: nim.} from View:
   method visibleRect*(self: View): Rect =
     if self.isHiddenOrHasHiddenAncestor():
       return
-    result = self.xBounds
-    var ancestor = self.superviewBacklink()
-    while not ancestor.isNil:
-      if ancestor.xClipsToBounds:
-        result = result.intersection(self.rectFromView(ancestor.xBounds, ancestor))
-        if result.isEmpty:
-          return
-      ancestor = ancestor.superviewBacklink()
+    self.clippedBounds()
 
   method superview*(self: View): View =
     self.superviewBacklink()
