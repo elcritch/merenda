@@ -2,6 +2,8 @@
 
 ## 0.40.6
 
+- NimKit opens menus with submenus inside the app window by default so the
+  parent popup does not clip the submenu.
 - NimKit tables keep the first row visible when a theme changes the header height.
 - NimKit segmented controls keep the selected option visible when focus moves away.
 - Update to Sigils 0.45.0 and use Thetos `Box` for background text layout sources.

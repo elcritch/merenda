@@ -1295,29 +1295,19 @@ proc cascadeSuperview(button: PopupMenuButton): View =
     return owner.contentView()
   button.superview()
 
-proc popupAppearance(button: PopupMenuButton): Appearance =
-  ## The appearance the open popup draws with, which its host supplies.
-  let
-    owner = button.ownerWindow()
-    parent =
-      if button.xParentPopup.isNil:
-        button.superview()
-      else:
-        button.cascadeSuperview()
-    windowPopup =
-      not owner.isNil and button.xParentPopup.isNil and
-      owner.resolvedPopupPresentation(button.xPopupPresentation) == ppWindow and
-      owner.supportsNativePopupWindows()
-  if windowPopup:
-    owner.effectiveAppearance()
-  elif not parent.isNil:
-    parent.effectiveAppearance()
-  else:
-    button.effectiveAppearance()
-
-proc popupSize(button: PopupMenuButton): Size =
-  result = button.popupList().popupListContentSize(button.popupAppearance())
-  result.width = max(result.width, button.bounds.size.width)
+proc popupAppearance(
+    button: PopupMenuButton, presentation: PopupPresentation
+): Appearance =
+  if presentation == ppWindow:
+    return button.ownerWindow().effectiveAppearance()
+  let parent =
+    if button.xParentPopup.isNil:
+      button.superview()
+    else:
+      button.cascadeSuperview()
+  if not parent.isNil:
+    return parent.effectiveAppearance()
+  button.effectiveAppearance()
 
 proc menuItem(button: PopupMenuButton, index: int): MenuItem =
   if button.xMenu.isNil or index < 0 or index >= button.xMenu.len:
@@ -1482,7 +1472,7 @@ protocol MenuPopupListDataSource of PopupListDataSource:
     if button.xItemHeightSet:
       return button.itemHeight()
     # Menu rows are drawn without the button's id and classes.
-    button.popupAppearance().resolveLength(
+    popupList.effectiveAppearance().resolveLength(
       controlStyle(srComboBoxItem), StyleRowHeight, button.itemHeight()
     )
 
@@ -1655,11 +1645,14 @@ proc `controlScrollRows=`*(button: PopupMenuButton, rows: Positive) =
 proc resolvedPopupPresentation(button: PopupMenuButton): PopupPresentation =
   if not button.xParentPopup.isNil:
     return ppInline
-  let owner = button.ownerWindow()
-  owner.resolvedPopupPresentation(button.xPopupPresentation)
-
-proc shouldUseWindowPopup(button: PopupMenuButton): bool =
-  button.resolvedPopupPresentation() == ppWindow
+  # Children draw inside the root host. A window sized for the root list
+  # alone would clip them. Check after menu delegates have populated the list.
+  if button.xPopupPresentation == ppAutomatic:
+    for item in button.xMenu.items():
+      if not item.hidden() and
+          (not item.submenu().isNil or not item.optionSubmenu().isNil):
+        return ppInline
+  button.ownerWindow().resolvedPopupPresentation(button.xPopupPresentation)
 
 proc popupPlaceAbove(button: PopupMenuButton, height: float32): bool =
   let owner = button.ownerWindow()
@@ -1700,15 +1693,20 @@ proc openPopupHost(button: PopupMenuButton): bool =
     return false
   # The root popup is hosted above clipped ancestors, but retains the appearance
   # of the view that contains its button.
-  button.popupList().appearance = button.popupAppearance()
-  let size = button.popupSize()
+  let
+    presentation = button.resolvedPopupPresentation()
+    appearance = button.popupAppearance(presentation)
+    list = button.popupList()
+  list.appearance = appearance
+  var size = list.popupListContentSize(appearance)
+  size.width = max(size.width, button.bounds.size.width)
   let host = newPopupHost(
     owner,
     button,
-    button.popupList(),
+    list,
     size,
     title = button.title & " Menu",
-    presentation = button.xPopupPresentation,
+    presentation = presentation,
     restoreResponder =
       if button.xUsesCustomRestoreResponder:
         button.xRestoreResponder
@@ -1727,7 +1725,7 @@ proc openPopupHost(button: PopupMenuButton): bool =
       button.dismissPopupFromHost(host, reason),
     restoreCurrentResponderIfNil = not button.xUsesCustomRestoreResponder,
     managesTransientSession = button.xParentPopup.isNil,
-    focusContent = button.shouldUseWindowPopup(),
+    focusContent = presentation == ppWindow,
     onKeyDown = proc(event: KeyEvent): bool =
       button.handlePopupKeyDown(event),
   )

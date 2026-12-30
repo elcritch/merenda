@@ -24,6 +24,14 @@ protocol NativeWindowDelegateSpyHooks of WindowDelegateProtocol:
     discard window
     delegate.events.add("didClose")
 
+type RecentMenuDelegate = ref object of Responder
+  item: MenuItem
+  recent: Menu
+
+protocol RecentMenuDelegateHooks of MenuDelegateProtocol:
+  method menuWillOpen(delegate: RecentMenuDelegate, menu: DynamicAgent) =
+    delegate.item.submenu = delegate.recent
+
 suite "NimKit native window lifecycle":
   test "global Merenda config controls automatic popup presentation":
     let
@@ -58,6 +66,47 @@ suite "NimKit native window lifecycle":
     check window.effectivePopupPresentation() == ppWindow
     window.setPopupPresentation(ppInline)
     check window.effectivePopupPresentation() == ppInline
+
+  test "automatic menus keep dynamically added submenus inside the owner window":
+    let
+      window = newWindow("Menu cascade", frame = rect(80, 80, 500, 300))
+      root = newView(frame = rect(0, 0, 500, 300))
+      menu = newMenu("File")
+      item = newMenuItem("Recent")
+      delegate = RecentMenuDelegate(item: item)
+      button = newPullDownButton("File", menu, rect(360, 10, 100, 24))
+    defer:
+      window.close()
+    initResponder(delegate)
+    discard delegate.withProtocol(RecentMenuDelegateHooks)
+    menu.delegate = delegate
+    discard menu.add(item)
+    root.addSubview(button)
+    window.setContentView(root)
+    window.setPopupPresentation(ppWindow)
+    window.makeKeyAndOrderFront()
+    window.ensureNativeWindow()
+    require window.supportsNativePopupWindows()
+
+    button.openPopup()
+    require not window.transientWindow().isNil
+    button.closePopup()
+
+    delegate.recent = newMenu("Recent")
+    discard delegate.recent.add(newMenuItem("Example project"))
+    button.openPopup()
+    require window.transientWindow().isNil
+    require root.subviews()[^1] of PopupListView
+    let parent = PopupListView(root.subviews()[^1])
+    require window.dispatchKeyDown(kitEvents.KeyEvent(key: keyArrowRight))
+    require parent.subviews().len > 0
+    require parent.subviews()[^1] of PopupListView
+    let
+      child = PopupListView(parent.subviews()[^1])
+      bounds = child.rectToView(child.bounds(), root)
+    check bounds.minX >= root.bounds().minX
+    check bounds.maxX <= parent.frame().minX + 2
+    button.closePopup()
 
   test "native popup submenu cascades are not clamped to the root popup":
     let
