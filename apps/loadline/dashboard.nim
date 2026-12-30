@@ -139,7 +139,6 @@ proc runDashboard*(initial: Preferences) =
     periods.selectedSegmentIndex = intervals.find(settings.interval)
     animate.title = (if settings.animate: "Animate" else: "Static")
     panel.animate = settings.animate
-    theme.title = themeLabels[settings.theme]
     unit.title = (if settings.fahrenheit: "°F" else: "°C")
     ctrl.query.commands = settings.commands
     ctrl.query.ports = settings.ports
@@ -203,6 +202,16 @@ proc runDashboard*(initial: Preferences) =
 
   proc applyTheme() =
     let name = themeNames[settings.theme]
+    theme.title = themeLabels[settings.theme]
+    case name
+    of "macos":
+      theme.icon = sunIcon()
+    of "macos-dark":
+      theme.icon = moonIcon()
+    else:
+      theme.icon = default(typeof(sunIcon()))
+    theme.accessibilityLabel = "Theme: " & theme.title
+    theme.toolTip = "Switch to " & themeLabels[(settings.theme + 1) mod themeLabels.len]
     app.merendaSettingsThemeIdentifier = name
     app.setAppearance(initAppearance(initThemeByName(name)))
 
