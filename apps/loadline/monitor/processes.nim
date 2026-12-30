@@ -1,11 +1,15 @@
-import std/[algorithm, sets, strutils, tables]
+import std/[algorithm, math, sets, strutils, tables]
 import loadline/[sysinfo, traytext]
 
 type
+  Rates = object
+    cpu, disk: float
+
   Process* = object
     stats*: ProcSnapshot
     command*, ports*: string
     depth*: int
+    average: Option[Rates]
 
   Query* = object
     filter*, column*: string
@@ -17,6 +21,35 @@ func diskRate(p: ProcSnapshot): float =
   else:
     p.diskRead.get + p.diskWrite.get(0.0)
 
+func rates(p: Process): Rates =
+  if p.average.isSome:
+    return p.average.get
+  Rates(cpu: p.stats.cpu, disk: p.stats.diskRate)
+
+proc clearSmoothing*(rows: var seq[Process]) =
+  for row in rows.mitems:
+    row.average = none(Rates)
+
+proc smoothRates*(rows: var seq[Process], previous: seq[Process], elapsedMs: float) =
+  ## One second half-life regardless of sampling interval. Match only the
+  ## adjacent batch so exited processes leave no history behind.
+  if elapsedMs <= 0 or previous.len == 0:
+    return
+  let weight = pow(0.5, elapsedMs / 1000)
+  var byPid = initTable[int, int](previous.len)
+  for i, row in previous:
+    byPid[row.stats.pid] = i
+  for row in rows.mitems:
+    let i = byPid.getOrDefault(row.stats.pid, -1)
+    if i < 0 or previous[i].stats.name != row.stats.name:
+      continue
+    let old = previous[i].rates
+    var value = row.rates
+    value.cpu += weight * (old.cpu - value.cpu)
+    if value.disk >= 0 and old.disk >= 0:
+      value.disk += weight * (old.disk - value.disk)
+    row.average = some(value)
+
 func cell*(p: Process, column: string): string =
   let s = p.stats
   case column
@@ -25,11 +58,11 @@ func cell*(p: Process, column: string): string =
   of "pid":
     $s.pid
   of "cpu":
-    formatFloat(s.cpu, ffDecimal, 1) & "%"
+    formatFloat(p.rates.cpu, ffDecimal, 1) & "%"
   of "mem":
     fmtBytes(s.mem.float)
   of "disk":
-    (if s.diskRead.isSome: fmtRate(s.diskRate) else: "—")
+    (if s.diskRead.isSome: fmtRate(p.rates.disk) else: "—")
   of "ports":
     p.ports
   of "command":
@@ -49,13 +82,13 @@ func compare(a, b: Process, q: Query): int =
     of "mem":
       cmp(x.mem, y.mem)
     of "disk":
-      cmp(x.diskRate, y.diskRate)
+      cmp(a.rates.disk, b.rates.disk)
     of "command":
       cmpIgnoreCase(a.command, b.command)
     of "ports":
       cmp(a.ports, b.ports)
     else:
-      cmp(x.cpu, y.cpu)
+      cmp(a.rates.cpu, b.rates.cpu)
   if result == 0:
     result = cmp(x.pid, y.pid)
   if not q.ascending:

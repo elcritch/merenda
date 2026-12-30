@@ -68,6 +68,7 @@ proc runDashboard*(initial: Preferences) =
     toolbar = newStackView(laHorizontal)
     tree = newButton("Tree")
     commands = newCheckBox("Command line")
+    smoothed = newCheckBox("Smoothed")
     ports = newCheckBox("Ports")
     expand = newButton("Expand")
     footer = newStackView(laHorizontal)
@@ -88,7 +89,7 @@ proc runDashboard*(initial: Preferences) =
   header.addArrangedSubview(periods, pause, theme, unit, devices)
   toolbar.addArrangedSubview(ctrl.count)
   toolbar.fillAvailableSpace(ctrl.search)
-  toolbar.addArrangedSubview(tree, commands, ports, expand)
+  toolbar.addArrangedSubview(tree, smoothed, commands, ports, expand)
   footer.fillAvailableSpace(status)
   footer.addArrangedSubview(details, reveal, polite, force)
   root.addSubviews(autoNames(header, split, footer))
@@ -125,6 +126,7 @@ proc runDashboard*(initial: Preferences) =
     ctrl.query.commands = settings.commands
     ctrl.query.ports = settings.ports
     commands.state = (if settings.commands: bsOn else: bsOff)
+    smoothed.state = (if settings.smoothed: bsOn else: bsOff)
     ports.state = (if settings.ports: bsOn else: bsOff)
     ctrl.table.columnWithIdentifier("command").hidden = not settings.commands
     ctrl.table.columnWithIdentifier("ports").hidden = not settings.ports
@@ -146,6 +148,10 @@ proc runDashboard*(initial: Preferences) =
             prime = false
             next = getMonoTime() + initDuration(milliseconds = 300)
           else:
+            if settings.smoothed:
+              reply.msg.processes.smoothRates(
+                ctrl.processes, reply.msg.snapshot.time - snapshot.time
+              )
             snapshot = move(reply.msg.snapshot)
             panel.update(snapshot, settings.fahrenheit)
             ctrl.processes = move(reply.msg.processes)
@@ -220,6 +226,11 @@ proc runDashboard*(initial: Preferences) =
   commands.bindButton() do ():
     settings.commands = commands.state == bsOn
     configure(true)
+  smoothed.bindButton() do ():
+    settings.smoothed = smoothed.state == bsOn
+    if not settings.smoothed:
+      ctrl.processes.clearSmoothing()
+    configure(true)
   ports.bindButton() do ():
     settings.ports = ports.state == bsOn
     configure(true)
@@ -293,8 +304,8 @@ proc runDashboard*(initial: Preferences) =
     periods.target = nil
     app.mainMenu = nil
     for button in [
-      devices, theme, unit, pause, tree, commands, ports, expand, details, reveal,
-      polite, force,
+      devices, theme, unit, pause, tree, smoothed, commands, ports, expand, details,
+      reveal, polite, force,
     ]:
       button.target = nil
   tick()

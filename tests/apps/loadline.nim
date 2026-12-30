@@ -22,3 +22,36 @@ suite "Loadline process table":
     check sorted[0].stats.pid == 8
     check sorted[1].stats.pid == 123
     check sorted[2].stats.pid == 23
+
+  test "smoothing follows identity across reordered rows and sorts by displayed rates":
+    let old = @[
+      Process(stats: ProcSnapshot(pid: 1, name: "a", cpu: 100, diskRead: some(2048.0))),
+      Process(stats: ProcSnapshot(pid: 2, name: "b", cpu: 10)),
+    ]
+    var fresh = @[
+      Process(stats: ProcSnapshot(pid: 2, name: "b", cpu: 30, diskRead: some(512.0))),
+      Process(stats: ProcSnapshot(pid: 1, name: "a", diskRead: some(0.0))),
+    ]
+    fresh.smoothRates(old, 1000)
+    check fresh[1].cell("cpu") == "50.0%"
+    check fresh[1].stats.cpu == 0
+    check fresh[0].cell("disk") == "512 B/s"
+    for column in ["cpu", "disk"]:
+      check fresh.visibleRows(Query(column: column))[0].stats.pid == 1
+    fresh.clearSmoothing()
+    for column in ["cpu", "disk"]:
+      check fresh.visibleRows(Query(column: column))[0].stats.pid == 2
+
+  test "two half-second readings decay once and missing rates stay unknown":
+    let old = @[
+      Process(stats: ProcSnapshot(pid: 1, name: "a", cpu: 120, diskRead: some(100.0)))
+    ]
+    var middle = @[Process(stats: ProcSnapshot(pid: 1, name: "a"))]
+    var last = middle
+    middle.smoothRates(old, 500)
+    last.smoothRates(middle, 500)
+    check last[0].cell("cpu") == "60.0%"
+    check last[0].cell("disk") == "—"
+    var reused = @[Process(stats: ProcSnapshot(pid: 1, name: "new", cpu: 5))]
+    reused.smoothRates(last, 100)
+    check reused[0].cell("cpu") == "5.0%"

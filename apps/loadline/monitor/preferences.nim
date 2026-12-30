@@ -9,7 +9,7 @@ const
 
 type Preferences* = object
   interval*, theme*: int
-  fahrenheit*, commands*, ports*: bool
+  fahrenheit*, commands*, ports*, smoothed*: bool
 
 proc settingsPath(): string =
   let base =
@@ -21,7 +21,8 @@ proc preferences*(): Preferences =
   try:
     var saved: Preferences
     withSettingsRights:
-      saved = parseFile(settingsPath()).jsonTo(Preferences)
+      saved =
+        parseFile(settingsPath()).jsonTo(Preferences, Joptions(allowMissingKeys: true))
     if saved.interval in intervals and saved.theme in 0 .. themeNames.high:
       return saved
   except CatchableError:
