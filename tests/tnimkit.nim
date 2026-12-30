@@ -2,6 +2,7 @@
 import support/backgroundwindows
 import std/exitprocs
 import merenda/nimkit
+import nimkit/plots
 
 when defined(merendaNimkitDynlib):
   import nimkit/dynlibappimports
