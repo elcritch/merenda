@@ -3,7 +3,7 @@ import std/[os, json, jsonutils]
 import loadline/elevate
 
 const
-  intervals* = [250, 500, 1000, 2000, 5000]
+  intervals* = [100, 250, 500, 1000, 2000, 5000]
   themeNames* = ["system", "macos", "macos-dark"]
   themeLabels* = ["System", "Light", "Dark"]
 

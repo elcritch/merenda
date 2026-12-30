@@ -56,7 +56,7 @@ proc runDashboard*(initial: Preferences) =
     header = newStackView(laHorizontal)
     icon = newImageResourceFromData(LoadlineIcon, name = "loadline")
     heading = newBrand(icon, info)
-    periods = newSegmentedControl(["0.25s", "0.5s", "1s", "2s", "5s"])
+    periods = newSegmentedControl(["0.1s", "0.25s", "0.5s", "1s", "2s", "5s"])
     devices = newButton("Hardware")
     pause = newButton("Pause")
     theme = newButton("")

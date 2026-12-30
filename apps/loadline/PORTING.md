@@ -28,7 +28,11 @@ tsysinfo.nim:154 (no average CPU frequency). Keep that reading optional.
 
 ## Using the dashboard
 
-Choose a sampling interval from 0.25s to 5s in the toolbar. The temperature unit and theme buttons cycle through the options. The first launch uses the light theme.
+Choose a sampling interval from 0.1s to 5s in the toolbar. The experimental
+0.1s option requests ten samples per second. Slow queries can reduce the
+actual rate because the app runs one sample at a time.
+The temperature unit and theme buttons cycle through the options. The first
+launch uses the light theme.
 Use Hardware for a breakdown of cores, graphics adapters and mounted volumes.
 Drag the divider below the graphs to resize the process list. Expand hides
 the graphs and Restore returns to the previous divider position.
