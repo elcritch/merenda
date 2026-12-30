@@ -25,7 +25,7 @@ type
     redraw: Animation
     userBar, totalBar, memoryRing, gpuBar: FloatTransition
     coreBars, diskBars: seq[FloatTransition]
-    fahrenheit: bool
+    fahrenheit, animates: bool
 
   Palette = object
     paper, tile, ink, muted, rule: Color
@@ -356,33 +356,46 @@ proc newCharts*(info: SystemInfo): Charts =
   result.redraw = newRedrawAnimation(result, 700.ms)
   result.redraw.cadence = intervalCadence(33.ms)
 
-proc animateMeters(v: Charts, s: Snapshot) =
+proc updateMeters(v: Charts, s: Snapshot) =
   let
     now = getMonoTime()
     ease = cubicBezierTiming(initPoint(0.2, 0.8), initPoint(0.2, 1))
-  v.userBar.retarget(s.cpu.user.float32, 500.ms, ease, now)
-  v.totalBar.retarget(s.cpu.total.float32, 500.ms, ease, now)
-  v.memoryRing.retarget(s.mem.memPct.float32, 700.ms, ease, now)
+    cpuDuration = (if v.animates: 500.ms else: 0.ms)
+    barDuration = (if v.animates: 600.ms else: 0.ms)
+    ringDuration = (if v.animates: 700.ms else: 0.ms)
+  v.userBar.retarget(s.cpu.user.float32, cpuDuration, ease, now)
+  v.totalBar.retarget(s.cpu.total.float32, cpuDuration, ease, now)
+  v.memoryRing.retarget(s.mem.memPct.float32, ringDuration, ease, now)
   if s.gpus.len > 0 and s.gpus[0].util.isSome:
-    v.gpuBar.retarget(s.gpus[0].util.get.float32, 600.ms, ease, now)
+    v.gpuBar.retarget(s.gpus[0].util.get.float32, barDuration, ease, now)
   else:
     v.gpuBar = FloatTransition()
   v.coreBars.setLen(s.cpu.cores.len)
   for i, load in s.cpu.cores:
-    v.coreBars[i].retarget(load.float32, 500.ms, ease, now)
+    v.coreBars[i].retarget(load.float32, cpuDuration, ease, now)
   v.diskBars.setLen(s.disks.len)
   for i, disk in s.disks:
     if i < v.current.disks.len and v.current.disks[i].mount != disk.mount:
       v.diskBars[i] = FloatTransition()
-    v.diskBars[i].retarget(disk.usedPct.float32, 600.ms, ease, now)
-  let app = sharedApplication()
-  app.stopAnimation(v.redraw)
-  if v.bounds.h > 0:
-    app.startAnimation(v.redraw)
+    v.diskBars[i].retarget(disk.usedPct.float32, barDuration, ease, now)
+  if v.animates:
+    let app = sharedApplication()
+    app.stopAnimation(v.redraw)
+    if v.bounds.h > 0:
+      app.startAnimation(v.redraw)
+
+proc `animate=`*(v: Charts, enabled: bool) =
+  if v.animates == enabled:
+    return
+  v.animates = enabled
+  if not enabled:
+    sharedApplication().stopAnimation(v.redraw)
+    v.updateMeters(v.current)
+    v.needsDisplay = true
 
 proc update*(v: Charts, s: Snapshot, fahrenheit: bool, append = true) =
   if append:
-    v.animateMeters(s)
+    v.updateMeters(s)
   v.current = s
   v.fahrenheit = fahrenheit
   if append:

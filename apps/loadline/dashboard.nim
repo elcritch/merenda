@@ -70,6 +70,7 @@ proc runDashboard*(initial: Preferences) =
     heading = newBrand(icon, info)
     periods = newSegmentedControl(["0.1s", "0.25s", "0.5s", "1s", "2s", "5s"])
     devices = newButton("Hardware")
+    animate = newCheckBox("Animate")
     pause = newButton("Pause")
     theme = newButton("")
     unit = newButton("")
@@ -101,7 +102,7 @@ proc runDashboard*(initial: Preferences) =
     bar.spacing = 10
     bar.alignment = svaFill
   header.fillAvailableSpace(heading)
-  header.addArrangedSubview(periods, pause, theme, unit, devices)
+  header.addArrangedSubview(periods, pause, theme, unit, devices, animate)
   toolbar.addArrangedSubview(ctrl.count)
   toolbar.fillAvailableSpace(ctrl.search)
   toolbar.addArrangedSubview(tree, smoothed, commands, ports, expand)
@@ -136,6 +137,8 @@ proc runDashboard*(initial: Preferences) =
 
   proc configure(save: bool) =
     periods.selectedSegmentIndex = intervals.find(settings.interval)
+    animate.state = (if settings.animate: bsOn else: bsOff)
+    panel.animate = settings.animate
     theme.title = themeLabels[settings.theme]
     unit.title = (if settings.fahrenheit: "°F" else: "°C")
     ctrl.query.commands = settings.commands
@@ -202,6 +205,9 @@ proc runDashboard*(initial: Preferences) =
   window.setAppearance(initAppearance(initThemeByName(themeNames[settings.theme])))
   devices.bindButton() do ():
     hardware(snapshot, info, settings.fahrenheit)
+  animate.bindButton() do ():
+    settings.animate = animate.state == bsOn
+    configure(true)
   pause.bindButton() do ():
     paused = not paused
     pause.title = (if paused: "Resume" else: "Pause")
@@ -319,8 +325,8 @@ proc runDashboard*(initial: Preferences) =
     periods.target = nil
     app.mainMenu = nil
     for button in [
-      devices, theme, unit, pause, tree, smoothed, commands, ports, expand, details,
-      reveal, polite, force,
+      devices, animate, theme, unit, pause, tree, smoothed, commands, ports, expand,
+      details, reveal, polite, force,
     ]:
       button.target = nil
   tick()

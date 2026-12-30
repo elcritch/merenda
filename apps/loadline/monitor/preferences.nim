@@ -10,6 +10,7 @@ const
 type Preferences* = object
   interval*, theme*: int
   fahrenheit*, commands*, ports*, smoothed*: bool
+  animate*: bool = true
 
 proc settingsPath(): string =
   let base =

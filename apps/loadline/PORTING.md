@@ -34,6 +34,8 @@ actual rate because the app runs one sample at a time.
 The temperature unit and theme buttons cycle through the options. The first
 launch uses the light theme.
 Use Hardware for a breakdown of cores, graphics adapters and mounted volumes.
+Animate is on by default. Turn it off to show new meter readings immediately.
+Sampling, chart history and process smoothing continue unchanged.
 Press Space to pause or resume sampling. While editing the process filter,
 Space inserts a space.
 Drag the divider below the graphs to resize the process list. Expand hides
