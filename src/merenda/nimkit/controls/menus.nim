@@ -1,5 +1,5 @@
 import sigils/cloneutils
-import std/options
+import std/[options, strutils]
 
 from figdraw import FigIdx
 
@@ -14,14 +14,13 @@ import ../core/events
 import ../responder/keybindings
 import ../containers/listbasics
 import ../containers/stackviews
+import ./nativemenus as nativeMenus
 import ./popuplists
 import ../responder/responders
 import ../core/selectors as nimkitSelectors
 import ../themes
 import ../core/types
 import ../app/windows
-when defined(macosx) and not defined(ios):
-  import ./nativemenus as nativeMenus
 
 type
   MenuItemModel* = object
@@ -135,6 +134,8 @@ proc submenuCascadeFrame(button: PopupMenuButton, index: int, size: Size): Rect
 proc selectRelativeMenuBarButton(button: PopupMenuButton, delta: int): bool
 proc handlePopupKeyDown(button: PopupMenuButton, event: KeyEvent): bool
 proc syncMenuBarPresentation(menuBar: MenuBar)
+proc resolvedPopupPresentation(button: PopupMenuButton): PopupPresentation
+proc owningMenuBar(button: PopupMenuButton): MenuBar
 proc menu*(view: View): Menu
 proc `menu=`*(view: View, menu: Menu)
 proc popUpContextMenu*(
@@ -1236,7 +1237,10 @@ proc dispatchPopupKeyDown*(button: PopupMenuButton, event: KeyEvent): bool =
   button.handlePopupKeyDown(event)
 
 proc maxVisibleItems*(button: PopupMenuButton): int =
-  button.xMaxVisibleItems
+  if button.xMaxVisibleItems > 0:
+    button.xMaxVisibleItems
+  else:
+    popupMenuDefaultMaxVisibleItems()
 
 proc `maxVisibleItems=`*(button: PopupMenuButton, value: int) =
   button.xMaxVisibleItems = max(value, 1)
@@ -1265,14 +1269,6 @@ proc menuItemCount(button: PopupMenuButton): int =
     return 0
   button.xMenu.len
 
-proc visibleItemCount(button: PopupMenuButton): int =
-  visibleRowItemCount(button.menuItemCount(), button.xMaxVisibleItems)
-
-proc popupFirstItemIndex(button: PopupMenuButton): int =
-  button.xViewport.firstIndex.clampFirstIndex(
-    button.menuItemCount(), button.visibleItemCount()
-  )
-
 proc rootPopup(button: PopupMenuButton): PopupMenuButton =
   result = button
   while not result.isNil and not result.xParentPopup.isNil:
@@ -1286,6 +1282,28 @@ proc ownerWindow(button: PopupMenuButton): Window =
     Window(owner)
   else:
     nil
+
+proc visibleItemCount(button: PopupMenuButton): int =
+  var limit = button.maxVisibleItems()
+  if button.xMaxVisibleItems == 0:
+    let
+      root = button.rootPopup()
+      owner = button.ownerWindow()
+    if not owner.isNil and root.resolvedPopupPresentation() == ppInline:
+      let content = owner.contentView()
+      if not content.isNil:
+        let bounds = content.bounds()
+        var availableHeight = bounds.size.height
+        if button == root:
+          let anchor = button.rectToView(button.bounds(), content)
+          availableHeight = max(bounds.maxY - anchor.maxY, anchor.minY - bounds.minY)
+        limit = int(max(availableHeight - 2.0'f32, 0) / button.popupList().rowHeight())
+  visibleRowItemCount(button.menuItemCount(), limit)
+
+proc popupFirstItemIndex(button: PopupMenuButton): int =
+  button.xViewport.firstIndex.clampFirstIndex(
+    button.menuItemCount(), button.visibleItemCount()
+  )
 
 proc cascadeSuperview(button: PopupMenuButton): View =
   if not button.xParentPopup.isNil:
@@ -1327,20 +1345,48 @@ proc menuItemKeyEquivalentText(item: MenuItem): string =
   if item.subtitle().len > 0:
     return item.subtitle()
   if item.hasKeyEquivalent():
-    let key = item.keyEquivalent()
-    if key.text.len > 0:
-      var text = ""
-      if kmShift in key.modifiers:
-        text.add "Shift-"
-      if kmControl in key.modifiers:
-        text.add "Ctrl-"
-      if kmOption in key.modifiers:
-        text.add "Opt-"
-      if kmCommand in key.modifiers:
-        text.add "Cmd-"
-      text.add key.text
-      return text
-  ""
+    let
+      stroke = item.keyEquivalent()
+      label =
+        case stroke.key
+        of keySpace:
+          "Space"
+        of keyEscape:
+          "Esc"
+        of keyEnter:
+          "Enter"
+        of keyTab:
+          "Tab"
+        of keyBackspace:
+          "Backspace"
+        of keyPageUp:
+          "Page Up"
+        of keyPageDown:
+          "Page Down"
+        of keyHome, keyEnd, keyInsert, keyDelete, keyF1 .. keyF15:
+          ($stroke.key)[3 .. ^1]
+        of keyArrowLeft, keyArrowRight, keyArrowUp, keyArrowDown:
+          ($stroke.key)[8 .. ^1]
+        else:
+          nativeMenus.toNativeKeyEquivalent(stroke).toUpperAscii()
+    if label.len > 0:
+      if kmControl in stroke.modifiers:
+        result.add "Ctrl+"
+      if kmOption in stroke.modifiers:
+        when defined(macosx):
+          result.add "Opt+"
+        else:
+          result.add "Alt+"
+      if kmShift in stroke.modifiers:
+        result.add "Shift+"
+      if kmCommand in stroke.modifiers:
+        when defined(macosx):
+          result.add "Cmd+"
+        elif defined(windows):
+          result.add "Win+"
+        else:
+          result.add "Super+"
+      result.add label
 
 proc menuItemIsSelectable(button: PopupMenuButton, index: int): bool =
   let item = button.menuItem(index)
@@ -1519,8 +1565,6 @@ proc closePopupRoot(button: PopupMenuButton) =
     button.closePopup()
   else:
     root.closePopup()
-
-proc owningMenuBar(button: PopupMenuButton): MenuBar
 
 proc dismissPopupAndAdvanceKeyView(button: PopupMenuButton, delta: int) =
   ## Close the whole popup tree, then advance key focus relative to the root
@@ -2247,7 +2291,11 @@ proc reloadImpl(menuBar: MenuBar) =
     if not item.hidden():
       let button = newPullDownButton(item.title(), item.submenu())
       button.enabled = not item.submenu().isNil
-      button.popupPresentation = ppAutomatic
+      # Let inline menu bar lists use the space beneath their anchor.
+      button.xMaxVisibleItems = 0
+      when defined(windows):
+        # A separate Win32 popup loses the menu bar's client-area positioning.
+        button.popupPresentation = ppInline
       menuBar.addSubview(button)
       menuBar.xButtons.add button
   menuBar.setNeedsLayout()

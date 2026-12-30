@@ -7,6 +7,11 @@
   for detailed local variables and types.
 - MinGW backtraces under Wine resolve source locations from the Windows executable.
 
+## 0.40.8
+
+- Windows menu bar menus open below their labels inside the app window.
+  Menus use the available height and keep shortcut labels clear of scrollbars.
+
 ## 0.40.6
 
 - NimKit opens menus with submenus inside the app window by default so the

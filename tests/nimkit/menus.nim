@@ -966,6 +966,55 @@ suite "nimkit menus":
     root.mainMenu = replacementMenu
     check root.menuBar().menu() == replacementMenu
 
+  test "menu bar lists fit below their anchor and keep shortcut labels readable":
+    for windowHeight in [552.0'f32, 180.0'f32]:
+      let
+        frame = rect(0, 0, 640, windowHeight)
+        window = newWindow("Menu bar layout", frame = frame)
+        mainMenu = newMenu("Main")
+        fileMenu = newMenu("File")
+        fileItem = newMenuItem("File")
+        issues = newMenuItem("Show GitHub Issues and PRs")
+      defer:
+        window.close()
+      issues.setKeyEquivalent(keyH, {kmControl, kmShift})
+      fileMenu.add(issues)
+      for index in 1 ..< 20:
+        fileMenu.add(newMenuItem("File action " & $index))
+      fileItem.submenu = fileMenu
+      mainMenu.add(fileItem)
+      let root = newMenuRootView(mainMenu, newView(), frame)
+      window.setContentView(root)
+      root.layoutSubtreeIfNeeded()
+      require root.menuBar().subviews().len == 1
+      let button = PopupMenuButton(root.menuBar().subviews()[0])
+      when defined(windows):
+        check button.popupPresentation() == ppInline
+      button.popupPresentation = ppInline
+      button.openPopup()
+      require root.subviews()[^1] of PopupListView
+      let
+        popup = PopupListView(root.subviews()[^1])
+        anchor = button.rectToView(button.bounds(), root)
+        scroller = popup.popupListScrollerKnobRect(popup.bounds())
+      check popup.frame().minX == anchor.minX
+      check popup.frame().minY == anchor.maxY
+      check popup.frame().maxY <= root.bounds().maxY
+      check popup.itemKeyEquivalentText(0) == "Ctrl+Shift+H"
+      if windowHeight > 200.0'f32:
+        check popup.visibleItemCount() == fileMenu.len
+        check scroller.isEmpty
+      else:
+        check popup.visibleItemCount() < fileMenu.len
+        check not scroller.isEmpty
+        var shortcut: Fig
+        for node in buildRenders(popup)[PopupDrawLevel].nodes:
+          if node.kind == nkText and node.renderedText() == "Ctrl+Shift+H":
+            shortcut = node
+        require shortcut.kind == nkText
+        check shortcut.screenBox.x + shortcut.screenBox.w < scroller.minX
+      button.closePopup()
+
   test "in-window menu bars render their active appearance theme":
     for theme in [
       initAquaTheme(),

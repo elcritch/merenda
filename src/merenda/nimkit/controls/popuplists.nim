@@ -105,6 +105,9 @@ proc sendToDelegate[A](
 
 const
   PopupStateGap = 6.0'f32
+  PopupScrollerThickness = 3.0'f32
+  PopupScrollerInset = 3.0'f32
+  PopupScrollerGutter = PopupScrollerThickness + PopupScrollerInset + 2.0'f32
   PopupShortcutGap = 12.0'f32
   PopupSubmenuGap = 8.0'f32
 
@@ -346,6 +349,8 @@ proc popupListScrollerKnobRect*(popupList: PopupListView, popupBounds: Rect): Re
     popupList.firstIndex(),
     popupList.visibleItemCount(),
     popupList.itemCount(),
+    thickness = PopupScrollerThickness,
+    inset = PopupScrollerInset,
   )
 
 proc hasStateColumn(popupList: PopupListView): bool =
@@ -395,6 +400,8 @@ proc popupListContentSize*(popupList: PopupListView, appearance: Appearance): Si
         textNaturalSize(item.text, metrics.textStyle).width + metrics.textInsets.left +
           metrics.textInsets.right + 2.0'f32,
       )
+  if popupList.itemCount() > popupList.visibleItemCount():
+    result.width += PopupScrollerGutter
   result.height =
     max(popupList.rowHeight() * popupList.visibleItemCount().float32 + 2.0'f32, 1.0'f32)
 
@@ -446,7 +453,10 @@ proc drawPopupList*(
     rowHeight = popupList.rowHeight()
     last = min(first + visible, total) - 1
     borderWidth = max(popupStyle.box.borderWidth, 1.0'f32)
-    contentBounds = popupBounds.inset(insets(borderWidth))
+    rightInset =
+      max(borderWidth, (if total > visible: PopupScrollerGutter else: 0.0'f32))
+    contentBounds =
+      popupBounds.inset(insets(borderWidth, borderWidth, borderWidth, rightInset))
     itemRadius = max(popupStyle.box.cornerRadius - borderWidth, 0.0'f32)
     stateColumn = popupList.hasStateColumn()
 
@@ -571,7 +581,7 @@ proc drawPopupList*(
             taRight,
           )
 
-  let knobRect = rowScrollerKnobRect(popupBounds, first, visible, total)
+  let knobRect = popupList.popupListScrollerKnobRect(popupBounds)
   if not knobRect.isEmpty:
     let knob = appearance.resolveScrollViewStyle(controlStyle(srScroller)).scrollerKnob
     discard context.addRenderRectangle(
