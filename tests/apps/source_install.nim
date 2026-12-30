@@ -2,6 +2,64 @@ import std/[os, osproc, strutils, tempfiles, times, unittest]
 import ../../packaging/install_local
 
 suite "Source app builds":
+  test "App symbols are opt-in and default to compact information":
+    let compiler = findExe("nim")
+    if compiler.len == 0:
+      skip()
+    else:
+      let
+        root = createTempDir("merenda-flags-", "")
+        repo = currentSourcePath().parentDir.parentDir.parentDir
+      defer:
+        removeDir(root)
+
+      # Generate compile and link commands without needing cross toolchains.
+      proc plan(flags: varargs[string]): string =
+        var args = @[
+          compiler,
+          "c",
+          "--compileOnly",
+          "--cpu:amd64",
+          "--nimcache:" & root,
+          "--out:" & root / "probe",
+        ]
+        args.add flags
+        args.add "src/merenda/config.nim"
+        let run = execCmdEx(quoteShellCommand(args), workingDir = repo)
+        if run.exitCode != 0:
+          raise newException(IOError, run.output)
+        readFile(root / "probe.json")
+
+      const
+        symbols = "-d:debugSymbols"
+        rich = "-d:fullDebugSymbols"
+      let
+        plain = plan("--os:macosx", "--cc:clang")
+        detailOnly = plan("--os:macosx", "--cc:clang", rich)
+        full = plan("--os:macosx", "--cc:clang", symbols, rich)
+        fullGcc = plan("--os:linux", "--cc:gcc", symbols, rich)
+        library = plan("--os:linux", "--cc:gcc", "--app:staticlib", symbols)
+        linux = plan("--os:linux", "--cc:gcc", "--opt:size", "--debugger:native")
+        mac = plan("--os:macosx", "--cc:clang", symbols)
+        mingw = plan("--os:windows", "--cc:gcc", "-d:mingw", symbols)
+      check " -g " notin plain
+      check "-gline-tables-only" notin plain
+      check " -g " notin detailOnly
+      check " -g " in full
+      check "-gline-tables-only" notin full
+      check "-Wl,-dead_strip" notin full
+      check " -g1 " notin fullGcc
+      check "-Wl,--gc-sections" notin fullGcc
+      check " -g1 " notin library
+      check "-ffunction-sections" notin library
+      check " -g1 " in linux
+      check "-Wl,--gc-sections" in linux
+      check "-Wl,--compress-debug-sections=zlib" in linux
+      check "-gline-tables-only" in mac
+      check "-Wl,-dead_strip" in mac
+      check " -g1 " in mingw
+      check "-DHAVE_DECL__PGMPTR=1" in mingw
+
   test "NimKit build forwards the default and explicitly selected backends":
     let
       root = createTempDir("merenda-backend-", "")

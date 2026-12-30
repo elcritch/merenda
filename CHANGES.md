@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- App builds omit [debug symbols](docs/install-apps.md#debug-symbols) by default.
+  Pass `-d:debugSymbols` for compact backtraces or add `-d:fullDebugSymbols`
+  for detailed local variables and types.
+- MinGW backtraces under Wine resolve source locations from the Windows executable.
+
 ## 0.40.6
 
 - NimKit opens menus with submenus inside the app window by default so the

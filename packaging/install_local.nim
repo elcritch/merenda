@@ -107,6 +107,9 @@ when defined(macosx):
     createDir(binaries)
     createDir(resources)
     copyFileWithPermissions(binary, binaries / app.command)
+    when defined(debugSymbols):
+      # libbacktrace looks for the matching dSYM beside the executable.
+      copyDir(binary & ".dSYM", binaries / (app.command & ".dSYM"))
     copyFile("packaging/macos" / (app.name & ".icns"), resources / "AppIcon.icns")
     writeFile(
       contents / "Info.plist",
@@ -249,6 +252,14 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
     binary = cacheDir / addFileExt(app.command, ExeExt)
   createDir(cacheDir)
   var flags = @["c", "--hints:off"]
+  when defined(debugSymbols):
+    flags.add "-d:debugSymbols"
+    when defined(fullDebugSymbols):
+      flags.add "-d:fullDebugSymbols"
+  else:
+    flags.add "--debugger:off"
+    when not defined(macosx):
+      flags.add "--passL:-Wl,--strip-debug"
   if forRelease:
     flags.add "--opt:size"
     when defined(macosx):
@@ -256,10 +267,6 @@ proc build(app: InstallApp, buildDir: string, forRelease = false) =
       if arch.len > 0:
         let cpu = (if arch == "x86_64": "amd64" else: arch)
         flags.add ["--cpu:" & cpu, "--passC:-arch " & arch, "--passL:-arch " & arch]
-    when not defined(freebsd):
-      flags.add "--debugger:native"
-    else:
-      flags.add "--debugger:off"
     when defined(windows):
       # MinGW's C++ linker can switch back to a dynamic pthread runtime after
       # -static-libstdc++. Keep all compiler runtimes static for release builds.
