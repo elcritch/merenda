@@ -11,6 +11,7 @@
 
 - Windows menu bar menus open below their labels inside the app window.
   Menus use the available height and keep shortcut labels clear of scrollbars.
+- Keep window sizes and size limits in logical units in DPI-aware Windows apps.
 
 ## 0.40.6
 

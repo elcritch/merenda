@@ -849,7 +849,9 @@ proc usesScaledBackingSize(host: HostWindow, window: SiwinWindow): bool =
   if host.xHasUiScaleOverride:
     return true
   let scale = host.configuredUiScale()
-  when defined(linux) or defined(bsd):
+  when defined(windows):
+    scale != 1.0'f32
+  elif defined(linux) or defined(bsd):
     # X11 size setters use backing pixels. Wayland size setters use logical
     # surface units even though their reported render size is in backing pixels.
     scale != 1.0'f32 and window.siwinDisplayServerName() == "x11"
@@ -2461,7 +2463,9 @@ proc createHostWindow*(
   when not defined(ios):
     result.xNativeWindow.pos = ivec2(frame.origin.x.int32, frame.origin.y.int32)
     result.configureHostUiScale(scaleOverride)
-    if scaleOverride.isNone and result.usesScaledBackingSize(result.xNativeWindow):
+    # Win32 creates an outer window rectangle. Its size setter takes client pixels.
+    if defined(windows) or
+        (scaleOverride.isNone and result.usesScaledBackingSize(result.xNativeWindow)):
       result.xNativeWindow.size =
         nativeWindowSize(frame.size, result.configuredUiScale())
   result.configureTransparentPresentation()
