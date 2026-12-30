@@ -2,14 +2,14 @@ import std/[algorithm, math, sets, strutils, tables]
 import loadline/[sysinfo, traytext]
 
 type
-  Rates = object
-    cpu, disk: float
+  Metrics = object
+    cpu, memory, disk: float
 
   Process* = object
     stats*: ProcSnapshot
     command*, ports*: string
     depth*: int
-    average: Option[Rates]
+    average: Option[Metrics]
 
   Query* = object
     filter*, column*: string
@@ -21,16 +21,16 @@ func diskRate(p: ProcSnapshot): float =
   else:
     p.diskRead.get + p.diskWrite.get(0.0)
 
-func rates(p: Process): Rates =
+func metrics(p: Process): Metrics =
   if p.average.isSome:
     return p.average.get
-  Rates(cpu: p.stats.cpu, disk: p.stats.diskRate)
+  Metrics(cpu: p.stats.cpu, memory: p.stats.mem.float, disk: p.stats.diskRate)
 
 proc clearSmoothing*(rows: var seq[Process]) =
   for row in rows.mitems:
-    row.average = none(Rates)
+    row.average = none(Metrics)
 
-proc smoothRates*(rows: var seq[Process], previous: seq[Process], elapsedMs: float) =
+proc smoothMetrics*(rows: var seq[Process], previous: seq[Process], elapsedMs: float) =
   ## One second half-life regardless of sampling interval. Match only the
   ## adjacent batch so exited processes leave no history behind.
   if elapsedMs <= 0 or previous.len == 0:
@@ -43,9 +43,10 @@ proc smoothRates*(rows: var seq[Process], previous: seq[Process], elapsedMs: flo
     let i = byPid.getOrDefault(row.stats.pid, -1)
     if i < 0 or previous[i].stats.name != row.stats.name:
       continue
-    let old = previous[i].rates
-    var value = row.rates
+    let old = previous[i].metrics
+    var value = row.metrics
     value.cpu += weight * (old.cpu - value.cpu)
+    value.memory += weight * (old.memory - value.memory)
     if value.disk >= 0 and old.disk >= 0:
       value.disk += weight * (old.disk - value.disk)
     row.average = some(value)
@@ -58,11 +59,11 @@ func cell*(p: Process, column: string): string =
   of "pid":
     $s.pid
   of "cpu":
-    formatFloat(p.rates.cpu, ffDecimal, 1) & "%"
+    formatFloat(p.metrics.cpu, ffDecimal, 1) & "%"
   of "mem":
-    fmtBytes(s.mem.float)
+    fmtBytes(p.metrics.memory)
   of "disk":
-    (if s.diskRead.isSome: fmtRate(p.rates.disk) else: "—")
+    (if s.diskRead.isSome: fmtRate(p.metrics.disk) else: "—")
   of "ports":
     p.ports
   of "command":
@@ -80,15 +81,15 @@ func compare(a, b: Process, q: Query): int =
     of "pid":
       cmp(x.pid, y.pid)
     of "mem":
-      cmp(x.mem, y.mem)
+      cmp(a.metrics.memory, b.metrics.memory)
     of "disk":
-      cmp(a.rates.disk, b.rates.disk)
+      cmp(a.metrics.disk, b.metrics.disk)
     of "command":
       cmpIgnoreCase(a.command, b.command)
     of "ports":
       cmp(a.ports, b.ports)
     else:
-      cmp(a.rates.cpu, b.rates.cpu)
+      cmp(a.metrics.cpu, b.metrics.cpu)
   if result == 0:
     result = cmp(x.pid, y.pid)
   if not q.ascending:

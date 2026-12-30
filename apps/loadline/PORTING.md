@@ -36,9 +36,9 @@ launch uses the light theme.
 Use Hardware for a breakdown of cores, graphics adapters and mounted volumes.
 Drag the divider below the graphs to resize the process list. Expand hides
 the graphs and Restore returns to the previous divider position.
-Select Smoothed to average CPU and Disk I/O with a one-second exponential
-half-life. Sorting follows the displayed rates. Memory and the Details
-window always show the latest sample. Turn it off to see raw rates immediately.
+Select Smoothed to average CPU, resident memory and Disk I/O with a one-second
+exponential half-life. Sorting follows the displayed values. Turn it off to
+see raw readings immediately. Details always shows the latest sample.
 Click a column heading to sort, or switch to Tree to keep matching processes
 under their parents. Command line and Ports opt into additional OS queries and
 extend the filter. Double-click a process for its details. Quit and Force Quit

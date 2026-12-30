@@ -149,7 +149,7 @@ proc runDashboard*(initial: Preferences) =
             next = getMonoTime() + initDuration(milliseconds = 300)
           else:
             if settings.smoothed:
-              reply.msg.processes.smoothRates(
+              reply.msg.processes.smoothMetrics(
                 ctrl.processes, reply.msg.snapshot.time - snapshot.time
               )
             snapshot = move(reply.msg.snapshot)
