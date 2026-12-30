@@ -96,6 +96,24 @@ suite "NimKit native window repaint":
     check window.nativeRenderCount() == before
     check otherWindow.nativeRenderCount() == otherBefore
 
+  test "deferred work waits for its window to render or leave the screen":
+    var runs = 0
+    proc recordWork(): bool =
+      inc runs
+
+    window.scheduleAfterNextRender(recordWork)
+    discard drainMainThreadWork()
+    check runs == 0
+    require app.pumpUntilClean([window], minimumFrames = before + 1)
+    discard drainMainThreadWork()
+    check runs == 1
+    check otherWindow.nativeRenderCount() == otherBefore
+
+    window.scheduleAfterNextRender(recordWork)
+    window.orderOut()
+    discard drainMainThreadWork()
+    check runs == 2
+
   test "queued visual changes repaint only the invalidated window":
     var workDrained = false
     scheduleMainThreadWork(

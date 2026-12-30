@@ -25,6 +25,8 @@ when not defined(merendaNimkitDynlib):
   import integrations/devcontrol
   import integrations/iossimulator
   import integrations/backgroundworkershutdown
+else:
+  import integrations/urlassets
 
 when isMainModule:
   # Nim ic can otherwise exit successfully after unittest records a failure.

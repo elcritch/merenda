@@ -59,7 +59,8 @@ jobs:
         bash .github/scripts/install-atlas.sh
 
     - name: Install dependencies
-      run: bash .github/scripts/install-deps.sh -tu --features:terminal,mermaid,dynlib
+      # Use the same URL download backend as the published NimKit libraries.
+      run: bash .github/scripts/install-deps.sh -tu --features:terminal,chronos,mermaid,dynlib
 
     - name: Test release download and source-build fallback
       run: python3 .github/scripts/test-dynlib-download.py

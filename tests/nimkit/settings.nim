@@ -1,4 +1,5 @@
-import std/[importutils, math, os, strutils, tables, tempfiles, unittest]
+import
+  std/[importutils, math, monotimes, os, strutils, tables, tempfiles, times, unittest]
 
 import merenda/nimkit
 from figdraw import parseHtmlColor
@@ -696,6 +697,44 @@ suite "nimkit settings":
     settings.fontPickerController.reloadFontPickerIfVisibleForTests()
 
     check familyColumn.scrollView().contentOffset() == browsedOffset
+
+  test "loading fonts limits picker reloads and always shows the last family":
+    for failed in [false, true]:
+      let settings = newMerendaSettingsWindow()
+      let tabsView = settings.contentView().viewWithIdentifier("settings-tabs")
+      require tabsView of TabView
+      check TabView(tabsView).trySelect(1)
+      settings.window().close()
+      let controller = settings.fontPickerController
+      proc load(name: string) =
+        controller.loadFontCatalogEntryForTests(
+          initFontCatalogEntry(
+            name,
+            "/fonts/" & name & ".ttf",
+            identifier = name,
+            faces = [
+              initFontCatalogFace(
+                "Regular", DefaultFontLanguage, "/fonts/" & name & ".ttf"
+              )
+            ],
+          )
+        )
+
+      controller.nextFontPickerReload = getMonoTime()
+      load("first")
+      check not controller.needsFontPickerReload
+
+      # Families that arrive before the next reload is due wait for it.
+      let nextReload = getMonoTime() + initDuration(hours = 1)
+      controller.nextFontPickerReload = nextReload
+      load("second")
+      load("third")
+      check controller.needsFontPickerReload
+      check controller.nextFontPickerReload == nextReload
+
+      controller.finishFontCatalogForTests(failed)
+      check not controller.needsFontPickerReload
+      check controller.nextFontPickerReload < nextReload
 
   test "font size keyboard edits preview before Apply commits them":
     var

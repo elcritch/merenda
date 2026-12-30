@@ -4,12 +4,11 @@ import
     appdirs, atomics, monotimes, nativesockets, net, os, paths, strtabs, strutils,
     tempfiles, times, unittest,
   ]
+import sigils/core
 
 import merenda/services/[backgroundprocesses, urlassets]
 import merenda/foundation/urls
-import merenda/nimkit/[containers, core, view]
-import merenda/nimkit/text/htmlviews
-import merenda/nimkit/text/markdownviews
+import merenda/nimkit/[containers, core, text, view]
 
 const
   RepositoryRoot = currentSourcePath().parentDir.parentDir.parentDir
@@ -39,6 +38,14 @@ type
   ThreadAssetLoad = object
     url, cache: string
     workerThreadId: int
+
+  AssetObserver = ref object of Agent
+    handle: UrlAssetHandle
+    threadId: int
+
+proc assetFinished(observer: AssetObserver, handle: UrlAssetHandle) {.slot.} =
+  observer.handle = handle
+  observer.threadId = getThreadId()
 
 proc loadAssetFromThread(request: ptr ThreadAssetLoad) {.thread.} =
   let loader = newUrlAssetLoader("org.example.merenda-tests", request.cache)
@@ -536,6 +543,76 @@ suite "URL asset loader":
       checkpoint child.output
       check child.exitCode == 0
       check partialFileCount(cache) == 0
+
+  test "an HTML-started download shares the scheduler and closes without the event loop":
+    const
+      imageUrlVariable = "MERENDA_TEST_HTML_ASSET_IMAGE_URL"
+      directUrlVariable = "MERENDA_TEST_HTML_ASSET_DIRECT_URL"
+      cacheVariable = "MERENDA_TEST_HTML_ASSET_CACHE"
+    let imageUrl = getEnv(imageUrlVariable)
+    if imageUrl.len > 0:
+      let
+        cache = getEnv(cacheVariable)
+        imageLoader = newUrlAssetLoader("org.example.merenda-tests", cache / "image")
+        view =
+          newHtmlView("<img src=\"" & imageUrl & "\">", urlAssetLoader = imageLoader)
+      require view.waitForMarkdownParsing()
+      require imageLoader.pendingCount() == 1
+      let image = imageLoader.load(imageUrl)
+      let deadline = getMonoTime() + initDuration(seconds = 5)
+      while partialFileCount(imageLoader.cacheDirectory()) == 0 and
+          not image.isFinished() and getMonoTime() < deadline:
+        discard imageLoader.poll()
+        sleep(1)
+      require partialFileCount(imageLoader.cacheDirectory()) == 1
+
+      let directLoader =
+        newUrlAssetLoader("org.example.merenda-tests", cache / "direct")
+      defer:
+        directLoader.close()
+      let observer = AssetObserver()
+      # Use a packed slot to check the payload type across the library boundary.
+      connect(directLoader, urlAssetDidFinish, observer, assetFinished(AssetObserver))
+      let direct = directLoader.load(getEnv(directUrlVariable))
+      require directLoader.waitFor(direct, 5_000)
+      require direct.succeeded()
+      check observer.handle == direct
+      check observer.threadId == getThreadId()
+
+      imageLoader.close()
+      check image.state() == ualsCancelled
+      check imageLoader.pendingCount() == 0
+      check partialFileCount(imageLoader.cacheDirectory()) == 0
+      check image.result().workerThreadId == direct.result().workerThreadId
+    else:
+      let cache = createTempDir("merenda-html-asset-exit-", "")
+      defer:
+        removeDir(cache)
+      let image = newTestServer(streaming = 1)
+      defer:
+        image.close()
+      let direct = newTestServer()
+      defer:
+        direct.close()
+      let environment = newStringTable(modeCaseSensitive)
+      for key, value in envPairs():
+        environment[key] = value
+      environment[imageUrlVariable] = image.url("/image.png")
+      environment[directUrlVariable] = direct.url("/asset")
+      environment[cacheVariable] = cache
+      let child = runBackgroundCommand(
+        getAppFilename(),
+        [
+          "URL asset loader::an HTML-started download shares the scheduler and closes without the event loop"
+        ],
+        environment = environment,
+        timeoutMilliseconds = 15_000,
+        diagnosticName = "HTML asset shutdown test",
+      )
+      checkpoint child.output
+      check child.exitCode == 0
+      check image.state.requestCount.load(moAcquire) == 1
+      check direct.state.requestCount.load(moAcquire) == 1
 
   test "Markdown views rerender remote images after asynchronous loading":
     let

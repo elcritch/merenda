@@ -45,7 +45,9 @@ proc drawPushButtonFace*(
 ) =
   let chrome = chromeContext(style.chrome, crButton, cpFace, style.box.fill, states)
   let
-    isAqua = style.usesAquaChrome()
+    # Default faces have no nested chrome. A full-size mask per compact
+    # button would redraw the entire mask surface for every visible row.
+    lightMask = style.chrome == DefaultChromeName or style.usesAquaChrome()
     radius = style.buttonFaceRadius(absoluteFrame)
     cornerRadii = style.buttonFaceCornerRadii(radius)
   context.drawChromeBacking(
@@ -64,8 +66,8 @@ proc drawPushButtonFace*(
     style.box.borderWidth,
     radius,
     style.box.shadows,
-    maskContent = not isAqua,
-    lightMaskContent = isAqua,
+    maskContent = not lightMask,
+    lightMaskContent = lightMask,
     cornerRadii = cornerRadii,
   )
   context.drawChromeExtras(

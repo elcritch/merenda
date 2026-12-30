@@ -4,7 +4,7 @@ when defined(merendaTests):
   import std/isolation
 
 import sigils/[core, threads]
-from thetos/box import Box, box, isEmpty, unsafeGet
+from thetos/box import Box, box, isEmpty, sameBox, unsafeGet
 import thetos/sharedptr
 
 import figdraw except Hash, TextCaretPosition, parseSomePaint
@@ -14,6 +14,7 @@ import ../drawing
 import ../../foundation/mainthreadwork
 import ../core/selectors
 import ../responder/responders
+import ./documentrangegeometry
 import ./textstorage
 import ./textsnapshots
 import ./textlayoutworkers
@@ -65,6 +66,8 @@ type
     xFontRefs: seq[FontRef]
     xLayoutRect: Rect
     xSnapshot: TextLayoutSnapshot
+    xCachedSelection: TextRange
+    xCachedSelectionRects: seq[Rect]
     xInvalidatedRanges: seq[TextRange]
     xInvalidatedGlyphRanges: seq[GlyphRange]
     xInvalidatedContainers: seq[TextContainerIndex]
@@ -87,6 +90,8 @@ type
     xOutstandingBackgroundSchedules: seq[uint64]
     xBackgroundWorker: AgentProxy[TextLayoutWorker]
     xSnapshotThreadId: int
+    xDocumentQueries: Box[DocumentRangeQueries]
+    xDocumentRanges: Box[DocumentRangeIndex]
 
 proc xLayout(manager: TextLayoutManager): lent GlyphArrangement {.inline.} =
   if manager.xSharedLayout.isEmpty:
@@ -126,10 +131,20 @@ proc addTextLayoutPayload*(
   if not estimate.claimTextPayloadOwner(tpoLayoutManager, cast[pointer](manager)):
     return
   estimate.addArrangementPayload(manager.xMutableLayout)
+  estimate.addTextPayloadBytes(manager.xCachedSelectionRects.len * sizeof(Rect))
   if not manager.xSharedLayout.isEmpty:
     let identity = cast[pointer](unsafeAddr(manager.xSharedLayout.unsafeGet()))
     if estimate.claimTextPayloadOwner(tpoLayout, identity):
       estimate.addArrangementPayload(manager.xSharedLayout.unsafeGet())
+  if not manager.xDocumentQueries.isEmpty:
+    for kind in DocumentRangeKind:
+      estimate.addTextPayloadBytes(
+        manager.xDocumentQueries.unsafeGet()[kind].len * sizeof(DocumentRange)
+      )
+  if not manager.xDocumentRanges.isEmpty:
+    estimate.addTextPayloadBytes(
+      manager.xDocumentRanges.unsafeGet().documentRangeIndexBytes
+    )
   estimate.addTextPayloadBytes(manager.xFontRefs.len * sizeof(FontRef))
   estimate.addContainerPayload(manager.xTextContainer)
   estimate.addTextPayloadBytes(manager.xTextContainers.len * sizeof(TextContainer))
@@ -173,6 +188,7 @@ proc `==`*(a, b: TextContainerIndex): bool {.borrow.}
 proc `$`*(index: TextContainerIndex): string {.borrow.}
 
 proc defaultUpdateLayout(manager: TextLayoutManager)
+proc markLayoutInvalid(manager: TextLayoutManager, containerOnly: bool)
 proc defaultInvalidateLayout(manager: TextLayoutManager, range: TextRange)
 proc defaultInvalidateCharacters(manager: TextLayoutManager, range: TextRange)
 proc defaultInvalidateGlyphs(manager: TextLayoutManager, range: GlyphRange)
@@ -710,6 +726,20 @@ func hasLayoutForCurrentStorage*(manager: TextLayoutManager): bool =
   ## first viewport or a layout still usable during a width change.
   manager.xLayoutMatchesStorage
 
+proc setDocumentRangeQueries*(
+    manager: TextLayoutManager, queries: Box[DocumentRangeQueries]
+) =
+  ## Install queries before updating the document layout or requesting reflow.
+  if manager.xDocumentQueries.sameBox(queries):
+    return
+  manager.xDocumentQueries = queries
+  manager.xDocumentRanges = default(Box[DocumentRangeIndex])
+  manager.markLayoutInvalid(containerOnly = false)
+
+proc documentRangeIndex*(manager: TextLayoutManager): Box[DocumentRangeIndex] =
+  manager.updateLayout()
+  manager.xDocumentRanges
+
 proc textStorage*(manager: TextLayoutManager): TextStorage =
   manager.xTextStorage
 
@@ -719,6 +749,7 @@ proc `textStorage=`*(manager: TextLayoutManager, storage: TextStorage) =
   manager.unobserveTextStorage(manager.xTextStorage)
   manager.xTextStorage = storage
   manager.xLayoutMatchesStorage = false
+  manager.xDocumentRanges = default(Box[DocumentRangeIndex])
   manager.observeTextStorage(storage)
   manager.invalidateLayout()
 
@@ -903,6 +934,7 @@ proc markLayoutInvalid(manager: TextLayoutManager, containerOnly: bool) =
   let hadReusableLayout =
     manager.xCanUseBackgroundLayout or (manager.xHasCachedLayout and manager.xHasLayout)
   inc manager.xBackgroundGeneration
+  manager.xCachedSelectionRects = @[]
   manager.xHasLayout = false
   manager.xCanUseBackgroundLayout = containerOnly and hadReusableLayout
   if not containerOnly:
@@ -1242,6 +1274,7 @@ proc finishLayout(
     fontRefs: sink seq[FontRef],
     snapshotThreadId = 0,
     partial = false,
+    documentRanges: sink Box[DocumentRangeIndex] = default(Box[DocumentRangeIndex]),
 ) =
   let
     oldUsedRect = manager.xSnapshot.usedRect
@@ -1249,7 +1282,19 @@ proc finishLayout(
   manager.xFontRefs = fontRefs
   manager.xSharedLayout = move arrangement
   manager.xMutableLayout = GlyphArrangement()
+  manager.xDocumentRanges =
+    if documentRanges.isEmpty and not manager.xDocumentQueries.isEmpty:
+      box(
+        buildDocumentRangeIndex(
+          snapshot,
+          manager.xDocumentQueries.unsafeGet(),
+          manager.xSharedLayout.unsafeGet(),
+        )
+      )
+    else:
+      move documentRanges
   manager.xSnapshot = snapshot
+  manager.xCachedSelectionRects = @[]
   manager.xLayoutMatchesStorage = true
   manager.xSnapshotThreadId =
     if snapshotThreadId == 0:
@@ -1281,6 +1326,7 @@ proc adoptPreparedLayout*(manager, prepared: TextLayoutManager): bool =
   if prepared.isNil or not prepared.hasValidLayout() or
       not prepared.hasLayoutForCurrentStorage() or prepared.xSharedLayout.isEmpty or
       manager.xTextStorage != prepared.xTextStorage or
+      not manager.xDocumentQueries.sameBox(prepared.xDocumentQueries) or
       manager.effectiveContainers() != prepared.effectiveContainers() or
       manager.xTextStyle != prepared.xTextStyle or
       manager.xAlignment != prepared.xAlignment or
@@ -1290,8 +1336,11 @@ proc adoptPreparedLayout*(manager, prepared: TextLayoutManager): bool =
   manager.xLayoutRect = prepared.xLayoutRect
   manager.xTextHintingRevision = prepared.xTextHintingRevision
   manager.finishLayout(
-    prepared.xSharedLayout, prepared.xSnapshot, prepared.xFontRefs,
+    prepared.xSharedLayout,
+    prepared.xSnapshot,
+    prepared.xFontRefs,
     prepared.xSnapshotThreadId,
+    documentRanges = prepared.xDocumentRanges,
   )
   true
 
@@ -1320,6 +1369,7 @@ proc startBackgroundTextLayout(manager: TextLayoutManager) =
     # Client inputs were resolved into request values on this thread already.
     manager.xDelegate.isNil,
     manager.xBackgroundViewportHeight,
+    manager.xDocumentQueries,
   )
 
 proc scheduleBackgroundTextLayout(manager: TextLayoutManager) =
@@ -1401,6 +1451,7 @@ proc completeBackgroundTextLayout(
       move fontRefs,
       layoutResult.snapshotThreadId,
       layoutResult.partial,
+      move layoutResult.documentRanges,
     )
     if layoutResult.partial and manager.xCanUseBackgroundLayout:
       manager.scheduleBackgroundTextLayout()
@@ -2215,10 +2266,19 @@ proc defaultSelectionRects(manager: TextLayoutManager, range: TextRange): seq[Re
     return @[]
   manager.updateLayout()
   let clamped = clampTextRange(manager.xLayout.sourceRuneCount(), range)
+  # A viewport change redraws the selection but does not move its glyphs.
+  # Keep one range for the current layout, bounded to 64 KiB of rectangles.
+  const MaxCachedRects = 64 * 1024 div sizeof(Rect)
+  if manager.xHasLayout and manager.xCachedSelectionRects.len > 0 and
+      manager.xCachedSelection == clamped:
+    return manager.xCachedSelectionRects
   for rect in manager.xLayout.selectionRectsFor(clamped.sourceSlice):
     result.add manager.actualRectForVirtualRect(
       rect.toContainerRect(manager.xLayoutRect)
     )
+  if manager.xHasLayout and result.len in 2 .. MaxCachedRects:
+    manager.xCachedSelection = clamped
+    manager.xCachedSelectionRects = result
 
 proc selectionRects*(manager: TextLayoutManager, range: TextRange): seq[Rect] =
   manager.lmSelectionRects(range)

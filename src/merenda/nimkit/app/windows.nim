@@ -13,7 +13,8 @@ from sigils/hom import findFirst, findFirstReply, get, isSome
 
 from ../../config import merendaConfig, MerendaConfig
 import ../../foundation/backrefs
-from ../../foundation/mainthreadwork import scheduleMainThreadTimer
+from ../../foundation/mainthreadwork import
+  MainThreadWork, scheduleMainThreadTimer, scheduleMainThreadWork
 import ../accessibility/accessibility
 import ./backend as nimkitBackend
 when defined(ios):
@@ -193,6 +194,11 @@ type
     xThreadRenderer: ThreadRendererClient
     xThreadHost: ThreadHostClient
     xDeferredNativeRender: bool
+    when defined(macosx) and not defined(ios):
+      xLastCompositorScroll: MonoTime
+      xCompositorRefreshPending: bool
+      xCompositorRefreshNeeded: bool
+    xAfterRenderWork: seq[MainThreadWork]
     xInitialRepaintPending: bool
     when devControlAvailable:
       xDevCapture: proc(capture: RenderCapture) {.closure.}
@@ -2120,9 +2126,26 @@ proc orderBack*(window: Window) =
     window.xHostWindow.setVisible(true)
   window.notifyApplication(WindowDidOrderBackSelector)
 
+proc releaseAfterRenderWork(window: Window) =
+  for work in window.xAfterRenderWork.mitems:
+    scheduleMainThreadWork(move work)
+  window.xAfterRenderWork.setLen(0)
+
+proc scheduleAfterNextRender*(window: Window, work: sink MainThreadWork) =
+  ## Defer optional work until the current view changes have been submitted.
+  ## A hidden or unrealized window has no native frame to wait for.
+  if work.isNil:
+    raise newException(ValueError, "after-render work must not be nil")
+  if window.isVisible and window.nativeReady:
+    window.xAfterRenderWork.add move work
+    window.requestNativeDisplayUpdate()
+  else:
+    scheduleMainThreadWork(move work)
+
 proc orderOut*(window: Window) =
   window.clearToolTip()
   window.xVisibleRequested = false
+  window.releaseAfterRenderWork()
   if not window.xHostWindow.isNil:
     window.xHostWindow.setVisible(false)
   window.notifyApplication(WindowDidOrderOutSelector)
@@ -2133,6 +2156,7 @@ proc miniaturize*(window: Window) =
   window.clearToolTip()
   window.xMiniaturized = true
   window.xVisibleRequested = false
+  window.releaseAfterRenderWork()
   if not window.xHostWindow.isNil:
     window.xHostWindow.setVisible(false)
   window.notifyApplication(WindowDidOrderOutSelector)
@@ -2366,6 +2390,7 @@ proc close*(window: Window) =
   window.clearMouseState()
   window.xClosed = true
   window.xVisibleRequested = false
+  window.releaseAfterRenderWork()
   window.xMiniaturized = false
   window.xIsKeyWindow = false
   window.xIsMainWindow = false
@@ -2961,6 +2986,52 @@ when devControlAvailable:
     ## Includes popup hosts so development clients can inspect their render surfaces.
     window.xAuxiliaryWindows
 
+proc publishCompositorScroll*(window: Window, clip, document: View, immediate: bool) =
+  when defined(macosx) and not defined(ios):
+    if window.xThreadHost.isNil or window.xContentView.isNil:
+      return
+    let position = RenderScrollPosition(
+      clipId: clip.renderViewId(),
+      documentId: (if document.isNil: 0.RenderViewId
+      else: document.renderViewId()),
+      bounds: clip.bounds(),
+    )
+    if immediate:
+      window.xLastCompositorScroll = getMonoTime()
+    window.xThreadHost.publishScrollPosition(
+      window.xContentView.xCachedRenderScene,
+      position,
+      immediate and not window.xHostWindow.renderingResize(),
+    )
+
+when defined(macosx) and not defined(ios):
+  proc scheduleCompositorRefresh(window: Window) =
+    if window.xCompositorRefreshPending:
+      return
+    window.xCompositorRefreshPending = true
+    var owner: BackRef[Window]
+    owner.target = window
+    let remaining = max(
+      initDuration(milliseconds = 16) - (getMonoTime() - window.xLastCompositorScroll),
+      initDuration(),
+    )
+    discard scheduleMainThreadTimer(
+      remaining,
+      proc() =
+        let window = owner.target
+        if window.isNil:
+          return
+        window.xCompositorRefreshPending = false
+        if window.xCompositorRefreshNeeded and window.nativeReady and window.isVisible:
+          if getMonoTime() - window.xLastCompositorScroll <
+              initDuration(milliseconds = 16):
+            window.scheduleCompositorRefresh()
+          else:
+            window.xCompositorRefreshNeeded = false
+            window.requestNativeDisplayUpdate()
+      ,
+    )
+
 proc renderNativeWindow*(window: Window) =
   if not window.nativeReady:
     return
@@ -2995,6 +3066,7 @@ proc renderNativeWindow*(window: Window) =
     if needsFollowUpRender:
       window.requestNativeDisplayUpdate()
   else:
+    let scrollSerial = window.xThreadHost.scrollSerial()
     let renderScene = window.buildRenderScene()
     let needsFollowUpRender = window.needsDisplayUpdate()
     when devControlAvailable:
@@ -3002,11 +3074,15 @@ proc renderNativeWindow*(window: Window) =
         window.xThreadHost.requestFrameCapture(window.xDevCaptureId)
         window.xDevCaptureSubmitted = true
     window.xThreadHost.submitRenderScene(
-      renderScene, logicalSize, frame = window.xHostWindow.currentRenderFrame()
+      renderScene,
+      logicalSize,
+      frame = window.xHostWindow.currentRenderFrame(),
+      scrollSerial = scrollSerial,
     )
     window.xHostWindow.renderSubmitted()
     if needsFollowUpRender:
       window.requestNativeDisplayUpdate()
+  window.releaseAfterRenderWork()
 
 proc contentPoint(window: Window, windowPoint: Point): Point =
   window.xContentView.pointFromWindow(windowPoint)
@@ -3743,6 +3819,7 @@ proc markHostClosed(window: Window) =
   window.clearMouseState()
   window.xClosed = true
   window.xVisibleRequested = false
+  window.releaseAfterRenderWork()
   window.xMiniaturized = false
   window.xIsKeyWindow = false
   window.xIsMainWindow = false
@@ -3906,6 +3983,10 @@ proc drainThreadHostEvents(window: Window): int =
       window.xThreadHost.renderCount = event.renderCount
       if event.resizeCompletionExpired and not window.xThreadHost.renderRequested:
         window.requestNativeDisplayUpdate()
+      when defined(macosx) and not defined(ios):
+        window.xCompositorRefreshNeeded = event.deferredScrollPresentation
+        if event.deferredScrollPresentation:
+          window.scheduleCompositorRefresh()
       when devControlAvailable:
         if event.capture.png.len > 0 or event.capture.error.len > 0:
           window.completeDevCapture(event.capture)

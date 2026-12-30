@@ -225,6 +225,11 @@ proc captureViewFrame(
   let localFrame =
     rect(0.0'f32, 0.0'f32, cacheKey.frame.size.width, cacheKey.frame.size.height)
   let shellContext = initDrawContext()
+  # Reserve FigDraw's single fast rectangle mask for leaves. Using it on a
+  # container would force every nested label back to a full-size mask pass.
+  let
+    clips = view.clipsToBounds
+    clipLeaf = clips and view.xSubviews.len == 0 and view.cornerRadius == 0
   let shellRoot = shellContext.addRenderRectangle(
     cacheKey.level,
     (-1).FigIdx,
@@ -232,7 +237,8 @@ proc captureViewFrame(
     view.viewBackgroundFill(appearance[], cacheKey.isRoot),
     cornerRadius = view.cornerRadius,
     shadows = view.shadow,
-    clips = view.clipsToBounds,
+    clips = clips and not clipLeaf,
+    lightMaskContent = clipLeaf,
   )
   let shell = shellContext.renders.layers[cacheKey.level].nodes[shellRoot.int]
 
@@ -283,6 +289,7 @@ proc captureViewFrame(
       resources: move capture.resources,
       usesBounds: capture.usesBounds,
       usesVisibleRect: capture.usesVisibleRect,
+      verticalBuffer: capture.verticalBuffer,
     )
     if capture.captured:
       var ownLayer = move capture.renders.layers[cacheKey.level]
@@ -309,6 +316,7 @@ proc collectRenderFrames(
     inheritedAppearance: ptr Appearance,
     frames: var seq[RenderViewFrame],
     revisions: var seq[DisplayRevisionSnapshot],
+    scrollTargets: var seq[View],
     parentViewId = 0.RenderViewId,
     parentLevel = DefaultDrawLevel,
     parentOrigin = ZeroPoint,
@@ -353,13 +361,107 @@ proc collectRenderFrames(
       placementChanged: scene.needsViewPlacementUpdate(viewId, cacheKey),
     )
   revisions.add DisplayRevisionSnapshot(view: view, revision: cacheKey.displayRevision)
+  if view.xCompositorScrollTarget:
+    scrollTargets.add view
 
   let contentOrigin =
     absoluteFrame.origin.addPoints(cacheKey.bounds.boundsTranslation())
   for child in view.subviews:
     scene.collectRenderFrames(
-      child, appearance, frames, revisions, viewId, level, contentOrigin, excluded
+      child, appearance, frames, revisions, scrollTargets, viewId, level, contentOrigin,
+      excluded,
     )
+
+proc restrictScrollSubtree(
+    scene: RenderScene,
+    coverage: var RenderScrollCoverage,
+    view: View,
+    parentId: RenderViewId,
+    parentOrigin: Point,
+    ancestorClip: Rect,
+    hasAncestorClip: bool,
+): bool =
+  if view.isHidden():
+    return true
+  if not view.isFlipped():
+    return false
+  let
+    bounds = view.bounds()
+    frame = view.renderFrameRect(parentOrigin)
+    extent = (if hasAncestorClip: frame.intersection(ancestorClip)
+    else: frame)
+    viewId = view.renderViewId()
+    viewport = coverage.position.bounds
+    origin = frame.origin.addPoints(bounds.boundsTranslation())
+  if not scene.containsView(viewId):
+    # A culled child was never captured. Stop the fast path before its edge
+    # enters the viewport. The usual scene build will mount/draw it there.
+    if not extent.isEmpty and extent.minX < viewport.maxX and extent.maxX > viewport.minX:
+      if extent.maxY <= viewport.minY:
+        coverage.minimumY = max(coverage.minimumY, extent.maxY)
+      elif extent.minY >= viewport.maxY:
+        coverage.maximumY = min(coverage.maximumY, extent.minY - viewport.h)
+      else:
+        return false
+    # Unclipped descendants may extend beyond the culled parent's frame.
+    if view.clipsToBounds or view.xSubviews.len == 0:
+      return true
+  else:
+    let visible = extent.intersection(viewport)
+    let localVisible =
+      rect(initPoint(visible.x - origin.x, visible.y - origin.y), visible.size)
+    if not scene.restrictScrollCoverage(
+      coverage, viewId, parentId, extent, localVisible, origin
+    ):
+      return false
+    if view.xHasCompositorContentCoverage:
+      let mounted = view.xCompositorContentCoverage
+      if mounted.isEmpty or mounted.minX + origin.x > visible.minX or
+          mounted.maxX + origin.x < visible.maxX:
+        return false
+      let
+        top = mounted.minY + origin.y
+        bottom = mounted.maxY + origin.y
+      if extent.minY < top:
+        coverage.minimumY = max(coverage.minimumY, top)
+      if extent.maxY > bottom:
+        coverage.maximumY = min(coverage.maximumY, bottom - viewport.h)
+  let
+    clips = view.clipsToBounds
+    childClip = (if clips: extent else: ancestorClip)
+  for child in view.xSubviews:
+    if not scene.restrictScrollSubtree(
+      coverage, child, viewId, origin, childClip, clips or hasAncestorClip
+    ):
+      return false
+  true
+
+proc captureScrollCoverage(scene: RenderScene, targets: openArray[View]) =
+  var ranges: seq[RenderScrollCoverage]
+  for clip in targets:
+    let bounds = clip.bounds()
+    if not clip.clipsToBounds or not clip.isFlipped() or clip.xSubviews.len != 1 or
+        clip.visibleRect() != bounds:
+      continue
+    let
+      document = clip.xSubviews[0]
+      clipId = clip.renderViewId()
+      margin = min(bounds.h, 360.0'f32)
+    var coverage = RenderScrollCoverage(
+      position: RenderScrollPosition(
+        clipId: clipId, documentId: document.renderViewId(), bounds: bounds
+      ),
+      minimumY: bounds.y - margin,
+      maximumY: bounds.y + margin,
+    )
+    if scene.restrictScrollCoverage(
+      coverage, clipId, 0.RenderViewId, bounds, bounds, ZeroPoint
+    ) and
+        scene.restrictScrollSubtree(
+          coverage, document, clipId, ZeroPoint, Rect(), false
+        ) and coverage.minimumY < coverage.maximumY:
+      ranges.add coverage
+  scene.setScrollCoverage(move ranges)
 
 proc invalidateRenderCache*(root: View) =
   if root.isNil:
@@ -388,10 +490,12 @@ proc updateRenderScene(root: View, appearance: Appearance): RenderScene =
   var
     frames: seq[RenderViewFrame]
     revisions: seq[DisplayRevisionSnapshot]
+    scrollTargets: seq[View]
   root.xCachedRenderScene.collectRenderFrames(
-    root, unsafeAddr appearance, frames, revisions
+    root, unsafeAddr appearance, frames, revisions, scrollTargets
   )
   let changed = root.xCachedRenderScene.reconcile(frames, DefaultDrawLevel)
+  root.xCachedRenderScene.captureScrollCoverage(scrollTargets)
   for snapshot in revisions:
     snapshot.view.acknowledgeDisplayRevision(snapshot.revision)
   root.refreshDisplayStateSubtree()
@@ -446,7 +550,8 @@ proc captureRenderScene*(
   result = newRenderScene()
   var frames: seq[RenderViewFrame]
   var revisions: seq[DisplayRevisionSnapshot]
+  var scrollTargets: seq[View]
   result.collectRenderFrames(
-    root, unsafeAddr appearance, frames, revisions, excluded = excluded
+    root, unsafeAddr appearance, frames, revisions, scrollTargets, excluded = excluded
   )
   discard result.reconcile(frames, DefaultDrawLevel)

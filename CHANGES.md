@@ -1,11 +1,38 @@
 # Changes
 
-## Unreleased
+## 0.40.7
 
+- On macOS, the dedicated renderer can scroll buffered Markdown and HTML
+  content as soon as the view accepts a wheel event. It waits for the next
+  scene when the destination needs new content.
+- Background text layout now indexes document elements by position so
+  scrolling can find nearby images, tables and code blocks without scanning
+  the entire document.
+- Code blocks reuse the document's syntax colors until they first need
+  their own horizontal scroller.
+- Scrolling with a large selection reuses its highlight rectangles until
+  the text layout changes.
+- Selection highlights follow the visible text in Markdown and HTML table
+  cells, including wrapped and right-aligned text.
+- Fix a hang when quitting Fixpoint after an HTML view started the first
+  download. Shared-library clients and NimKit now use the same URL loader
+  implementation and message queue.
+- NimKit reuses buffered lines while scrolling Markdown, HTML and long text
+  documents. Nested views calculate their visible area in one pass through
+  the clipping ancestors. Tall windows draw up to 360 extra points above
+  and below the viewport while embedded views still load a screen ahead.
+- Fixpoint avoids a full-window clipping pass for each upvote button in
+  the story list. NimKit also uses lighter masks for rectangular leaf
+  views, tab faces and collection backgrounds.
+- Markdown and HTML views submit the scroll position before preparing nearby
+  embedded views in half-screen steps. Large jumps load the destination
+  immediately.
 - App builds omit [debug symbols](docs/install-apps.md#debug-symbols) by default.
   Pass `-d:debugSymbols` for compact backtraces or add `-d:fullDebugSymbols`
   for detailed local variables and types.
 - MinGW backtraces under Wine resolve source locations from the Windows executable.
+- The font settings no longer block the main thread by rebuilding the picker
+  for every font family while the list loads.
 
 ## 0.40.6
 
