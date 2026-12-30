@@ -4,7 +4,10 @@
 
 - NimKit reuses buffered lines while scrolling Markdown, HTML and long text
   documents. Nested views calculate their visible area in one pass through
-  the clipping ancestors.
+  the clipping ancestors. Rectangular leaf views use a cheaper clipping mask.
+- Markdown and HTML views submit the scroll position before preparing nearby
+  embedded views in half-screen steps. Large jumps load the destination
+  immediately.
 - App builds omit [debug symbols](docs/install-apps.md#debug-symbols) by default.
   Pass `-d:debugSymbols` for compact backtraces or add `-d:fullDebugSymbols`
   for detailed local variables and types.

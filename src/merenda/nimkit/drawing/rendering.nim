@@ -225,6 +225,11 @@ proc captureViewFrame(
   let localFrame =
     rect(0.0'f32, 0.0'f32, cacheKey.frame.size.width, cacheKey.frame.size.height)
   let shellContext = initDrawContext()
+  # Reserve FigDraw's single fast rectangle mask for leaves. Using it on a
+  # container would force every nested label back to a full-size mask pass.
+  let
+    clips = view.clipsToBounds
+    clipLeaf = clips and view.xSubviews.len == 0 and view.cornerRadius == 0
   let shellRoot = shellContext.addRenderRectangle(
     cacheKey.level,
     (-1).FigIdx,
@@ -232,7 +237,8 @@ proc captureViewFrame(
     view.viewBackgroundFill(appearance[], cacheKey.isRoot),
     cornerRadius = view.cornerRadius,
     shadows = view.shadow,
-    clips = view.clipsToBounds,
+    clips = clips and not clipLeaf,
+    lightMaskContent = clipLeaf,
   )
   let shell = shellContext.renders.layers[cacheKey.level].nodes[shellRoot.int]
 

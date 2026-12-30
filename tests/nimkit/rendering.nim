@@ -1689,7 +1689,8 @@ suite "nimkit rendering":
     check childIdx != (-1).FigIdx
     check list.resolvedNodes()[int(childIdx)].screenBox.x == 80.0
     check list.resolvedNodes()[int(childIdx)].screenBox.y == 70.0
-    check NfClipContent in list.resolvedNodes()[int(childIdx)].flags
+    check NfRectMaskContent in list.resolvedNodes()[int(childIdx)].flags
+    check NfClipContent notin list.resolvedNodes()[int(childIdx)].flags
 
   test "buildRenders calls selector-backed custom drawing":
     let

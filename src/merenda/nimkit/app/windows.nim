@@ -13,7 +13,8 @@ from sigils/hom import findFirst, findFirstReply, get, isSome
 
 from ../../config import merendaConfig, MerendaConfig
 import ../../foundation/backrefs
-from ../../foundation/mainthreadwork import scheduleMainThreadTimer
+from ../../foundation/mainthreadwork import
+  MainThreadWork, scheduleMainThreadTimer, scheduleMainThreadWork
 import ../accessibility/accessibility
 import ./backend as nimkitBackend
 when defined(ios):
@@ -193,6 +194,7 @@ type
     xThreadRenderer: ThreadRendererClient
     xThreadHost: ThreadHostClient
     xDeferredNativeRender: bool
+    xAfterRenderWork: seq[MainThreadWork]
     xInitialRepaintPending: bool
     when devControlAvailable:
       xDevCapture: proc(capture: RenderCapture) {.closure.}
@@ -2120,9 +2122,26 @@ proc orderBack*(window: Window) =
     window.xHostWindow.setVisible(true)
   window.notifyApplication(WindowDidOrderBackSelector)
 
+proc releaseAfterRenderWork(window: Window) =
+  for work in window.xAfterRenderWork.mitems:
+    scheduleMainThreadWork(move work)
+  window.xAfterRenderWork.setLen(0)
+
+proc scheduleAfterNextRender*(window: Window, work: sink MainThreadWork) =
+  ## Defer optional work until the current view changes have been submitted.
+  ## A hidden or unrealized window has no native frame to wait for.
+  if work.isNil:
+    raise newException(ValueError, "after-render work must not be nil")
+  if window.isVisible and window.nativeReady:
+    window.xAfterRenderWork.add move work
+    window.requestNativeDisplayUpdate()
+  else:
+    scheduleMainThreadWork(move work)
+
 proc orderOut*(window: Window) =
   window.clearToolTip()
   window.xVisibleRequested = false
+  window.releaseAfterRenderWork()
   if not window.xHostWindow.isNil:
     window.xHostWindow.setVisible(false)
   window.notifyApplication(WindowDidOrderOutSelector)
@@ -2133,6 +2152,7 @@ proc miniaturize*(window: Window) =
   window.clearToolTip()
   window.xMiniaturized = true
   window.xVisibleRequested = false
+  window.releaseAfterRenderWork()
   if not window.xHostWindow.isNil:
     window.xHostWindow.setVisible(false)
   window.notifyApplication(WindowDidOrderOutSelector)
@@ -2366,6 +2386,7 @@ proc close*(window: Window) =
   window.clearMouseState()
   window.xClosed = true
   window.xVisibleRequested = false
+  window.releaseAfterRenderWork()
   window.xMiniaturized = false
   window.xIsKeyWindow = false
   window.xIsMainWindow = false
@@ -3007,6 +3028,7 @@ proc renderNativeWindow*(window: Window) =
     window.xHostWindow.renderSubmitted()
     if needsFollowUpRender:
       window.requestNativeDisplayUpdate()
+  window.releaseAfterRenderWork()
 
 proc contentPoint(window: Window, windowPoint: Point): Point =
   window.xContentView.pointFromWindow(windowPoint)
@@ -3743,6 +3765,7 @@ proc markHostClosed(window: Window) =
   window.clearMouseState()
   window.xClosed = true
   window.xVisibleRequested = false
+  window.releaseAfterRenderWork()
   window.xMiniaturized = false
   window.xIsKeyWindow = false
   window.xIsMainWindow = false

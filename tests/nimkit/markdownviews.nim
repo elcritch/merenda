@@ -2095,6 +2095,30 @@ echo "fenced"
     discard view.buildRenderScene()
     check view.codeBlockScrollViews(includeHidden = true).len == 0
 
+  test "a scroll submits the existing code views before prefetching one strip":
+    let
+      source = ("```text\n" & "wide code ".repeat(20) & "\n```\n\n").repeat(60)
+      view = newMarkdownView(source, frame = rect(0, 0, 320, 640))
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    discard view.buildRenderScene()
+    let
+      initial = view.codeBlockScrollViews()
+      height = view.scrollView().viewportSize().height
+    require initial.len > 0
+    view.scrollView().contentOffset = initPoint(0, height * 0.75'f32)
+    discard view.buildRenderScene()
+    check view.codeBlockScrollViews() == initial
+
+    discard drainMainThreadWork()
+    view.layoutSubtreeIfNeeded()
+    let mounted = view.codeBlockScrollViews()
+    require mounted.len > initial.len
+    for index in initial.len ..< mounted.len:
+      let frame = mounted[index].frame()
+      check frame.minY > view.textView().visibleRect().maxY
+      check frame.minY < height * 2.5'f32
+
   test "offscreen code and table scroll views are created near the viewport":
     let source =
       "introductory paragraph\n\n".repeat(160) & "```text\n" & "wide code ".repeat(80) &
@@ -2109,10 +2133,10 @@ echo "fenced"
     check view.codeBlockScrollViews(includeHidden = true).len == 0
     check view.tableScrollViews().len == 0
 
-    view.scrollView().contentOffset = view.scrollView().maximumContentOffset()
-    discard view.buildRenderScene()
-    discard view.pollMarkdownParsing()
-    view.layoutSubtreeIfNeeded()
+    # A jump must not wait for an earlier speculative batch to drain.
+    let scroll = view.scrollView()
+    scroll.contentOffset = initPoint(0, scroll.viewportSize().height * 0.75'f32)
+    scroll.contentOffset = scroll.maximumContentOffset()
     discard view.buildRenderScene()
 
     check view.codeBlockScrollViews(includeHidden = true).len == 1

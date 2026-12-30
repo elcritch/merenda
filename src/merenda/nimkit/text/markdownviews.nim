@@ -29,7 +29,8 @@ import sigils/[core, threadProxies, threads]
 from sigils/scheduledselectors import ScheduledSend, cancel, sendAfter
 
 import ../accessibility/accessibility
-from ../app/windows import Window, firstResponder, makeFirstResponder
+from ../app/windows import
+  Window, firstResponder, makeFirstResponder, scheduleAfterNextRender
 import ../containers/outlineviews
 import ../controls/buttons
 import ../drawing
@@ -3999,26 +4000,71 @@ proc layoutMarkdownSvgViews(
           textView.addSubview(preview)
         preview.setFrameFromLayout(frame)
 
+proc layoutMarkdownEmbeddedViews(
+    textView: MarkdownTextView, snapshot: TextLayoutSnapshot, bufferedVisible: Rect
+) =
+  textView.markdownEmbeddedViewport = bufferedVisible
+  textView.hasMarkdownEmbeddedViewport = true
+  textView.layoutMarkdownCodeBlocks(snapshot, bufferedVisible)
+  textView.layoutMarkdownTables(snapshot, bufferedVisible)
+  textView.layoutMarkdownTableGrids(snapshot, bufferedVisible)
+  textView.layoutMarkdownSvgViews(snapshot, bufferedVisible)
+  if textView.hasDeferredMarkdownMedia and
+      not textView.layoutManager().isBackgroundLayoutPending():
+    let view = textView.markdownCostOwner.target()
+    if not view.isNil:
+      view.loadVisibleMarkdownMedia(snapshot, bufferedVisible)
+
+const MarkdownPrefetchStep = 0.5'f32
+
+proc needsMarkdownPrefetch(textView: MarkdownTextView, visible: Rect): bool =
+  not visible.isEmpty and
+    not textView.markdownEmbeddedViewport.containsRect(
+      visible.verticallyBuffered(1.0'f32 - MarkdownPrefetchStep)
+    )
+
 proc markdownViewportGeometryDidChange(textView: MarkdownTextView) {.slot.} =
   if textView.markdownCodeBlocks.len == 0 and textView.markdownTables.len == 0 and
       textView.markdownTableGrids.len == 0 and not textView.hasDeferredMarkdownMedia and
       not textView.hasMarkdownSvgViews():
     return
   let visible = textView.visibleRect()
+  if visible.isEmpty:
+    return
+  # A jump can outrun a queued prefetch. Mount the destination on this layout.
+  if not textView.hasMarkdownEmbeddedViewport or
+      not textView.markdownEmbeddedViewport.containsRect(visible):
+    textView.setNeedsLayout()
+    return
   if textView.markdownViewportLayoutPending or
-      textView.hasMarkdownEmbeddedViewport and
-      textView.markdownEmbeddedViewport.containsRect(visible):
+      not textView.needsMarkdownPrefetch(visible):
     return
   textView.markdownViewportLayoutPending = true
-  scheduleMainThreadWork(
-    proc(): bool =
-      textView.markdownViewportLayoutPending = false
-      let currentVisible = textView.visibleRect()
-      if not textView.hasMarkdownEmbeddedViewport or
-          not textView.markdownEmbeddedViewport.containsRect(currentVisible):
-        textView.setNeedsLayout()
-      false
-  )
+  proc prefetch(): bool =
+    textView.markdownViewportLayoutPending = false
+    let current = textView.visibleRect()
+    if not textView.hasMarkdownEmbeddedViewport or
+        not textView.needsMarkdownPrefetch(current):
+      return
+    let manager = textView.layoutManager()
+    if not manager.hasLayoutForCurrentStorage() or
+        not textView.markdownEmbeddedViewport.containsRect(current):
+      textView.setNeedsLayout()
+      return
+    # Advance one strip at a time, using the latest offset if input coalesced.
+    var next = current.verticallyBuffered()
+    let
+      step = current.size.height * MarkdownPrefetchStep
+      start = textView.markdownEmbeddedViewport.minY
+    next.y = clamp(next.minY, start - step, start + step)
+    textView.layoutMarkdownEmbeddedViews(manager.layoutSnapshot(), next)
+    textView.layoutSubtreeIfNeeded()
+
+  let owner = textView.window()
+  if owner of Window:
+    Window(owner).scheduleAfterNextRender(prefetch)
+  else:
+    scheduleMainThreadWork(prefetch)
 
 proc markdownClipGeometryDidChange(view: MarkdownView) {.slot.} =
   # Embedded views may need mounting before the buffered text redraws.
@@ -4030,23 +4076,19 @@ protocol MarkdownTextViewLayout of ViewLayoutProtocol:
         textView.markdownTableGrids.len == 0 and textView.markdownHeadings.len == 0 and
         not textView.hasDeferredMarkdownMedia and not textView.hasMarkdownSvgViews():
       return
-    let
-      snapshot = textView.layoutManager().layoutSnapshot()
-      bufferedVisible = textView.visibleRect().verticallyBuffered()
-    if not textView.layoutManager().hasLayoutForCurrentStorage():
+    let manager = textView.layoutManager()
+    let snapshot = manager.layoutSnapshot()
+    if not manager.hasLayoutForCurrentStorage():
       return
-    textView.markdownEmbeddedViewport = bufferedVisible
-    textView.hasMarkdownEmbeddedViewport = true
     textView.layoutMarkdownHeadings(snapshot)
-    textView.layoutMarkdownCodeBlocks(snapshot, bufferedVisible)
-    textView.layoutMarkdownTables(snapshot, bufferedVisible)
-    textView.layoutMarkdownTableGrids(snapshot, bufferedVisible)
-    textView.layoutMarkdownSvgViews(snapshot, bufferedVisible)
-    if textView.hasDeferredMarkdownMedia and
-        not textView.layoutManager().isBackgroundLayoutPending():
-      let view = textView.markdownCostOwner.target()
-      if not view.isNil:
-        view.loadVisibleMarkdownMedia(snapshot, bufferedVisible)
+    let visible = textView.visibleRect()
+    var buffered = visible.verticallyBuffered()
+    # Adding a child can trigger layout again. Keep the same prefetch boundary.
+    if textView.hasMarkdownEmbeddedViewport and
+        textView.markdownEmbeddedViewport.size == buffered.size and
+        textView.markdownEmbeddedViewport.containsRect(visible):
+      buffered = textView.markdownEmbeddedViewport
+    textView.layoutMarkdownEmbeddedViews(snapshot, buffered)
 
 protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
   method drawUnderlay(textView: MarkdownTextView, context: DrawContext) =
