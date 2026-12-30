@@ -12,6 +12,8 @@
   their own horizontal scroller.
 - Scrolling with a large selection reuses its highlight rectangles until
   the text layout changes.
+- Selection highlights follow the visible text in Markdown and HTML table
+  cells, including wrapped and right-aligned text.
 - Fix a hang when quitting Fixpoint after an HTML view started the first
   download. Shared-library clients and NimKit now use the same URL loader
   implementation and message queue.

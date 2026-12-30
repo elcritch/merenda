@@ -71,6 +71,8 @@ export texttypes
 
 const
   MarkdownUnderlayRenderSlot = initRenderSlotId(0x4d41524b'u32, 1)
+  MarkdownGridSelectionRenderSlot = initRenderSlotId(0x4d41524b'u32, 2)
+  MarkdownGridRulesRenderSlot = initRenderSlotId(0x4d41524b'u32, 3)
   MarkdownImageBlockSpacing = 12.0'f32
     ## Fixed separation around image attachment lines, independent of image size.
   MarkdownTableDefaultColumnLimit = 100
@@ -261,6 +263,7 @@ type
 
   MarkdownTableGridView = ref object of View
     layout: MarkdownTableGridLayout
+    documentRange: TextRange
     cellViews: Table[int, TextView]
 
   MarkdownTableGridPresentation = object
@@ -3649,24 +3652,53 @@ proc layoutMarkdownTables(
     if not presentation.scrollView.isNil:
       textView.mountedMarkdownRanges[drkTable].incl index
 
+func embeddedMarkdownRange(range, blockRange: TextRange): TextRange =
+  let first = max(int(range.location), int(blockRange.location))
+  let last = min(range.maxIndex, blockRange.maxIndex)
+  if last > first:
+    result = initTextRange(first - int(blockRange.location), last - first)
+
 protocol MarkdownTableGridDrawing of ViewDrawingProtocol:
   method draw(grid: MarkdownTableGridView, context: DrawContext) =
-    let rule = grid.layout.ruleColor
-    var stripe = rule
-    stripe.a *= MarkdownTableStripeAlpha
-    for row in grid.layout.rows:
-      if row.shaded:
-        discard context.addRectangle(row.frame, stripe)
-    for x in grid.layout.dividers:
-      discard context.addRectangle(rect(x, 0, 1, grid.layout.size.height), rule)
-    for row in grid.layout.rows:
-      if row.header:
-        discard context.addRectangle(
-          rect(0, row.frame.maxY - 1, grid.layout.size.width, 1), rule
-        )
+    if context.beginRenderSlot(
+      MarkdownGridRulesRenderSlot, grid.renderSlotRevision(MarkdownGridRulesRenderSlot)
+    ):
+      let rule = grid.layout.ruleColor
+      var stripe = rule
+      stripe.a *= MarkdownTableStripeAlpha
+      for row in grid.layout.rows:
+        if row.shaded:
+          discard context.addRectangle(row.frame, stripe)
+      for x in grid.layout.dividers:
+        discard context.addRectangle(rect(x, 0, 1, grid.layout.size.height), rule)
+      for row in grid.layout.rows:
+        if row.header:
+          discard context.addRectangle(
+            rect(0, row.frame.maxY - 1, grid.layout.size.width, 1), rule
+          )
+    let revision = grid.renderSlotRevision(MarkdownGridSelectionRenderSlot)
+    if not context.beginRenderSlot(MarkdownGridSelectionRenderSlot, revision):
+      return
+    let parent = MarkdownTextView(grid.superviewBacklink())
+    if parent.isNil or parent.selectionDisplay() != tsdHighlight:
+      return
+    let tint = parent.selectionColor()
+    for selected in parent.selectedRanges():
+      let local = embeddedMarkdownRange(selected, grid.documentRange)
+      if local.length == 0:
+        continue
+      for index, cellView in grid.cellViews.pairs:
+        let range = embeddedMarkdownRange(local, grid.layout.cells[index].range)
+        if range.length > 0:
+          for band in cellView.selectionRects(range):
+            let frame = cellView.rectToView(band, grid).intersection(cellView.frame())
+            if not frame.isEmpty:
+              discard context.addRectangle(frame, tint)
 
-proc newMarkdownTableGridView(layout: MarkdownTableGridLayout): MarkdownTableGridView =
-  result = MarkdownTableGridView(layout: layout)
+proc newMarkdownTableGridView(
+    layout: MarkdownTableGridLayout, documentRange: TextRange
+): MarkdownTableGridView =
+  result = MarkdownTableGridView(layout: layout, documentRange: documentRange)
   result.initViewFields()
   result.clipsToBounds = true
   discard result.withProtocol(MarkdownTableGridDrawing)
@@ -3681,6 +3713,7 @@ proc layoutGridCells(
         cmp(row.frame.maxY, y),
     )
     offscreen: seq[int]
+    changed = false
   for index, view in grid.cellViews.pairs:
     if grid.layout.cells[index].frame.intersection(visible).isEmpty and
         not view.isFocused:
@@ -3688,9 +3721,8 @@ proc layoutGridCells(
   for index in offscreen:
     grid.cellViews[index].removeFromSuperview()
     grid.cellViews.del index
-  if visible.isEmpty:
-    return
-  while rowIndex < grid.layout.rows.len and
+    changed = true
+  while not visible.isEmpty and rowIndex < grid.layout.rows.len and
       grid.layout.rows[rowIndex].frame.minY < visible.maxY:
     let
       first = grid.layout.rows[rowIndex].firstCell
@@ -3721,7 +3753,18 @@ proc layoutGridCells(
       view.clipsToBounds = true
       grid.addSubview(view)
       grid.cellViews[index] = view
+      changed = true
     inc rowIndex
+  if changed:
+    grid.setNeedsDisplayInRenderSlot(MarkdownGridSelectionRenderSlot)
+
+proc markdownGridSelectionChanged(
+    textView: MarkdownTextView, ranges: seq[TextRange]
+) {.slot.} =
+  for index in textView.mountedMarkdownRanges[drkGrid]:
+    let grid = textView.markdownTableGrids[index].view
+    if not grid.isNil:
+      grid.setNeedsDisplayInRenderSlot(MarkdownGridSelectionRenderSlot)
 
 proc layoutMarkdownTableGrids(
     textView: MarkdownTextView, layout: DocumentRangeIndex, bufferedVisible: Rect
@@ -3741,7 +3784,7 @@ proc layoutMarkdownTableGrids(
           textView.mountedMarkdownRanges[drkGrid].incl index
     else:
       if item.view.isNil:
-        item.view = newMarkdownTableGridView(item.layout)
+        item.view = newMarkdownTableGridView(item.layout, item.range)
         textView.addSubview(item.view)
       item.view.setFrameFromLayout(frame)
       let visible = rect(
@@ -4252,7 +4295,30 @@ protocol MarkdownTextViewDrawing of ViewDrawingProtocol:
                   ),
                 )
     if manager.hasLayoutForCurrentStorage():
-      TextView(textView).drawTextViewUnderlayInViewport(context)
+      var gridLines: seq[Rect]
+      if textView.markdownTableGrids.len > 0:
+        let ranges = manager.documentRangeIndex()
+        if not ranges.isEmpty:
+          let layout {.cursor.} = ranges.unsafeGet()
+          for index in layout.documentRangesInViewport(
+            drkGrid, context.bufferedVisibleRect()
+          ):
+            gridLines.add layout.geometry[drkGrid][index].lineBounds
+      if gridLines.len == 0:
+        TextView(textView).drawTextViewUnderlayInViewport(context)
+      else:
+        TextView(textView).drawTextViewUnderlayWithSelectionFilter(
+          context,
+          1.0'f32,
+          proc(band: Rect): bool =
+            # Grid rows have a separate layout. The parent only reserves
+            # their height and keeps the text in document order for copying.
+            let centerY = band.minY + band.size.height / 2
+            for lines in gridLines:
+              if centerY >= lines.minY and centerY < lines.maxY:
+                return false
+            true,
+        )
 
   method draw(textView: MarkdownTextView, context: DrawContext) =
     if textView.layoutManager().hasLayoutForCurrentStorage():
@@ -5424,12 +5490,6 @@ proc selectEmbeddedMarkdownRange(
     if not bounds.isEmpty:
       discard scrollView.scrollRectToVisible(bounds)
 
-func embeddedMarkdownRange(range, blockRange: TextRange): TextRange =
-  let first = max(int(range.location), int(blockRange.location))
-  let last = min(range.maxIndex, blockRange.maxIndex)
-  if last > first:
-    result = initTextRange(first - int(blockRange.location), last - first)
-
 proc selectMarkdownRange*(view: MarkdownView, range: TextRange) =
   ## Select a rendered document range, including its overflowing code/table views.
   ## The caller controls vertical scrolling; embedded views reveal it horizontally.
@@ -5459,12 +5519,6 @@ proc selectMarkdownRange*(view: MarkdownView, range: TextRange) =
     selectEmbeddedMarkdownRange(
       table.textView, table.scrollView, embeddedMarkdownRange(range, table.range)
     )
-  for table in textView.markdownTableGrids:
-    if not table.view.isNil:
-      let local = embeddedMarkdownRange(range, table.range)
-      for index, cellView in table.view.cellViews.pairs:
-        cellView.selectedRange =
-          embeddedMarkdownRange(local, table.layout.cells[index].range)
 
 proc editable*(view: MarkdownView): bool =
   ## Markdown views are deliberately read-only.
@@ -6189,6 +6243,7 @@ proc initMarkdownViewFields*(
   discard textView.withProtocol(MarkdownTextViewLayout)
   discard textView.withProtocol(MarkdownTextViewDrawing)
   discard textView.withProtocol(MarkdownTextViewHitTesting)
+  textView.connect(textSelectionDidChange, textView, markdownGridSelectionChanged)
   initTextEditorFields(
     view, frame = frame, richText = true, wraps = true, textView = textView
   )

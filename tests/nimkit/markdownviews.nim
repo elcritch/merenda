@@ -2368,6 +2368,52 @@ Press <kbd>Enter</kbd>.
     # Columns never overlap: the widest name still ends before the next column.
     check cell(6).maxX < cell(7).minX
 
+  test "document selections follow the aligned glyphs of Markdown table cells":
+    let
+      view = newMarkdownView(
+        "Prose before the table.\n\n| Metric name | Numeric result |\n|--|--:|\n" &
+          "| Réponse | 85.4 ms |\n| Another measurement | 103.22 ms |\n\nAfter.",
+        frame = rect(0, 0, 640, 400),
+      )
+      tint = color(0.13, 0.57, 0.34, 0.45)
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    view.layoutSubtreeIfNeeded()
+    let cells = view.markdownTableGridCellsForTest()
+    require cells.len == 6
+    let textView = view.textView()
+    textView.selectionColor = tint
+
+    proc selectionBands(): seq[Rect] =
+      let list = view.buildRenders()[DefaultDrawLevel]
+      for index, node in list.nodes:
+        if node.kind == nkRectangle and node.fill.kind == flColor and
+            node.fill.color == tint.rgba:
+          result.add list.translatedRenderRect(index)
+
+    let rendered = textView.textStorage().stringValue()
+    let start = rendered.runeIndexOf("85.4")
+    require start >= 0
+    textView.selectedRange = initTextRange(start + 1, 3)
+    check textView.selectedText() == "5.4"
+    let
+      expected = cells[3].selectionRects(initTextRange(1, 3))
+      actual = selectionBands()
+    require expected.len == 1
+    require actual.len == 1
+    let expectedFrame = cells[3].rectToView(expected[0], view)
+    check abs(actual[0].minX - expectedFrame.minX) <= 0.5
+    check abs(actual[0].minY - expectedFrame.minY) <= 0.5
+    check abs(actual[0].maxX - expectedFrame.maxX) <= 0.5
+    check cells[3].selectedRange().length == 0
+
+    textView.selectedRange = initTextRange(0, 5)
+    let prose = selectionBands()
+    require prose.len == 1
+    check prose[0].maxY < actual[0].minY
+    textView.selectedRange = initTextRange(0, 0)
+    check selectionBands().len == 0
+
   test "GFM table Unicode styling and attachments survive cell wrapping":
     let image = newImageResourceFromFile(TestImagePath)
     let loader: MarkdownImageLoader = proc(url: string): ImageResource =
