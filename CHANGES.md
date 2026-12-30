@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Apps can opt into [compact debug symbols](docs/install-apps.md#compact-debug-symbols)
-  with `-d:merenda.compactDebug`. Full debug information remains the default.
+- Apps use [compact debug symbols](docs/install-apps.md#debug-symbols) by default.
+  Pass `-d:merenda.fullDebug` for detailed local variables and types.
 - MinGW backtraces under Wine resolve source locations from the Windows executable.
 
 ## 0.40.6

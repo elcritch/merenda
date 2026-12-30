@@ -60,7 +60,7 @@ when defined(linux) and defined(gcc):
   # GCC 15 promotes Siwin's generated typed-empty-sequence pointer warning to an error.
   switch("passC", "-Wno-error=incompatible-pointer-types")
 
-when defined(merenda.compactDebug) and not defined(library) and
+when not defined(merenda.fullDebug) and not defined(library) and
     not defined(merendaBuildingNimkit) and not compileOption("noMain"):
   # Keep native source lines for libbacktrace, omit local variable details.
   for key in ["clang.options.debug", "clang.cpp.options.debug"]:
@@ -189,7 +189,7 @@ task download_references, "download local study copies of reference docs":
 proc localAppTask(action, apps: string) =
   var flags = (when defined(skipAtlas): " --skip-atlas" else: "")
   let debugFlags =
-    (when defined(merenda.compactDebug): " -d:merenda.compactDebug" else: "")
+    (when defined(merenda.fullDebug): " -d:merenda.fullDebug" else: "")
   when defined(skipBuild):
     flags.add " --skip-build"
   exec(

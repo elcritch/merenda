@@ -2,7 +2,7 @@ import std/[os, osproc, strutils, tempfiles, times, unittest]
 import ../../packaging/install_local
 
 suite "Source app builds":
-  test "Compact debug symbols are opt-in for app executables":
+  test "Apps default to compact symbols and can request full debug information":
     let compiler = findExe("nim")
     if compiler.len == 0:
       skip()
@@ -30,15 +30,18 @@ suite "Source app builds":
           raise newException(IOError, run.output)
         readFile(root / "probe.json")
 
-      const compact = "-d:merenda.compactDebug"
+      const fullDebug = "-d:merenda.fullDebug"
       let
-        full = plan("--os:macosx", "--cc:clang")
-        library = plan("--os:linux", "--cc:gcc", "--app:staticlib", compact)
-        linux = plan("--os:linux", "--cc:gcc", "--opt:size", compact)
-        mac = plan("--os:macosx", "--cc:clang", compact)
-        mingw = plan("--os:windows", "--cc:gcc", "-d:mingw", compact)
+        full = plan("--os:macosx", "--cc:clang", fullDebug)
+        fullGcc = plan("--os:linux", "--cc:gcc", fullDebug)
+        library = plan("--os:linux", "--cc:gcc", "--app:staticlib")
+        linux = plan("--os:linux", "--cc:gcc", "--opt:size")
+        mac = plan("--os:macosx", "--cc:clang")
+        mingw = plan("--os:windows", "--cc:gcc", "-d:mingw")
       check "-gline-tables-only" notin full
       check "-Wl,-dead_strip" notin full
+      check " -g1 " notin fullGcc
+      check "-Wl,--gc-sections" notin fullGcc
       check " -g1 " notin library
       check "-ffunction-sections" notin library
       check " -g1 " in linux
