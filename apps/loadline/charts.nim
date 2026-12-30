@@ -2,6 +2,7 @@ import std/[strutils, sequtils]
 import loadline/[sysinfo, traytext, tuiview, appinfo]
 import merenda/nimkit
 import merenda/nimkit/plots
+import ./branding
 
 const
   blue = color(0.35, 0.35, 1)
@@ -380,11 +381,11 @@ protocol BrandDrawing of ViewDrawingProtocol:
     let p =
       palette(ctx.appearance.colorToken("button-text-color", color(0, 0, 0)).r > 0.6)
     discard ctx.addImage(rect(0, 0, 36, 36), v.icon)
-    ctx.label(rect(44, 0, v.bounds.w - 44, 19), "Loadline", p.ink, 16)
+    ctx.label(rect(44, 0, v.bounds.w - 44, 19), displayName, p.ink, 16)
     ctx.label(rect(44, 20, v.bounds.w - 44, 15), v.subtitle, p.muted, 11)
 
 proc newBrand*(icon: ImageResource, info: SystemInfo): View =
   result = Brand(icon: icon, subtitle: info.hostname & "  ·  " & info.os)
   initViewFields(result)
-  result.accessibilityLabel = "Loadline " & info.hostname
+  result.accessibilityLabel = displayName & " " & info.hostname
   discard result.withProtocol(BrandDrawing)

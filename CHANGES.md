@@ -11,7 +11,7 @@
   row and scrollbar geometry, chips, file browsers, user defaults and built-in
   theme constructors.
 - Added [NimKit plots](docs/plots.md) for line and area charts, grids and rings.
-- Added Loadline under `apps/loadline`, a native NimKit system monitor with
+- Added Loadline-Nk under `apps/loadline`, a native NimKit system monitor with
   live resource charts, a searchable process table and terminal and metrics modes.
 
 ## 0.40.5

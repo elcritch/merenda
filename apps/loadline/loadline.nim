@@ -2,6 +2,7 @@ import std/[json, jsonutils, os, parseopt, strutils]
 import loadline/[appinfo, sysinfo, tui, serve, elevate]
 import ./monitor/preferences
 import ./dashboard
+import ./branding
 
 proc main() =
   var
@@ -46,18 +47,19 @@ proc main() =
       %*{"system": readSystemInfo().toJson, "sample": sampler.sample(topN = 10).toJson}
     )
   of "version", "v":
-    echo AppName, " ", AppVersion
+    echo displayName, " ", AppVersion
   of "help", "h":
-    echo """Loadline for Merenda
+    echo displayName,
+      """ for Merenda
   --dump                 Print a JSON snapshot
   --tui                  Terminal dashboard
   --serve[:HOST:PORT]    Serve metrics (default 127.0.0.1:9100)
   --interval:MS          Sample period for --tui or --serve
   --admin                Request elevated access for the dashboard
-  --version              Print Loadline version"""
+  --version              Print application version"""
   of "tui":
     runTui(
-      AppName,
+      displayName,
       AppVersion,
       (if interval > 0: interval else: settings.interval),
       settings.fahrenheit,

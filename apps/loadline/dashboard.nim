@@ -5,6 +5,7 @@ import merenda/nimkit/mainthread
 import sigils/selectors
 import ./monitor/[worker, preferences, processes]
 import ./[charts, processtable]
+import ./branding
 
 proc hardware(s: Snapshot, info: SystemInfo, fahrenheit: bool) =
   var text =
@@ -50,7 +51,7 @@ proc runDashboard*(initial: Preferences) =
   let
     info = readSystemInfo()
     app = sharedApplication()
-    window = newWindow("Loadline", frame = rect(100, 100, 1160, 950))
+    window = newWindow(displayName, frame = rect(100, 100, 1160, 950))
     root = newView()
     header = newStackView(laHorizontal)
     icon = newImageResourceFromData(LoadlineIcon, name = "loadline")

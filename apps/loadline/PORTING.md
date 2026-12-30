@@ -1,4 +1,6 @@
-# Loadline for Merenda
+# Loadline-Nk
+
+Run the built app with `./apps/loadline/loadline-nk` from the repository root.
 
 Build with `atlas install -tuk` and `nim c -r apps/loadline/loadline.nim`.
 For the NimKit shared library, run these commands from the repository root.

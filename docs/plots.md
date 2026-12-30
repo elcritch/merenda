@@ -24,5 +24,5 @@ upper curve as `samples` with matching x coordinates. Each strip uses one
 filled quadrilateral between consecutive samples.
 
 For a circular gauge use `context.drawRing(frame, fraction, ink, track)`,
-with a fraction from zero to one. See [Loadline](../apps/loadline/charts.nim)
+with a fraction from zero to one. See [Loadline-Nk](../apps/loadline/charts.nim)
 for examples of all three chart types.
