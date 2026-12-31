@@ -9,9 +9,12 @@ import std/[monotimes, options, os, strutils, tables, times]
 import matter
 
 import ./mattergrammarassets
+import ./mattertypes
 import ./syntaxhighlighting
 import ./textbytecursors
 import ./texttypes
+
+export mattertypes
 
 const NimkitMatterMaximumLineBytes* {.intdefine.} = 1024
   ## Maximum line size passed to Matter's TextMate tokenizer.
@@ -22,11 +25,6 @@ static:
     "NimkitMatterMaximumLineBytes must be positive"
 
 type
-  MatterGrammarSource* = object
-    ## An application-supplied TextMate grammar and optional root associations.
-    path*, content*, scopeName*, languageId*: string
-    extensions*, fileNames*: seq[string]
-
   MatterHighlightCancellation* = proc(): bool {.closure.}
     ## Return true when the caller wants the current highlighting pass to stop.
 
