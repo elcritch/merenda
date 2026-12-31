@@ -31,7 +31,8 @@ import ../terminal/terminaltrace
 import ./notifications
 import ../text/fieldeditors
 import ../text/texttypes
-from ../text/textstorage import AttributedString, TextStorage, stringValue
+from ../text/textstorage import
+  AttributedString, TextStorage, newTextStorage, stringValue
 from ../text/textviews import
   TextView, editable, insertionPointBlinkPeriod, insertionPointVisible,
   isInsertableText, `insertionPointVisible=`
@@ -134,7 +135,7 @@ type
   TooltipLayout = object
     bubbleRect: Rect
     textRect: Rect
-    text: string
+    glyphs: GlyphArrangement
 
   WindowRenderWorker* = ref object
     # Nim passes the address of Thread to its worker. Keep each runtime at a
@@ -566,7 +567,7 @@ protocol CaretBlinkAnimationProtocol of AnimationProtocol:
 
 const
   ToolTipShowDelayMilliseconds = 500
-  ToolTipMaximumWidth = 320.0'f32
+  ToolTipMaximumWidth = 480.0'f32
   ToolTipRichMaximumWidth = 640.0'f32
   ToolTipWindowMargin = 6.0'f32
   ToolTipPointerOffset = initPoint(12.0'f32, 18.0'f32)
@@ -583,26 +584,26 @@ proc toolTipLayout(overlay: TooltipOverlayView, style: TooltipStyle): TooltipLay
   if overlay.xText.len == 0 or maximumTextWidth <= 0.0'f32:
     return
 
-  var naturalSize: Size
-  if overlay.xRichText.isNil:
-    result.text = overlay.xText.clippedText(maximumTextWidth, style.text)
-    naturalSize = result.text.textNaturalSize(style.text)
-  else:
-    let maximumTextHeight = max(
+  let
+    maximumTextHeight = max(
       bounds.size.height - ToolTipWindowMargin * 2.0'f32 - style.padding.vertical(),
       0.0'f32,
     )
-    let measurement = textLayoutForMeasurement(
-      rect(0, 0, maximumTextWidth, maximumTextHeight),
-      overlay.xRichText,
-      style.text,
-      wrap = true,
-    )
-    naturalSize = initSize(
-      min(maximumTextWidth, measurement.bounding.w),
-      min(maximumTextHeight, measurement.bounding.h),
-    )
+    storage = block:
+      if overlay.xRichText.isNil:
+        var attributes = defaultTextAttributes(style.text.color, style.text.fontSize)
+        attributes.paragraphStyle.lineBreakMode = tlbmCharWrapping
+        newTextStorage(overlay.xText, attributes)
+      else:
+        overlay.xRichText
+  result.glyphs = textLayout(
+    rect(0, 0, maximumTextWidth, maximumTextHeight), storage, style.text, wrap = true
+  )
   let
+    naturalSize = initSize(
+      min(maximumTextWidth, result.glyphs.bounding.w),
+      min(maximumTextHeight, result.glyphs.bounding.h),
+    )
     bubbleSize = initSize(
       min(naturalSize.width + style.padding.horizontal(), maximumBubbleWidth),
       naturalSize.height + style.padding.vertical(),
@@ -649,18 +650,7 @@ protocol TooltipOverlayDrawing of ViewDrawingProtocol:
       shadows = style.box.shadows,
       cornerRadii = style.box.cornerRadii,
     )
-    if overlay.xRichText.isNil:
-      discard context.addText(
-        TooltipDrawLevel, bubble, layout.textRect, layout.text, style.text
-      )
-    else:
-      let textLayout = textLayout(
-        context.renderRectFor(layout.textRect),
-        overlay.xRichText,
-        style.text,
-        wrap = true,
-      )
-      discard context.addText(TooltipDrawLevel, bubble, layout.textRect, textLayout)
+    discard context.addText(TooltipDrawLevel, bubble, layout.textRect, layout.glyphs)
 
 protocol TooltipOverlayHitTesting of ViewProtocol:
   method pointInside(overlay: TooltipOverlayView, point: Point): bool =

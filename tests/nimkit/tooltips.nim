@@ -76,6 +76,44 @@ suite "NimKit tooltips":
     check TooltipDrawLevel notin window.buildRenders().layers
     discard window.drainAnimations()
 
+  test "plain tooltip wraps a branch name wider than its width cap":
+    let
+      widthCap = 480.0'f32
+      window = newWindow("Branch tooltip", frame = rect(0, 0, 900, 240))
+      root = newView()
+      button = newButton("Git Diff", frame = rect(20, 20, 80, 24))
+      # Repeat a kerned pair to exercise the fallback between shaping clusters.
+      branch = "feature/" & repeat("AV", 72)
+      style = initAppearance().resolveTooltipStyle()
+    defer:
+      window.close()
+    require branch.textNaturalSize(style.text).width > widthCap
+    button.toolTip = branch
+    root.addSubview(button)
+    window.setContentView(root)
+
+    discard window.mouseMovedAt(button.pointToWindow(initPoint(8, 8)))
+    discard window.animationScheduler().tick(initDuration(milliseconds = 500))
+    let renders = window.buildRenders()
+    require TooltipDrawLevel in renders.layers
+    let nodes = renders[TooltipDrawLevel].nodes
+    var branchFound = false
+    for node in nodes:
+      if node.kind != nkText or node.renderedText() != branch:
+        continue
+      branchFound = true
+      let
+        layout = node.textLayout
+        parentIndex = int(node.parent)
+      require parentIndex in 0 ..< nodes.len
+      check nodes[parentIndex].kind == nkRectangle
+      check nodes[parentIndex].screenBox.w <= widthCap
+      require layout.lines.len > 1
+      check layout.sourceRuneRange(layout.lines[^1].b).b == branch.high
+      check layout.bounding.w <= node.screenBox.w + 0.01'f32
+      check layout.bounding.h <= node.screenBox.h + 0.01'f32
+    check branchFound
+
   test "ancestor tooltips cancel on exit and dismiss on mouse down":
     let
       window = newWindow("Tooltip dismissal", frame = rect(0, 0, 240, 140))
