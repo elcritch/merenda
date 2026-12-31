@@ -11,8 +11,8 @@ requires "parsetoml >= 0.7.2"
 requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
-# FigDraw shares HarfNim typefaces across render threads.
-requires "gh:elcritch/figdraw#perf/lightweight-svg-types [siwin]"
+# The dynlib bridge imports FigDraw’s lightweight SVG declarations.
+requires "gh:elcritch/figdraw ^= 0.55.3 [siwin]"
 requires "gh:nimbase/harfnim >= 0.4.0"
 requires "gh:elcritch/harfbuzzy >= 0.8.5 [runtime]"
 requires "gh:elcritch/sigils ^= 0.45.0 [binny, sigNameAsString, closures, siwin]"
