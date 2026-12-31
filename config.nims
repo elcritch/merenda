@@ -70,10 +70,17 @@ when not defined(fullDebugSymbols) and not defined(library) and
     put(key, get(key) & " -g1")
   when defined(macosx) and not defined(ios):
     switch("passL", "-Wl,-dead_strip")
-  elif defined(linux):
+  elif defined(linux) or defined(freebsd):
     switch("passC", "-ffunction-sections -fdata-sections")
     switch("passL", "-Wl,--gc-sections")
-    switch("passL", "-Wl,--compress-debug-sections=zlib")
+    when defined(linux):
+      switch("passL", "-Wl,--compress-debug-sections=zlib")
+  elif defined(windows):
+    # Nim can select a different compiler after evaluating this script.
+    for key in ["gcc.options.always", "gcc.cpp.options.always"]:
+      put(key, get(key) & " -ffunction-sections -fdata-sections")
+    for key in ["gcc.options.linker", "gcc.cpp.options.linker"]:
+      put(key, get(key) & " -Wl,--gc-sections")
 
 # FigDraw owns Vulkan dispatch and loads the driver lazily. Disable the Vulkan
 # bindings' process-wide eager loader so missing drivers can fall back to OpenGL.
