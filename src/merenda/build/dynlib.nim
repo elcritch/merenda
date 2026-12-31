@@ -6,7 +6,7 @@ const
   merendaRoot = merendaSourceDir.parentDir.parentDir
   nimkitDynlibDir* = merendaRoot / "build"
   nimkitBindingsDir* = nimkitDynlibDir / "libmerenda_nimkit_bindings"
-  urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = ""
+  urlAssetBackend {.strdefine: "merendaUrlAssetBackend".} = "chronos"
   openSslPrefix {.strdefine: "sigilsOpenSSLPrefix".} = ""
   # Binny's incremental backend requires Nim 2.4.4 or newer. On Windows it keeps
   # Siwin's unused Vulkan import, which stops the library from starting on PCs
@@ -16,9 +16,10 @@ const
     else: "c"
   )
   terminalEnabled = defined(features.merenda.terminal)
+  chronosDownloads = urlAssetBackend == "chronos"
 
 proc addDownloadFlags(args: var seq[string]) =
-  when defined(features.merenda.chronos):
+  when chronosDownloads:
     args.add "-d:features.merenda.chronos"
   when openSslPrefix.len > 0:
     args.add "-d:sigilsOpenSSLPrefix=" & openSslPrefix
@@ -173,7 +174,7 @@ when isMainModule:
     ]
   # Chronos loads the system LibreSSL at runtime on macOS, and compiles BearSSL in.
   when not defined(windows) and not defined(macosx) and not defined(chronosBearSSL) and
-      (defined(features.merenda.chronos) or defined(features.merenda.terminal)):
+      (chronosDownloads or terminalEnabled):
     when openSslPrefix.len > 0:
       config.linkerArgs.add "-L" & (openSslPrefix / "lib")
     config.linkerArgs.add ["-lssl", "-lcrypto"]

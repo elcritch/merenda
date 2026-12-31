@@ -29,6 +29,8 @@ requires "stylus == 0.1.5"
 requires "gh:mrichman/loadline#a35c33cfc208feea1cab6ba84b841b4fedb7f2bb"
 # Builds the NimKit shared library and its Nim bindings.
 requires "gh:elcritch/binny >= 0.15.1"
+# The shared library uses Chronos HTTPS by default.
+requires "gh:elcritch/nim-chronos#dev-openssl"
 
 feature "dynlib":
   # The consumer enables the generated NimKit bindings through build/tasks.nims.
@@ -45,11 +47,12 @@ feature "windowsCrossBuild":
   requires "winim >= 3.9.4"
 
 feature "chronos":
-  requires "gh:elcritch/nim-chronos#dev-openssl"
+  # Selects Chronos for source-built applications.
+  discard
 
 feature "terminal":
-  # Terminex's threaded sessions use Chronos.
-  requires "gh:elcritch/nim-chronos#dev-openssl"
+  # Enables terminal widgets and sessions.
+  discard
 
 feature "mermaid":
   requires "gh:ghazalialshafi/nimaid#bd5d7cbccae487b2bda3aed7a9095ba609718654"

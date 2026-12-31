@@ -27,10 +27,11 @@ Remove them to repeat preparation after changing dependencies or build flags.
 
 Downloading requires `curl`, `tar`, `git`, and the platform's SHA-256 tool.
 The source fallback requires Nim 2.4.4, `nifler`, `nifmake`, the Nim compiler
-sources and your platform's native build dependencies. Chronos-enabled source
-builds on Linux and BSD also require OpenSSL 3 headers and libraries. macOS
-builds load the LibreSSL that macOS ships, and Windows uses BearSSL. Pass
-`-d:chronosBearSSL` to build from source with BearSSL on any platform.
+sources and your platform's native build dependencies. Source builds use
+Chronos for HTTPS by default, just like the published library. Linux and BSD
+require OpenSSL 3 headers and libraries. macOS loads the system LibreSSL, and
+Windows uses BearSSL. Pass `-d:chronosBearSSL` to use BearSSL on any platform,
+or `-d:merendaUrlAssetBackend=async` to select Nim's async backend.
 Compilation reports a failure if neither a release nor a local build can be
 prepared. Automatic preparation currently supports native builds.
 Cross-compilation uses the explicit `-d:merenda.nimkitDynlib` mode with prepared
