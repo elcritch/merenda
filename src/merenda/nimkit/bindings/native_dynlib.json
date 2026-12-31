@@ -250,7 +250,7 @@
     {"source": "$pkg/figdraw/extras/systemfonttypes.nim", "module": "figdraw/extras/systemfonttypes", "name": "SystemTypeface"},
     {"source": "$pkg/figdraw/extras/systemfonttypes.nim", "module": "figdraw/extras/systemfonttypes", "name": "SystemTypefaceFile"},
     {"name": "FigIdx", "source": "$pkg/figdraw/fignodes.nim", "module": "merenda/nimkit/bindings/figdrawtypes"},
-    {"name": "SvgMtsdfResource", "source": "$pkg/figdraw/svgs/svgimages.nim", "module": "merenda/nimkit/bindings/figdrawtypes"},
+    {"name": "SvgMtsdfResource", "source": "$pkg/figdraw/svgs/svgimagetypes.nim", "module": "merenda/nimkit/bindings/figdrawtypes"},
     {"name": "GlyphArrangement", "source": "$pkg/figdraw/common/fonttypes.nim", "module": "figdraw/common/fonttypes"},
     {"name": "ActionArgs", "source": "$pkg/merenda/nimkit/core/actiontypes.nim", "module": "merenda/nimkit/core/actiontypes"},
     {"name": "ActionSelector", "source": "$pkg/merenda/nimkit/core/actiontypes.nim", "module": "merenda/nimkit/core/actiontypes"},
