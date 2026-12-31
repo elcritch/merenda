@@ -28,7 +28,7 @@ requires "zippy >= 0.10.20"
 requires "stylus == 0.1.5"
 requires "gh:mrichman/loadline#a35c33cfc208feea1cab6ba84b841b4fedb7f2bb"
 # Builds the NimKit shared library and its Nim bindings.
-requires "gh:elcritch/binny >= 0.15.1"
+requires "gh:elcritch/binny >= 0.16.0"
 # The shared library uses Chronos HTTPS by default.
 requires "gh:elcritch/nim-chronos#dev-openssl"
 

@@ -75,7 +75,7 @@ proc buildNimkitDynlib*() =
   exec quoteShellCommand(args)
 
 # Nim runs config tasks while it is still loading compiler settings. Start Binny
-# in a fresh NimScript VM so both compiler passes see the complete configuration.
+# in a fresh NimScript VM so the library compiler sees the complete configuration.
 when isMainModule:
   when defined(windows):
     import ./windowsdynlib
