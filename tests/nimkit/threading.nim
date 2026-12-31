@@ -18,8 +18,7 @@ import merenda/nimkit/view/views
 when defined(linux) or defined(bsd):
   import siwin/platforms/wayland/window as siwinWayland
   import siwin/platforms/x11/[window as siwinX11, x11api]
-  import x11/x as x11types
-  from x11/xlib import XQueryExtension
+  from x11/xlib as xlib import nil
 
 type
   RaisingDrawView = ref object of View
@@ -429,16 +428,20 @@ suite "NimKit threading":
             expectedSize = requestedSize
             let window = siwinX11.WindowX11(native)
             let display = cast[x11api.PDisplay](window.nativeDisplayHandle())
-            let handle = x11types.Window(window.nativeWindowHandle())
+            let handle = x11api.Window(window.nativeWindowHandle())
             var opcode, firstEvent, firstError: cint
-            if XQueryExtension(
-              display, "SYNC", opcode.addr, firstEvent.addr, firstError.addr
+            if xlib.XQueryExtension(
+              cast[xlib.PDisplay](display),
+              "SYNC",
+              opcode.addr,
+              firstEvent.addr,
+              firstError.addr,
             ) == 0:
               skip()
               break resize
             # Send the same request and ConfigureNotify pair as an X11 window manager.
             var event: x11api.XEvent
-            event.xclient.theType = x11types.ClientMessage
+            event.xclient.theType = x11api.ClientMessage
             event.xclient.window = handle
             event.xclient.message_type = x11api.XInternAtom(display, "WM_PROTOCOLS", 0)
             event.xclient.format = 32
@@ -447,7 +450,7 @@ suite "NimKit threading":
             event.xclient.data.l[2] = 240
             event.xclient.data.l[4] = 1
             require x11api.XSendEvent(
-              display, handle, 0, x11types.NoEventMask, event.addr
+              display, handle, 0, x11api.NoEventMask, event.addr
             ) != 0
             discard x11api.XResizeWindow(
               display, handle, requestedSize.x.cuint, requestedSize.y.cuint

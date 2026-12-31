@@ -1,11 +1,11 @@
-## Native window geometry stays in logical points on scaled Linux/BSD displays.
+## Native window geometry stays in logical points on scaled desktop displays.
 import std/[math, monotimes, unittest]
 
 import figdraw/windowing/siwinshim
 
 import merenda/nimkit
 
-when defined(linux) or defined(bsd):
+when defined(windows) or defined(linux) or defined(bsd):
   proc backingPixels(value, scale: float32): int32 =
     round(value * scale).int32
 
@@ -30,7 +30,10 @@ when defined(linux) or defined(bsd):
           let
             scale = window.nativeContentScale()
             limitScale =
-              if nativeWindow.siwinDisplayServerName() == "x11": scale else: 1.0'f32
+              when defined(windows):
+                scale
+              else:
+                if nativeWindow.siwinDisplayServerName() == "x11": scale else: 1.0'f32
           check window.frame().size == initSize(240, 140)
           check nativeWindow.size() ==
             ivec2(backingPixels(240, scale), backingPixels(140, scale))
@@ -38,9 +41,8 @@ when defined(linux) or defined(bsd):
             ivec2(backingPixels(120, limitScale), backingPixels(80, limitScale))
 
           window.frame = rect(80, 80, 300, 180)
-          # The X11 resize round-trip is asynchronous; pump frames until the
-          # native window reports the requested backing size, with a bounded
-          # wait so a lost ConfigureNotify fails visibly instead of flaking.
+          # A native resize can complete asynchronously. Wait for the new size
+          # with a bounded deadline so a lost resize event fails visibly.
           let
             expected = ivec2(backingPixels(300, scale), backingPixels(180, scale))
             deadline = getMonoTime() + initDuration(seconds = 5)

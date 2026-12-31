@@ -839,8 +839,16 @@ suite "nimkit rendering":
     require button.popupOpen()
     let renders = window.buildRenders()
     require PopupDrawLevel in renders
-    let text = renders[PopupDrawLevel].renderedText()
-    for title in ["Run Menu Action", "Cmd-r", "Reset Count"]:
+    let
+      text = renders[PopupDrawLevel].renderedText()
+      shortcut =
+        when defined(macosx):
+          "Cmd+R"
+        elif defined(windows):
+          "Win+R"
+        else:
+          "Super+R"
+    for title in ["Run Menu Action", shortcut, "Reset Count"]:
       check title in text
     check "Reset Count" notin renders[DefaultDrawLevel].renderedText()
     require window.pressKey(keyEscape)
