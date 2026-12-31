@@ -11,8 +11,8 @@ requires "parsetoml >= 0.7.2"
 requires "chronicles >= 0.4"
 requires "chroniclers >= 0.6"
 requires "crunchy >= 0.1.11"
-# FigDraw shares HarfNim typefaces across render threads.
-requires "gh:elcritch/figdraw ^= 0.55.2 [siwin]"
+# The dynlib bridge imports FigDraw’s lightweight SVG declarations.
+requires "gh:elcritch/figdraw ^= 0.55.3 [siwin]"
 requires "gh:nimbase/harfnim >= 0.4.0"
 requires "gh:elcritch/harfbuzzy >= 0.8.5 [runtime]"
 requires "gh:elcritch/sigils ^= 0.45.0 [binny, sigNameAsString, closures, siwin]"
@@ -20,7 +20,7 @@ requires "gh:elcritch/thetos >= 0.17.3"
 requires "kiwiberry ^= 0.6.1"
 requires "cborious"
 requires "unicodedb >= 0.14.0"
-requires "gh:elcritch/matter >= 0.6.2"
+requires "gh:elcritch/matter >= 0.7.0"
 requires "reni >= 0.5.0"
 requires "gh:elcritch/terminex == 0.5.1"
 requires "libbacktrace"
@@ -28,7 +28,9 @@ requires "zippy >= 0.10.20"
 requires "stylus == 0.1.5"
 requires "gh:mrichman/loadline#a35c33cfc208feea1cab6ba84b841b4fedb7f2bb"
 # Builds the NimKit shared library and its Nim bindings.
-requires "gh:elcritch/binny >= 0.15.1"
+requires "gh:elcritch/binny >= 0.16.0"
+# The shared library uses Chronos HTTPS by default.
+requires "gh:elcritch/nim-chronos#dev-openssl"
 
 feature "dynlib":
   # The consumer enables the generated NimKit bindings through build/tasks.nims.
@@ -45,11 +47,12 @@ feature "windowsCrossBuild":
   requires "winim >= 3.9.4"
 
 feature "chronos":
-  requires "gh:elcritch/nim-chronos#dev-openssl"
+  # Selects Chronos for source-built applications.
+  discard
 
 feature "terminal":
-  # Terminex's threaded sessions use Chronos.
-  requires "gh:elcritch/nim-chronos#dev-openssl"
+  # Enables terminal widgets and sessions.
+  discard
 
 feature "mermaid":
   requires "gh:ghazalialshafi/nimaid#bd5d7cbccae487b2bda3aed7a9095ba609718654"

@@ -4,6 +4,11 @@
 
 - Plain-text tooltips can be up to 480 points wide and wrap long text,
   including Git branch names without spaces.
+- Remove unused linker sections in FreeBSD and MinGW app builds.
+- Use FigDraw 0.55.3 and lightweight SVG and grammar declarations in NimKit
+  bindings to reduce client compilation.
+- Require Matter 0.7.0 and Binny 0.16.0.
+- Source builds of the NimKit shared library use Chronos HTTPS by default.
 
 ## 0.40.8
 

@@ -1,4 +1,5 @@
 import std/unittest
+from figdraw/svgs/svgimagetypes as svgtypes import nil
 import pixie/common as pixels
 import sigils/core
 import merenda/nimkit/[containers, controls, drawing, view, viewgeometry]
@@ -58,6 +59,19 @@ suite "NimKit shared-library area imports":
     check drawing.hasImage(image.imageId())
     drawing.clearImageCache()
     check not drawing.hasImage(image.imageId())
+
+  test "a FigDraw SVG resource round-trips through a button icon":
+    let
+      markup = """<svg width="8" height="8" xmlns="http://www.w3.org/2000/svg">
+        <rect width="8" height="8" fill="#222222"/>
+      </svg>"""
+      icon: svgtypes.SvgMtsdfResource = drawing.newSvgMtsdfResource(markup)
+      button = controls.newButton("Icon")
+    button.icon = icon
+    let returnedIcon: svgtypes.SvgMtsdfResource = button.icon
+    check returnedIcon.elementCount == 1
+    check returnedIcon.size == icon.size
+    check returnedIcon.layers.len == 1
 
   test "a custom container can lay out shared search controls":
     let
