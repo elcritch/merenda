@@ -181,12 +181,6 @@ when isMainModule:
   config.libraryNameStrdefine = true
   # -d:merenda.bindingsOnly regenerates bindings for an existing library.
   when not defined(merenda.bindingsOnly):
-    # Binny scans this directory for compiler metadata. A previous set of
-    # compiler flags or imports can leave extra modules in it. IC builds keep
-    # their cache: Binny reads only the modules of the current program.
-    let producerCache = config.nativeBuildDir / "producer"
-    if config.backend == "c" and dirExists(producerCache):
-      rmDir(producerCache)
     config.buildNativeDynlib()
   let stagedLibrary = nimkitDynlibDir / config.libraryName
   mkDir(nimkitDynlibDir)
