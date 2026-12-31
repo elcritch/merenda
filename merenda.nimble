@@ -1,4 +1,4 @@
-version       = "0.40.8"
+version       = "0.40.9"
 author        = "Jaremy Creechley"
 description   = "Nim-native UI toolkit"
 license       = "BSD-3-Clause"

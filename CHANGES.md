@@ -1,5 +1,10 @@
 # Changes
 
+## 0.40.9
+
+- Plain-text tooltips can be up to 480 points wide and wrap long text,
+  including Git branch names without spaces.
+
 ## 0.40.8
 
 - Windows menu bar menus open below their labels inside the app window.
