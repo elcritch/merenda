@@ -164,14 +164,14 @@ protocol MerendaSettingsEvents:
     settings: MerendaSettingsController, values: MerendaSettings
   ) {.signal.}
 
-protocol SettingsFontPickerEvents:
-  proc settingsFontSelected(
-    controller: FontPickerController, font: SelectedFont
-  ) {.signal.}
+# Keep the font picker's internal signals out of the generated bindings.
+proc settingsFontSelected(
+  controller: FontPickerController, font: SelectedFont
+) {.signal.}
 
-  proc settingsFontProgressChanged(
-    controller: FontPickerController, message: string
-  ) {.signal.}
+proc settingsFontProgressChanged(
+  controller: FontPickerController, message: string
+) {.signal.}
 
 const
   FontCatalogBatchSize = 1
