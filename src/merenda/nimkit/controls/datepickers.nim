@@ -194,6 +194,14 @@ func formatCalendarMonth*(date: CalendarDate): string =
     return ""
   MonthNames[date.month - 1] & " " & $date.year
 
+protocol PickerSelectionEvents:
+  proc dateSelected*(picker: DatePicker, date: CalendarDate) {.signal.}
+  proc dateButtonSelected*(picker: DatePickerButton, date: CalendarDate) {.signal.}
+  proc timeSelected*(picker: TimePicker, time: TimeOfDay) {.signal.}
+  proc timeButtonSelected*(picker: TimePickerButton, time: TimeOfDay) {.signal.}
+  proc dateTimeSelected*(picker: DateTimePicker, value: DateTime) {.signal.}
+  proc dateTimeButtonSelected*(picker: DateTimePickerButton, value: DateTime) {.signal.}
+
 proc todayCalendarDate*(): CalendarDate =
   let current = now()
   initCalendarDate(current.year, current.month.ord, current.monthday)
@@ -483,6 +491,7 @@ proc selectDate*(picker: DatePicker, date: CalendarDate) {.discardable.} =
   picker.postAccessibilityNotification(anValueChanged)
   if not picker.xOnSelect.isNil:
     picker.xOnSelect(date)
+  emit picker.dateSelected(date)
 
 proc titlePrefix*(button: DatePickerButton): string =
   button.xTitlePrefix
@@ -588,12 +597,19 @@ proc dismissPopup(button: DatePickerButton, host: PopupHost, reason: DismissReas
   discard reason
   button.clearPopupState(host)
 
-proc datePickerDidSelect(button: DatePickerButton, date: CalendarDate) =
+proc datePickerDidSelect(button: DatePickerButton, date: CalendarDate) {.slot.} =
   button.selectedDate = date
   button.closePopup()
   if not button.xOnSelect.isNil:
     button.xOnSelect(date)
+  emit button.dateButtonSelected(date)
   discard button.sendAction()
+
+protocol DatePickerButtonPopupBehavior of PopupHostBehavior:
+  method popupHostDismissed(
+      button: DatePickerButton, host: PopupHost, reason: DismissReason
+  ) =
+    button.dismissPopup(host, reason)
 
 proc openPopup*(button: DatePickerButton) =
   if button.xPopupOpen or not button.isEnabled():
@@ -607,10 +623,10 @@ proc openPopup*(button: DatePickerButton) =
     hasSelectedDate = button.xHasSelectedDate,
     frame = rect(0.0, 0.0, size.width, size.height),
   )
-  picker.onSelect = proc(date: CalendarDate) =
-    button.datePickerDidSelect(date)
+  picker.connect(dateSelected, button, datePickerDidSelect)
 
   button.xDatePicker = picker
+  discard button.withProtocol(DatePickerButtonPopupBehavior)
   let host = newPopupHost(
     owner,
     button,
@@ -619,8 +635,7 @@ proc openPopup*(button: DatePickerButton) =
     title = "Date Picker",
     presentation = button.xPopupPresentation,
     restoreResponder = Responder(button),
-    onDismiss = proc(host: PopupHost, reason: DismissReason) =
-      button.dismissPopup(host, reason),
+    behaviorDelegate = button,
   )
   button.xPopupHost = host
   if not host.presentPopup():
@@ -1158,6 +1173,7 @@ proc selectTime*(picker: TimePicker, time: TimeOfDay) {.discardable.} =
   picker.postAccessibilityNotification(anValueChanged)
   if not picker.xOnSelect.isNil:
     picker.xOnSelect(time)
+  emit picker.timeSelected(time)
 
 proc confirmTime*(picker: TimePicker): bool =
   if not picker.xDraftTime.isValidTimeOfDay():
@@ -1275,12 +1291,19 @@ proc dismissPopup(button: TimePickerButton, host: PopupHost, reason: DismissReas
   discard reason
   button.clearPopupState(host)
 
-proc timePickerDidSelect(button: TimePickerButton, time: TimeOfDay) =
+proc timePickerDidSelect(button: TimePickerButton, time: TimeOfDay) {.slot.} =
   button.selectedTime = time
   button.closePopup()
   if not button.xOnSelect.isNil:
     button.xOnSelect(time)
+  emit button.timeButtonSelected(time)
   discard button.sendAction()
+
+protocol TimePickerButtonPopupBehavior of PopupHostBehavior:
+  method popupHostDismissed(
+      button: TimePickerButton, host: PopupHost, reason: DismissReason
+  ) =
+    button.dismissPopup(host, reason)
 
 proc openPopup*(button: TimePickerButton) =
   if button.xPopupOpen or not button.isEnabled():
@@ -1294,10 +1317,10 @@ proc openPopup*(button: TimePickerButton) =
     hasSelectedTime = button.xHasSelectedTime,
     frame = rect(0.0, 0.0, size.width, size.height),
   )
-  picker.onSelect = proc(time: TimeOfDay) =
-    button.timePickerDidSelect(time)
+  picker.connect(timeSelected, button, timePickerDidSelect)
 
   button.xTimePicker = picker
+  discard button.withProtocol(TimePickerButtonPopupBehavior)
   let host = newPopupHost(
     owner,
     button,
@@ -1306,8 +1329,7 @@ proc openPopup*(button: TimePickerButton) =
     title = "Time Picker",
     presentation = button.xPopupPresentation,
     restoreResponder = Responder(button),
-    onDismiss = proc(host: PopupHost, reason: DismissReason) =
-      button.dismissPopup(host, reason),
+    behaviorDelegate = button,
   )
   button.xPopupHost = host
   if not host.presentPopup():
@@ -1566,10 +1588,10 @@ proc updateDraftTime(picker: DateTimePicker, time: TimeOfDay) =
     picker.xDraftDateTime.dateTimeWithParts(picker.xDraftDateTime.calendarDate(), time)
   picker.needsDisplay = true
 
-proc dateTimePickerDateDidChange(picker: DateTimePicker, date: CalendarDate) =
+proc dateTimePickerDateDidChange(picker: DateTimePicker, date: CalendarDate) {.slot.} =
   picker.updateDraftDate(date)
 
-proc dateTimePickerTimeDidConfirm(picker: DateTimePicker, time: TimeOfDay) =
+proc dateTimePickerTimeDidConfirm(picker: DateTimePicker, time: TimeOfDay) {.slot.} =
   picker.updateDraftTime(time)
   discard picker.confirmDateTime()
 
@@ -1668,13 +1690,8 @@ proc initDateTimePickerFields*(
   )
   picker.addSubview(picker.xDatePicker)
   picker.addSubview(picker.xTimePicker)
-  let pickerRef = picker.unsafeWeakRef()
-  picker.xDatePicker.onSelect = proc(date: CalendarDate) =
-    if not pickerRef.isNil:
-      pickerRef[].dateTimePickerDateDidChange(date)
-  picker.xTimePicker.onSelect = proc(time: TimeOfDay) =
-    if not pickerRef.isNil:
-      pickerRef[].dateTimePickerTimeDidConfirm(time)
+  picker.xDatePicker.connect(dateSelected, picker, dateTimePickerDateDidChange)
+  picker.xTimePicker.connect(timeSelected, picker, dateTimePickerTimeDidConfirm)
   picker.focusable = true
   picker.accessibilityRole = arGroup
   picker.accessibilityLabel = "Date and time picker"
@@ -1710,6 +1727,7 @@ proc selectDateTime*(picker: DateTimePicker, value: DateTime) {.discardable.} =
   picker.postAccessibilityNotification(anValueChanged)
   if not picker.xOnSelect.isNil:
     picker.xOnSelect(value)
+  emit picker.dateTimeSelected(value)
 
 proc confirmDateTime*(picker: DateTimePicker): bool =
   if not picker.xTimePicker.isNil:
@@ -1833,12 +1851,19 @@ proc dismissPopup(
   discard reason
   button.clearPopupState(host)
 
-proc dateTimePickerDidSelect(button: DateTimePickerButton, value: DateTime) =
+proc dateTimePickerDidSelect(button: DateTimePickerButton, value: DateTime) {.slot.} =
   button.selectedDateTime = value
   button.closePopup()
   if not button.xOnSelect.isNil:
     button.xOnSelect(value)
+  emit button.dateTimeButtonSelected(value)
   discard button.sendAction()
+
+protocol DateTimePickerButtonPopupBehavior of PopupHostBehavior:
+  method popupHostDismissed(
+      button: DateTimePickerButton, host: PopupHost, reason: DismissReason
+  ) =
+    button.dismissPopup(host, reason)
 
 proc openPopup*(button: DateTimePickerButton) =
   if button.xPopupOpen or not button.isEnabled():
@@ -1852,10 +1877,10 @@ proc openPopup*(button: DateTimePickerButton) =
     hasSelectedDateTime = button.xHasSelectedDateTime,
     frame = rect(0.0, 0.0, size.width, size.height),
   )
-  picker.onSelect = proc(value: DateTime) =
-    button.dateTimePickerDidSelect(value)
+  picker.connect(dateTimeSelected, button, dateTimePickerDidSelect)
 
   button.xDateTimePicker = picker
+  discard button.withProtocol(DateTimePickerButtonPopupBehavior)
   let host = newPopupHost(
     owner,
     button,
@@ -1864,8 +1889,7 @@ proc openPopup*(button: DateTimePickerButton) =
     title = "Date and Time Picker",
     presentation = button.xPopupPresentation,
     restoreResponder = Responder(button),
-    onDismiss = proc(host: PopupHost, reason: DismissReason) =
-      button.dismissPopup(host, reason),
+    behaviorDelegate = button,
   )
   button.xPopupHost = host
   if not host.presentPopup():

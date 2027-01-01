@@ -121,6 +121,8 @@ type
     xRowCount*: int
     xTableDataSource*: DynamicAgent
     xTableDelegate*: DynamicAgent
+    xWeakTableDataSource: BackRef[Responder]
+    xWeakTableDelegate: BackRef[Responder]
     xUsesSelfAsDataSource, xUsesSelfAsDelegate: bool
     xCellSlots*: seq[TableCellSlot]
     xPresentedRowIdentifiers*: seq[string]
@@ -826,12 +828,16 @@ proc userInfo*(column: TableColumn): DynamicAgent =
 proc dataSource*(tableView: TableView): DynamicAgent =
   if tableView.xUsesSelfAsDataSource:
     return DynamicAgent(tableView)
-  tableView.xTableDataSource
+  if not tableView.xTableDataSource.isNil:
+    return tableView.xTableDataSource
+  DynamicAgent(tableView.xWeakTableDataSource.target)
 
 proc delegate*(tableView: TableView): DynamicAgent =
   if tableView.xUsesSelfAsDelegate:
     return DynamicAgent(tableView)
-  tableView.xTableDelegate
+  if not tableView.xTableDelegate.isNil:
+    return tableView.xTableDelegate
+  DynamicAgent(tableView.xWeakTableDelegate.target)
 
 proc resolvedRowCount(tableView: TableView): int =
   let source = tableView.dataSource()
@@ -2057,13 +2063,14 @@ proc `rowCount=`*(tableView: TableView, count: int) =
   tableView.requestTableReload()
 
 proc `dataSource=`*(tableView: TableView, dataSource: DynamicAgent) =
-  if tableView.dataSource() == dataSource:
+  if tableView.xWeakTableDataSource.isNil and tableView.dataSource() == dataSource:
     return
   if not dataSource.isNil:
     discard dataSource.adopt(TableViewDataSource)
   tableView.clearTableCellSlots()
   tableView.xPresentedRowIdentifiers.setLen(0)
   tableView.xUsesSelfAsDataSource = dataSource == DynamicAgent(tableView)
+  tableView.xWeakTableDataSource.clear()
   tableView.xTableDataSource = if tableView.xUsesSelfAsDataSource: nil else: dataSource
   tableView.requestTableReload()
 
@@ -2071,14 +2078,30 @@ proc `dataSource=`*(tableView: TableView, dataSource: Responder) =
   tableView.dataSource = DynamicAgent(dataSource)
 
 proc `delegate=`*(tableView: TableView, delegate: DynamicAgent) =
-  if tableView.delegate() == delegate:
+  if tableView.xWeakTableDelegate.isNil and tableView.delegate() == delegate:
     return
   if not delegate.isNil:
     discard delegate.adopt(TableViewDelegate)
   tableView.clearTableCellSlots()
   tableView.xUsesSelfAsDelegate = delegate == DynamicAgent(tableView)
+  tableView.xWeakTableDelegate.clear()
   tableView.xTableDelegate = if tableView.xUsesSelfAsDelegate: nil else: delegate
   tableView.requestTableReload()
 
 proc `delegate=`*(tableView: TableView, delegate: Responder) =
   tableView.delegate = DynamicAgent(delegate)
+
+proc setWeakTableReceiver*(tableView: TableView, receiver: Responder) =
+  ## Use the same non-owning receiver for the data source and delegate.
+  if not receiver.isNil:
+    discard receiver.adopt(TableViewDataSource)
+    discard receiver.adopt(TableViewDelegate)
+  tableView.clearTableCellSlots()
+  tableView.xPresentedRowIdentifiers.setLen(0)
+  tableView.xUsesSelfAsDataSource = false
+  tableView.xUsesSelfAsDelegate = false
+  tableView.xTableDataSource = nil
+  tableView.xTableDelegate = nil
+  tableView.xWeakTableDataSource.target = receiver
+  tableView.xWeakTableDelegate = tableView.xWeakTableDataSource
+  tableView.requestTableReload()

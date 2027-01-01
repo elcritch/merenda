@@ -2,9 +2,11 @@ import
   std/[importutils, math, monotimes, os, strutils, tables, tempfiles, times, unittest]
 
 import merenda/nimkit
+import merenda/foundation/backrefs
+import sigils/core
 from figdraw import parseHtmlColor
 import ./fixtures/widgetflows
-import merenda/nimkit/app/settings
+import merenda/nimkit/app/settings {.all.}
 import merenda/nimkit/drawing/textrendering
 from figdraw/extras/systemfonttypes import initSystemTypeface
 
@@ -22,6 +24,16 @@ privateAccess(TestSelectedFont)
 type TestSystemTypeface = typeof(default(TestSelectedFont).faces.regular)
 
 suite "nimkit settings":
+  test "closed settings release their controller and font picker":
+    var controllerRef, fontPickerRef: BackRef[Responder]
+    block:
+      let settings = newMerendaSettingsController(tabs = {mstTypography})
+      controllerRef.target = Responder(settings)
+      fontPickerRef.target = Responder(settings.fontPickerController)
+      settings.close()
+    check controllerRef.isNil
+    check fontPickerRef.isNil
+
   test "choosing a visible theme applies it without depending on menu order":
     var
       appliedAppearance: Appearance
@@ -888,7 +900,7 @@ suite "nimkit settings":
     require not tabsView.isNil
     require tabsView of TabView
     check TabView(tabsView).trySelect(1)
-    settings.fontPickerController.selectionHandler(TestSelectedFont())
+    emit settings.fontPickerController.settingsFontSelected(TestSelectedFont())
     let applyFontView = settings.contentView().viewWithIdentifier("settings-apply-font")
     require not applyFontView.isNil
     require applyFontView of Button
@@ -972,7 +984,7 @@ suite "nimkit settings":
     let regularIdentifier = "system-font-language:default:face:bundled-regular"
     require regularIdentifier in settings.fontPickerController.faces
     settings.fontPickerController.didSelectCascadingItem(
-      settings.fontPickerController.fontPicker, 2, 0, regularIdentifier
+      settings.fontPickerController.fontPicker.target, 2, 0, regularIdentifier
     )
     check settings.previewFonts[frUI].faces.regular == regular
     check settings.previewFonts[frUI].faces.italic == italic

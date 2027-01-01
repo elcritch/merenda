@@ -36,6 +36,12 @@ type SearchBar* = ref object of Box
   onQueryChanged: SearchQueryAction
   onPrevious, onNext, onClose: SearchAction
 
+protocol SearchBarEvents:
+  proc searchQueryChanged*(bar: SearchBar, query: string) {.signal.}
+  proc searchNavigate*(bar: SearchBar, backwards: bool) {.signal.}
+  proc searchDismissRequested*(bar: SearchBar) {.signal.}
+  proc searchReplaceRequested*(bar: SearchBar, all: bool) {.signal.}
+
 proc searchBarAction(self: DynamicAgent, invocation: var Invocation)
 
 proc bindSearchTarget(bar: SearchBar, control: Control, action: ActionSelector) =
@@ -49,16 +55,31 @@ proc setNavigationEnabled(bar: SearchBar, enabled: bool) =
   bar.nextButton.enabled = enabled
 
 proc activatePrevious(bar: SearchBar) =
-  if not bar.isNil and not bar.onPrevious.isNil:
+  if bar.isNil:
+    return
+  if not bar.onPrevious.isNil:
     bar.onPrevious()
+  emit bar.searchNavigate(true)
 
 proc activateNext(bar: SearchBar) =
-  if not bar.isNil and not bar.onNext.isNil:
+  if bar.isNil:
+    return
+  if not bar.onNext.isNil:
     bar.onNext()
+  emit bar.searchNavigate(false)
 
 proc activateClose(bar: SearchBar) =
-  if not bar.isNil and not bar.onClose.isNil:
+  if bar.isNil:
+    return
+  if not bar.onClose.isNil:
     bar.onClose()
+  emit bar.searchDismissRequested()
+
+proc activateReplacement(bar: SearchBar, all: bool) =
+  let action = (if all: bar.onReplaceAll else: bar.onReplace)
+  if not action.isNil:
+    action()
+  emit bar.searchReplaceRequested(all)
 
 protocol SearchBarKeyEquivalents of ResponderCommandDispatchProtocol:
   method performKeyEquivalent(bar: SearchBar, event: KeyEvent): bool =
@@ -99,8 +120,7 @@ protocol SearchBarKeyEquivalents of ResponderCommandDispatchProtocol:
       bar.activateNext()
     elif command.get().name == insertNewline().name:
       if field == bar.xReplacementField:
-        if not bar.onReplace.isNil:
-          bar.onReplace()
+        bar.activateReplacement(all = false)
       elif bar.backwardsSearch:
         bar.activatePrevious()
       else:
@@ -131,6 +151,7 @@ proc searchQueryDidChange(bar: SearchBar, sender: DynamicAgent) {.slot.} =
   discard sender
   if not bar.onQueryChanged.isNil:
     bar.onQueryChanged(bar.xQueryField.text())
+  emit bar.searchQueryChanged(bar.xQueryField.text())
 
 protocol SearchBarSizing of ViewLayoutProtocol:
   method layoutIntrinsicContentSize(bar: SearchBar): IntrinsicSize =
@@ -264,6 +285,7 @@ proc `regularExpression=`*(bar: SearchBar, enabled: bool) =
         "Literal replacement text"
   if not bar.onQueryChanged.isNil:
     bar.onQueryChanged(bar.query())
+  emit bar.searchQueryChanged(bar.query())
 
 proc enableExpressions*(bar: SearchBar) =
   ## Offer opt-in Reni matching for a content search target.
@@ -285,6 +307,7 @@ proc `caseSensitive=`*(bar: SearchBar, enabled: bool) =
     bar.caseButton.state = if enabled: bsOn else: bsOff
   if not bar.onQueryChanged.isNil:
     bar.onQueryChanged(bar.query())
+  emit bar.searchQueryChanged(bar.query())
 
 proc enableCaseSensitivity*(bar: SearchBar) =
   if not bar.caseButton.isNil:
@@ -338,7 +361,9 @@ proc replacementDidChange(bar: SearchBar, sender: DynamicAgent) {.slot.} =
   if bar.xErrorMessage.startsWith("Replacement error:"):
     bar.errorMessage = ""
 
-proc enableReplacement*(bar: SearchBar, onReplace, onReplaceAll: SearchAction) =
+proc enableReplacement*(
+    bar: SearchBar, onReplace: SearchAction = nil, onReplaceAll: SearchAction = nil
+) =
   ## Add initially collapsed replacement controls to an editable search target.
   bar.onReplace = onReplace
   bar.onReplaceAll = onReplaceAll
@@ -409,10 +434,8 @@ proc searchBarAction(self: DynamicAgent, invocation: var Invocation) =
     if owner of Window:
       discard Window(owner).makeFirstResponder(bar.xQueryField)
   of "nimkit.replaceMatch":
-    if not bar.onReplace.isNil:
-      bar.onReplace()
+    bar.activateReplacement(all = false)
   of "nimkit.replaceAllMatches":
-    if not bar.onReplaceAll.isNil:
-      bar.onReplaceAll()
+    bar.activateReplacement(all = true)
   else:
     discard

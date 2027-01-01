@@ -61,6 +61,9 @@ import ../drawing/renderscenes
 import ../drawing/textrendering
 import ../core/types
 import ../core/events
+import ../../foundation/backrefs
+import ../responder/responders
+from sigils/hom import get
 import ../terminal/terminaltrace
 import ./pasteboards
 import ./backgroundpresentation
@@ -331,6 +334,7 @@ type
     xPresentationTarget: siwinshim.SiwinPresentationTarget
     xAutoScale: bool
     xCallbacks: HostWindowCallbacks
+    xEventDelegate: BackRef[Responder]
     xReady: bool
     xOwnerKey: pointer
     xRenderRequested: bool
@@ -1796,18 +1800,63 @@ proc releaseDirectRenderer(host: HostWindow) =
         host.xRenderer.ctx.finishPendingFrames()
     host.xRenderer = nil
 
-proc markClosed(host: HostWindow, notify: bool) =
+protocol HostWindowEventDelegate:
+  method hostShouldClose*(): bool {.optional.}
+  method hostDidClose*() {.optional.}
+  method hostDidResize*() {.optional.}
+  method hostDidMove*(pos: Point) {.optional.}
+  method hostMouseButton*(event: events.MouseEvent, pressed: bool) {.optional.}
+  method hostMouseCancelled*() {.optional.}
+  method hostMouseMove*(event: events.MouseEvent, dragging: bool) {.optional.}
+  method hostScroll*(event: events.ScrollEvent) {.optional.}
+  method hostKey*(event: HostKeyEvent) {.optional.}
+  method hostTextInput*(text: string) {.optional.}
+  method hostTextComposition*(event: HostTextComposition) {.optional.}
+  method hostTextUnmark*() {.optional.}
+  method hostTextInputState*(): HostTextInputState {.optional.}
+  method hostRender*() {.optional.}
+  method hostFocusChanged*(focused: bool) {.optional.}
+  method hostPopupDone*() {.optional.}
+
+template notifyHost(host: HostWindow, selector, args, callback, legacyCall: untyped) =
+  block:
+    let delegate = host.xEventDelegate.target
+    if not delegate.isNil:
+      discard delegate.sendLocalIfHandled(selector, args)
+    elif not host.xCallbacks.callback.isNil:
+      legacyCall
+
+type HostCloseNotification = enum
+  hcnSilent
+  hcnClosed
+  hcnPopupDone
+
+proc markClosed(host: HostWindow, notification: HostCloseNotification) =
   # Direct renderers need the same completion barrier as dedicated renderers.
   # Merenda calls this before native close; OS notification ordering varies.
   host.releaseDirectRenderer()
-  let callbacks = host.xCallbacks
+  let
+    callbacks = move host.xCallbacks
+    delegate = host.xEventDelegate.target
+  host.xEventDelegate.clear()
   host.unregisterHost()
   if not nativePasteboardProvider.isNil and nativePasteboardProvider.xHost == host:
     nativePasteboardProvider.xHost = firstReadyHost()
   host.xReady = false
   host.xRenderRequested = false
-  if notify and not callbacks.onClose.isNil:
-    callbacks.onClose()
+  case notification
+  of hcnSilent:
+    discard
+  of hcnClosed:
+    if not delegate.isNil:
+      discard delegate.sendLocalIfHandled(hostDidClose(), ())
+    elif not callbacks.onClose.isNil:
+      callbacks.onClose()
+  of hcnPopupDone:
+    if not delegate.isNil:
+      discard delegate.sendLocalIfHandled(hostPopupDone(), ())
+    elif not callbacks.onPopupDone.isNil:
+      callbacks.onPopupDone()
 
 proc logicalSize*(host: HostWindow, fallback: Size): Size =
   if not host.isReady:
@@ -2174,14 +2223,14 @@ proc configureTransparentPresentation(host: HostWindow) =
 proc retire*(host: HostWindow) =
   ## Stop routing events to a closing window. The platform thread retains
   ## the native surface until the worker has released its presentation target.
-  host.markClosed(notify = false)
+  host.markClosed(hcnSilent)
   if not host.xNativeWindow.isNil and not host.xNativeWindow.closed():
     host.xNativeWindow.visible = false
 
 proc close*(host: HostWindow) =
   let nativeWindow = host.xNativeWindow
   let shouldClose = not nativeWindow.isNil and not nativeWindow.closed()
-  host.markClosed(notify = false)
+  host.markClosed(hcnSilent)
   if shouldClose:
     siwinshim.close(nativeWindow)
   if not nativeWindow.isNil:
@@ -2223,29 +2272,33 @@ proc minimize*(host: HostWindow) =
 
 proc dispatchMouseButton(host: HostWindow, event: siwinshim.MouseButtonEvent) =
   let nativeWindow = if event.window.isNil: host.xNativeWindow else: event.window
-  if nativeWindow.isNil or host.xCallbacks.onMouseButton.isNil:
+  if nativeWindow.isNil:
     return
   when defined(ios):
     # Siwin marks a cancelled primary touch as a generated release. Delivering
     # mouseUp here could submit a button while the app is being suspended.
     if event.generated and not event.pressed:
-      if not host.xCallbacks.onMouseCancelled.isNil:
-        host.xCallbacks.onMouseCancelled()
+      host.notifyHost(
+        hostMouseCancelled(), (), onMouseCancelled, host.xCallbacks.onMouseCancelled()
+      )
       return
-  host.xCallbacks.onMouseButton(
-    events.MouseEvent(
-      location: host.nativeMousePoint(nativeWindow),
-      button: event.button.toNimkitMouseButton,
-      clickCount: 0,
-      modifiers: nativeWindow.nativeModifiers,
-      timestamp: epochTime(),
-    ),
-    event.pressed,
+  let input = events.MouseEvent(
+    location: host.nativeMousePoint(nativeWindow),
+    button: event.button.toNimkitMouseButton,
+    clickCount: 0,
+    modifiers: nativeWindow.nativeModifiers,
+    timestamp: epochTime(),
+  )
+  host.notifyHost(
+    hostMouseButton(),
+    (input, event.pressed),
+    onMouseButton,
+    host.xCallbacks.onMouseButton(input, event.pressed),
   )
 
 proc dispatchMouseMove(host: HostWindow, event: siwinshim.MouseMoveEvent) =
   let nativeWindow = if event.window.isNil: host.xNativeWindow else: event.window
-  if nativeWindow.isNil or host.xCallbacks.onMouseMove.isNil:
+  if nativeWindow.isNil:
     return
   let dragging =
     event.kind == siwinshim.MouseMoveKind.moveWhileDragging or
@@ -2257,38 +2310,38 @@ proc dispatchMouseMove(host: HostWindow, event: siwinshim.MouseMoveEvent) =
   recordTerminalTrace(
     "input-move-start", cast[uint64](nativeWindow), uint64(max(event.pos.x, 0) * 1000)
   )
-  host.xCallbacks.onMouseMove(
-    events.MouseEvent(
-      location: host.nativeMousePoint(nativeWindow, event.pos),
-      button: nativeWindow.activeMouseButton,
-      clickCount: 0,
-      modifiers: nativeWindow.nativeModifiers,
-      timestamp: epochTime(),
-    ),
-    dragging,
+  let input = events.MouseEvent(
+    location: host.nativeMousePoint(nativeWindow, event.pos),
+    button: nativeWindow.activeMouseButton,
+    clickCount: 0,
+    modifiers: nativeWindow.nativeModifiers,
+    timestamp: epochTime(),
+  )
+  host.notifyHost(
+    hostMouseMove(),
+    (input, dragging),
+    onMouseMove,
+    host.xCallbacks.onMouseMove(input, dragging),
   )
   recordTerminalTrace("input-move-end", cast[uint64](nativeWindow))
 
 proc dispatchScroll(host: HostWindow, event: SiwinScrollEvent) =
   let nativeWindow = if event.window.isNil: host.xNativeWindow else: event.window
-  if nativeWindow.isNil or host.xCallbacks.onScroll.isNil:
+  if nativeWindow.isNil:
     return
   recordTerminalTrace("input-scroll-start", cast[uint64](nativeWindow))
-  host.xCallbacks.onScroll(
-    events.ScrollEvent(
-      location: host.nativeMousePoint(nativeWindow),
-      deltaX: event.deltaX.float32,
-      deltaY: event.delta.float32,
-      phase: sepChanged,
-      modifiers: nativeWindow.nativeModifiers,
-      timestamp: epochTime(),
-    )
+  let input = events.ScrollEvent(
+    location: host.nativeMousePoint(nativeWindow),
+    deltaX: event.deltaX.float32,
+    deltaY: event.delta.float32,
+    phase: sepChanged,
+    modifiers: nativeWindow.nativeModifiers,
+    timestamp: epochTime(),
   )
+  host.notifyHost(hostScroll(), input, onScroll, host.xCallbacks.onScroll(input))
   recordTerminalTrace("input-scroll-end", cast[uint64](nativeWindow))
 
 proc dispatchKey(host: HostWindow, event: SiwinKeyEvent) =
-  if host.xCallbacks.onKey.isNil:
-    return
   let
     key = event.key.toNimkitKey
     pressedKeys: set[siwinshim.Key] =
@@ -2296,20 +2349,19 @@ proc dispatchKey(host: HostWindow, event: SiwinKeyEvent) =
         {}
       else:
         event.window.keyboard.pressed
-  host.xCallbacks.onKey(
-    HostKeyEvent(
-      event: events.KeyEvent(
-        text: event.key.keyText,
-        key: key,
-        keyCode: event.key.ord,
-        modifiers: toNimkitModifiers(event.modifiers, pressedKeys),
-        repeated: event.repeated,
-      ),
-      pressed: event.pressed,
-      isEscape: event.key == siwinshim.Key.escape,
-      isModifierChange: key.isModifierKey,
-    )
+  let input = HostKeyEvent(
+    event: events.KeyEvent(
+      text: event.key.keyText,
+      key: key,
+      keyCode: event.key.ord,
+      modifiers: toNimkitModifiers(event.modifiers, pressedKeys),
+      repeated: event.repeated,
+    ),
+    pressed: event.pressed,
+    isEscape: event.key == siwinshim.Key.escape,
+    isModifierChange: key.isModifierKey,
   )
+  host.notifyHost(hostKey(), input, onKey, host.xCallbacks.onKey(input))
 
 func isNativeTextInput*(text: string): bool =
   ## Physical keys handle single control characters on every native backend.
@@ -2323,25 +2375,31 @@ proc dispatchTextInput(host: HostWindow, event: siwinshim.TextInputEvent) =
   when declared(siwinshim.textInputComposition):
     case event.kind
     of siwinshim.textInputComposition:
-      if not host.xCallbacks.onTextComposition.isNil:
-        host.xCallbacks.onTextComposition(
-          HostTextComposition(
-            text: event.text,
-            selectedStart: event.selectedStart,
-            selectedLength: event.selectedLength,
-            replacementStart: event.replacementStart,
-            replacementLength: event.replacementLength,
-          )
-        )
+      let composition = HostTextComposition(
+        text: event.text,
+        selectedStart: event.selectedStart,
+        selectedLength: event.selectedLength,
+        replacementStart: event.replacementStart,
+        replacementLength: event.replacementLength,
+      )
+      host.notifyHost(
+        hostTextComposition(),
+        composition,
+        onTextComposition,
+        host.xCallbacks.onTextComposition(composition),
+      )
       return
     of siwinshim.textInputUnmark:
-      if not host.xCallbacks.onTextUnmark.isNil:
-        host.xCallbacks.onTextUnmark()
+      host.notifyHost(
+        hostTextUnmark(), (), onTextUnmark, host.xCallbacks.onTextUnmark()
+      )
       return
     of siwinshim.textInputCommit:
       discard
-  if event.text.isNativeTextInput() and not host.xCallbacks.onTextInput.isNil:
-    host.xCallbacks.onTextInput(event.text)
+  if event.text.isNativeTextInput():
+    host.notifyHost(
+      hostTextInput(), event.text, onTextInput, host.xCallbacks.onTextInput(event.text)
+    )
 
 proc installEventHandlers(host: HostWindow) =
   if host.xNativeWindow.isNil:
@@ -2350,20 +2408,22 @@ proc installEventHandlers(host: HostWindow) =
   host.xNativeWindow.eventsHandler = siwinshim.WindowEventsHandler(
     onCloseRequest: proc(event: siwinshim.CloseRequestEvent): bool =
       let host = hostForNativeWindow(event.window, ownerKey)
-      if not host.isNil and not host.xCallbacks.onCloseRequest.isNil:
-        return host.xCallbacks.onCloseRequest()
+      if not host.isNil:
+        let delegate = host.xEventDelegate.target
+        if not delegate.isNil:
+          return delegate.trySendLocal(hostShouldClose(), ()).get(true)
+        if not host.xCallbacks.onCloseRequest.isNil:
+          return host.xCallbacks.onCloseRequest()
       true,
     onClose: proc(event: siwinshim.CloseEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
       if not host.isNil:
-        host.markClosed(notify = true)
+        host.markClosed(hcnClosed)
     ,
     onPopupDone: proc(event: siwinshim.PopupEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
       if not host.isNil:
-        host.markClosed(notify = false)
-        if not host.xCallbacks.onPopupDone.isNil:
-          host.xCallbacks.onPopupDone()
+        host.markClosed(hcnPopupDone)
     ,
     onResize: proc(event: siwinshim.ResizeEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
@@ -2374,18 +2434,19 @@ proc installEventHandlers(host: HostWindow) =
         return
       host.refreshContentScale()
       host.updatePresentationTarget()
-      if not host.xCallbacks.onResize.isNil:
-        host.xCallbacks.onResize()
+      host.notifyHost(hostDidResize(), (), onResize, host.xCallbacks.onResize())
       # Where siwin renders resizes itself, its render event follows this one.
       if not nativeWindow.rendersResizeSynchronously:
-        if not host.xCallbacks.onRender.isNil:
-          host.xCallbacks.onRender()
+        host.notifyHost(hostRender(), (), onRender, host.xCallbacks.onRender())
         siwinshim.presentNow(nativeWindow)
     ,
     onWindowMove: proc(event: siwinshim.WindowMoveEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
-      if not host.isNil and not host.xCallbacks.onMove.isNil:
-        host.xCallbacks.onMove(initPoint(event.pos.x.float32, event.pos.y.float32))
+      if not host.isNil:
+        let position = initPoint(event.pos.x.float32, event.pos.y.float32)
+        host.notifyHost(
+          hostDidMove(), position, onMove, host.xCallbacks.onMove(position)
+        )
     ,
     onMouseButton: proc(event: siwinshim.MouseButtonEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
@@ -2404,11 +2465,11 @@ proc installEventHandlers(host: HostWindow) =
     ,
     onRender: proc(event: siwinshim.RenderEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
-      if host.isNil or host.xCallbacks.onRender.isNil:
+      if host.isNil:
         return
       host.xRenderEvent = event
       try:
-        host.xCallbacks.onRender()
+        host.notifyHost(hostRender(), (), onRender, host.xCallbacks.onRender())
       finally:
         host.xRenderEvent = default(siwinshim.RenderEvent),
     onKey: proc(event: SiwinKeyEvent) =
@@ -2423,9 +2484,13 @@ proc installEventHandlers(host: HostWindow) =
     ,
     onStateBoolChanged: proc(event: siwinshim.StateBoolChangedEvent) =
       let host = hostForNativeWindow(event.window, ownerKey)
-      if not host.isNil and event.kind == siwinshim.StateBoolChangedEventKind.focus and
-          not host.xCallbacks.onFocusChanged.isNil:
-        host.xCallbacks.onFocusChanged(event.value)
+      if not host.isNil and event.kind == siwinshim.StateBoolChangedEventKind.focus:
+        host.notifyHost(
+          hostFocusChanged(),
+          event.value,
+          onFocusChanged,
+          host.xCallbacks.onFocusChanged(event.value),
+        )
     ,
   )
   when declared(siwinshim.TextInputState):
@@ -2433,8 +2498,18 @@ proc installEventHandlers(host: HostWindow) =
         event: siwinshim.AnyWindowEvent
     ): siwinshim.TextInputState =
       let current = hostForNativeWindow(event.window, ownerKey)
-      if not current.isNil and not current.xCallbacks.onTextInputState.isNil:
-        let state = current.xCallbacks.onTextInputState()
+      if not current.isNil:
+        let
+          delegate = current.xEventDelegate.target
+          state =
+            if not delegate.isNil:
+              delegate.trySendLocal(hostTextInputState(), ()).get(
+                default(HostTextInputState)
+              )
+            elif not current.xCallbacks.onTextInputState.isNil:
+              current.xCallbacks.onTextInputState()
+            else:
+              return
         result = siwinshim.TextInputState(
           valid: state.valid,
           text: state.text,
@@ -2511,9 +2586,10 @@ when defined(macosx) and not defined(ios):
 proc createHostWindow*(
     frame: Rect,
     title: string,
-    callbacks: HostWindowCallbacks,
+    callbacks: HostWindowCallbacks = HostWindowCallbacks(),
     transparent = false,
     uiScaleOverride: Option[float32] = none(float32),
+    eventDelegate: Responder = nil,
 ): HostWindow =
   let
     scaleOverride =
@@ -2527,6 +2603,7 @@ proc createHostWindow*(
     xTransparent: transparent,
     xResources: newRenderResourceManager(),
   )
+  result.xEventDelegate.target = eventDelegate
   when defined(merenda.softwareRenderer):
     result.xNativeWindow = nativeGlobals().newSoftwareRenderingWindow(
         size = size, title = title, resizable = true, transparent = transparent
@@ -2603,6 +2680,7 @@ when defined(linux) or defined(bsd):
       config: LayerSurfaceConfig,
       transparent = false,
       uiScaleOverride: Option[float32] = none(float32),
+      eventDelegate: Responder = nil,
   ): HostWindow =
     when defined(merenda.softwareRenderer):
       raise
@@ -2619,6 +2697,7 @@ when defined(linux) or defined(bsd):
       xTransparent: transparent,
       xResources: newRenderResourceManager(),
     )
+    result.xEventDelegate.target = eventDelegate
     result.xRenderer = figrender.newFigRenderer(
       atlasSize = 1024, backendState = siwinshim.SiwinRenderBackend()
     )
@@ -2686,8 +2765,9 @@ when defined(linux) or defined(bsd):
 proc createPopupHostWindow*(
     owner: HostWindow,
     placement: siwinshim.PopupPlacement,
-    callbacks: HostWindowCallbacks,
+    callbacks: HostWindowCallbacks = HostWindowCallbacks(),
     focusContent = true,
+    eventDelegate: Responder = nil,
 ): HostWindow =
   if not owner.isReady:
     return nil
@@ -2701,6 +2781,7 @@ proc createPopupHostWindow*(
   result = HostWindow(
     xCallbacks: callbacks, xTransparent: true, xResources: newRenderResourceManager()
   )
+  result.xEventDelegate.target = eventDelegate
   let globals = nativeGlobals()
   when defined(linux) or defined(bsd):
     let
@@ -2772,7 +2853,7 @@ proc pump*(host: HostWindow) =
     # UIKit is already servicing this window from its display link.
     nativeWindow.serviceWindow()
   if host.isReady and nativeWindow.closed():
-    host.markClosed(notify = true)
+    host.markClosed(hcnClosed)
 
 proc postEvent(state: ThreadRendererHost, event: sink ThreadHostEvent) =
   if not state.isNil:

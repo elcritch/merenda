@@ -7,6 +7,8 @@
   close.
 - Replace `setPopupDoneHandler` with `PopupWindowDelegateProtocol` and a weak
   `popupDelegate` assignment.
+- Use weak delegates and protocol events for native window input, popup
+  behavior, settings controls, search bars, and calendar and time pickers.
 - On Linux and the BSDs, the main menu goes to the desktop's global menu (the
   KDE, Xfce and MATE appmenu panels, and Wayland panels with an AppMenu
   registrar). The menu is served as `com.canonical.dbusmenu`, so items and

@@ -2,6 +2,7 @@ import std/unittest
 
 import figdraw
 
+import merenda/foundation/backrefs
 import merenda/nimkit
 import sigils/selectors
 
@@ -53,6 +54,26 @@ suite "NimKit popup hosts":
     check window.firstResponder == Responder(anchor)
     check dismissCount == 1
     check dismissReason == tdrEscape
+
+  test "an active inline popup does not keep a discarded owner alive":
+    var windowRef: BackRef[Window]
+    var hostRef: BackRef[PopupHost]
+    block:
+      let
+        window = newWindow("Popup lifetime", frame = rect(0, 0, 240, 140))
+        root = newView(frame = rect(0, 0, 240, 140))
+        anchor = newView(frame = rect(8, 8, 120, 24))
+        content = newView(frame = rect(0, 0, 120, 50))
+        host = newPopupHost(
+          window, anchor, content, initSize(120, 50), presentation = ppInline
+        )
+      root.addSubview(anchor)
+      window.setContentView(root)
+      windowRef.target = window
+      hostRef.target = host
+      require host.presentPopup()
+    check windowRef.isNil
+    check hostRef.isNil
 
   test "inline popup stays visible when neither side of its anchor fits":
     let

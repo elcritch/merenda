@@ -702,6 +702,13 @@ proc dismissHost(input: TagInput, reason = tdrProgrammatic) =
     else:
       input.xHost = host
 
+protocol TagInputPopupBehavior of PopupHostBehavior:
+  method popupHostDismissed(input: TagInput, host: PopupHost, reason: DismissReason) =
+    if input.xHost == host:
+      input.xHost = nil
+      input.xListRequested = false
+      input.xField.postAccessibilityNotification(anExpandedChanged)
+
 proc updateList(input: TagInput) =
   ## Show, resize or hide the dropdown to match the request and the matches.
   let owner = input.ownerWindow()
@@ -716,8 +723,7 @@ proc updateList(input: TagInput) =
     # Resize in place: recreating the popup would interrupt typing.
     input.xHost.resizePopup(size)
   else:
-    var weakInput: BackRef[TagInput]
-    weakInput.target = input
+    discard input.withProtocol(TagInputPopupBehavior)
     let host = newPopupHost(
       owner,
       input,
@@ -728,13 +734,7 @@ proc updateList(input: TagInput) =
       transientOwner = input,
       focusContent = false,
       restoresFocus = false,
-      onDismiss = proc(host: PopupHost, reason: DismissReason) =
-        let input = weakInput.target
-        if not input.isNil and input.xHost == host:
-          input.xHost = nil
-          input.xListRequested = false
-          input.xField.postAccessibilityNotification(anExpandedChanged)
-      ,
+      behaviorDelegate = input,
     )
     input.xHost = host
     if not host.presentPopup():

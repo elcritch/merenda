@@ -252,7 +252,7 @@ type
     active: bool
     ownerResponder: Responder
     transientWindow: Window
-    restoreWindow: Window
+    popupHost: PopupHost
     restoreResponder: Responder
     restoresFocus: bool
     onDismiss: TransientDismissHandler
@@ -263,21 +263,21 @@ type
   ## PopupHost owns the presentation lifecycle while the caller owns the
   ## content view and decides what the content does when it is dismissed.
   PopupHost* = ref object of Responder
-    xOwner: Window
-    xAnchor: View
+    xOwner: BackRef[Window]
+    xAnchor: BackRef[View]
     xContent: View
-    xInlineParent: View
+    xInlineParent: BackRef[View]
     xInlineFrame: Rect
     xUsesInlineFrame: bool
     xPopupWindow: Window
     xPopupSize: Size
     xTitle: string
     xPopupPresentation: PopupPresentation
-    xRestoreResponder: Responder
-    xRequestedTransientOwner: Responder
-    xTransientOwner: Responder
+    xRestoreResponder: BackRef[Responder]
+    xRequestedTransientOwner: BackRef[Responder]
     xManagesTransientSession: bool
     xFocusContent: bool
+    xBehaviorDelegate: BackRef[Responder]
     xOnDismiss: PopupHostDismissHandler
     xOnKeyDown: TransientKeyDownHandler
     xPlaceAbove: bool
@@ -366,6 +366,10 @@ protocol WindowPopupProtocol {.selectorScope: protocol.}:
 
 protocol PopupWindowDelegateProtocol:
   method popupWindowDidClose*(window: Window) {.optional.}
+
+protocol PopupHostBehavior:
+  method popupHostDismissed*(host: PopupHost, reason: DismissReason) {.optional.}
+  method handlePopupHostKey*(event: events.KeyEvent): bool {.optional.}
 
 protocol WindowPopupEvents:
   proc didDismissTransientSession*(w: Window, reason: DismissReason) {.signal.}
@@ -476,6 +480,7 @@ proc newPopupHost*(
   focusContent = true,
   onKeyDown: TransientKeyDownHandler = nil,
   restoresFocus = true,
+  behaviorDelegate: Responder = nil,
 ): PopupHost
 
 proc popupOpen*(host: PopupHost): bool
@@ -2319,13 +2324,14 @@ proc transientWindow*(window: Window): Window =
   if window.xTransientSession.active:
     result = window.xTransientSession.transientWindow
 
+proc popupHostDidDismiss(host: PopupHost, reason: DismissReason)
+
 proc restoreTransientFocus(window: Window, session: TransientSession) =
-  let restoreWindow = if session.restoreWindow.isNil: window else: session.restoreWindow
-  if restoreWindow.isNil or restoreWindow.isClosed:
+  if window.isClosed:
     return
-  if restoreWindow.isVisible:
-    restoreWindow.makeKeyAndOrderFront()
-  discard restoreWindow.makeFirstResponder(session.restoreResponder)
+  if window.isVisible:
+    window.makeKeyAndOrderFront()
+  discard window.makeFirstResponder(session.restoreResponder)
 
 proc finishTransientSession(
     window: Window, reason: DismissReason, notifyDismiss: bool
@@ -2342,8 +2348,11 @@ proc finishTransientSession(
   # addChildWindow outlive popup dismissal and close with the window itself.
   window.closeAuxiliaryWindows(notifyDone = false)
 
-  if notifyDismiss and not session.onDismiss.isNil:
-    session.onDismiss(reason)
+  if notifyDismiss:
+    if not session.popupHost.isNil:
+      session.popupHost.popupHostDidDismiss(reason)
+    elif not session.onDismiss.isNil:
+      session.onDismiss(reason)
   emit window.didDismissTransientSession(reason)
   if session.restoresFocus and reason != tdrOwnerClosed:
     window.restoreTransientFocus(session)
@@ -2378,7 +2387,6 @@ proc beginTransientSession*(
     active: true,
     ownerResponder: owner,
     transientWindow: transientWindow,
-    restoreWindow: window,
     restoreResponder: resolvedRestore,
     restoresFocus: restoresFocus,
     onDismiss: onDismiss,
@@ -2504,15 +2512,16 @@ proc newPopupWindow*(
   result.setInheritedAppearance(owner.effectiveAppearance())
 
 proc popupHostInlineParent(host: PopupHost): View =
-  if not host.xInlineParent.isNil:
-    return host.xInlineParent
-  if not host.xOwner.isNil:
-    return host.xOwner.contentView()
+  result = host.xInlineParent.target
+  if result.isNil:
+    let owner = host.xOwner.target
+    if not owner.isNil:
+      result = owner.contentView()
 
 proc popupHostInlineFrame(host: PopupHost): Rect =
   let
     parent = host.popupHostInlineParent()
-    anchor = host.xAnchor
+    anchor = host.xAnchor.target
     size = host.xPopupSize
   if parent.isNil or anchor.isNil:
     return rect(0.0, 0.0, size.width, size.height)
@@ -2537,18 +2546,9 @@ proc popupHostInlineFrame(host: PopupHost): Rect =
   let adjustedY = min(max(y, bounds.minY), max(bounds.minY, bounds.maxY - size.height))
   rect(x, adjustedY, size.width, size.height)
 
-proc popupHostSessionOwner(host: PopupHost): Responder =
-  if not host.xTransientOwner.isNil:
-    return host.xTransientOwner
-  if host.xPopupWindow.isNil:
-    return Responder(host.xContent)
-  Responder(host.xAnchor)
-
 proc popupHostOwnsTransientSession(host: PopupHost): bool =
-  if host.xOwner.isNil or not host.xOwner.hasActiveTransientSession():
-    return false
-  host.xOwner.transientOwner() == host.popupHostSessionOwner() and
-    host.xOwner.transientWindow() == host.xPopupWindow
+  let owner = host.xOwner.target
+  not owner.isNil and owner.xTransientSession.popupHost == host
 
 proc finishPopupHost(host: PopupHost, reason: DismissReason, notify = true) =
   let
@@ -2558,7 +2558,6 @@ proc finishPopupHost(host: PopupHost, reason: DismissReason, notify = true) =
   host.xPopupOpen = false
   host.stopFollowingAnchor()
   host.xPopupWindow = nil
-  host.xTransientOwner = nil
   if not popupWindow.isNil:
     popupWindow.popupDelegate = nil
   if popupWindow.isNil and not content.isNil:
@@ -2567,8 +2566,12 @@ proc finishPopupHost(host: PopupHost, reason: DismissReason, notify = true) =
       content.removeFromSuperview()
   if not popupWindow.isNil and not popupWindow.isClosed:
     popupWindow.close()
-  if notify and not host.xOnDismiss.isNil:
-    host.xOnDismiss(host, reason)
+  if notify:
+    let delegate = host.xBehaviorDelegate.target
+    if not delegate.isNil:
+      discard delegate.sendLocalIfHandled(popupHostDismissed(), (host, reason))
+    if not host.xOnDismiss.isNil:
+      host.xOnDismiss(host, reason)
 
 proc popupHostDidDismiss(host: PopupHost, reason: DismissReason) =
   if host.xPopupOpen:
@@ -2578,8 +2581,9 @@ protocol PopupHostWindowDelegate of PopupWindowDelegateProtocol:
   method popupWindowDidClose(host: PopupHost, window: Window) =
     if host.xPopupWindow != window:
       return
-    let owner = host.xOwner
-    if owner.hasActiveTransientSession() and owner.transientWindow() == window:
+    let owner = host.xOwner.target
+    if not owner.isNil and owner.hasActiveTransientSession() and
+        owner.transientWindow() == window:
       discard owner.dismissTransientSession(tdrNativeDone)
     else:
       host.popupHostDidDismiss(tdrNativeDone)
@@ -2602,20 +2606,15 @@ proc newPopupHost*(
     focusContent = true,
     onKeyDown: TransientKeyDownHandler = nil,
     restoresFocus = true,
+    behaviorDelegate: Responder = nil,
 ): PopupHost =
   result = PopupHost(
-    xOwner: owner,
-    xAnchor: anchor,
     xContent: content,
-    xInlineParent: inlineParent,
     xInlineFrame: inlineFrame,
     xUsesInlineFrame: not inlineFrame.hasAutoMetric,
     xPopupSize: popupSize,
     xTitle: title,
     xPopupPresentation: presentation,
-    xRestoreResponder: restoreResponder,
-    xRequestedTransientOwner: transientOwner,
-    xTransientOwner: transientOwner,
     xManagesTransientSession: managesTransientSession,
     xFocusContent: focusContent,
     xOnDismiss: onDismiss,
@@ -2624,6 +2623,12 @@ proc newPopupHost*(
     xRestoreCurrentResponderIfNil: restoreCurrentResponderIfNil,
     xRestoresFocus: restoresFocus,
   )
+  result.xOwner.target = owner
+  result.xAnchor.target = anchor
+  result.xInlineParent.target = inlineParent
+  result.xRestoreResponder.target = restoreResponder
+  result.xRequestedTransientOwner.target = transientOwner
+  result.xBehaviorDelegate.target = behaviorDelegate
   initResponder(result)
   discard result.withProtocol(PopupHostWindowDelegate)
 
@@ -2658,15 +2663,18 @@ proc `popupPresentation=`*(host: PopupHost, value: PopupPresentation) =
     discard host.presentPopup()
 
 proc effectivePopupPresentation*(host: PopupHost): PopupPresentation =
-  if host.xOwner.isNil:
+  let owner = host.xOwner.target
+  if owner.isNil:
     return ppInline
-  host.xOwner.resolvedPopupPresentation(host.xPopupPresentation)
+  owner.resolvedPopupPresentation(host.xPopupPresentation)
 
 proc presentPopup*(host: PopupHost): bool =
   if host.isNil or host.xPopupOpen:
     return not host.isNil
-  let owner = host.xOwner
-  if owner.isNil or host.xAnchor.isNil or host.xContent.isNil:
+  let
+    owner = host.xOwner.target
+    anchor = host.xAnchor.target
+  if owner.isNil or anchor.isNil or host.xContent.isNil:
     return false
 
   # Ending a session closes the owner's auxiliary windows. Do this before
@@ -2681,7 +2689,7 @@ proc presentPopup*(host: PopupHost): bool =
   var popupWindow: Window
   if host.effectivePopupPresentation() == ppWindow and owner.nativeReady:
     popupWindow = owner.newPopupWindow(
-      host.xAnchor.rectToWindow(host.xAnchor.bounds()),
+      anchor.rectToWindow(anchor.bounds()),
       size,
       host.xTitle,
       host.xPlaceAbove,
@@ -2712,22 +2720,17 @@ proc presentPopup*(host: PopupHost): bool =
   host.followAnchor()
   if not popupWindow.isNil:
     popupWindow.popupDelegate = host
-  host.xTransientOwner =
-    if not host.xRequestedTransientOwner.isNil:
-      host.xRequestedTransientOwner
-    else:
-      Responder(host.xContent)
   if host.xManagesTransientSession:
+    let requestedOwner = host.xRequestedTransientOwner.target
     owner.beginTransientSession(
-      owner = host.xTransientOwner,
+      owner = (if requestedOwner.isNil: Responder(host.xContent)
+      else: requestedOwner),
       transientWindow = popupWindow,
-      restoreResponder = host.xRestoreResponder,
-      onDismiss = proc(reason: DismissReason) =
-        host.popupHostDidDismiss(reason),
+      restoreResponder = host.xRestoreResponder.target,
       restoreCurrentResponderIfNil = host.xRestoreCurrentResponderIfNil,
-      onKeyDown = host.xOnKeyDown,
       restoresFocus = host.xRestoresFocus,
     )
+    owner.xTransientSession.popupHost = host
     if host.xFocusContent:
       if popupWindow.isNil:
         discard owner.makeFirstResponder(host.xContent)
@@ -2738,9 +2741,8 @@ proc presentPopup*(host: PopupHost): bool =
 proc dismissPopup*(host: PopupHost, reason = tdrProgrammatic): bool =
   if host.isNil or not host.xPopupOpen and host.xPopupWindow.isNil:
     return false
-  if host.popupHostOwnsTransientSession() and not host.xOwner.endTransientSession(
-    reason
-  ):
+  let owner = host.xOwner.target
+  if host.popupHostOwnsTransientSession() and not owner.endTransientSession(reason):
     return false
   host.finishPopupHost(reason)
   true
@@ -2758,10 +2760,15 @@ proc repositionPopup*(host: PopupHost) =
       host.xContent.layoutSubtreeIfNeeded()
   else:
     let
-      anchor = host.xAnchor.rectToWindow(host.xAnchor.bounds())
+      anchorView = host.xAnchor.target
+      owner = host.xOwner.target
+    if anchorView.isNil or owner.isNil:
+      return
+    let
+      anchor = anchorView.rectToWindow(anchorView.bounds())
       size = host.xPopupSize
       placement =
-        popupPlacement(anchor, size, host.xOwner.nativeContentScale(), host.xPlaceAbove)
+        popupPlacement(anchor, size, owner.nativeContentScale(), host.xPlaceAbove)
     if popup.xPopupPlacement != placement:
       popup.xPopupPlacement = placement
       let y =
@@ -2798,7 +2805,7 @@ proc popupAnchorMoved(host: PopupHost) {.slot.} =
 proc followAnchor(host: PopupHost) =
   ## Keep the popup beside its anchor while the anchor or an ancestor moves.
   host.stopFollowingAnchor()
-  var view = host.xAnchor
+  var view = host.xAnchor.target
   while not view.isNil:
     view.connect(geometryDidChange, host, popupAnchorMoved)
     view.connect(solvedFrameDidChange, host, popupAnchorMoved)
@@ -2933,8 +2940,19 @@ proc dispatchKeyDown*(window: Window, event: events.KeyEvent): bool =
   window.clearToolTip()
   let owner = if window.xOwnerWindow.isNil: window else: window.xOwnerWindow
   if owner.xTransientSession.active:
-    let onKeyDown = owner.xTransientSession.onKeyDown
-    if not onKeyDown.isNil and onKeyDown(event):
+    let
+      popupHost = owner.xTransientSession.popupHost
+      onKeyDown = owner.xTransientSession.onKeyDown
+    var handled = false
+    if not popupHost.isNil:
+      let delegate = popupHost.xBehaviorDelegate.target
+      if not delegate.isNil:
+        handled = delegate.trySendLocal(handlePopupHostKey(), event).get(false)
+      if not handled and not popupHost.xOnKeyDown.isNil:
+        handled = popupHost.xOnKeyDown(event)
+    elif not onKeyDown.isNil:
+      handled = onKeyDown(event)
+    if handled:
       window.cancelKeySequence()
       return true
   let target = window.keyDispatchTarget()
@@ -4065,59 +4083,72 @@ proc releaseThreadRenderer(window: Window) =
       sleep(1)
   window.xThreadHost = nil
 
+protocol WindowNativeHostDelegate of HostWindowEventDelegate:
+  method hostShouldClose(window: Window): bool =
+    window.delegatePermitsClose()
+
+  method hostDidClose(window: Window) =
+    when defined(ios):
+      # UIKit can reconnect the same application with a fresh view and layer.
+      window.xKeyboardActive = false
+      window.xHostWindow = nil
+    else:
+      window.markHostClosed()
+
+  method hostDidResize(window: Window) =
+    discard window.syncNativeGeometry()
+    window.logNativeResize()
+
+  method hostDidMove(window: Window, pos: Point) =
+    window.xFrame.origin = pos
+    discard window.saveFrameUsingName()
+
+  method hostMouseButton(window: Window, event: MouseEvent, pressed: bool) =
+    window.dispatchHostMouseButton(event, pressed)
+
+  method hostMouseCancelled(window: Window) =
+    window.clearMouseState()
+    discard window.requestNativeDisplayUpdateIfNeeded()
+
+  method hostMouseMove(window: Window, event: MouseEvent, dragging: bool) =
+    window.dispatchHostMouseMove(event, dragging)
+
+  method hostScroll(window: Window, event: events.ScrollEvent) =
+    window.dispatchHostScroll(event)
+
+  method hostKey(window: Window, event: HostKeyEvent) =
+    window.dispatchHostKey(event)
+
+  method hostTextInput(window: Window, text: string) =
+    window.dispatchHostTextInput(text)
+
+  method hostTextComposition(window: Window, event: HostTextComposition) =
+    discard window.dispatchTextComposition(event)
+    discard window.requestNativeDisplayUpdateIfNeeded()
+
+  method hostTextUnmark(window: Window) =
+    discard window.dispatchTextUnmark()
+    discard window.requestNativeDisplayUpdateIfNeeded()
+
+  method hostTextInputState(window: Window): HostTextInputState =
+    window.textInputState()
+
+  method hostRender(window: Window) =
+    window.renderNativeWindow()
+
+  method hostFocusChanged(window: Window, focused: bool) =
+    window.dispatchHostFocusChanged(focused)
+
+  method hostPopupDone(window: Window) =
+    window.markHostClosed()
+
 proc ensureNativeWindow*(window: Window) =
   if window.nativeReady:
     window.ensureThreadHost()
     return
 
   logRuntimeEnvironment()
-  let callbacks = HostWindowCallbacks(
-    onCloseRequest: proc(): bool =
-      # A window-manager close request runs the delegate review before the
-      # native window is destroyed; a veto keeps the window open.
-      window.delegatePermitsClose(),
-    onClose: proc() =
-      when defined(ios):
-        # Scene disconnection releases the native surface only. Siwin can
-        # reconnect the same application with a fresh UIView and Metal layer.
-        window.xKeyboardActive = false
-        window.xHostWindow = nil
-      else:
-        window.markHostClosed(),
-    onResize: proc() =
-      discard window.syncNativeGeometry()
-      window.logNativeResize(),
-    onMove: proc(pos: Point) =
-      window.xFrame.origin = pos
-      discard window.saveFrameUsingName(),
-    onMouseButton: proc(event: MouseEvent, pressed: bool) =
-      window.dispatchHostMouseButton(event, pressed),
-    onMouseCancelled: proc() =
-      window.clearMouseState()
-      discard window.requestNativeDisplayUpdateIfNeeded(),
-    onMouseMove: proc(event: MouseEvent, dragging: bool) =
-      window.dispatchHostMouseMove(event, dragging),
-    onScroll: proc(event: events.ScrollEvent) =
-      window.dispatchHostScroll(event),
-    onKey: proc(event: HostKeyEvent) =
-      window.dispatchHostKey(event),
-    onTextInput: proc(text: string) =
-      window.dispatchHostTextInput(text),
-    onTextComposition: proc(event: HostTextComposition) =
-      discard window.dispatchTextComposition(event)
-      discard window.requestNativeDisplayUpdateIfNeeded(),
-    onTextUnmark: proc() =
-      discard window.dispatchTextUnmark()
-      discard window.requestNativeDisplayUpdateIfNeeded(),
-    onTextInputState: proc(): HostTextInputState =
-      window.textInputState(),
-    onRender: proc() =
-      window.renderNativeWindow(),
-    onFocusChanged: proc(focused: bool) =
-      window.dispatchHostFocusChanged(focused),
-    onPopupDone: proc() =
-      window.markHostClosed(),
-  )
+  discard window.withProtocol(WindowNativeHostDelegate)
   if window.xIsPopup:
     if window.xOwnerWindow.isNil:
       return
@@ -4127,8 +4158,8 @@ proc ensureNativeWindow*(window: Window) =
     window.xHostWindow = createPopupHostWindow(
       window.xOwnerWindow.xHostWindow,
       window.xPopupPlacement,
-      callbacks,
       focusContent = window.xPopupFocusContent,
+      eventDelegate = window,
     )
     if window.xHostWindow.isNil:
       return
@@ -4138,26 +4169,27 @@ proc ensureNativeWindow*(window: Window) =
         window.xHostWindow = createLayerSurfaceHostWindow(
           window.xFrame,
           window.xTitle,
-          callbacks,
-          window.xLayerSurface.get(),
+          callbacks = HostWindowCallbacks(),
+          config = window.xLayerSurface.get(),
           transparent = window.xTransparent,
           uiScaleOverride = window.xUiScaleOverride,
+          eventDelegate = window,
         )
       else:
         window.xHostWindow = createHostWindow(
           window.xFrame,
           window.xTitle,
-          callbacks,
           transparent = window.xTransparent,
           uiScaleOverride = window.xUiScaleOverride,
+          eventDelegate = window,
         )
     else:
       window.xHostWindow = createHostWindow(
         window.xFrame,
         window.xTitle,
-        callbacks,
         transparent = window.xTransparent,
         uiScaleOverride = window.xUiScaleOverride,
+        eventDelegate = window,
       )
   if wsmTitled notin window.xStyleMask:
     window.applyDecorations()

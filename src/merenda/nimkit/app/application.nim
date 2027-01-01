@@ -633,6 +633,8 @@ proc noteWindowOrderedOut(app: Application, window: Window) =
 proc noteWindowClosed(app: Application, window: Window) =
   if window.isNil:
     return
+  if not app.xMerendaSettingsWindow.isNil and app.xMerendaSettingsWindow.window == window:
+    app.xMerendaSettingsWindow = nil
   # Closing via native chrome or a dialog button must unblock the application,
   # including sessions below the currently active modal window.
   for index in countdown(app.xModalSessions.high, 0):
@@ -1089,6 +1091,31 @@ proc showWindow*(
   app.activateWindow(window)
   window
 
+protocol ApplicationSettingsObserver of MerendaSettingsEvents:
+  proc settingsAppearanceChanged(app: Application, value: Appearance) {.slot.} =
+    app.setAppearance(value)
+
+  proc settingsInvertScrollingChanged(app: Application, value: bool) {.slot.} =
+    app.invertScrolling = value
+
+  proc settingsUiScaleChanged(app: Application, value: float32) {.slot.} =
+    app.uiScale = value
+
+  proc settingsTextRenderingChanged(
+      app: Application, value: TextRenderingSettings
+  ) {.slot.} =
+    app.textRendering = value
+
+  proc settingsThemeChanged(app: Application, value: string) {.slot.} =
+    app.merendaSettingsThemeIdentifier = value
+
+  proc settingsAutoSaveChanged(app: Application, value: bool) {.slot.} =
+    app.merendaSettingsAutoSaveDefaults = value
+
+  proc settingsDefaultsSaved(app: Application, values: MerendaSettings) {.slot.} =
+    app.xMerendaSettingsDefaults = values
+    app.xHasMerendaSettingsDefaults = true
+
 proc showMerendaSettings*(app: Application) =
   ## Opens Merenda's built-in appearance, typography, and behavior settings panel.
   if app.xMerendaSettingsWindow.isNil or app.xMerendaSettingsWindow.window.isClosed:
@@ -1098,41 +1125,22 @@ proc showMerendaSettings*(app: Application) =
         supplementalFonts = app.xSupplementalFontCatalogProvider()
       except CatchableError:
         discard
-    var panelSaveHandler: SettingsSaveHandler
-    let configuredSaveHandler = app.xMerendaSettingsSaveHandler
-    if not configuredSaveHandler.isNil:
-      panelSaveHandler = proc(values: MerendaSettings): bool =
-        result = configuredSaveHandler(values)
-        if result:
-          app.xMerendaSettingsDefaults = values
-          app.xHasMerendaSettingsDefaults = true
     app.xMerendaSettingsWindow = newMerendaSettingsWindow(
-      proc(appearance: Appearance) =
-        app.setAppearance(appearance),
       initialAppearance = app.effectiveAppearance(),
       supplementalFonts = supplementalFonts,
       invertScrolling = app.invertScrolling(),
-      invertScrollingHandler = proc(inverted: bool) =
-        app.invertScrolling = inverted,
       initialUiScale = app.uiScale(),
-      uiScaleHandler = proc(scale: float32) =
-        app.uiScale = scale,
       initialTextRendering = app.textRendering(),
-      textRenderingHandler = proc(settings: TextRenderingSettings) =
-        app.textRendering = settings,
       initialTheme = app.merendaSettingsThemeIdentifier(),
-      saveDefaultsHandler = panelSaveHandler,
+      saveDefaultsHandler = app.xMerendaSettingsSaveHandler,
       autoSaveDefaults = app.merendaSettingsAutoSaveDefaults(),
-      autoSaveDefaultsHandler = proc(enabled: bool) =
-        app.merendaSettingsAutoSaveDefaults = enabled,
-      themeHandler = proc(theme: string) =
-        app.merendaSettingsThemeIdentifier = theme,
       initialDefaults =
         if app.xHasMerendaSettingsDefaults:
           app.xMerendaSettingsDefaults
         else:
           MerendaSettings(),
     )
+    app.observeProtocol(app.xMerendaSettingsWindow, ApplicationSettingsObserver)
     if not app.xHasMerendaSettingsDefaults:
       app.xMerendaSettingsDefaults = app.xMerendaSettingsWindow.currentSettings()
       app.xHasMerendaSettingsDefaults = true

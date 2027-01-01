@@ -841,6 +841,10 @@ proc dismissPopup(well: ColorWell, host: PopupHost, reason: DismissReason) =
   discard reason
   well.clearPopupState(host)
 
+protocol ColorWellPopupBehavior of PopupHostBehavior:
+  method popupHostDismissed(well: ColorWell, host: PopupHost, reason: DismissReason) =
+    well.dismissPopup(host, reason)
+
 proc openPopup*(well: ColorWell) =
   if well.xPopupOpen or not well.isEnabled():
     return
@@ -851,6 +855,7 @@ proc openPopup*(well: ColorWell) =
     size = initSize(ColorPickerWidth, ColorPickerHeight)
     picker = newColorPicker(well, rect(0.0, 0.0, size.width, size.height))
   well.xPicker = picker
+  discard well.withProtocol(ColorWellPopupBehavior)
   let host = newPopupHost(
     owner,
     well,
@@ -859,8 +864,7 @@ proc openPopup*(well: ColorWell) =
     title = "Color Picker",
     presentation = well.xPopupPresentation,
     restoreResponder = Responder(well),
-    onDismiss = proc(host: PopupHost, reason: DismissReason) =
-      well.dismissPopup(host, reason),
+    behaviorDelegate = well,
   )
   well.xPopupHost = host
   if not host.presentPopup():

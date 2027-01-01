@@ -200,7 +200,7 @@ proc `popupPresentation=`*(picker: DateRangePicker, value: PopupPresentation) =
   picker.xStartButton.popupPresentation = value
   picker.xEndButton.popupPresentation = value
 
-proc startDidSelect(picker: DateRangePicker, date: CalendarDate) =
+proc startDidSelect(picker: DateRangePicker, date: CalendarDate) {.slot.} =
   var next = picker.xLastRange
   next.startDate = date
   next.hasStartDate = true
@@ -208,7 +208,7 @@ proc startDidSelect(picker: DateRangePicker, date: CalendarDate) =
     next.endDate = date
   discard picker.applySelectedRange(next, notify = true)
 
-proc endDidSelect(picker: DateRangePicker, date: CalendarDate) =
+proc endDidSelect(picker: DateRangePicker, date: CalendarDate) {.slot.} =
   var next = picker.xLastRange
   next.endDate = date
   next.hasEndDate = true
@@ -259,13 +259,8 @@ proc initDateRangePickerFields*(
   picker.xStartButton = newDatePickerButton(startTitle)
   picker.xEndButton = newDatePickerButton(endTitle)
   picker.addArrangedSubview(picker.xStartButton, picker.xEndButton)
-  let pickerRef = picker.unsafeWeakRef()
-  picker.xStartButton.onSelect = proc(date: CalendarDate) =
-    if not pickerRef.isNil:
-      pickerRef[].startDidSelect(date)
-  picker.xEndButton.onSelect = proc(date: CalendarDate) =
-    if not pickerRef.isNil:
-      pickerRef[].endDidSelect(date)
+  picker.xStartButton.connect(dateButtonSelected, picker, startDidSelect)
+  picker.xEndButton.connect(dateButtonSelected, picker, endDidSelect)
   discard picker.withProtocol(DateRangePickerAccessibility)
   if value.isValidDateRange():
     discard picker.setSelectedRange(value)

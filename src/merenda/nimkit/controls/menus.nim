@@ -1743,6 +1743,15 @@ proc dismissPopupFromHost(
   if button.popupOpen():
     button.closePopupImpl()
 
+protocol PopupMenuButtonPopupBehavior of PopupHostBehavior:
+  method popupHostDismissed(
+      button: PopupMenuButton, host: PopupHost, reason: DismissReason
+  ) =
+    button.dismissPopupFromHost(host, reason)
+
+  method handlePopupHostKey(button: PopupMenuButton, event: KeyEvent): bool =
+    button.handlePopupKeyDown(event)
+
 proc openPopupHost(button: PopupMenuButton): bool =
   let owner = button.ownerWindow()
   if owner.isNil:
@@ -1756,6 +1765,7 @@ proc openPopupHost(button: PopupMenuButton): bool =
   list.appearance = appearance
   var size = list.popupListContentSize(appearance)
   size.width = max(size.width, button.bounds.size.width)
+  discard button.withProtocol(PopupMenuButtonPopupBehavior)
   let host = newPopupHost(
     owner,
     button,
@@ -1777,13 +1787,10 @@ proc openPopupHost(button: PopupMenuButton): bool =
           button.xParentPopup.xChildPopupOwnerIndex, size
         ),
     placeAbove = button.popupPlaceAbove(size.height),
-    onDismiss = proc(host: PopupHost, reason: DismissReason) =
-      button.dismissPopupFromHost(host, reason),
+    behaviorDelegate = button,
     restoreCurrentResponderIfNil = not button.xUsesCustomRestoreResponder,
     managesTransientSession = button.xParentPopup.isNil,
     focusContent = presentation == ppWindow,
-    onKeyDown = proc(event: KeyEvent): bool =
-      button.handlePopupKeyDown(event),
   )
   button.xPopupHost = host
   if host.presentPopup():
