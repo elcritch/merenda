@@ -1309,6 +1309,39 @@ suite "NimKit render fragments":
     check scene.materialize().canonicalNodes().len == baseNodes
     check scene.viewFragmentIds(output.renderViewId()) == fragmentIds
 
+  test "a slot can join and leave an existing popup layer on both scenes":
+    let
+      root = newView(rect(0, 0, 120, 80))
+      anchor = newMultiOutputSceneView(rect(0, 0, 40, 40))
+      output = newMultiOutputSceneView(rect(50, 0, 40, 40))
+    # Keep the layer alive so toggling the other slot uses incremental updates.
+    anchor.drawsPopup = true
+    root.addSubview(anchor)
+    root.addSubview(output)
+    let
+      scene = root.buildRenderScene()
+      replica = retainedScenes.newRenderSceneReplica()
+      original = scene.materialize().canonicalNodes()
+    var initial = scene.newRenderSceneUpdate(0, 0)
+    replica.apply(initial)
+
+    for visible in [true, false, true]:
+      let baseline = scene.frameGeneration()
+      output.drawsPopup = visible
+      output.needsDisplay = true
+      discard root.buildRenderScene()
+      var update = scene.newRenderSceneUpdate(scene.sceneIdentity(), baseline)
+      check not update.fullSnapshot()
+      check update.capturedViewCount() == 1
+      replica.apply(update)
+      let nodes = scene.materialize().canonicalNodes()
+      check replica.materialize().canonicalNodes() == nodes
+      if visible:
+        check nodes.countIt(it.level == PopupDrawLevel) ==
+          2 * original.countIt(it.level == PopupDrawLevel)
+      else:
+        check nodes == original
+
   test "dynamic explicit layers retain depth-first insertion order":
     let
       root = newView(frame = rect(0, 0, 120, 80))

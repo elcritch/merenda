@@ -1,5 +1,3 @@
-import std/tables
-
 import pkg/chronicles
 import sigils/core
 
@@ -535,7 +533,6 @@ proc initViewFields*(view: View, frame: Rect = AutoRect) =
   view.xAlphaValue = 1.0'f32
   view.xPrivProps.incl {vipNeedsDisplay, vipNeedsLocalDisplay}
   view.xDisplayRevision = 1
-  view.xRenderSlotRevisions = initTable[RenderSlotId, uint64]()
   view.xPrivProps.incl vipNeedsLayout
   view.xLayoutSolveLimits = defaultLayoutSolveLimits()
   view.setViewInternalProperty(vipAutoresizingMaskConstraints, not frame.hasAutoMetric)

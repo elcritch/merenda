@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- Reduce retained drawing memory for rich text, tables and views with few
+  drawing slots. Views allocate revision tracking on first use and slots
+  allocate extra-layer handles only when needed.
+
 ## 0.40.9
 
 - Plain-text tooltips can be up to 480 points wide and wrap long text,
