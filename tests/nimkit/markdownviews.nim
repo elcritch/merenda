@@ -1983,6 +1983,63 @@ echo "fenced"
         inc selectionRectCount
     check selectionRectCount < totalLines div 3
 
+  test "whole-document rendering keeps offscreen text and embedded views across jumps":
+    let
+      source =
+        "First paragraph.\n\n" & "More prose.\n\n".repeat(80) &
+        "![Photo](img1.png)\n\n| Key | Value |\n| --- | --- |\n| LastCell | 42 |\n\n" &
+        "```nim\necho \"" & "wide ".repeat(40) & "\"\n```\n\nFinal paragraph."
+      view = newMarkdownView(
+        source, frame = rect(0, 0, 420, 200), imageBasePath = TestImagePath.parentDir
+      )
+      scroll = view.scrollView()
+    require view.waitForMarkdownParsing()
+    require view.waitForMarkdownLayout()
+    let scene = view.buildRenderScene()
+    check not view.rendersEntireDocument()
+    check view.markdownTableGridCellsForTest().len == 0
+    check view.codeBlockScrollViews().len == 0
+
+    # Switch while a scroll prefetch is queued. It must not evict the new views.
+    scroll.contentOffset = initPoint(0, scroll.viewportSize().height * 0.75'f32)
+    view.rendersEntireDocument = true
+    require view.waitForMarkdownLayout()
+    discard view.buildRenderScene()
+    let
+      cells = view.markdownTableGridCellsForTest()
+      code = view.codeBlockScrollViews()
+      document = view.textView().renderViewId()
+      captured = scene.viewCaptureGeneration(document)
+    require cells.len == 4
+    require code.len == 1
+    check code[0].visibleRect().isEmpty
+    var
+      text: string
+      images = 0
+    for node in scene.materialize()[DefaultDrawLevel].nodes:
+      if node.kind == nkImage:
+        inc images
+      elif node.kind == nkText:
+        for glyphIndex in 0 ..< node.textLayout.glyphCount():
+          text.add node.textLayout.displayRune(glyphIndex)
+    check images == 1
+    check "First paragraph." in text
+    check "Final paragraph." in text
+    check text.count("LastCell") == 1
+
+    for offset in [scroll.maximumContentOffset(), initPoint(0, 0)]:
+      scroll.contentOffset = offset
+      discard view.buildRenderScene()
+      check scene.viewCaptureGeneration(document) == captured
+      check view.markdownTableGridCellsForTest() == cells
+      check view.codeBlockScrollViews() == code
+
+    view.rendersEntireDocument = false
+    require view.waitForMarkdownLayout()
+    discard view.buildRenderScene()
+    check view.markdownTableGridCellsForTest().len == 0
+    check view.codeBlockScrollViews().len == 0
+
   test "small scrolls reuse buffered lines until cumulative movement leaves the buffer":
     let
       view =

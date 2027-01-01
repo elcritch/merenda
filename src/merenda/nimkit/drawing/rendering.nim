@@ -321,10 +321,19 @@ proc collectRenderFrames(
     parentLevel = DefaultDrawLevel,
     parentOrigin = ZeroPoint,
     excluded: seq[View] = @[],
+    captureAll = false,
 ) =
   if view in excluded:
     return
-  let visibleRect = view.visibleRect()
+  # The clip still masks the final scene. Capture offscreen children as well
+  # as the document's own drawing so scrolling only changes placement.
+  let
+    full = captureAll or vipCapturesEntireSubtree in view.xPrivProps
+    visibleRect =
+      if full and not view.isHiddenOrHasHiddenAncestor():
+        view.bounds()
+      else:
+        view.visibleRect()
   if visibleRect.isEmpty:
     view.finishDisplaySubtree()
     return
@@ -369,7 +378,7 @@ proc collectRenderFrames(
   for child in view.subviews:
     scene.collectRenderFrames(
       child, appearance, frames, revisions, scrollTargets, viewId, level, contentOrigin,
-      excluded,
+      excluded, full,
     )
 
 proc restrictScrollSubtree(
@@ -380,6 +389,7 @@ proc restrictScrollSubtree(
     parentOrigin: Point,
     ancestorClip: Rect,
     hasAncestorClip: bool,
+    captureAll = false,
 ): bool =
   if view.isHidden():
     return true
@@ -392,6 +402,7 @@ proc restrictScrollSubtree(
     else: frame)
     viewId = view.renderViewId()
     viewport = coverage.position.bounds
+    full = captureAll or vipCapturesEntireSubtree in view.xPrivProps
     origin = frame.origin.addPoints(bounds.boundsTranslation())
   if not scene.containsView(viewId):
     # A culled child was never captured. Stop the fast path before its edge
@@ -409,7 +420,10 @@ proc restrictScrollSubtree(
   else:
     let visible = extent.intersection(viewport)
     let localVisible =
-      rect(initPoint(visible.x - origin.x, visible.y - origin.y), visible.size)
+      if full:
+        bounds
+      else:
+        rect(initPoint(visible.x - origin.x, visible.y - origin.y), visible.size)
     if not scene.restrictScrollCoverage(
       coverage, viewId, parentId, extent, localVisible, origin
     ):
@@ -431,7 +445,7 @@ proc restrictScrollSubtree(
     childClip = (if clips: extent else: ancestorClip)
   for child in view.xSubviews:
     if not scene.restrictScrollSubtree(
-      coverage, child, viewId, origin, childClip, clips or hasAncestorClip
+      coverage, child, viewId, origin, childClip, clips or hasAncestorClip, full
     ):
       return false
   true
