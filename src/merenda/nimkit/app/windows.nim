@@ -218,7 +218,7 @@ type
     xIsPopup: bool
     xPopupPlacement: siwinshim.PopupPlacement
     xPopupFocusContent: bool
-    xOnPopupDone: proc() {.closure.}
+    xPopupDelegate: BackRef[Responder]
     xTransientSession: TransientSession
     xLastTransientDismissReason: DismissReason
     xMouseCaptureView: View
@@ -363,6 +363,9 @@ protocol WindowAppearanceEvents:
 
 protocol WindowPopupProtocol {.selectorScope: protocol.}:
   method shouldDismiss*(reason: DismissReason): bool {.optional.}
+
+protocol PopupWindowDelegateProtocol:
+  method popupWindowDidClose*(window: Window) {.optional.}
 
 protocol WindowPopupEvents:
   proc didDismissTransientSession*(w: Window, reason: DismissReason) {.signal.}
@@ -509,7 +512,6 @@ proc updateInsertionPointBlink(window: Window)
 proc clearToolTip(window: Window)
 proc updateToolTip(window: Window, target: View, contentPoint: Point)
 
-proc setPopupDoneHandler*(window: Window, handler: proc() {.closure.})
 proc refreshAutomaticContentMinSize(window: Window)
 proc syncNativeGeometry(window: Window): Size
 proc syncNativeSizeLimits(window: Window)
@@ -2299,7 +2301,7 @@ proc closeAuxiliaryWindows(window: Window, notifyDone = true) =
   for auxiliary in auxiliaries:
     if not auxiliary.isNil:
       if not notifyDone:
-        auxiliary.xOnPopupDone = nil
+        auxiliary.xPopupDelegate.clear()
       auxiliary.xOwnerWindow = nil
       auxiliary.close()
 
@@ -2400,9 +2402,10 @@ proc delegatePermitsClose(window: Window): bool =
     window.xDelegate.trySendLocal(windowShouldClose(), window).get(true)
 
 proc notifyPopupDone(window: Window) =
-  let onDone = move window.xOnPopupDone
-  if window.xIsPopup and not onDone.isNil:
-    onDone()
+  let delegate = window.xPopupDelegate.target
+  window.xPopupDelegate.clear()
+  if window.xIsPopup and not delegate.isNil:
+    discard delegate.sendLocalIfHandled(popupWindowDidClose(), window)
 
 proc close*(window: Window) =
   if window.xClosed:
@@ -2469,8 +2472,9 @@ proc close*(window: Window) =
   window.sendWindowDelegate(windowDidClose(), window)
   window.notifyApplication(WindowDidCloseSelector)
 
-proc setPopupDoneHandler*(window: Window, handler: proc() {.closure.}) =
-  window.xOnPopupDone = handler
+proc `popupDelegate=`*(window: Window, delegate: Responder) =
+  ## Sets the weak delegate for the popup's next close.
+  window.xPopupDelegate.target = delegate
 
 proc newPopupWindow*(
     owner: Window,
@@ -2556,7 +2560,7 @@ proc finishPopupHost(host: PopupHost, reason: DismissReason, notify = true) =
   host.xPopupWindow = nil
   host.xTransientOwner = nil
   if not popupWindow.isNil:
-    popupWindow.setPopupDoneHandler(nil)
+    popupWindow.popupDelegate = nil
   if popupWindow.isNil and not content.isNil:
     let parent = content.superview()
     if not parent.isNil and parent == inlineParent:
@@ -2569,6 +2573,16 @@ proc finishPopupHost(host: PopupHost, reason: DismissReason, notify = true) =
 proc popupHostDidDismiss(host: PopupHost, reason: DismissReason) =
   if host.xPopupOpen:
     host.finishPopupHost(reason)
+
+protocol PopupHostWindowDelegate of PopupWindowDelegateProtocol:
+  method popupWindowDidClose(host: PopupHost, window: Window) =
+    if host.xPopupWindow != window:
+      return
+    let owner = host.xOwner
+    if owner.hasActiveTransientSession() and owner.transientWindow() == window:
+      discard owner.dismissTransientSession(tdrNativeDone)
+    else:
+      host.popupHostDidDismiss(tdrNativeDone)
 
 proc newPopupHost*(
     owner: Window,
@@ -2611,6 +2625,7 @@ proc newPopupHost*(
     xRestoresFocus: restoresFocus,
   )
   initResponder(result)
+  discard result.withProtocol(PopupHostWindowDelegate)
 
 proc popupOpen*(host: PopupHost): bool =
   not host.isNil and host.xPopupOpen
@@ -2681,7 +2696,6 @@ proc presentPopup*(host: PopupHost): bool =
       popupWindow.orderFront()
     popupWindow.ensureNativeWindow()
     if not popupWindow.nativeReady:
-      popupWindow.setPopupDoneHandler(nil)
       popupWindow.close()
       popupWindow = nil
   if popupWindow.isNil:
@@ -2697,13 +2711,7 @@ proc presentPopup*(host: PopupHost): bool =
   host.xPopupOpen = true
   host.followAnchor()
   if not popupWindow.isNil:
-    popupWindow.setPopupDoneHandler(
-      proc() =
-        if owner.hasActiveTransientSession() and owner.transientWindow() == popupWindow:
-          discard owner.dismissTransientSession(tdrNativeDone)
-        else:
-          host.popupHostDidDismiss(tdrNativeDone)
-    )
+    popupWindow.popupDelegate = host
   host.xTransientOwner =
     if not host.xRequestedTransientOwner.isNil:
       host.xRequestedTransientOwner

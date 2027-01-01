@@ -17,6 +17,10 @@ type
   WindowLifetimeAnimation = ref object of Animation
     window: Window
 
+  PopupCloseDelegate = ref object of Responder
+    popup: Window
+    closes: int
+
   RegistryOwner = ref object
     first, second: BackRefSet[RegistryOwner]
 
@@ -63,6 +67,12 @@ static:
 protocol IntrinsicLifetimeLayout of ViewLayoutProtocol:
   method layoutIntrinsicContentSize(view: IntrinsicLifetimeView): IntrinsicSize =
     initIntrinsicSize(120, 30)
+
+protocol PopupCloseDelegateHooks of PopupWindowDelegateProtocol:
+  method popupWindowDidClose(delegate: PopupCloseDelegate, window: Window) =
+    check window == delegate.popup
+    check window.isClosed
+    inc delegate.closes
 
 proc newIntrinsicLifetimeView(): IntrinsicLifetimeView =
   result = IntrinsicLifetimeView()
@@ -412,28 +422,28 @@ suite "NimKit ARC back references":
         check window.stopAnimation(animation, finished = true)
       check window.isClosed
 
-  test "closing a popup releases its completion callback after one call":
-    let owner = newWindow("Popup owner")
+  test "a popup calls its delegate once and does not retain it":
+    let owner = newWindow("Popup delegate owner")
     defer:
       owner.close()
-    var
-      popupRef: BackRef[Window]
-      completions: int
 
-    proc closePopup() =
-      let popup = owner.newPopupWindow(rect(0, 0, 100, 24), initSize(100, 50))
-      popupRef.target = popup
-      popup.setPopupDoneHandler(
-        proc() =
-          check popup.isClosed
-          inc completions
-      )
-      popup.close()
-      popup.close()
+    let popup = owner.newPopupWindow(rect(0, 0, 100, 24), initSize(100, 50))
+    var delegateRef: BackRef[Responder]
+    block:
+      let delegate = PopupCloseDelegate(popup: popup)
+      initResponder(delegate)
+      discard delegate.withProtocol(PopupCloseDelegateHooks)
+      delegateRef.target = Responder(delegate)
+      popup.popupDelegate = delegate
+    check delegateRef.isNil
 
-    closePopup()
-    check completions == 1
-    check popupRef.isNil
+    let delegate = PopupCloseDelegate(popup: popup)
+    initResponder(delegate)
+    discard delegate.withProtocol(PopupCloseDelegateHooks)
+    popup.popupDelegate = delegate
+    popup.close()
+    popup.close()
+    check delegate.closes == 1
 
   test "a hidden application releases its closed windows":
     let app = newApplication("Hidden window lifetime")

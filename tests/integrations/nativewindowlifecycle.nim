@@ -208,6 +208,7 @@ suite "NimKit native window lifecycle":
     check not second.popupOpen
     check second.popupWindow().isNil
     check not window.hasActiveTransientSession()
+    check window.transientDismissReason() == tdrNativeDone
     check window.firstResponder == anchor
 
   test "tag suggestions resize and move without taking native keyboard focus":
