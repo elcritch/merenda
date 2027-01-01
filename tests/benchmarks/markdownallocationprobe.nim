@@ -8,7 +8,7 @@
 ## memory on macOS and peak RSS is the process-wide high-water mark.
 
 import std/[json, monotimes, os, strutils, tables, times]
-from figdraw import ArrangedGlyph, arrangedGlyphs, positions, selectionRects
+from figdraw import arrangedGlyphStorageBytes, glyphCount, positions, selectionRects
 from thetos/box import isEmpty, unsafeGet
 import merenda/nimkit
 import merenda/nimkit/app/diagnostics
@@ -94,11 +94,11 @@ proc report(
   if not view.isNil:
     let owner = view.textView().layoutManager().glyphArrangementResource()
     if not owner.isEmpty:
-      sample["glyphCount"] = %owner.unsafeGet().arrangedGlyphs.len
-      sample["glyphCapacity"] = %owner.unsafeGet().arrangedGlyphs.capacity
-      sample["bytesPerGlyph"] = %sizeof(ArrangedGlyph)
-      sample["positionCount"] = %owner.unsafeGet().positions.len
-      sample["selectionRectCount"] = %owner.unsafeGet().selectionRects.len
+      let layout {.cursor.} = owner.unsafeGet()
+      sample["glyphCount"] = %layout.glyphCount()
+      sample["glyphStorageBytes"] = %layout.arrangedGlyphStorageBytes()
+      sample["positionCount"] = %layout.positions.len
+      sample["selectionRectCount"] = %layout.selectionRects.len
   echo sample
 
 proc settle(view: MarkdownView) =
