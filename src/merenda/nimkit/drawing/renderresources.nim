@@ -71,6 +71,9 @@ proc addFont*(manifest: var RenderResourceManifest, font: FigFont) =
 
 proc addFonts*(manifest: var RenderResourceManifest, layout: GlyphArrangement) =
   manifest.ensureManifest()
+  # A single line can have many styled spans but usually only a few fonts.
+  if manifest.fonts.len == 0 and layout.fonts.len > 0:
+    manifest.fonts = initTable[FontId, FontRef](2)
   for fontIndex in 0 ..< layout.fonts.len:
     let glyphFont = layout.fonts[fontIndex]
     if glyphFont.fontId notin manifest.fonts:

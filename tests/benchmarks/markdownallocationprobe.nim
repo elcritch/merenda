@@ -1,11 +1,15 @@
 ## Run each sample in a fresh process from an Atlas-configured worktree:
-##   nim ic -d:release --out:/tmp/markdownmemory tests/benchmarks/markdownmemory.nim
+##   nim c -d:release --out:/tmp/markdownmemory tests/benchmarks/markdownallocationprobe.nim
 ##   /tmp/markdownmemory table view 1000
-## Modes: table|prose and parse|storage|view. The count controls body rows or
-## paragraphs. Heap is currently live malloc memory; peak RSS is a process-wide
-## high-water mark, not a peak live-heap measurement.
+##   /tmp/markdownmemory rich retained 240
+##   /tmp/markdownmemory table retained 240 40000
+## The count controls table rows or prose sections. The retained mode measures
+## one standalone view after warming fonts and workers. Heap is live malloc
+## memory on macOS and peak RSS is the process-wide high-water mark.
 
 import std/[json, monotimes, os, strutils, tables, times]
+from figdraw import arrangedGlyphStorageBytes, glyphCount, positions, selectionRects
+from thetos/box import isEmpty, unsafeGet
 import merenda/nimkit
 import merenda/nimkit/app/diagnostics
 import merenda/nimkit/drawing/renderscenes
@@ -37,6 +41,20 @@ else:
     getOccupiedMem()
 
 proc sourceFor(workload: string, count: int): string =
+  if workload in ["plain", "rich"]:
+    # Identical visible text, with and without inline formatting.
+    let paragraph =
+      if workload == "rich":
+        "Record **temperature**, *pressure* and `wind` at each weather station. " &
+          "Check the [instrument guide](manual.md) before taking new readings.\n\n"
+      else:
+        "Record temperature, pressure and wind at each weather station. " &
+          "Check the instrument guide before taking new readings.\n\n"
+    result = "# Station log\n\n"
+    for index in 1 .. count:
+      result.add "## Observation " & $index & "\n\n"
+      result.add paragraph.repeat(4)
+    return
   result = "# Memory benchmark\n\n"
   if workload == "table":
     result.add "| Name | Status | Value | Description |\n"
@@ -55,30 +73,87 @@ proc report(
     workload, mode, stage: string,
     count, sourceBytes, renderedRunes: int,
     start: MonoTime,
+    view: MarkdownView = nil,
 ) =
   let
     heap = heapBytes()
     usage = processResourceUsage()
     elapsedMs = (getMonoTime() - start).inMilliseconds
-  echo $(
-    %*{
-      "workload": workload,
-      "mode": mode,
-      "stage": stage,
-      "count": count,
-      "sourceBytes": sourceBytes,
-      "renderedRunes": renderedRunes,
-      "heapBytes": heap,
-      "rssBytes": usage.residentBytes,
-      "peakRssBytes": usage.peakResidentBytes,
-      "elapsedMs": elapsedMs,
-    }
-  )
+  var sample = %*{
+    "workload": workload,
+    "mode": mode,
+    "stage": stage,
+    "count": count,
+    "sourceBytes": sourceBytes,
+    "renderedRunes": renderedRunes,
+    "heapBytes": heap,
+    "rssBytes": usage.residentBytes,
+    "peakRssBytes": usage.peakResidentBytes,
+    "elapsedMs": elapsedMs,
+  }
+  if not view.isNil:
+    let owner = view.textView().layoutManager().glyphArrangementResource()
+    if not owner.isEmpty:
+      let layout {.cursor.} = owner.unsafeGet()
+      sample["glyphCount"] = %layout.glyphCount()
+      sample["glyphStorageBytes"] = %layout.arrangedGlyphStorageBytes()
+      sample["positionCount"] = %layout.positions.len
+      sample["selectionRectCount"] = %layout.selectionRects.len
+  echo sample
+
+proc settle(view: MarkdownView) =
+  doAssert view.waitForMarkdownParsing(60_000)
+  doAssert view.markdownParseError().len == 0
+  doAssert view.waitForMarkdownLayout(60_000)
+
+proc draw(view: MarkdownView) =
+  let scene = view.buildRenderScene()
+  scene.acknowledgeRenderGeneration(scene.frameGeneration())
+  doAssert scene.viewEntryCount() > 0
+
+proc measureRetained(
+    workload: string, count: int, source: string, start: MonoTime, height: int
+) =
+  template checkpoint(stage: string, length = 0) =
+    report(workload, "retained", stage, count, source.len, length, start)
+
+  let frame = rect(0, 0, 800, height.float32)
+  # Load the same fonts on the UI and background layout threads before
+  # measuring. The release checkpoint catches any further shared cache growth.
+  for _ in 0 ..< 2:
+    let warmup = newMarkdownView(source, frame = frame, syntaxHighlighter = nil)
+    warmup.settle()
+    warmup.draw()
+  checkpoint("warmed")
+  block:
+    let view = newMarkdownView("", frame = frame, syntaxHighlighter = nil)
+    view.settle()
+    view.draw()
+    checkpoint("empty")
+    view.markdown = source
+    view.settle()
+    let length = view.textStorage().len
+    report(workload, "retained", "layout", count, source.len, length, start, view)
+    view.draw()
+    view.settle()
+    checkpoint("firstRender", length)
+    doAssert view.textStorage().len == length and length > 0
+    block:
+      let scene = view.buildRenderScene()
+      let replica = newRenderSceneReplica()
+      block:
+        var update = scene.newRenderSceneUpdate(0, 0)
+        replica.apply(update)
+      checkpoint("replica", length)
+      doAssert replica.viewEntryCount() == scene.viewEntryCount()
+    checkpoint("viewOnly", length)
+  checkpoint("released")
 
 when isMainModule:
-  if paramCount() != 3 or paramStr(1) notin ["table", "prose"] or
-      paramStr(2) notin ["parse", "storage", "view"]:
-    quit "usage: markdownmemory table|prose parse|storage|view count"
+  if paramCount() notin 3 .. 4 or (paramCount() == 4 and paramStr(2) != "retained") or
+      paramStr(1) notin ["table", "prose", "plain", "rich"] or
+      paramStr(2) notin ["parse", "storage", "view", "retained"]:
+    quit "usage: markdownmemory table|prose|plain|rich parse|storage|view|retained count [height]"
   let
     workload = paramStr(1)
     mode = paramStr(2)
@@ -89,6 +164,11 @@ when isMainModule:
   let source = sourceFor(workload, count)
   report(workload, mode, "source", count, source.len, 0, start)
   case mode
+  of "retained":
+    let height = (if paramCount() == 4: parseInt(paramStr(4)) else: 600)
+    if height <= 0:
+      quit "height must be positive"
+    measureRetained(workload, count, source, start, height)
   of "parse":
     let root = parseMarkdownTree(source, MarkdownOptions(gfm: true))
     doAssert root.len > 0

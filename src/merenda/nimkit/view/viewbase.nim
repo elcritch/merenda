@@ -354,9 +354,10 @@ proc renderSlotRevision*(view: View, slot: RenderSlotId): uint64 =
   ## Returns a view-local revision, creating the slot on first use.
   if view.isNil:
     return
-  if slot notin view.xRenderSlotRevisions:
-    view.xRenderSlotRevisions[slot] = 1
-  view.xRenderSlotRevisions[slot]
+  # Offscreen children can finish layout without ever being drawn.
+  if view.xRenderSlotRevisions.len == 0:
+    view.xRenderSlotRevisions = initTable[RenderSlotId, uint64](2)
+  view.xRenderSlotRevisions.mgetOrPut(slot, 1'u64)
 
 proc setViewInternalProperty*(
     view: View, property: ViewInternalProperty, enabled: bool
