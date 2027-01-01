@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- Set `MarkdownView.rendersEntireDocument` to `true` to keep offscreen text,
+  images, code blocks and table cells in the render scene. This can use
+  substantially more memory on large documents. Views use viewport buffering
+  by default.
+
 ## 0.41.0
 
 - Reduce retained drawing memory for rich text, tables and views with few

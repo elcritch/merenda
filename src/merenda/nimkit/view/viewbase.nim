@@ -115,6 +115,8 @@ type
       ## its frame instead of sizing it to its intrinsic content.
     vipHasCachedRenders
     vipContextMenuHandlerInstalled
+    vipCapturesEntireSubtree
+      ## Retain drawing for the full bounds of this view and all its children.
 
   ViewCursorRect* = object
     rect*: Rect

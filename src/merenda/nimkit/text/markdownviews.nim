@@ -3403,6 +3403,31 @@ proc ensureMarkdownTableView(
     presentation.textView.selectedRanges = presentation.savedSelection
   textView.addSubview(presentation.scrollView)
 
+func rendersEntireDocument(textView: MarkdownTextView): bool =
+  vipCapturesEntireSubtree in textView.xPrivProps
+
+proc rendersEntireDocument*(view: MarkdownView): bool =
+  ## Whether drawing and embedded views are retained for the whole document.
+  MarkdownTextView(view.textView()).rendersEntireDocument()
+
+proc `rendersEntireDocument=`*(view: MarkdownView, enabled: bool) =
+  ## Make scrolling independent of viewport prefetch and eviction. This trades
+  ## memory for retaining offscreen text, images, code blocks and table cells.
+  ## Parsing and typesetting still run in the background.
+  let textView = MarkdownTextView(view.textView())
+  if textView.rendersEntireDocument() == enabled:
+    return
+  textView.setViewInternalProperty(vipCapturesEntireSubtree, enabled)
+  textView.hasMarkdownEmbeddedViewport = false
+  textView.setNeedsLayout()
+  textView.setNeedsDisplaySubtree()
+
+proc markdownLayoutRect(textView: MarkdownTextView): Rect =
+  if textView.rendersEntireDocument():
+    textView.bounds()
+  else:
+    textView.visibleRect().verticallyBuffered()
+
 proc retryMarkdownEmbeddedEviction(textView: MarkdownTextView) =
   if textView.markdownEvictionRetryPending:
     return
@@ -3410,7 +3435,7 @@ proc retryMarkdownEmbeddedEviction(textView: MarkdownTextView) =
   scheduleMainThreadWork(
     proc(): bool =
       let
-        visible = textView.visibleRect().verticallyBuffered()
+        visible = textView.markdownLayoutRect()
         codeRight =
           textView.bounds().maxX - max(textView.codeBlockStyle.outlineWidth, 0.0'f32)
       var waiting = false
@@ -4113,7 +4138,7 @@ proc needsMarkdownPrefetch(textView: MarkdownTextView, visible: Rect): bool =
     )
 
 proc markdownViewportGeometryDidChange(textView: MarkdownTextView) {.slot.} =
-  if not textView.hasVirtualMarkdownContent():
+  if textView.rendersEntireDocument() or not textView.hasVirtualMarkdownContent():
     return
   let visible = textView.visibleRect()
   if visible.isEmpty:
@@ -4129,6 +4154,8 @@ proc markdownViewportGeometryDidChange(textView: MarkdownTextView) {.slot.} =
   textView.markdownViewportLayoutPending = true
   proc prefetch(): bool =
     textView.markdownViewportLayoutPending = false
+    if textView.rendersEntireDocument():
+      return
     let current = textView.visibleRect()
     if not textView.hasMarkdownEmbeddedViewport or
         not textView.needsMarkdownPrefetch(current):
@@ -4168,12 +4195,11 @@ protocol MarkdownTextViewLayout of ViewLayoutProtocol:
     if ranges.isEmpty or not manager.hasLayoutForCurrentStorage():
       return
     textView.layoutMarkdownHeadings(ranges)
-    let visible = textView.visibleRect()
-    var buffered = visible.verticallyBuffered()
+    var buffered = textView.markdownLayoutRect()
     # Adding a child can trigger layout again. Keep the same prefetch boundary.
-    if textView.hasMarkdownEmbeddedViewport and
+    if not textView.rendersEntireDocument() and textView.hasMarkdownEmbeddedViewport and
         textView.markdownEmbeddedViewport.size == buffered.size and
-        textView.markdownEmbeddedViewport.containsRect(visible):
+        textView.markdownEmbeddedViewport.containsRect(textView.visibleRect()):
       buffered = textView.markdownEmbeddedViewport
     textView.layoutMarkdownEmbeddedViews(ranges.unsafeGet(), buffered)
 
@@ -4449,7 +4475,8 @@ proc applyMarkdownDocument(
       document.storage.len > 0 and
       (newDocument or document.storage.len >= MarkdownBackgroundReflowMinimumLength):
     let viewportHeight =
-      if newDocument and not view.xPendingRestoredState.hasState and
+      if newDocument and not textView.rendersEntireDocument() and
+          not view.xPendingRestoredState.hasState and
           view.scrollView().contentOffset().y == 0:
         view.bounds().size.height * 1.25'f32
       else:
