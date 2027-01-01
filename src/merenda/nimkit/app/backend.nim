@@ -2648,7 +2648,13 @@ proc createHostWindow*(
   else:
     result.installNativeClipboardBridge()
   result.installEventHandlers()
-  result.xNativeWindow.rendersResizeSynchronously = true
+  result.xNativeWindow.rendersResizeSynchronously =
+    when defined(macosx) and not defined(ios):
+      # Presenting a Metal drawable inside AppKit's resize transaction can keep
+      # surfaces for the previous drawable sizes alive.
+      result.xRenderer.backendKind() != rbMetal
+    else:
+      true
 
   when not defined(ios):
     when defined(macosx):
