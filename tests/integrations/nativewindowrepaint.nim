@@ -137,19 +137,19 @@ suite "NimKit native window repaint":
     check otherWindow.nativeRenderCount() == otherBefore
 
   when defined(macosx) and not defined(ios):
-    test "Metal windows repaint repeated resizes through the event loop":
+    test "Metal windows render each resize before the native resize returns":
       let renderer = window.rendererOrNil()
       require not renderer.isNil
       if renderer.backendKind() != RendererBackendKind.rbMetal:
         skip()
       else:
-        check not nativeWindow.rendersResizeSynchronously()
-        var frames = before
+        require nativeWindow.rendersResizeSynchronously()
         for width in [280.0'f32, 320.0'f32, 240.0'f32]:
+          let frames = window.nativeRenderCount()
           window.frame = rect(80, 80, width, 140)
+          check window.nativeRenderCount() > frames
           require app.pumpUntilClean([window], minimumFrames = frames + 1)
           check abs(window.frame().size.width - width) <= 1.0'f32
-          frames = window.nativeRenderCount()
 
   when defined(linux) or defined(bsd) or defined(windows):
     test "unhandled native activity does not request a repaint":

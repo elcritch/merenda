@@ -2,8 +2,6 @@
 
 ## 0.42.0
 
-- Repaint macOS Metal windows through the event loop during resize so old
-  drawable surfaces can be released.
 - Require FigDraw 0.56.1 for Cocoa Metal surface cleanup and lower
   render-target memory.
 - Release windows and their view trees after a native window close.
