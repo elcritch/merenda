@@ -26,6 +26,7 @@
 
 ## 0.41.0
 
+- Release windows and their view trees after a native window close.
 - Reduce retained drawing memory for rich text, tables and views with few
   drawing slots. Views allocate revision tracking on first use and slots
   allocate extra-layer handles only when needed.

@@ -3862,6 +3862,8 @@ proc markHostClosed(window: Window) =
   if not window.xSheetParent.isNil and window.xSheetParent.xSheet == window:
     window.xSheetParent.xSheet = nil
     window.xSheetParent = nil
+  # The native host has already closed. Its callbacks capture the window.
+  window.xHostWindow = nil
   emit window.didClose()
   window.postWindowNotification(nkWindowDidClose)
   window.sendWindowDelegate(windowDidClose(), window)
