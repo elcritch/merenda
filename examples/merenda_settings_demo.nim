@@ -21,6 +21,7 @@ let app = sharedApplication()
 let settingsWindow = newMerendaSettingsWindow(
   invertScrolling = app.invertScrolling(),
   initialUiScale = app.uiScale(),
+  initialDefaults = MerendaSettings(),
   initialTextRendering = app.textRendering(),
 )
 app.observeProtocol(settingsWindow, DemoSettingsObserver)
