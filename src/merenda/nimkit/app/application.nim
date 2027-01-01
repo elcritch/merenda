@@ -1507,6 +1507,7 @@ proc runApplicationFrame(app: Application): int =
         window.clearNextResponder()
       if not window.isNil:
         discard app.xOrderedWindows.removeWindow(window)
+        discard app.xHiddenWindows.removeWindow(window)
         app.restoreFocusAfterWindowClosed(window)
       app.xWindows.delete(idx)
       removedWindow = true

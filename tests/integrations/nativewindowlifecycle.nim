@@ -204,7 +204,11 @@ suite "NimKit native window lifecycle":
     require not second.popupWindow().isNil
     check second.popupWindow().nativeReady
     check not second.popupWindow().isClosed
-    check second.dismissPopup()
+    second.popupWindow().closeNativeWindow()
+    check not second.popupOpen
+    check second.popupWindow().isNil
+    check not window.hasActiveTransientSession()
+    check window.firstResponder == anchor
 
   test "tag suggestions resize and move without taking native keyboard focus":
     let

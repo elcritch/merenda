@@ -1979,7 +1979,15 @@ proc stopAnimationClock*(window: Window) =
     return
   window.xAnimationClock.stop()
 
+proc releaseWindowAnimations(window: Window) =
+  window.stopAnimationClock()
+  # A scheduled animation can retain its window. Drop the scheduler without
+  # changing its queue while a callback from it may be closing the window.
+  window.xAnimationScheduler = nil
+
 proc startAnimation*(window: Window, animation: Animation): bool {.discardable.} =
+  if window.xClosed:
+    return
   let scheduler = window.animationScheduler()
   if scheduler.isNil:
     return false
@@ -1990,25 +1998,28 @@ proc startAnimation*(window: Window, animation: Animation): bool {.discardable.}
 proc stopAnimation*(
     window: Window, animation: Animation, finished = false
 ): bool {.discardable.} =
-  if window.xAnimationScheduler.isNil:
+  let scheduler = window.xAnimationScheduler
+  if scheduler.isNil:
     return false
-  result = window.xAnimationScheduler.stopAnimation(animation, finished)
+  result = scheduler.stopAnimation(animation, finished)
 
 proc drainAnimationsAt(window: Window, now: MonoTime): int =
-  if window.xAnimationScheduler.isNil:
+  let scheduler = window.xAnimationScheduler
+  if scheduler.isNil:
     return 0
   if not window.xAnimationClock.isNil:
-    window.xAnimationScheduler.frameInterval = window.xAnimationClock.frameInterval
-  window.xAnimationScheduler.advance(now)
+    scheduler.frameInterval = window.xAnimationClock.frameInterval
+  scheduler.advance(now)
 
 proc drainAnimations*(window: Window): int {.discardable.} =
   window.drainAnimationsAt(getMonoTime())
 
 proc nextAnimationDeadline*(window: Window, now: MonoTime): Option[MonoTime] =
-  if not window.xAnimationScheduler.isNil:
+  let scheduler = window.xAnimationScheduler
+  if not scheduler.isNil:
     if not window.xAnimationClock.isNil:
-      window.xAnimationScheduler.frameInterval = window.xAnimationClock.frameInterval
-    result = window.xAnimationScheduler.nextDeadline(now)
+      scheduler.frameInterval = window.xAnimationClock.frameInterval
+    result = scheduler.nextDeadline(now)
   for auxiliary in window.xAuxiliaryWindows:
     if auxiliary.isNil or not auxiliary.isVisible:
       continue
@@ -2388,6 +2399,11 @@ proc delegatePermitsClose(window: Window): bool =
   window.xDelegate.isNil or
     window.xDelegate.trySendLocal(windowShouldClose(), window).get(true)
 
+proc notifyPopupDone(window: Window) =
+  let onDone = move window.xOnPopupDone
+  if window.xIsPopup and not onDone.isNil:
+    onDone()
+
 proc close*(window: Window) =
   if window.xClosed:
     return
@@ -2406,14 +2422,13 @@ proc close*(window: Window) =
     discard FieldEditor(window.xFirstResponder).cancelEditing()
     window.xFirstResponder = nil
   window.xContentView.releaseGeneratedLayoutInputs()
-  let notifyPopupDone =
-    window.xIsPopup and not window.xClosed and not window.xOnPopupDone.isNil
   window.stopInsertionPointBlink()
   window.clearToolTip()
   discard window.saveFrameUsingName()
   window.clearMouseState()
   window.xClosed = true
   window.xVisibleRequested = false
+  window.releaseWindowAnimations()
   window.releaseAfterRenderWork()
   window.xMiniaturized = false
   window.xIsKeyWindow = false
@@ -2448,8 +2463,7 @@ proc close*(window: Window) =
   if not window.xHostWindow.isNil:
     window.xHostWindow.close()
     window.xHostWindow = nil
-  if notifyPopupDone:
-    window.xOnPopupDone()
+  window.notifyPopupDone()
   emit window.didClose()
   window.postWindowNotification(nkWindowDidClose)
   window.sendWindowDelegate(windowDidClose(), window)
@@ -3838,11 +3852,11 @@ proc markHostClosed(window: Window) =
   window.useThreadRenderer(nil)
   window.xRenderThreads = nil
   window.stopInsertionPointBlink()
-  window.stopAnimationClock()
   discard window.saveFrameUsingName()
   window.clearMouseState()
   window.xClosed = true
   window.xVisibleRequested = false
+  window.releaseWindowAnimations()
   window.releaseAfterRenderWork()
   window.xMiniaturized = false
   window.xIsKeyWindow = false
@@ -3868,6 +3882,7 @@ proc markHostClosed(window: Window) =
   window.postWindowNotification(nkWindowDidClose)
   window.sendWindowDelegate(windowDidClose(), window)
   window.notifyApplication(WindowDidCloseSelector)
+  window.notifyPopupDone()
 
 proc useThreadRenderer*(window: Window, renderer: ThreadRendererClient) =
   if window.isNil or window.xThreadRenderer == renderer:
@@ -4093,10 +4108,7 @@ proc ensureNativeWindow*(window: Window) =
     onFocusChanged: proc(focused: bool) =
       window.dispatchHostFocusChanged(focused),
     onPopupDone: proc() =
-      window.markHostClosed()
-      if not window.xOnPopupDone.isNil:
-        window.xOnPopupDone()
-    ,
+      window.markHostClosed(),
   )
   if window.xIsPopup:
     if window.xOwnerWindow.isNil:

@@ -1,5 +1,7 @@
 ## ARC back-reference behavior shared by the NimKit test runner.
-import std/unittest
+import std/[times, unittest]
+
+import sigils/core
 
 import merenda/foundation/backrefs
 import merenda/nimkit
@@ -12,6 +14,9 @@ static:
 
 type
   IntrinsicLifetimeView = ref object of View
+  WindowLifetimeAnimation = ref object of Animation
+    window: Window
+
   RegistryOwner = ref object
     first, second: BackRefSet[RegistryOwner]
 
@@ -67,6 +72,9 @@ proc newIntrinsicLifetimeView(): IntrinsicLifetimeView =
 
 proc observe(view: View): BackRef[View] =
   result.target = view
+
+proc closeAfterAnimation(window: Window) {.slot.} =
+  window.close()
 
 suite "NimKit ARC back references":
   test "receiver actions can call getters shadowed in the creating scope":
@@ -378,6 +386,72 @@ suite "NimKit ARC back references":
 
     check content.window.isNil
     check nimkitResponders.nextResponder(Responder(content)).isNil
+
+  test "closing a window releases animations that reference it":
+    var windowRef: BackRef[Window]
+    block:
+      let window = newWindow("Animated window")
+      windowRef.target = window
+      let animation = WindowLifetimeAnimation(window: window)
+      initAnimationFields(animation, initDuration(seconds = 5))
+      require window.startAnimation(animation)
+      window.close()
+      check not window.startAnimation(animation)
+    check windowRef.isNil
+
+  test "an animation can close its window from its completion callback":
+    for advance in [false, true]:
+      let
+        window = newWindow("Close from animation")
+        animation = newAnimation(duration = initDuration())
+      animation.connect(finished, window, closeAfterAnimation)
+      require window.startAnimation(animation)
+      if advance:
+        check window.drainAnimations() == 1
+      else:
+        check window.stopAnimation(animation, finished = true)
+      check window.isClosed
+
+  test "closing a popup releases its completion callback after one call":
+    let owner = newWindow("Popup owner")
+    defer:
+      owner.close()
+    var
+      popupRef: BackRef[Window]
+      completions: int
+
+    proc closePopup() =
+      let popup = owner.newPopupWindow(rect(0, 0, 100, 24), initSize(100, 50))
+      popupRef.target = popup
+      popup.setPopupDoneHandler(
+        proc() =
+          check popup.isClosed
+          inc completions
+      )
+      popup.close()
+      popup.close()
+
+    closePopup()
+    check completions == 1
+    check popupRef.isNil
+
+  test "a hidden application releases its closed windows":
+    let app = newApplication("Hidden window lifetime")
+    var windowRef: BackRef[Window]
+    block:
+      let window = newWindow("Hidden window")
+      window.setContentView(newView())
+      windowRef.target = window
+      app.addWindow(window)
+      window.makeKeyAndOrderFront()
+      require window.isVisible
+      app.hide()
+      require app.isHidden
+      window.close()
+    check app.runForFrames(1) == 1
+    check app.windows.len == 0
+    check app.isHidden
+    check windowRef.isNil
 
   test "laid out standalone trees release their cached views":
     var rootRef, branchRef, leafRef: BackRef[View]
