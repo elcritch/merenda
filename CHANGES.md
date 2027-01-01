@@ -5,7 +5,8 @@
 - Reduce retained drawing memory for rich text, tables and views with few
   drawing slots. Views allocate revision tracking on first use and slots
   allocate extra-layer handles only when needed.
-- Use FigDraw's compact retained glyph layouts and device-pixel snapping.
+- Require FigDraw 0.56.0 for compact retained glyph layouts and device-pixel
+  snapping.
   Fractional glyph shift and glyph variant options have no effect.
 
 ## 0.40.9
