@@ -513,7 +513,8 @@ proc attachViewEntry(
     slot[].handle = scene.attachChild(entry.contentCursor, slot[].contents)
     slot[].escapedHandle =
       scene.attachChild(entry.escapedTransformCursor, slot[].escapedContents)
-    slot[].extraHandles = initTable[ZLevel, RenderFragmentHandle]()
+    # A rebuild invalidates old handles. Most slots never draw on another layer.
+    reset(slot[].extraHandles)
     for extra in slot[].extraLayers.mitems:
       slot[].extraHandles[extra.level] = scene.attachRoot(extra.level, extra.contents)
   entry.externalParent = parent
@@ -665,7 +666,9 @@ proc updateCapturedSlot(scene: RenderScene, slot: var ViewRenderSlotEntry) =
       slot.escapedHandle, slot.escapedContents.copyRenderList()
     )
 
-  var retained = initTable[ZLevel, bool]()
+  if slot.extraLayers.len == 0 and slot.extraHandles.len == 0:
+    return
+  var retained = initTable[ZLevel, bool](slot.extraLayers.len)
   for extra in slot.extraLayers.mitems:
     retained[extra.level] = true
     if extra.level in slot.extraHandles:
@@ -802,7 +805,6 @@ proc attachEmptySlot(
   slot[].handle = scene.attachChild(entry.contentCursor, contents)
   var escaped = RenderList()
   slot[].escapedHandle = scene.attachChild(entry.escapedTransformCursor, escaped)
-  slot[].extraHandles = initTable[ZLevel, RenderFragmentHandle]()
 
 proc frameSlotIds(frame: RenderViewFrame): seq[RenderSlotId] =
   result = newSeqOfCap[RenderSlotId](frame.slots.len)
@@ -853,8 +855,11 @@ proc reconcile*(
       levelChanged = true
 
     if not existed:
-      scene.viewEntries[frame.viewId] =
-        ViewRenderEntry(slots: initTable[RenderSlotId, ViewRenderSlotEntry]())
+      # Size the first allocation for the captured slots. The table can grow
+      # as more lines enter the viewport.
+      scene.viewEntries[frame.viewId] = ViewRenderEntry(
+        slots: initTable[RenderSlotId, ViewRenderSlotEntry](frame.slots.len)
+      )
     let entry = addr scene.viewEntries[frame.viewId]
     if frame.captured:
       let nextSlotOrder = frame.frameSlotIds()
@@ -891,8 +896,7 @@ proc reconcile*(
       entry[].scrollPadding = 0
       for slot in frame.slots.mitems:
         if slot.slotId notin entry[].slots:
-          entry[].slots[slot.slotId] =
-            ViewRenderSlotEntry(extraHandles: initTable[ZLevel, RenderFragmentHandle]())
+          entry[].slots[slot.slotId] = ViewRenderSlotEntry()
         let cachedSlot = addr entry[].slots[slot.slotId]
         cachedSlot[].position = slot.position
         cachedSlot[].revision = slot.revision
