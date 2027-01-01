@@ -2,20 +2,28 @@
 
 import merenda/nimkit
 
+protocol DemoSettingsObserver of MerendaSettingsEvents:
+  proc settingsAppearanceChanged(app: Application, appearance: Appearance) {.slot.} =
+    app.setAppearance(appearance)
+
+  proc settingsInvertScrollingChanged(app: Application, inverted: bool) {.slot.} =
+    app.invertScrolling = inverted
+
+  proc settingsUiScaleChanged(app: Application, scale: float32) {.slot.} =
+    app.uiScale = scale
+
+  proc settingsTextRenderingChanged(
+      app: Application, rendering: TextRenderingSettings
+  ) {.slot.} =
+    app.textRendering = rendering
+
 let app = sharedApplication()
 let settingsWindow = newMerendaSettingsWindow(
-  proc(appearance: Appearance) =
-    app.setAppearance(appearance),
   invertScrolling = app.invertScrolling(),
-  invertScrollingHandler = proc(inverted: bool) =
-    app.invertScrolling = inverted,
   initialUiScale = app.uiScale(),
-  uiScaleHandler = proc(scale: float32) =
-    app.uiScale = scale,
   initialTextRendering = app.textRendering(),
-  textRenderingHandler = proc(settings: TextRenderingSettings) =
-    app.textRendering = settings,
 )
+app.observeProtocol(settingsWindow, DemoSettingsObserver)
 
 app.runWindow(
   settingsWindow.window, settingsWindow.contentView(), settingsWindow.firstResponder()
