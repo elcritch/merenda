@@ -830,14 +830,14 @@ proc dataSource*(tableView: TableView): DynamicAgent =
     return DynamicAgent(tableView)
   if not tableView.xTableDataSource.isNil:
     return tableView.xTableDataSource
-  DynamicAgent(tableView.xWeakTableDataSource.target)
+  asDynamicAgent(tableView.xWeakTableDataSource.target)
 
 proc delegate*(tableView: TableView): DynamicAgent =
   if tableView.xUsesSelfAsDelegate:
     return DynamicAgent(tableView)
   if not tableView.xTableDelegate.isNil:
     return tableView.xTableDelegate
-  DynamicAgent(tableView.xWeakTableDelegate.target)
+  asDynamicAgent(tableView.xWeakTableDelegate.target)
 
 proc resolvedRowCount(tableView: TableView): int =
   let source = tableView.dataSource()

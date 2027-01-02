@@ -657,6 +657,7 @@ suite "NimKit ARC back references":
       let browser = newFileBrowser()
       table = browser.tableView()
       field = browser.locationField()
+      check table.dataSource() == DynamicAgent(browser)
       check table.delegate() == DynamicAgent(browser)
     check table.delegate().isNil
     check table.dataSource().isNil
