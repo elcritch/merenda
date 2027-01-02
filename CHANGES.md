@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- On Linux and the BSDs, the main menu goes to the desktop's global menu (the
+  KDE, Xfce and MATE appmenu panels, and Wayland panels with an AppMenu
+  registrar). The menu is served as `com.canonical.dbusmenu`, so items and
+  shortcuts work from the panel, and the window's menu bar hides while a
+  registrar holds the menu. Set `MERENDA_GLOBAL_MENU=0` to keep it in the
+  window. libdbus-1 is loaded at run time.
 - Add `DropZone`, a place to drop files: a dashed outline around an icon, a
   title and a hint, which takes the accent colour while files are over it.
   Drops call `onDrop` with the file paths and clicks send its action. Apps

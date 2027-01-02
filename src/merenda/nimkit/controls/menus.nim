@@ -1026,7 +1026,8 @@ proc performKeyEquivalentImpl(menu: Menu, event: KeyEvent, start: Responder): bo
   if result:
     menu.notifyMenuItemDidActivate(item, DynamicAgent(item))
 
-when defined(macosx) and not defined(ios):
+when (defined(macosx) and not defined(ios)) or
+    ((defined(linux) or defined(bsd)) and not defined(android)):
   var
     nativeMainMenu: Menu
     nativeWindowsMenu: Menu
@@ -1166,6 +1167,14 @@ when defined(macosx) and not defined(ios):
     nativeServicesMenu = menu
     syncNativeMainMenu()
 
+  proc pollNativeMainMenu*(): bool =
+    ## Run what the system's menu asked for since the last frame. True when
+    ## it started or stopped showing the main menu.
+    let polled = nativeMenus.pollNativeMenus()
+    if polled.handled:
+      syncNativeMainMenu()
+    polled.shownChanged
+
 else:
   proc syncNativeMainMenu() =
     discard
@@ -1185,6 +1194,9 @@ else:
 
   proc installNativeServicesMenu*(menu: Menu) =
     discard menu
+
+  proc pollNativeMainMenu*(): bool =
+    discard
 
 func popupMenuDefaultItemHeight*(): float32 =
   24.0'f32

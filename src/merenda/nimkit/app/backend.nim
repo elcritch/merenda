@@ -86,6 +86,24 @@ proc nativeGlobals(): siwinshim.SiwinGlobals =
 proc wakeNativeEventLoop*() =
   nativeGlobals().wakeEventLoop()
 
+var
+  anyThreadWaker: siwinshim.EventLoopWaker
+  anyThreadWakerReady: bool
+
+proc prepareAnyThreadWake*() =
+  ## Capture the event loop's waker for `wakeFromAnyThread`. Call it on the
+  ## application thread before another thread may wake the loop.
+  if not anyThreadWakerReady:
+    anyThreadWaker = nativeGlobals().eventLoopWaker()
+    anyThreadWakerReady = true
+
+proc wakeFromAnyThread*() {.nimcall, gcsafe, raises: [].} =
+  ## Wake the application's event loop from any thread, once
+  ## `prepareAnyThreadWake` has run.
+  {.cast(gcsafe).}:
+    if anyThreadWakerReady:
+      anyThreadWaker.wake()
+
 proc installNativeEventLoopWaker*(thread: SigilThreadPtr) =
   if not thread.isNil and thread != nativeEventLoopSigilThread:
     thread.installSiwinEventLoopWaker(nativeGlobals())

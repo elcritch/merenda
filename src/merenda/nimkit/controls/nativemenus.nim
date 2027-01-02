@@ -1,5 +1,7 @@
 import std/[sets, unicode]
 
+import ./globalmenu
+
 import ../core/events
 import ../core/types
 import ../responder/keybindings
@@ -483,6 +485,164 @@ when defined(macosx) and not defined(ios):
     finally:
       nativeRoot.release()
 
+  proc installNativeMenuWaker*(wake: GlobalMenuWake) =
+    discard wake
+
+  proc nativeMenusShown*(): bool =
+    ## The macOS menu bar always shows the installed main menu.
+    true
+
+  proc pollNativeMenus*(): tuple[shownChanged, handled: bool] =
+    discard
+
+elif (defined(linux) or defined(bsd)) and not defined(android):
+  # The desktop's global menu: the description is flattened into dbusmenu
+  # nodes for the menu thread, and the callbacks stay here, on the
+  # application thread, by node id.
+  var
+    exportedActions: seq[proc() {.closure.}]
+    exportedMenus: seq[NativeMenuDescription]
+    exportedRevision: uint32
+    globalMenuWake: GlobalMenuWake
+
+  proc dbusMenuShortcut(item: NativeMenuItemDescription): seq[string] =
+    let key = dbusMenuKeyName(item.keyEquivalent)
+    if key.len > 0:
+      if nmmControl in item.modifiers:
+        result.add "Control"
+      if nmmShift in item.modifiers or
+          (item.keyEquivalent.len == 1 and item.keyEquivalent[0] in {'A' .. 'Z'}):
+        result.add "Shift"
+      if nmmOption in item.modifiers:
+        result.add "Alt"
+      if nmmCommand in item.modifiers:
+        result.add "Super"
+      result.add key
+
+  proc addGlobalMenuNodes(
+      nodes: var seq[GlobalMenuNode],
+      actions: var seq[proc() {.closure.}],
+      menus: var seq[NativeMenuDescription],
+      parent: int32,
+      menu: NativeMenuDescription,
+  ) =
+    for item in menu.items:
+      let id = int32(nodes.len)
+      var node = GlobalMenuNode(
+        separator: item.separator,
+        enabled: item.enabled,
+        visible: not item.hidden,
+        toggleState: -1,
+        submenu: not item.submenu.isNil,
+      )
+      if not item.separator:
+        node.label = dbusMenuLabel(item.title)
+        node.shortcut = dbusMenuShortcut(item)
+        node.enabled = item.enabled and (node.submenu or not item.activate.isNil)
+        case item.state
+        of nmisOff:
+          discard
+        of nmisOn:
+          node.toggleState = 1
+        of nmisMixed:
+          node.toggleState = 2
+      nodes.add node
+      actions.add item.activate
+      menus.add item.submenu
+      nodes[parent].kids.add id
+      if not item.submenu.isNil:
+        addGlobalMenuNodes(nodes, actions, menus, id, item.submenu)
+
+  proc globalMenuNodes*(
+      menu: NativeMenuDescription
+  ): tuple[
+    nodes: seq[GlobalMenuNode],
+    actions: seq[proc() {.closure.}],
+    menus: seq[NativeMenuDescription],
+  ] =
+    ## The main menu as dbusmenu nodes, with each node's activation and
+    ## submenu by id. The root is node 0; a nil menu gives the root alone.
+    result.nodes.add globalMenuRoot()
+    result.actions.add nil
+    result.menus.add menu
+    if not menu.isNil:
+      addGlobalMenuNodes(result.nodes, result.actions, result.menus, 0, menu)
+
+  proc installNativeMenuWaker*(wake: GlobalMenuWake) =
+    ## Set how the menu thread wakes the application's event loop.
+    globalMenuWake = wake
+
+  proc nativeMenusShown*(): bool =
+    ## Whether a global menu shows the installed main menu.
+    globalMenuActive()
+
+  proc showStandardAboutPanel*(
+      applicationName = "",
+      applicationVersion = "",
+      buildVersion = "",
+      credits = "",
+      creditLinks: openArray[AboutPanelLink] = [],
+  ) =
+    discard applicationName
+    discard applicationVersion
+    discard buildVersion
+    discard credits
+    discard creditLinks
+
+  proc hideOtherNativeApplications*() =
+    discard
+
+  proc unhideAllNativeApplications*() =
+    discard
+
+  proc installNativeMenus*(
+      menu: NativeMenuDescription, windowsMenu: pointer, servicesMenu: pointer
+  ) =
+    ## Serve `menu` to the desktop's global menu, or stop serving it when nil.
+    ## The windows and services menus have no special place there.
+    discard windowsMenu
+    discard servicesMenu
+    if menu.isNil:
+      exportedActions.setLen(0)
+      exportedMenus.setLen(0)
+      stopGlobalMenu()
+    else:
+      var exported = globalMenuNodes(menu)
+      exportedActions = move exported.actions
+      exportedMenus = move exported.menus
+      if globalMenuRunning():
+        updateGlobalMenu(exported.nodes)
+      else:
+        discard startGlobalMenu(exported.nodes, globalMenuWake)
+      exportedRevision = globalMenuRevision()
+
+  proc pollNativeMenus*(): tuple[shownChanged, handled: bool] =
+    ## Run what the global menu asked for since the last poll: `shownChanged`
+    ## when it started or stopped showing the main menu, `handled` when an
+    ## item ran or a menu was validated, so the menu should be described again.
+    for event in takeGlobalMenuEvents():
+      case event.kind
+      of gmeShownChanged:
+        result.shownChanged = true
+      of gmeClicked:
+        # An id from an older layout may name another item now.
+        if event.revision == exportedRevision and event.id < exportedActions.len:
+          let action = exportedActions[event.id]
+          if not action.isNil:
+            action()
+            result.handled = true
+      of gmeAboutToShow:
+        if event.revision == exportedRevision and event.id < exportedMenus.len:
+          let menu = exportedMenus[event.id]
+          if not menu.isNil:
+            # Validate the items the way an opening menu does, then close it
+            # again: the panel owns the open menu.
+            if not menu.refresh.isNil:
+              discard menu.refresh()
+            if not menu.didClose.isNil:
+              menu.didClose()
+            result.handled = true
+
 else:
   proc showStandardAboutPanel*(
       applicationName = "",
@@ -510,3 +670,12 @@ else:
     discard menu
     discard windowsMenu
     discard servicesMenu
+
+  proc installNativeMenuWaker*(wake: GlobalMenuWake) =
+    discard wake
+
+  proc nativeMenusShown*(): bool =
+    false
+
+  proc pollNativeMenus*(): tuple[shownChanged, handled: bool] =
+    discard
