@@ -1011,7 +1011,10 @@ proc reconcile*(
 
   if rebuild or topologyChanged:
     scene.reconcileOrders(frames, levels, rebuild or placementOrderChanged)
-  if not scene.perViewMode or capturedViews.len > 0 or removed.len > 0:
+  # Replicas receive a separate resource snapshot. Their slots carry no
+  # manifests and only the application scene receives acknowledgements.
+  if not scene.replicaMode and
+      (not scene.perViewMode or capturedViews.len > 0 or removed.len > 0):
     let resources = scene.mergeEntryResources(frames)
     if not scene.liveResources.isNil:
       scene.retiredResources.add RetiredRenderResources(

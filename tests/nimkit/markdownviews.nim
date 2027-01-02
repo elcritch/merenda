@@ -253,6 +253,10 @@ sibling body
     require not sibling.isNil
     check parent.accessibilityValue() == "expanded"
     check parent.accessibilitySupportsAction(AccessibilityActionCollapse)
+    # A later constraint pass must not restore the button's initial (0, 0) frame.
+    check not parent.autoresizingMaskConstraints()
+    check parent.frame().minY < parentTextRect.maxY
+    check parent.frame().maxY > parentTextRect.minY
     check parent.frame().maxX <= parentTextRect.minX
     check view.rendersDisclosureArrow(parent, expanded = true)
 

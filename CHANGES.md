@@ -2,6 +2,8 @@
 
 ## 0.42.0
 
+- Stop retaining an empty resource manifest per redraw in the threaded renderer.
+- Keep Markdown disclosure buttons aligned with their headings during layout.
 - Require FigDraw 0.56.1 for Cocoa Metal surface cleanup and lower
   render-target memory.
 - Release windows and their view trees after a native window close.
