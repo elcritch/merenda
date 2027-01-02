@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Exercise the Atlas feature from a separate project's configuration."""
-import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -33,12 +32,6 @@ with tempfile.TemporaryDirectory(prefix="merenda-atlas-feature-") as directory:
         encoding="utf-8",
     )
     (project / "consumer.nim").write_text(consumer, encoding="utf-8")
-    # FigDraw also requires upstream Siwin. Select the fork while Merenda
-    # tracks the Cocoa ownership fix from Siwin PR #76.
-    (project / "atlas.config").write_text(
-        json.dumps({"deps": "deps", "pkgOverrides": {"siwin": "https://github.com/elcritch/siwin"}}),
-        encoding="utf-8",
-    )
     # Resolve named dependency branches from Git in the consumer's workspace.
     subprocess.run(["atlas", "link", "--only", str(root)], cwd=project, check=True)
     assert '--define:"features.merenda.dynlib"' in (project / "nim.cfg").read_text(
