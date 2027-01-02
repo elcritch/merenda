@@ -29,6 +29,7 @@ import drop_zone_demo
 import document_workspace_demo
 import filter_row
 import font_fallback_demo
+import header_bar_demo
 import form_editors/[form_editors_protocol, form_editors_procs]
 import grid_preferences
 import hello

@@ -83,6 +83,7 @@ type
     srGridView
     srCollapsibleSection
     srCollapsibleHeader
+    srHeaderBar
 
   StyleContext* = object
     role*: StyleRole

@@ -263,3 +263,7 @@ text-field.label.icon-label {
   -nimkit-mark-color: var(--accent);
   color: rgba(90%, 90%, 92%, 1);
 }
+
+text-field.header-bar-subtitle {
+  color: rgba(255, 255, 255, 0.55);
+}

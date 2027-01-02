@@ -24,12 +24,26 @@ const
     <path d="M4.97 3.53A0.75 0.75 0 0 1 6.03 2.47L11.03 7.47A0.75 0.75 0 0 1 11.03 8.53
              L6.03 13.53A0.75 0.75 0 0 1 4.97 12.47L9.44 8Z"/>
   </svg>"""
+  WindowCloseSvg = """<svg width="16" height="16" viewBox="0 0 16 16">
+    <path d="M3.4 2.34L8 6.94l4.6-4.6 1.06 1.06L9.06 8l4.6 4.6-1.06 1.06L8 9.06
+             l-4.6 4.6-1.06-1.06L6.94 8 2.34 3.4Z"/>
+  </svg>"""
+  WindowMaximizeSvg = """<svg width="16" height="16" viewBox="0 0 16 16">
+    <path d="M9 2h5v5l-1.9-1.9-2.6 2.6-1.2-1.2 2.6-2.6Z
+             M7 14H2V9l1.9 1.9 2.6-2.6 1.2 1.2-2.6 2.6Z"/>
+  </svg>"""
+  WindowMinimizeSvg = """<svg width="16" height="16" viewBox="0 0 16 16">
+    <path d="M3 7.25h10v1.5H3z"/>
+  </svg>"""
 
 var
   sunResource {.threadvar.}: SvgMtsdfResource
   moonResource {.threadvar.}: SvgMtsdfResource
   disclosureTriangleResource {.threadvar.}: SvgMtsdfResource
   disclosureChevronResource {.threadvar.}: SvgMtsdfResource
+  windowCloseResource {.threadvar.}: SvgMtsdfResource
+  windowMaximizeResource {.threadvar.}: SvgMtsdfResource
+  windowMinimizeResource {.threadvar.}: SvgMtsdfResource
 
 proc sunIcon*(): SvgMtsdfResource =
   ## Return a tintable sun symbol for actions such as switching to light mode.
@@ -56,3 +70,23 @@ proc disclosureChevronIcon*(): SvgMtsdfResource =
     disclosureChevronResource =
       newSvgMtsdfResource(DisclosureChevronSvg, "nimkit-disclosure-chevron")
   disclosureChevronResource
+
+proc windowCloseIcon*(): SvgMtsdfResource =
+  ## Return a tintable cross for a title bar's close button.
+  if windowCloseResource.len == 0:
+    windowCloseResource = newSvgMtsdfResource(WindowCloseSvg, "nimkit-window-close")
+  windowCloseResource
+
+proc windowMaximizeIcon*(): SvgMtsdfResource =
+  ## Return a tintable pair of outward arrows for a title bar's maximize button.
+  if windowMaximizeResource.len == 0:
+    windowMaximizeResource =
+      newSvgMtsdfResource(WindowMaximizeSvg, "nimkit-window-maximize")
+  windowMaximizeResource
+
+proc windowMinimizeIcon*(): SvgMtsdfResource =
+  ## Return a tintable bar for a title bar's minimize button.
+  if windowMinimizeResource.len == 0:
+    windowMinimizeResource =
+      newSvgMtsdfResource(WindowMinimizeSvg, "nimkit-window-minimize")
+  windowMinimizeResource
