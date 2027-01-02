@@ -2,6 +2,8 @@
 
 ## 0.42.0
 
+- Reduce memory use when redrawing terminals by combining adjacent cells with
+  the same background into one rectangle per span.
 - Stop retaining an empty resource manifest per redraw in the threaded renderer.
 - Keep Markdown disclosure buttons aligned with their headings during layout.
 - Require FigDraw 0.56.1 for Cocoa Metal surface cleanup and lower

@@ -639,6 +639,36 @@ suite "nimkit mono text views":
     check sawBackground
     check view.stringValue() == "AB CX"
 
+  test "adjacent terminal backgrounds span foreground changes but stop at gaps":
+    let
+      view = newMonoTextViewer(frame = rect(0, 0, 220, 80))
+      red = color(0.9, 0.1, 0.1)
+      green = color(0.1, 0.9, 0.1)
+      blue = color(0.1, 0.2, 0.8)
+      cells = [
+        styledMonoTextCell("A", red, blue, true),
+        initMonoTextCell("B", green, blue, true, true, decorations = {mtdUnderline}),
+        styledMonoTextCell(" ", red, blue, true),
+        initMonoTextCell(),
+        styledMonoTextCell("C", green, blue, true),
+      ]
+    view.replaceGrid(1, cells.len) do(row: int, builder: var MonoTextRowBuilder):
+      for cell in cells:
+        builder.addCell(cell)
+    let width = view.monoTextMetrics().cellWidth
+    var backgrounds, underlines: seq[float32]
+    for node in buildRenders(view)[DefaultDrawLevel].nodes:
+      if node.kind == nkRectangle and node.fill.kind == flColor:
+        if node.fill.color == blue.rgba:
+          backgrounds.add node.screenBox.w.float32
+        elif node.fill.color == green.rgba:
+          underlines.add node.screenBox.w.float32
+    require backgrounds.len == 2
+    check abs(backgrounds[0] - 3 * width) < 0.01
+    check abs(backgrounds[1] - width) < 0.01
+    require underlines.len == 1
+    check abs(underlines[0] - width) < 0.01
+
   test "italic monospace cells retain a monospaced typeface":
     let
       view = newMonoTextViewer(frame = rect(0, 0, 220, 80))
