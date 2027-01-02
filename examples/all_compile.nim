@@ -25,6 +25,7 @@ import direct_collection_demo
 import direct_lifetimes_demo
 import direct_text_binding/[direct_text_binding_demo, direct_text_binding_signal_demo]
 import documenttabs_demo
+import drop_zone_demo
 import document_workspace_demo
 import filter_row
 import font_fallback_demo

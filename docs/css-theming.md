@@ -96,6 +96,14 @@ Most themes put the arrow before the title and use the bold UI face when one is
 configured. Windows 11 and GTK4 draw the section as a card with a trailing
 chevron. Punch uses its ink outline.
 
+`drop-zone` styles a `DropZone`, a place to drop files: its fill, the dashes'
+`border-color` and `border-width`, `border-radius`, `padding`, the title's
+`color` and font, `-nimkit-mark-color` for the icon, `-nimkit-indicator-size`
+for the icon's size and `-nimkit-minimum-size`. The hint line resolves with the
+`drop-zone-hint` class added. `:highlighted` matches while files are dragged
+over the zone, or while an app sets `targeted`; the base sheet gives it the
+accent colour.
+
 Punch is adapted from [RUI2’s Punch theme](https://github.com/kobi2187/rui2/blob/main/docs/theme_punch.png),
 with its orange/cream palette, 3px ink outlines, 4px hard shadows and 46px buttons.
 Choose **Punch** in Merenda Settings, set `NIMKIT_THEME=punch`, or call
@@ -234,7 +242,7 @@ control drawing. `-nimkit-minimum-size` is an intrinsic/control metric;
 | `-nimkit-insertion-indicator-fill` | `StyleInsertionIndicatorFill` | Table header insertion marker | No |
 | `-nimkit-column-selection-fill` | `StyleColumnSelectionFill` | Table selected column | No |
 | `-nimkit-column-hover-fill` | `StyleColumnHoverFill` | Table hovered column | No |
-| `-nimkit-indicator-size` | `StyleIndicatorSize` | Choice/Switch sizing, Slider/Progress track height, ComboBox arrow, Split grip, IconLabel | Yes |
+| `-nimkit-indicator-size` | `StyleIndicatorSize` | Choice/Switch sizing, Slider/Progress track height, ComboBox arrow, Split grip, IconLabel, DropZone icon | Yes |
 | `-nimkit-indicator-spacing` | `StyleIndicatorSpacing` | Choice/IconLabel sizing | Yes |
 | `-nimkit-indicator-position` | `StyleIndicatorPosition` | CollapsibleSection arrow position. `leading` turns from right to down. `trailing` flips from down to up. | No |
 | `-nimkit-indicator-shape` | `StyleIndicatorShape` | CollapsibleSection arrow shape (`triangle` or `chevron`) | No |

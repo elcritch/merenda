@@ -57,6 +57,7 @@ else:
   import nimkit/dockviews
   import nimkit/documents
   import nimkit/documenttabs
+  import nimkit/dropzones
   import nimkit/experimentalboundary
   import nimkit/taskdemochecks
   import nimkit/filebrowsers

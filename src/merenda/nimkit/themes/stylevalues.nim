@@ -54,6 +54,7 @@ type
     srSwitch
     srSlider
     srProgressIndicator
+    srDropZone
     srTab
     srTabPanel
     srDocumentTab
