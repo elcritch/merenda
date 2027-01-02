@@ -96,6 +96,24 @@ Most themes put the arrow before the title and use the bold UI face when one is
 configured. Windows 11 and GTK4 draw the section as a card with a trailing
 chevron. Punch uses its ink outline.
 
+`header-bar` styles a `HeaderBar`, the title bar an app draws in a window
+created without `wsmTitled`: its fill, corner radii, `padding`, height
+(`-nimkit-minimum-size`), the space between items (`-nimkit-item-gap`), the
+window button size (`-nimkit-indicator-size`) and a
+`-nimkit-separator-thickness` line in `border-color` along its bottom. Its
+title and subtitle are labels with the `header-bar-title` and
+`header-bar-subtitle` classes, and its window buttons are buttons with the
+`window-button` class. GTK4 draws the bar in the window's colour without a
+line, as libadwaita does. Windows 11 uses square, wider caption buttons.
+
+`drop-zone` styles a `DropZone`, a place to drop files: its fill, the dashes'
+`border-color` and `border-width`, `border-radius`, `padding`, the title's
+`color` and font, `-nimkit-mark-color` for the icon, `-nimkit-indicator-size`
+for the icon's size and `-nimkit-minimum-size`. The hint line resolves with the
+`drop-zone-hint` class added. `:highlighted` matches while files are dragged
+over the zone, or while an app sets `targeted`; the base sheet gives it the
+accent colour.
+
 Punch is adapted from [RUI2’s Punch theme](https://github.com/kobi2187/rui2/blob/main/docs/theme_punch.png),
 with its orange/cream palette, 3px ink outlines, 4px hard shadows and 46px buttons.
 Choose **Punch** in Merenda Settings, set `NIMKIT_THEME=punch`, or call
@@ -234,7 +252,7 @@ control drawing. `-nimkit-minimum-size` is an intrinsic/control metric;
 | `-nimkit-insertion-indicator-fill` | `StyleInsertionIndicatorFill` | Table header insertion marker | No |
 | `-nimkit-column-selection-fill` | `StyleColumnSelectionFill` | Table selected column | No |
 | `-nimkit-column-hover-fill` | `StyleColumnHoverFill` | Table hovered column | No |
-| `-nimkit-indicator-size` | `StyleIndicatorSize` | Choice/Switch sizing, Slider/Progress track height, ComboBox arrow, Split grip, IconLabel | Yes |
+| `-nimkit-indicator-size` | `StyleIndicatorSize` | Choice/Switch sizing, Slider/Progress track height, ComboBox arrow, Split grip, IconLabel, HeaderBar window buttons, DropZone icon | Yes |
 | `-nimkit-indicator-spacing` | `StyleIndicatorSpacing` | Choice/IconLabel sizing | Yes |
 | `-nimkit-indicator-position` | `StyleIndicatorPosition` | CollapsibleSection arrow position. `leading` turns from right to down. `trailing` flips from down to up. | No |
 | `-nimkit-indicator-shape` | `StyleIndicatorShape` | CollapsibleSection arrow shape (`triangle` or `chevron`) | No |
@@ -244,7 +262,7 @@ control drawing. `-nimkit-minimum-size` is an intrinsic/control metric;
 | `-nimkit-knob-size-factor` | `StyleKnobSizeFactor` | Switch knob shape; unitless number ≥ 0.000001 | Yes |
 | `-nimkit-knob-value-tint` | `StyleKnobValueTint` | Slider tint; unitless 0–1 | No |
 | `-nimkit-edge-inset` | `StyleEdgeInset` | Tab inset; side margin of a row or popup item highlight | Yes |
-| `-nimkit-item-gap` | `StyleItemGap` | Tab gap | Yes |
+| `-nimkit-item-gap` | `StyleItemGap` | Tab gap; space between HeaderBar items | Yes |
 | `-nimkit-overlap` | `StyleOverlap` | Tab panel overlap | Yes |
 | `-nimkit-row-height` | `StyleRowHeight` | Table default row geometry; menu, combo box and tag list rows on `combo-box-item`, which ignore widget states here | Yes |
 | `-nimkit-header-height` | `StyleHeaderHeight` | Table header geometry | Yes |

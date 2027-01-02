@@ -628,3 +628,31 @@ text-field.label-form {
 text-field.label.icon-label {
   color: var(--text-field-text-color);
 }
+
+/* libadwaita's header bar: the window's colour, 47px, no line under it. */
+header-bar {
+  background: var(--window-fill);
+  -nimkit-minimum-size: 0px 47px;
+  -nimkit-separator-thickness: 0px;
+}
+
+text-field.header-bar-subtitle,
+text-field.header-bar-title {
+  color: var(--text-field-text-color);
+}
+
+text-field.header-bar-subtitle {
+  color: var(--label-secondary-text-color);
+}
+
+button.window-button {
+  border-radius: 12px;
+}
+
+button.window-button:hover {
+  background: var(--subtle-fill-hovered);
+}
+
+button.window-button:pressed {
+  background: var(--subtle-fill-pressed);
+}

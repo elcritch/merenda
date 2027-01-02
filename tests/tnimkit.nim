@@ -57,6 +57,7 @@ else:
   import nimkit/dockviews
   import nimkit/documents
   import nimkit/documenttabs
+  import nimkit/dropzones
   import nimkit/experimentalboundary
   import nimkit/taskdemochecks
   import nimkit/filebrowsers
@@ -67,6 +68,7 @@ else:
   import nimkit/uploadform
   import nimkit/gaptextbuffers
   import nimkit/gridviews
+  import nimkit/headerbars
   import nimkit/htmlresources
   import nimkit/htmlviews
   import nimkit/doctrees

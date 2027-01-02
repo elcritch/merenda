@@ -2188,6 +2188,39 @@ proc close*(host: HostWindow) =
     # Native backends can keep the closed window alive for pending events.
     nativeWindow.eventsHandler = default(siwinshim.WindowEventsHandler)
 
+# -- client-side decorations: a window that draws its own title bar ------------
+
+proc setFrameless*(host: HostWindow, frameless: bool) =
+  ## Hide (true) or show the system's title bar and border.
+  if host.isReady:
+    host.xNativeWindow.frameless = frameless
+
+proc startMove*(host: HostWindow) =
+  ## Let the window system move the window with the pointer, from a press on a
+  ## title bar the app draws itself.
+  if host.isReady:
+    host.xNativeWindow.startInteractiveMove()
+
+proc setResizeBorder*(host: HostWindow, width: float32) =
+  ## Let a frameless window be resized from a band `width` points wide along
+  ## its edges (siwin does the resizing; nothing is drawn).
+  if host.isReady:
+    host.xNativeWindow.setBorderWidth(width, 0'f32, width * 2'f32)
+
+proc isMaximized*(host: HostWindow): bool =
+  if host.isReady:
+    result = host.xNativeWindow.maximized()
+
+proc setMaximized*(host: HostWindow, maximized: bool) =
+  if host.isReady:
+    host.xNativeWindow.maximized = maximized
+
+proc minimize*(host: HostWindow) =
+  ## Ask the window system to minimise the window (it works on Wayland, where
+  ## a client cannot hide its own window).
+  if host.isReady:
+    host.xNativeWindow.minimized = true
+
 proc dispatchMouseButton(host: HostWindow, event: siwinshim.MouseButtonEvent) =
   let nativeWindow = if event.window.isNil: host.xNativeWindow else: event.window
   if nativeWindow.isNil or host.xCallbacks.onMouseButton.isNil:

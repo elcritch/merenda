@@ -54,6 +54,7 @@ type
     srSwitch
     srSlider
     srProgressIndicator
+    srDropZone
     srTab
     srTabPanel
     srDocumentTab
@@ -82,6 +83,7 @@ type
     srGridView
     srCollapsibleSection
     srCollapsibleHeader
+    srHeaderBar
 
   StyleContext* = object
     role*: StyleRole

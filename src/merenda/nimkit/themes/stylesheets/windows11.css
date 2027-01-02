@@ -644,3 +644,22 @@ text-field.label-form {
 text-field.label.icon-label {
   color: var(--text-field-text-color);
 }
+
+/* Caption buttons are square and wide in Windows 11 title bars. */
+header-bar {
+  background: var(--window-fill);
+  -nimkit-indicator-size: 32px;
+  -nimkit-item-gap: 2px;
+}
+
+text-field.header-bar-subtitle {
+  color: var(--label-secondary-text-color);
+}
+
+button.window-button {
+  border-radius: 4px;
+}
+
+button.window-button:hover {
+  background: var(--subtle-fill-hovered);
+}

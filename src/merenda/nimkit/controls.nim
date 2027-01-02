@@ -16,13 +16,13 @@ else:
   import
     ./controls/[
       buttons, cells, chips, colorpicker, comboboxes, datepickers, daterangepickers,
-      dialogbuttonboxes, fontpickers, matrices, menus, popuplists, progressindicators,
-      searchbars, searchbuttons, segmentedcontrols, sliders, steppers, switchbuttons,
-      tagpickers, tokenfields,
+      dialogbuttonboxes, dropzones, fontpickers, matrices, menus, popuplists,
+      progressindicators, searchbars, searchbuttons, segmentedcontrols, sliders,
+      steppers, switchbuttons, tagpickers, tokenfields,
     ]
 
   export
     controlBase, buttons, cells, chips, colorpicker, comboboxes, datepickers,
-    daterangepickers, dialogbuttonboxes, fontpickers, matrices, menus, popuplists,
-    progressindicators, searchbars, searchbuttons, segmentedcontrols, sliders, steppers,
-    switchbuttons, tagpickers, tokenfields
+    daterangepickers, dialogbuttonboxes, dropzones, fontpickers, matrices, menus,
+    popuplists, progressindicators, searchbars, searchbuttons, segmentedcontrols,
+    sliders, steppers, switchbuttons, tagpickers, tokenfields

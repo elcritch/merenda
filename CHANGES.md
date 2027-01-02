@@ -8,6 +8,21 @@
   shortcuts work from the panel, and the window's menu bar hides while a
   registrar holds the menu. Set `MERENDA_GLOBAL_MENU=0` to keep it in the
   window. libdbus-1 is loaded at run time.
+- Add `DropZone`, a place to drop files: a dashed outline around an icon, a
+  title and a hint, which takes the accent colour while files are over it.
+  Drops call `onDrop` with the file paths and clicks send its action. Apps
+  that receive drops another way can set `targeted` and call `receiveFiles`.
+  Themes style it with the `drop-zone` role.
+- Add `HeaderBar`, a title bar that apps draw themselves, with a title,
+  subtitle, views at either end and window buttons in the desktop's layout.
+  Dragging it moves the window and a double click maximizes it. Themes style
+  it with the `header-bar` role.
+- Windows created without `wsmTitled` have no system title bar or border.
+  Resizable ones keep a 6 point resize edge. Add `Window.performWindowDrag` and
+  `Window.performMinimize`; `zoom` maximizes the native window.
+- Add `systemDecorationLayout` and `parseDecorationLayout` for the window
+  button layout in GTK syntax, read from GNOME or Xfce settings on Linux and
+  BSD, or from `MERENDA_DECORATION_LAYOUT`.
 
 ## 0.41.0
 
