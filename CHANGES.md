@@ -1,5 +1,18 @@
 # Changes
 
+## Unreleased
+
+- Add `HeaderBar`, a title bar that apps draw themselves, with a title,
+  subtitle, views at either end and window buttons in the desktop's layout.
+  Dragging it moves the window and a double click maximizes it. Themes style
+  it with the `header-bar` role.
+- Windows created without `wsmTitled` have no system title bar or border.
+  Resizable ones keep a 6 point resize edge. Add `Window.performWindowDrag` and
+  `Window.performMinimize`; `zoom` maximizes the native window.
+- Add `systemDecorationLayout` and `parseDecorationLayout` for the window
+  button layout in GTK syntax, read from GNOME or Xfce settings on Linux and
+  BSD, or from `MERENDA_DECORATION_LAYOUT`.
+
 ## 0.41.0
 
 - Reduce retained drawing memory for rich text, tables and views with few

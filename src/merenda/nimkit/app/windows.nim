@@ -369,6 +369,8 @@ protocol WindowPopupEvents:
   proc didChangePopupPresentation*(w: Window, present: PopupPresentation) {.signal.}
 
 const ClickSlop = 4.0'f32
+const FramelessResizeBorder = 6.0'f32
+  ## The band along a frameless window's edges that resizes it.
 const ClickInterval = 0.5
 const WindowDidOrderFrontSelector = "_nimkitWindowDidOrderFront"
 const WindowDidOrderBackSelector = "_nimkitWindowDidOrderBack"
@@ -982,8 +984,25 @@ proc `icon=`*(window: Window, icon: ImageResource) =
 proc styleMask*(window: Window): set[WindowStyleMask] =
   window.xStyleMask
 
+proc applyDecorations(window: Window) =
+  ## Without `wsmTitled` the window has no system title bar or border: the app
+  ## draws its own, and a resizable window keeps a band along its edges.
+  let
+    frameless = wsmTitled notin window.xStyleMask
+    border =
+      if frameless and wsmResizable in window.xStyleMask:
+        FramelessResizeBorder
+      else:
+        0.0'f32
+  window.xHostWindow.setFrameless(frameless)
+  window.xHostWindow.setResizeBorder(border)
+
 proc `styleMask=`*(window: Window, mask: set[WindowStyleMask]) =
+  let wasFrameless = wsmTitled notin window.xStyleMask
   window.xStyleMask = mask
+  # Titled windows that stay titled keep the system's decorations untouched.
+  if not window.xHostWindow.isNil and (wasFrameless or wsmTitled notin mask):
+    window.applyDecorations()
 
 proc level*(window: Window): WindowLevel =
   window.xLevel
@@ -2160,8 +2179,23 @@ proc zoom*(window: Window) =
   if not window.canZoom():
     return
   window.xZoomed = not window.xZoomed
+  if not window.xHostWindow.isNil:
+    window.xHostWindow.setMaximized(window.xZoomed)
   if not window.xContentView.isNil:
     window.xContentView.needsDisplay = true
+
+proc performMinimize*(window: Window) =
+  ## Minimise the window through the window system, for a minimise button in a
+  ## title bar the app draws itself.
+  if not window.xClosed and not window.xHostWindow.isNil:
+    window.xHostWindow.minimize()
+
+proc performWindowDrag*(window: Window) =
+  ## Move the window with the pointer. Call it from `mouseDown` or
+  ## `mouseDragged` in a title bar the app draws itself (a window without
+  ## `wsmTitled`), while the primary button is down.
+  if not window.xClosed and not window.xHostWindow.isNil:
+    window.xHostWindow.startMove()
 
 proc detachAuxiliaryWindow(owner, auxiliary: Window) =
   if owner.isNil:
@@ -4103,6 +4137,8 @@ proc ensureNativeWindow*(window: Window) =
         transparent = window.xTransparent,
         uiScaleOverride = window.xUiScaleOverride,
       )
+  if wsmTitled notin window.xStyleMask:
+    window.applyDecorations()
   window.xHostFocused = window.xHostWindow.isFocused()
   if not window.xHostFocused:
     window.stopInsertionPointBlink()

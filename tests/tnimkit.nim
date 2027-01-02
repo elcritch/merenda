@@ -67,6 +67,7 @@ else:
   import nimkit/uploadform
   import nimkit/gaptextbuffers
   import nimkit/gridviews
+  import nimkit/headerbars
   import nimkit/htmlresources
   import nimkit/htmlviews
   import nimkit/doctrees
