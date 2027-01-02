@@ -14,21 +14,30 @@ const
   Close =
     "M4.2 3 L8 6.8 L11.8 3 L13 4.2 L9.2 8 L13 11.8 L11.8 13 L8 9.2 L4.2 13 L3 11.8 L6.8 8 L3 4.2 Z"
 
+type SearchSymbol = enum
+  expand, collapse, previous, next, dismiss
+
+const paths = [ChevronRight, ChevronDown, ArrowUp, ArrowDown, Close]
+
+# Building another search bar must not send another copy of each icon to
+# every idle renderer. Image handles belong to the thread that created them.
+var icons {.threadvar.}: array[SearchSymbol, SvgMtsdfResource]
+
 proc searchIcon(title: string): SvgMtsdfResource =
-  let path =
-    case title
-    of "›": ChevronRight
-    of "⌄": ChevronDown
-    of "↑": ArrowUp
-    of "↓": ArrowDown
-    of "×", "X": Close
-    else: ""
-  if path.len > 0:
-    result = newSvgMtsdfResource(
-      "<svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"" & path &
+  let symbol = case title
+    of "›": expand
+    of "⌄": collapse
+    of "↑": previous
+    of "↓": next
+    of "×", "X": dismiss
+    else: return
+  if icons[symbol].len == 0:
+    icons[symbol] = newSvgMtsdfResource(
+      "<svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"" & paths[symbol.ord] &
         "\"/></svg>",
       "nimkit-search-" & title,
     )
+  icons[symbol]
 
 proc newSearchButton*(title: string, symbol = false): Button =
   result = newButton(title)

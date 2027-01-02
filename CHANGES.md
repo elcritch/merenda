@@ -2,6 +2,8 @@
 
 ## 0.42.0
 
+- Reuse search button icons so reopening search bars doesn't queue duplicate
+  images in idle windows.
 - Reduce memory use when redrawing terminals by combining adjacent cells with
   the same background into one rectangle per span.
 - Stop retaining an empty resource manifest per redraw in the threaded renderer.
