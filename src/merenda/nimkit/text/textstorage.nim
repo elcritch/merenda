@@ -4,7 +4,7 @@ from figdraw import SystemTypeface
 
 import sigils/core
 import sigils/selectors
-import ../../foundation/undomanagers
+import ../../foundation/[backrefs, undomanagers]
 import ../core/types
 import ./gaptextbuffers
 import ./textsnapshots
@@ -71,6 +71,7 @@ type
     xDelegate: DynamicAgent
     xLazyProvider: DynamicAgent
     xUndoManager: UndoManager
+    xUndoBackRefs: BackRefSet[TextStorage]
     xMaterialized: bool
     xEditingDepth: Natural
     xProcessingEditing: bool
@@ -1221,9 +1222,14 @@ proc registerSnapshotUndo(
   let manager = storage.undoManager()
   if manager.isNil or not manager.isUndoRegistrationEnabled() or snapshot.isNil:
     return
+  var owner: BackRef[TextStorage]
+  owner.set(storage, storage.xUndoBackRefs)
   manager.registerUndo(
     proc() =
-      storage.applySnapshot(snapshot, actionName),
+      let current = owner.target
+      if not current.isNil:
+        current.applySnapshot(snapshot, actionName)
+    ,
     actionName,
   )
 

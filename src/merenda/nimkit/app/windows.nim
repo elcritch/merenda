@@ -218,6 +218,7 @@ type
     xIsPopup: bool
     xPopupPlacement: siwinshim.PopupPlacement
     xPopupFocusContent: bool
+    xPanelOwner: BackRef[Responder]
     xPopupDelegate: BackRef[Responder]
     xTransientSession: TransientSession
     xLastTransientDismissReason: DismissReason
@@ -861,6 +862,10 @@ proc newPanel*(title = "Panel", frame: Rect = defaultWindowFrame()): Panel =
   result.xLevel = wlFloating
   result.xStyleMask = {wsmTitled, wsmClosable, wsmUtilityWindow}
 
+proc panelOwner*(window: Window): Responder =
+  ## The dialog whose controls should stay live for a modal session.
+  window.xPanelOwner.target
+
 proc newAlert*(
     messageText: string,
     informativeText = "",
@@ -874,6 +879,7 @@ proc newAlert*(
     window: newPanel(messageText, rect(100, 100, 360, 160)),
   )
   initResponder(result)
+  result.window.xPanelOwner.target = Responder(result)
   for index, button in buttons:
     result.buttons.add button
     result.buttonResponses.add(
@@ -890,10 +896,12 @@ proc newOpenPanel*(): OpenPanel =
     canChooseFiles: true,
   )
   initResponder(result)
+  result.window.xPanelOwner.target = Responder(result)
 
 proc newSavePanel*(): SavePanel =
   result = SavePanel(window: newPanel("Save", rect(100, 100, 760, 580)), prompt: "Save")
   initResponder(result)
+  result.window.xPanelOwner.target = Responder(result)
 
 proc popupPixels(value: float32, scale: float32, minimum: int32): int32 {.inline.} =
   max((value * scale).round().int32, minimum)
@@ -2043,8 +2051,10 @@ proc isVisible*(window: Window): bool =
 proc sendWindowDelegate[A](
     window: Window, selector: Selector[A, EmptyArgs], args: sink A
 ) =
-  if not window.xDelegate.isNil:
-    discard window.xDelegate.sendLocalIfHandled(selector, ensureMove args)
+  # A close callback can detach the delegate that is still handling this message.
+  let delegate = window.delegate()
+  if not delegate.isNil:
+    discard delegate.sendLocalIfHandled(selector, ensureMove args)
 
 proc windowNotificationPayload(window: Window): NotificationPayload =
   initWindowNotificationPayload(

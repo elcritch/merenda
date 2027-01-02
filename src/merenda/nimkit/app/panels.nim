@@ -282,22 +282,23 @@ proc savePanelWindowWillClose(panel: SavePanel) {.slot.} =
   panel.buttonViews.releasePanelCallbacks()
   panel.responseHandler = nil
 
-proc newResponseButton(
-    title: string, response: int, callback: proc(response: int) {.closure.}
+proc newResponseButton[T: Alert | OpenPanel | SavePanel](
+    title: string, response: int, panel: T
 ): Button =
   result = newButton(title)
   let action = actionSelector(sig"panelResponse")
   result.action = action
-  result.target = newActionTarget(action) do(sender: DynamicAgent):
-    discard sender
-    callback(response)
+  result.target = newActionTarget(action, panel, response) do(
+    panel: T, response: int, sender: DynamicAgent
+  ):
+    when T isnot Alert:
+      if response == PanelResponseOk and not panel.validateSelection():
+        panel.buttonViews.updatePrimaryButton(false)
+        return
+    panel.dismiss(response)
 
-proc attachButtonRow(
-    layout: StackView,
-    titles: openArray[string],
-    responses: openArray[int],
-    fileDialog = false,
-    callback: proc(response: int) {.closure.},
+proc attachButtonRow[T: Alert | OpenPanel | SavePanel](
+    layout: StackView, panel: T, titles: openArray[string], responses: openArray[int]
 ): seq[View] =
   let row = newStackView(laHorizontal)
   row.spacing = PanelButtonSpacing
@@ -311,9 +312,9 @@ proc attachButtonRow(
         responses[index]
       else:
         index + 1
-    let button = newResponseButton(title, response, callback)
+    let button = newResponseButton(title, response, panel)
     result.add View(button)
-  if fileDialog:
+  when T isnot Alert:
     row.distribution = svdFill
     let spacer = row.addFlexibleSpacer()
     row.fillAvailableWidth(spacer)
@@ -414,10 +415,8 @@ proc rebuildAlertView*(alert: Alert): View =
     layout.addArrangedSubview(View(newStatusLabel(alert.informativeText)))
   if not alert.accessoryView.isNil:
     layout.addArrangedSubview(alert.accessoryView)
-  alert.buttonViews = layout.attachButtonRow(
-    alert.buttons, alert.buttonResponses, fileDialog = false
-  ) do(response: int):
-    alert.dismiss(response)
+  alert.buttonViews =
+    layout.attachButtonRow(alert, alert.buttons, alert.buttonResponses)
   # Grow the panel to fit taller content, such as a form in the accessory
   # view, so the buttons below it stay inside the window.
   let
@@ -466,12 +465,8 @@ proc rebuildOpenPanelView*(panel: OpenPanel): View =
   if not panel.accessoryView.isNil:
     layout.addArrangedSubview(panel.accessoryView)
   panel.buttonViews = layout.attachButtonRow(
-    [panel.prompt, "Cancel"], [PanelResponseOk, PanelResponseCancel], fileDialog = true
-  ) do(response: int):
-    if response == PanelResponseOk and not panel.validateSelection():
-      panel.buttonViews.updatePrimaryButton(false)
-      return
-    panel.dismiss(response)
+    panel, [panel.prompt, "Cancel"], [PanelResponseOk, PanelResponseCancel]
+  )
   panel.buttonViews.updatePrimaryButton(panel.validateSelection())
   panel.contentView = prepared.root
   panel.window.setPanelContent(panel.contentView)
@@ -508,12 +503,8 @@ proc rebuildSavePanelView*(panel: SavePanel): View =
   if not panel.accessoryView.isNil:
     layout.addArrangedSubview(panel.accessoryView)
   panel.buttonViews = layout.attachButtonRow(
-    [panel.prompt, "Cancel"], [PanelResponseOk, PanelResponseCancel], fileDialog = true
-  ) do(response: int):
-    if response == PanelResponseOk and not panel.validateSelection():
-      panel.buttonViews.updatePrimaryButton(false)
-      return
-    panel.dismiss(response)
+    panel, [panel.prompt, "Cancel"], [PanelResponseOk, PanelResponseCancel]
+  )
   panel.buttonViews.updatePrimaryButton(panel.validateSelection())
   panel.contentView = prepared.root
   panel.window.setPanelContent(panel.contentView)

@@ -9,6 +9,10 @@
 - Require FigDraw 0.56.1 for Cocoa Metal surface cleanup and lower
   render-target memory.
 - Release windows and their view trees after a native window close.
+- Break ownership cycles in window controllers, collections, tab bars, file
+  browsers, dialogs, color pickers, view inspectors and Tekton editor windows.
+- Let text storage and resource documents release their undo histories. Replaying
+  a snapshot after its owner has gone away consumes the entry without editing.
 - Release scheduled animations and hidden-window references when their windows
   close.
 - Replace `setPopupDoneHandler` with `PopupWindowDelegateProtocol` and a weak

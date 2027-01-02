@@ -1,6 +1,7 @@
 import std/[math, strutils]
 
 import sigils/selectors
+import ../../foundation/backrefs
 
 import ../accessibility/accessibility
 import ../app/application
@@ -123,15 +124,16 @@ proc updateViewSelection(inspector: ViewInspector) =
   if inspector.xRoot.isNil or not inspector.xSelectsViewsOnMouseDown:
     return
 
+  var inspectorRef: BackRef[ViewInspector]
+  inspectorRef.target = inspector
   let
-    inspectorRef = inspector.unsafeWeakRef()
     handler: ViewSelectionHandler = proc(view: View, event: MouseEvent) =
       discard event
       if not inspectorRef.isNil:
-        inspectorRef[].selectView(view)
+        inspectorRef.target.selectView(view)
     removalHandler: ViewSelectionRemovalHandler = proc(view: View) =
-      if not inspectorRef.isNil and view.containsView(inspectorRef[].xSelected):
-        inspectorRef[].selectView(nil)
+      if not inspectorRef.isNil and view.containsView(inspectorRef.target.xSelected):
+        inspectorRef.target.selectView(nil)
 
   inspector.xViewSelection =
     installViewSelection(inspector.xRoot, handler, removalHandler = removalHandler)
@@ -237,7 +239,8 @@ proc configureInspectorActions(inspector: ViewInspector) =
 
   inspector.xHiddenButton.target = newActionTarget(
     hiddenAction,
-    proc(sender: DynamicAgent) =
+    inspector,
+    proc(inspector: ViewInspector, sender: DynamicAgent) =
       let view = inspector.selectedView()
       if view.isNil:
         inspector.xCommandStatus.text = "No selected view."
@@ -251,14 +254,16 @@ proc configureInspectorActions(inspector: ViewInspector) =
 
   inspector.xRootButton.target = newActionTarget(
     rootAction,
-    proc(sender: DynamicAgent) =
+    inspector,
+    proc(inspector: ViewInspector, sender: DynamicAgent) =
       inspector.selectView(inspector.inspectedRoot()),
   )
   inspector.xRootButton.action = rootAction
 
   inspector.xColorChoice.target = newActionTarget(
     colorAction,
-    proc(sender: DynamicAgent) =
+    inspector,
+    proc(inspector: ViewInspector, sender: DynamicAgent) =
       case inspector.xColorChoice.selectedIndex
       of 1:
         inspector.setSelectedBackground(color(0.82, 0.91, 0.99))

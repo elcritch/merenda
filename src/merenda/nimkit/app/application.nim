@@ -69,6 +69,7 @@ type
     msmWindowModal
 
   ModalSession* = ref object
+    panelOwner: Responder
     window*: Window
     parentWindow*: Window
     previousKeyWindow*: Window
@@ -1278,6 +1279,7 @@ proc beginModalSession*(
     raise newException(ValueError, "UIKit does not support a nested modal event loop")
   else:
     result = ModalSession(
+      panelOwner: window.panelOwner(),
       window: window,
       parentWindow: parentWindow,
       previousKeyWindow: app.xKeyWindow,
@@ -1326,6 +1328,7 @@ proc endModalSession*(app: Application, session: ModalSession) =
   if session.state == mssRunning:
     session.state = mssAborted
   app.xModalSessions.delete(idx)
+  session.panelOwner = nil
   if session.mode == msmWindowModal and not session.parentWindow.isNil:
     session.parentWindow.endSheet(session.window)
   elif not session.window.isNil:
@@ -1374,31 +1377,30 @@ proc runModalForWindow*(
 proc runModalSheet*(app: Application, parentWindow: Window, sheet: Window): int =
   app.runModalForWindow(sheet, msmWindowModal, parentWindow)
 
+proc modalResponseHandler(app: Application): proc(response: int) {.closure.} =
+  var receiver: BackRef[Application]
+  receiver.target = app
+  result = proc(response: int) =
+    let current = receiver.target
+    if not current.isNil:
+      current.stopModal(response)
+
 proc runModal*(app: Application, alert: Alert): int =
   if alert.isNil:
     return 0
-  alert.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  alert.prepareForModal(app.modalResponseHandler())
   app.runModalForWindow(alert.window)
 
 proc runModal*(app: Application, panel: OpenPanel): int =
   if panel.isNil:
     return 0
-  panel.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  panel.prepareForModal(app.modalResponseHandler())
   app.runModalForWindow(panel.window)
 
 proc runModal*(app: Application, panel: SavePanel): int =
   if panel.isNil:
     return 0
-  panel.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  panel.prepareForModal(app.modalResponseHandler())
   app.runModalForWindow(panel.window)
 
 proc beginModalSheet*(
@@ -1406,10 +1408,7 @@ proc beginModalSheet*(
 ): ModalSession =
   if alert.isNil:
     return nil
-  alert.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  alert.prepareForModal(app.modalResponseHandler())
   app.beginModalSheet(parentWindow, alert.window)
 
 proc beginModalSheet*(
@@ -1417,10 +1416,7 @@ proc beginModalSheet*(
 ): ModalSession =
   if panel.isNil:
     return nil
-  panel.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  panel.prepareForModal(app.modalResponseHandler())
   app.beginModalSheet(parentWindow, panel.window)
 
 proc beginModalSheet*(
@@ -1428,10 +1424,7 @@ proc beginModalSheet*(
 ): ModalSession =
   if panel.isNil:
     return nil
-  panel.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  panel.prepareForModal(app.modalResponseHandler())
   app.beginModalSheet(parentWindow, panel.window)
 
 proc runModal*(alert: Alert, app = sharedApplication()): int =

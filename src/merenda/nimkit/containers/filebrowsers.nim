@@ -338,13 +338,12 @@ proc addOperationButton*(
   ## Add a selection-aware operation to the browser toolbar.
   result = newButton(operation.title)
   result.toolTip = operation.toolTip
-  let
-    action = actionSelector(operation.identifier)
-    browserRef = browser.unsafeWeakRef()
-  result.target = newActionTarget(action) do(sender: DynamicAgent):
-    discard sender
-    if not browserRef.isNil and not handler.isNil:
-      handler(browserRef[], browserRef[].selectedEntries())
+  let action = actionSelector(operation.identifier)
+  result.target = newActionTarget(action, browser, handler) do(
+    browser: FileBrowser, handler: FileBrowserOperationHandler, sender: DynamicAgent
+  ):
+    if not handler.isNil:
+      handler(browser, browser.selectedEntries())
   result.action = action
   browser.xToolbar.addArrangedSubview(View(result))
   browser.xOperationBindings.add FileBrowserOperationBinding(
@@ -454,12 +453,12 @@ proc addPlace(browser: FileBrowser, title, path: string) =
   let
     button = newButton(title)
     action = actionSelector("file-browser.place." & title)
-    browserRef = browser.unsafeWeakRef()
   button.toolTip = path
   button.action = action
-  button.target = newActionTarget(action) do(sender: DynamicAgent):
-    if not browserRef.isNil:
-      browserRef[].directoryPath = path
+  button.target = newActionTarget(action, browser, path) do(
+    browser: FileBrowser, path: string, sender: DynamicAgent
+  ):
+    browser.directoryPath = path
   browser.xPlaces.addArrangedSubview(button)
 
 protocol FileBrowserLayout of ViewLayoutProtocol:
@@ -491,15 +490,13 @@ proc initFileBrowserFields*(
   browser.xStatusLabel.setHuggingPriority(LayoutPriorityRequired, laVertical)
   browser.xStatusLabel.setCompressionPriority(LayoutPriorityRequired, laVertical)
   let
-    browserRef = browser.unsafeWeakRef()
     locationAction = actionSelector(sig"file-browser.location")
     locationRow = newStackView(laHorizontal)
   browser.xLocationField.action = locationAction
-  browser.xLocationField.target = newActionTarget(locationAction) do(
-    sender: DynamicAgent
+  browser.xLocationField.target = newActionTarget(locationAction, browser) do(
+    browser: FileBrowser, sender: DynamicAgent
   ):
-    if not browserRef.isNil:
-      discard browserRef[].navigateToLocation()
+    discard browser.navigateToLocation()
   locationRow.addArrangedSubview(browser.xLocationLabel)
   locationRow.addArrangedSubview(browser.xLocationField, svspFillAvailableWidth)
   browser.xPlaces = newStackView(laVertical)
@@ -523,8 +520,7 @@ proc initFileBrowserFields*(
   browser.xTableView.columnSizing = tvcsFill
   discard browser.withProtocol(FileBrowserTableDataSource)
   discard browser.withProtocol(FileBrowserTableDelegate)
-  browser.xTableView.dataSource = browser
-  browser.xTableView.delegate = browser
+  browser.xTableView.setWeakTableReceiver(browser)
   browser.xTableView.selectionMode = tsmSingle
   browser.xTableView.visibleRows = 8
   browser.xTableView.usesAlternatingRowBackgrounds = true
