@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- On Linux and the BSDs, the main menu goes to the desktop's global menu (the
+  KDE, Xfce and MATE appmenu panels, and Wayland panels with an AppMenu
+  registrar). The menu is served as `com.canonical.dbusmenu`, so items and
+  shortcuts work from the panel, and the window's menu bar hides while a
+  registrar holds the menu. Set `MERENDA_GLOBAL_MENU=0` to keep it in the
+  window. libdbus-1 is loaded at run time.
+
 ## 0.41.0
 
 - Reduce retained drawing memory for rich text, tables and views with few

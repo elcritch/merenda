@@ -672,16 +672,36 @@ proc setMainWindow*(app: Application, window: Window) =
 proc mainMenu*(app: Application): Menu =
   app.xMainMenu
 
-func nativeMainMenuAvailable*(): bool =
-  when defined(macosx) and not defined(ios): true else: false
+proc nativeMainMenuAvailable*(): bool =
+  ## Whether the system shows the main menu outside the window: always on
+  ## macOS; on Linux and the BSDs while a desktop's global menu holds it.
+  when defined(macosx) and not defined(ios):
+    true
+  elif (defined(linux) or defined(bsd)) and not defined(android):
+    nativeMenus.nativeMenusShown()
+  else:
+    false
 
 func mainMenuPresentation*(app: Application): MainMenuPresentation =
   app.xMainMenuPresentation
 
-func usesNativeMainMenu*(app: Application): bool =
+proc usesNativeMainMenu*(app: Application): bool =
   if not nativeMainMenuAvailable():
     return false
   app.xMainMenuPresentation != mmpInWindow
+
+proc exportsNativeMainMenu(app: Application): bool =
+  ## Whether the main menu is handed to the system. On Linux and the BSDs it
+  ## is offered to a global menu once a window is on screen, and the window
+  ## keeps its menu bar until a registrar takes the menu.
+  if app.xMainMenuPresentation == mmpInWindow:
+    return false
+  when defined(macosx) and not defined(ios):
+    result = true
+  elif (defined(linux) or defined(bsd)) and not defined(android):
+    for window in app.xWindows:
+      if not window.isNil and window.nativeReady:
+        return true
 
 proc syncMenuBarPresenters(view: View, menu: Menu, presentedNatively: bool) =
   if view of MenuBar:
@@ -698,7 +718,10 @@ proc syncMenuBarPresenters(app: Application) =
 
 proc syncMainMenuPresentation(app: Application) =
   app.xMainMenu.presentedNatively = app.usesNativeMainMenu()
-  if app.usesNativeMainMenu():
+  if app.exportsNativeMainMenu():
+    when (defined(linux) or defined(bsd)) and not defined(android):
+      nimkitBackend.prepareAnyThreadWake()
+      nativeMenus.installNativeMenuWaker(nimkitBackend.wakeFromAnyThread)
     # The native menu stays installed after the app is released. Capture the
     # app weakly so the installed menu doesn't keep it and its windows alive.
     var weakApp: BackRef[Application]
@@ -1464,6 +1487,9 @@ proc runApplicationFrame(app: Application): int =
     pollClientSigilThread()
   recordTerminalTrace("application-signals-end")
   discard drainMainThreadWork()
+  if pollNativeMainMenu():
+    app.xMainMenu.presentedNatively = app.usesNativeMainMenu()
+    app.syncMenuBarPresenters()
   recordTerminalTrace("application-work-end")
   when devControlAvailable:
     app.xDevController.poll()

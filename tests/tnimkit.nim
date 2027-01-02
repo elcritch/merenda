@@ -83,6 +83,7 @@ else:
   import nimkit/markdownviews
   import nimkit/matrix
   import nimkit/menus
+  import nimkit/globalmenus
   import nimkit/modals
   import nimkit/modelcontrollers
   import nimkit/monotextviews
