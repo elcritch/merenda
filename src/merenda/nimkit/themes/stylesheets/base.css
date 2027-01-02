@@ -55,6 +55,44 @@ button {
   -nimkit-text-insets: 0px 8px;
 }
 
+/* Title bars that apps draw themselves (HeaderBar): a bar like the menu bar,
+   a bold title, and round, flat window buttons. */
+header-bar {
+  border-color: var(--menu-bar-border-color);
+  border-width: 0px;
+  background: var(--menu-bar-fill);
+  padding: 0px 6px;
+  -nimkit-minimum-size: 0px 38px;
+  -nimkit-item-gap: 6px;
+  -nimkit-indicator-size: 24px;
+  -nimkit-separator-thickness: 1px;
+}
+
+text-field.header-bar-title {
+  -nimkit-font-face: var(--font-ui-face-bold);
+}
+
+text-field.header-bar-subtitle {
+  font-size: 11px;
+}
+
+button.window-button {
+  border-width: 0px;
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+  padding: 0px;
+  -nimkit-focus-ring-width: 0px;
+}
+
+button.window-button:hover {
+  background: rgba(var(--compact-button-tint-rgb), 0.18);
+}
+
+button.window-button:pressed {
+  background: rgba(var(--compact-button-tint-rgb), 0.32);
+}
+
 /* Sections stay plain by default, with their content under the title. */
 collapsible-section {
   border-width: 0px;

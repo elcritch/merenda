@@ -13,11 +13,12 @@ else:
   import
     ./containers/[
       boxes, cascadingviews, collapsiblesections, collectionviews, compacttabviews,
-      dockviews, documenttabs, filebrowsers, formviews, gridviews, listbasics,
-      outlineviews, scrollergeometry, scrollviews, splitviews, stackviews, tabviews,
+      dockviews, documenttabs, filebrowsers, formviews, gridviews, headerbars,
+      listbasics, outlineviews, scrollergeometry, scrollviews, splitviews, stackviews,
+      tabviews,
     ]
 
   export
     boxes, cascadingviews, collapsiblesections, collectionviews, compacttabviews,
-    dockviews, documenttabs, filebrowsers, formviews, gridviews, listbasics,
+    dockviews, documenttabs, filebrowsers, formviews, gridviews, headerbars, listbasics,
     outlineviews, scrollergeometry, scrollviews, splitviews, stackviews, tabviews
