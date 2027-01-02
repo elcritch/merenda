@@ -1,5 +1,7 @@
 ## ARC back-reference behavior shared by the NimKit test runner.
-import std/unittest
+import std/[times, unittest]
+
+import sigils/core
 
 import merenda/foundation/backrefs
 import merenda/nimkit
@@ -12,6 +14,13 @@ static:
 
 type
   IntrinsicLifetimeView = ref object of View
+  WindowLifetimeAnimation = ref object of Animation
+    window: Window
+
+  PopupCloseDelegate = ref object of Responder
+    popup: Window
+    closes: int
+
   RegistryOwner = ref object
     first, second: BackRefSet[RegistryOwner]
 
@@ -59,6 +68,12 @@ protocol IntrinsicLifetimeLayout of ViewLayoutProtocol:
   method layoutIntrinsicContentSize(view: IntrinsicLifetimeView): IntrinsicSize =
     initIntrinsicSize(120, 30)
 
+protocol PopupCloseDelegateHooks of PopupWindowDelegateProtocol:
+  method popupWindowDidClose(delegate: PopupCloseDelegate, window: Window) =
+    check window == delegate.popup
+    check window.isClosed
+    inc delegate.closes
+
 proc newIntrinsicLifetimeView(): IntrinsicLifetimeView =
   result = IntrinsicLifetimeView()
   initViewFields(result, rect(0, 0, 120, 30))
@@ -67,6 +82,9 @@ proc newIntrinsicLifetimeView(): IntrinsicLifetimeView =
 
 proc observe(view: View): BackRef[View] =
   result.target = view
+
+proc closeAfterAnimation(window: Window) {.slot.} =
+  window.close()
 
 suite "NimKit ARC back references":
   test "receiver actions can call getters shadowed in the creating scope":
@@ -379,6 +397,72 @@ suite "NimKit ARC back references":
     check content.window.isNil
     check nimkitResponders.nextResponder(Responder(content)).isNil
 
+  test "closing a window releases animations that reference it":
+    var windowRef: BackRef[Window]
+    block:
+      let window = newWindow("Animated window")
+      windowRef.target = window
+      let animation = WindowLifetimeAnimation(window: window)
+      initAnimationFields(animation, initDuration(seconds = 5))
+      require window.startAnimation(animation)
+      window.close()
+      check not window.startAnimation(animation)
+    check windowRef.isNil
+
+  test "an animation can close its window from its completion callback":
+    for advance in [false, true]:
+      let
+        window = newWindow("Close from animation")
+        animation = newAnimation(duration = initDuration())
+      animation.connect(finished, window, closeAfterAnimation)
+      require window.startAnimation(animation)
+      if advance:
+        check window.drainAnimations() == 1
+      else:
+        check window.stopAnimation(animation, finished = true)
+      check window.isClosed
+
+  test "a popup calls its delegate once and does not retain it":
+    let owner = newWindow("Popup delegate owner")
+    defer:
+      owner.close()
+
+    let popup = owner.newPopupWindow(rect(0, 0, 100, 24), initSize(100, 50))
+    var delegateRef: BackRef[Responder]
+    block:
+      let delegate = PopupCloseDelegate(popup: popup)
+      initResponder(delegate)
+      discard delegate.withProtocol(PopupCloseDelegateHooks)
+      delegateRef.target = Responder(delegate)
+      popup.popupDelegate = delegate
+    check delegateRef.isNil
+
+    let delegate = PopupCloseDelegate(popup: popup)
+    initResponder(delegate)
+    discard delegate.withProtocol(PopupCloseDelegateHooks)
+    popup.popupDelegate = delegate
+    popup.close()
+    popup.close()
+    check delegate.closes == 1
+
+  test "a hidden application releases its closed windows":
+    let app = newApplication("Hidden window lifetime")
+    var windowRef: BackRef[Window]
+    block:
+      let window = newWindow("Hidden window")
+      window.setContentView(newView())
+      windowRef.target = window
+      app.addWindow(window)
+      window.makeKeyAndOrderFront()
+      require window.isVisible
+      app.hide()
+      require app.isHidden
+      window.close()
+    check app.runForFrames(1) == 1
+    check app.windows.len == 0
+    check app.isHidden
+    check windowRef.isNil
+
   test "laid out standalone trees release their cached views":
     var rootRef, branchRef, leafRef: BackRef[View]
 
@@ -516,3 +600,138 @@ suite "NimKit ARC back references":
     check newRootRef.isNil
     check branchRef.isNil
     check leafRef.isNil
+
+  test "closing a controlled window restores app routing and releases the controller":
+    let app = newApplication()
+    var weakController: BackRef[WindowController]
+    var weakWindow: BackRef[Window]
+    block:
+      let controller = newWindowController(newWindow())
+      let window = controller.showWindow(app)
+      weakController.target = controller
+      weakWindow.target = window
+      check window in app.windows()
+      window.close()
+      discard app.runForFrames(1)
+      check window notin app.windows()
+    check weakController.isNil
+    check weakWindow.isNil
+
+  test "a reopened window holds its controller only through close":
+    let window = newWindow()
+    let delegate = newResponder()
+    window.delegate = delegate
+    var weakController: BackRef[WindowController]
+    block:
+      let controller = newWindowController(window)
+      weakController.target = controller
+      check controller.close()
+      check window.delegate() == DynamicAgent(delegate)
+      discard controller.showWindow()
+      check window.delegate() == DynamicAgent(controller)
+    require not weakController.isNil
+    window.close()
+    check weakController.isNil
+    check window.delegate() == DynamicAgent(delegate)
+
+  test "mounted collection children lose their owner when the collection is released":
+    var item: CollectionItemView
+    var header: CollectionSupplementaryView
+    block:
+      let collection = newCollectionView(frame = rect(0, 0, 260, 140))
+      collection.itemCount = 2
+      collection.layoutSubtreeIfNeeded()
+      item = CollectionItemView(collection.itemViewAtIndex(0))
+      header =
+        CollectionSupplementaryView(collection.supplementaryView(cskHeader, "main"))
+      require not item.isNil
+      check item.collectionView() == collection
+      check header.collectionView() == collection
+    check item.collectionView().isNil
+    check header.collectionView().isNil
+
+  test "a retained file table and location field do not own their browser":
+    var table: TableView
+    var field: TextField
+    block:
+      let browser = newFileBrowser()
+      table = browser.tableView()
+      field = browser.locationField()
+      check table.dataSource() == DynamicAgent(browser)
+      check table.delegate() == DynamicAgent(browser)
+    check table.delegate().isNil
+    check table.dataSource().isNil
+    check field.sendAction()
+
+  test "color controls release tab bars, palette and editing targets":
+    var pickerRef, sourceRef, popupRef: BackRef[View]
+    var okay: Button
+    var slider: Slider
+    var menu: Menu
+    block:
+      let source = newColorWell()
+      let picker = newColorPicker(source)
+      let popup = newPopupColorWell()
+      pickerRef = observe(picker)
+      sourceRef = observe(source)
+      popupRef = observe(popup)
+      okay = picker.okayButton()
+      slider = picker.rgbaSlider(0)
+      menu = popup.menu()
+    check pickerRef.isNil
+    check sourceRef.isNil
+    check popupRef.isNil
+    check okay.sendAction()
+    check slider.sendAction()
+    check menu.items().len > 0
+
+  test "dropping an inspector releases its observed subtree without a panel close":
+    var rootRef, inspectorRef: BackRef[View]
+    block:
+      let root = newView()
+      let inspector = newViewInspector(root)
+      root.addSubview(newButton("Run"))
+      inspector.selectView(root.subviews[0])
+      rootRef = observe(root)
+      inspectorRef = observe(inspector)
+    check inspectorRef.isNil
+    check rootRef.isNil
+
+proc observeHistory(manager: UndoManager): BackRef[Responder] =
+  # A marker held only by the history lets us observe the manager's lifetime.
+  let marker = newResponder()
+  result.target = marker
+  manager.registerUndo(
+    proc() =
+      discard marker
+  )
+
+suite "NimKit undo ownership":
+  test "text and resource snapshots release private histories with their owners":
+    var textHistory, resourceHistory: BackRef[Responder]
+    block:
+      let storage = newTextStorage("before")
+      storage.undoManager = newUndoManager()
+      textHistory = observeHistory(storage.undoManager())
+      storage.replace(initTextRange(0, 6), "after")
+      check storage.undoManager().undoCount == 2
+
+      let document = newResourceDocument("tests.history")
+      resourceHistory = observeHistory(document.undoManager())
+      check document.insertView(initViewNodeResource(resourceId("root"), kind = "view")).applied
+      check document.undoManager().undoCount == 2
+
+    check textHistory.isNil
+    check resourceHistory.isNil
+
+  test "a shared undo history can outlive its editing targets":
+    let history = newUndoManager()
+    block:
+      let storage = newTextStorage("before")
+      storage.undoManager = history
+      storage.replace(initTextRange(0, 6), "after")
+      let document = newResourceDocument("tests.history", undoManager = history)
+      check document.insertView(initViewNodeResource(resourceId("root"), kind = "view")).applied
+    check history.performUndo()
+    check history.performUndo()
+    check not history.canRedo()

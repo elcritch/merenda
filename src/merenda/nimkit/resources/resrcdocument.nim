@@ -6,6 +6,7 @@
 
 import std/[algorithm, options, sets, tables]
 
+import ../../foundation/backrefs
 import ../app/undonotifications
 import ./[resrccore, resrcregistry, resrcvalidation]
 
@@ -119,6 +120,7 @@ type
     xDiagnostics: ResourceDiagnostics
     xSelectionIds: seq[ResourceId]
     xUndoManager: UndoManager
+    xUndoBackRefs: BackRefSet[ResourceDocument]
     xRegistry: ResourceRegistry
     xValidationOptions: ResourceValidationOptions
     xIndex: Table[ResourceId, ResourceIndexEntry]
@@ -303,9 +305,14 @@ proc replaceDraft(
 ) =
   let previous = document.xDraft
   document.updateDraft(bundle)
+  var owner: BackRef[ResourceDocument]
+  owner.set(document, document.xUndoBackRefs)
   document.xUndoManager.registerUndo(
     proc() =
-      document.replaceDraft(previous, actionName),
+      let current = owner.target
+      if not current.isNil:
+        current.replaceDraft(previous, actionName)
+    ,
     actionName,
   )
 

@@ -142,6 +142,8 @@ proc forwardWindowDelegate(
   if not controller.xForwardedWindowDelegate.isNil:
     discard controller.xForwardedWindowDelegate.sendLocalIfHandled(selector, window)
 
+proc detachWindow(controller: WindowController)
+
 protocol WindowControllerWindowDelegateBridge of WindowDelegateProtocol:
   method windowShouldClose(controller: WindowController, window: Window): bool =
     controller.forwardedWindowShouldClose(window) and
@@ -158,6 +160,10 @@ protocol WindowControllerWindowDelegateBridge of WindowDelegateProtocol:
     if not controller.xViewController.isNil:
       controller.xViewController.viewDidDisappear()
     controller.notifyDidCloseWindow(window)
+    # The window retains its delegate. Restore the original chain only after
+    # forwarding close, and leave any replacement installed by a callback alone.
+    if controller.xWindow == window and window.isClosed():
+      controller.detachWindow()
 
   method windowDidBecomeKey(controller: WindowController, window: Window) =
     controller.forwardWindowDelegate(windowDidBecomeKey(), window)
@@ -367,6 +373,8 @@ proc showWindow*(
   result = controller.controlledWindow()
   if result.isNil:
     return nil
+  if result.isClosed():
+    controller.attachWindow(result)
   controller.installViewControllerContent()
   let shouldAppear =
     not controller.xViewController.isNil and
@@ -385,6 +393,8 @@ proc showWindow*(
   result = controller.controlledWindow()
   if result.isNil:
     return nil
+  if result.isClosed():
+    controller.attachWindow(result)
   controller.installViewControllerContent()
   let shouldAppear =
     not controller.xViewController.isNil and
@@ -408,7 +418,8 @@ proc showWindow*(
   controller.notifyDidShowWindow(result)
 
 proc close*(controller: WindowController): bool {.discardable.} =
-  if controller.xWindow.isNil:
+  let window = controller.xWindow
+  if window.isNil:
     return true
-  controller.xWindow.close()
-  controller.xWindow.isClosed()
+  window.close()
+  window.isClosed()

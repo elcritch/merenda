@@ -308,3 +308,43 @@ suite "NimKit modal lifetimes":
     check not dialog.hasActiveTransientSession()
     parent.close()
     check dialog.isClosed()
+
+  test "undisplayed dialogs release even with a retained response button":
+    var weakAlert: BackRef[Alert]
+    var weakOpen: BackRef[OpenPanel]
+    var weakSave: BackRef[SavePanel]
+    var button: Button
+    block:
+      let alert = newAlert("Unshown")
+      let openPanel = newOpenPanel()
+      let savePanel = newSavePanel()
+      weakAlert.target = alert
+      weakOpen.target = openPanel
+      weakSave.target = savePanel
+      discard alert.rebuildAlertView()
+      discard openPanel.rebuildOpenPanelView()
+      discard savePanel.rebuildSavePanelView()
+      button = Button(alert.buttonViews[0])
+    check weakAlert.isNil
+    check weakOpen.isNil
+    check weakSave.isNil
+    check button.sendAction()
+
+  test "the session keeps a temporary sheet alive until it ends":
+    let app = newApplication()
+    let owner = newWindow("Owner")
+    app.addWindow(owner)
+    var weakAlert: BackRef[Alert]
+    var session: ModalSession
+    block:
+      let alert = newAlert("Temporary")
+      weakAlert.target = alert
+      session = app.beginModalSheet(owner, alert)
+    require not weakAlert.isNil
+    check Button(weakAlert.target.buttonViews[0]).sendAction()
+    check session.state == mssStopped
+    app.endModalSession(session)
+    check weakAlert.isNil
+    session.window.close()
+    owner.close()
+    discard app.runForFrames(1)

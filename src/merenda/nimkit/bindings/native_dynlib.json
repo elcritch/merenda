@@ -261,6 +261,8 @@
     {"name": "BackRefSet", "source": "$pkg/merenda/foundation/backrefs.nim", "module": "merenda/foundation/backrefs", "export": false},
     {"name": "BackRef", "source": "$pkg/merenda/foundation/backrefs.nim", "module": "merenda/foundation/backrefs", "export": false},
     {"name": "Duration", "source": "$pkg/times.nim", "module": "std/times"},
+    {"name": "DateTime", "source": "$pkg/times.nim", "module": "std/times"},
+    {"name": "Timezone", "source": "$pkg/times.nim", "module": "std/times"},
     {"name": "Lock", "module": "std/locks", "export": false},
     {"name": "SysLock", "module": "std/private/syslocks", "export": false},
     {"name": "Cond", "module": "std/locks", "export": false},

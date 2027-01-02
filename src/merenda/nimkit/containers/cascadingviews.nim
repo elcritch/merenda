@@ -1007,8 +1007,7 @@ proc initCascadingTableView(view: CascadingView): TableView =
   result.usesAlternatingRowBackgrounds = false
   result.selectionMode = tsmSingle
   result.columnSizing = tvcsFill
-  result.dataSource = DynamicAgent(view)
-  result.delegate = DynamicAgent(view)
+  result.setWeakTableReceiver(view)
   let column = newTableColumn(
     "item", width = view.xColumnWidth, minWidth = 0.0, sizingPolicy = tcspFlexible
   )

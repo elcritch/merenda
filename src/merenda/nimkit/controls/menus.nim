@@ -15,6 +15,8 @@ import ../responder/keybindings
 import ../containers/listbasics
 import ../containers/stackviews
 import ./nativemenus as nativeMenus
+when (defined(linux) or defined(bsd)) and not defined(android):
+  import ./globalmenu
 import ./popuplists
 import ../responder/responders
 import ../core/selectors as nimkitSelectors
@@ -1118,6 +1120,11 @@ when (defined(macosx) and not defined(ios)) or
       nativeMenus.installNativeMenus(
         description, cast[pointer](nativeWindowsMenu), cast[pointer](nativeServicesMenu)
       )
+      when (defined(linux) or defined(bsd)) and not defined(android):
+        if not globalMenuRunning():
+          nativeMainMenuInstalled = false
+          nativeMainMenu = nil
+          nativeActionStart = nil
     finally:
       nativeSyncSuspended = false
 
@@ -1743,6 +1750,15 @@ proc dismissPopupFromHost(
   if button.popupOpen():
     button.closePopupImpl()
 
+protocol PopupMenuButtonPopupBehavior of PopupHostBehavior:
+  method popupHostDismissed(
+      button: PopupMenuButton, host: PopupHost, reason: DismissReason
+  ) =
+    button.dismissPopupFromHost(host, reason)
+
+  method handlePopupHostKey(button: PopupMenuButton, event: KeyEvent): bool =
+    button.handlePopupKeyDown(event)
+
 proc openPopupHost(button: PopupMenuButton): bool =
   let owner = button.ownerWindow()
   if owner.isNil:
@@ -1756,6 +1772,7 @@ proc openPopupHost(button: PopupMenuButton): bool =
   list.appearance = appearance
   var size = list.popupListContentSize(appearance)
   size.width = max(size.width, button.bounds.size.width)
+  discard button.withProtocol(PopupMenuButtonPopupBehavior)
   let host = newPopupHost(
     owner,
     button,
@@ -1777,13 +1794,10 @@ proc openPopupHost(button: PopupMenuButton): bool =
           button.xParentPopup.xChildPopupOwnerIndex, size
         ),
     placeAbove = button.popupPlaceAbove(size.height),
-    onDismiss = proc(host: PopupHost, reason: DismissReason) =
-      button.dismissPopupFromHost(host, reason),
+    behaviorDelegate = button,
     restoreCurrentResponderIfNil = not button.xUsesCustomRestoreResponder,
     managesTransientSession = button.xParentPopup.isNil,
     focusContent = presentation == ppWindow,
-    onKeyDown = proc(event: KeyEvent): bool =
-      button.handlePopupKeyDown(event),
   )
   button.xPopupHost = host
   if host.presentPopup():

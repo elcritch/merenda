@@ -204,7 +204,12 @@ suite "NimKit native window lifecycle":
     require not second.popupWindow().isNil
     check second.popupWindow().nativeReady
     check not second.popupWindow().isClosed
-    check second.dismissPopup()
+    second.popupWindow().closeNativeWindow()
+    check not second.popupOpen
+    check second.popupWindow().isNil
+    check not window.hasActiveTransientSession()
+    check window.transientDismissReason() == tdrNativeDone
+    check window.firstResponder == anchor
 
   test "tag suggestions resize and move without taking native keyboard focus":
     let
@@ -244,7 +249,7 @@ suite "NimKit native window lifecycle":
     check input.field.currentEditor == editor
     check window.firstResponder() == editor
 
-  test "native close delivers the regular window lifecycle callbacks":
+  test "native close releases the host and delivers the regular lifecycle callbacks":
     block nativeDelegateClose:
       let
         app = newApplication("Native Delegate Close Test")
@@ -265,6 +270,7 @@ suite "NimKit native window lifecycle":
         require not nativeWindow.isNil
         siwinshim.close(nativeWindow)
         check window.isClosed
+        check window.nativeWindowOrNil().isNil
         check delegate.events == @["willClose", "didClose"]
         window.close()
         check delegate.events == @["willClose", "didClose"]

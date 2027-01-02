@@ -3,6 +3,7 @@
 import std/[algorithm, monotimes, os, strutils, tables, times]
 
 import sigils
+import ../../foundation/backrefs
 
 import ../accessibility/accessibility
 import ../containers/cascadingviews
@@ -48,9 +49,6 @@ type
     name: string
     faces: FontFaceSet
 
-  FontSelectionProc = proc(font: SelectedFont) {.closure.}
-  FontLoadingProgressProc = proc(message: string) {.closure.}
-
   FontPickerFilter = enum
     fpfProportional
     fpfAll
@@ -70,14 +68,12 @@ type
     faces: Table[string, FontCatalogFace]
     childIdentifiers: Table[string, seq[string]]
     childIndexes: Table[string, Table[string, int]]
-    fontPicker: CascadingView
+    fontPicker: BackRef[CascadingView]
     needsFontPickerReload: bool
     nextFontPickerReload: MonoTime ## Earliest reload while fonts are loading.
     desiredSelectedFont: SelectedFont
     fontFilter: FontPickerFilter
     onlyDisplayableFonts: bool
-    selectionHandler: FontSelectionProc
-    progressHandler: FontLoadingProgressProc
 
   MerendaSettingsTab* = enum
     ## The pages a Merenda settings controller can contribute to a tab view.
@@ -138,6 +134,44 @@ type
     ## Merenda's standalone settings panel around the shared settings pages.
     xWindow: Panel
     xContentView: View
+
+protocol MerendaSettingsEvents:
+  proc settingsAppearanceChanged*(
+    settings: MerendaSettingsController, value: Appearance
+  ) {.signal.}
+
+  proc settingsInvertScrollingChanged*(
+    settings: MerendaSettingsController, value: bool
+  ) {.signal.}
+
+  proc settingsUiScaleChanged*(
+    settings: MerendaSettingsController, value: float32
+  ) {.signal.}
+
+  proc settingsTextRenderingChanged*(
+    settings: MerendaSettingsController, value: TextRenderingSettings
+  ) {.signal.}
+
+  proc settingsThemeChanged*(
+    settings: MerendaSettingsController, value: string
+  ) {.signal.}
+
+  proc settingsAutoSaveChanged*(
+    settings: MerendaSettingsController, value: bool
+  ) {.signal.}
+
+  proc settingsDefaultsSaved*(
+    settings: MerendaSettingsController, values: MerendaSettings
+  ) {.signal.}
+
+# Keep the font picker's internal signals out of the generated bindings.
+proc settingsFontSelected(
+  controller: FontPickerController, font: SelectedFont
+) {.signal.}
+
+proc settingsFontProgressChanged(
+  controller: FontPickerController, message: string
+) {.signal.}
 
 const
   FontCatalogBatchSize = 1
@@ -246,15 +280,15 @@ proc selectionPathForFont(
       return @[languageIdentifier, familyIdentifier, identifier]
 
 proc restoreFontPickerSelection(controller: FontPickerController) =
-  if controller.fontPicker.isNil:
+  let fontPicker = controller.fontPicker.target
+  if fontPicker.isNil:
     return
   let path = controller.selectionPathForFont(controller.desiredSelectedFont)
   if path.len > 0:
-    if controller.fontPicker.selectedPath != path:
-      controller.fontPicker.selectedPath = path
-  elif controller.desiredSelectedFont.name.len > 0 and
-      controller.fontPicker.selectedPath.len > 0:
-    controller.fontPicker.selectedPath = @[]
+    if fontPicker.selectedPath != path:
+      fontPicker.selectedPath = path
+  elif controller.desiredSelectedFont.name.len > 0 and fontPicker.selectedPath.len > 0:
+    fontPicker.selectedPath = @[]
 
 proc selectFont(controller: FontPickerController, font: SelectedFont) =
   controller.desiredSelectedFont = font
@@ -334,22 +368,24 @@ proc rebuildFontPickerItems(controller: FontPickerController) =
     controller.addFontCatalogEntry(entry)
 
 proc setFontFilter(controller: FontPickerController, value: FontPickerFilter) =
+  let fontPicker = controller.fontPicker.target
   if controller.fontFilter == value:
     return
   controller.fontFilter = value
   controller.rebuildFontPickerItems()
-  if not controller.fontPicker.isNil:
-    controller.fontPicker.reloadData()
+  if not fontPicker.isNil:
+    fontPicker.reloadData()
     controller.restoreFontPickerSelection()
   controller.needsFontPickerReload = false
 
 proc setOnlyDisplayableFonts(controller: FontPickerController, value: bool) =
+  let fontPicker = controller.fontPicker.target
   if controller.onlyDisplayableFonts == value:
     return
   controller.onlyDisplayableFonts = value
   controller.rebuildFontPickerItems()
-  if not controller.fontPicker.isNil:
-    controller.fontPicker.reloadData()
+  if not fontPicker.isNil:
+    fontPicker.reloadData()
     controller.restoreFontPickerSelection()
   controller.needsFontPickerReload = false
 
@@ -358,26 +394,25 @@ proc reportFontLoadingProgress(
     loadedEntryCount, loadedFaceCount: int,
     finished = false,
 ) =
-  if controller.progressHandler.isNil:
-    return
   let prefix = if finished: "Loaded" else: "Loading fonts:"
-  controller.progressHandler(
+  emit controller.settingsFontProgressChanged(
     prefix & " " & $loadedEntryCount & " families, " & $loadedFaceCount & " faces"
   )
 
 proc reloadFontPickerIfVisible(controller: FontPickerController) =
-  if controller.fontPicker.isNil or controller.fontPicker.isHiddenOrHasHiddenAncestor():
+  let fontPicker = controller.fontPicker.target
+  if fontPicker.isNil or fontPicker.isHiddenOrHasHiddenAncestor():
     return
-  let horizontalOffset = controller.fontPicker.scrollView().contentOffset()
-  var columnOffsets = newSeqOfCap[Point](controller.fontPicker.columnCount())
-  for column in 0 ..< controller.fontPicker.columnCount():
+  let horizontalOffset = fontPicker.scrollView().contentOffset()
+  var columnOffsets = newSeqOfCap[Point](fontPicker.columnCount())
+  for column in 0 ..< fontPicker.columnCount():
     columnOffsets.add(
-      controller.fontPicker.tableViewForColumn(column).scrollView().contentOffset()
+      fontPicker.tableViewForColumn(column).scrollView().contentOffset()
     )
-  controller.fontPicker.reloadData()
-  controller.fontPicker.scrollView().contentOffset = horizontalOffset
+  fontPicker.reloadData()
+  fontPicker.scrollView().contentOffset = horizontalOffset
   for column, offset in columnOffsets:
-    let tableView = controller.fontPicker.tableViewForColumn(column)
+    let tableView = fontPicker.tableViewForColumn(column)
     if not tableView.isNil:
       tableView.scrollView().contentOffset = offset
   controller.needsFontPickerReload = false
@@ -462,8 +497,7 @@ proc didFailLoadingFontCatalog(
 ) {.slot.} =
   if controller.needsFontPickerReload:
     controller.reloadFontPickerIfVisible()
-  if not controller.progressHandler.isNil:
-    controller.progressHandler("Font loading failed: " & message)
+  emit controller.settingsFontProgressChanged("Font loading failed: " & message)
 
 when defined(merendaTests):
   proc loadFontCatalogEntryForTests*(
@@ -542,7 +576,7 @@ protocol FontPickerDelegate of CascadingDelegate:
     discard column
     discard row
     let item = view.cascadingItemWithIdentifier(identifier)
-    if not item.leaf or controller.selectionHandler.isNil:
+    if not item.leaf:
       return
     var selectedFont: SelectedFont
     if identifier in controller.faces:
@@ -564,7 +598,7 @@ protocol FontPickerDelegate of CascadingDelegate:
           elif familyFace.italic or familyFace.oblique:
             selectedFont.faces.italic = familyFace.typeface
     controller.desiredSelectedFont = selectedFont
-    controller.selectionHandler(selectedFont)
+    emit controller.settingsFontSelected(selectedFont)
 
 proc newFontPickerController(): FontPickerController =
   result = FontPickerController(
@@ -831,6 +865,7 @@ proc saveAsDefault*(settings: MerendaSettingsController): bool {.discardable.} =
   except CatchableError:
     result = false
   if result:
+    emit settings.settingsDefaultsSaved(values)
     settings.defaultSettings = values
     settings.settingsMessage = "Saved as default."
   else:
@@ -867,12 +902,12 @@ proc updatePreview(settings: MerendaSettingsController) =
   settings.updateStatus()
 
 proc applyAppearance(settings: MerendaSettingsController) =
+  let appearance = settings.baseAppearance.appearanceFor(
+    settings.appliedFonts, settings.appliedFontSize
+  )
   if not settings.applyAppearanceHandler.isNil:
-    settings.applyAppearanceHandler(
-      settings.baseAppearance.appearanceFor(
-        settings.appliedFonts, settings.appliedFontSize
-      )
-    )
+    settings.applyAppearanceHandler(appearance)
+  emit settings.settingsAppearanceChanged(appearance)
   settings.updatePreview()
 
 proc refreshThemeDidClick(settings: MerendaSettingsController, sender: DynamicAgent) =
@@ -911,6 +946,7 @@ proc themeDidChange(settings: MerendaSettingsController, sender: DynamicAgent) =
       )
       if not settings.themeHandler.isNil:
         settings.themeHandler(settings.committedThemeIdentifier())
+      emit settings.settingsThemeChanged(settings.committedThemeIdentifier())
       # Appearance observers need the newly selected identifier.
       settings.applyAppearance()
       settings.noteSessionChange()
@@ -927,6 +963,7 @@ proc uiScaleDidChange(settings: MerendaSettingsController, sender: DynamicAgent)
     settings.updatePreview()
     if not settings.uiScaleHandler.isNil:
       settings.uiScaleHandler(settings.previewUiScale)
+    emit settings.settingsUiScaleChanged(settings.previewUiScale)
     settings.noteSessionChange()
 
 proc commitTextRendering(
@@ -936,6 +973,7 @@ proc commitTextRendering(
   settings.updateTextRenderingDisplay()
   if not settings.textRenderingHandler.isNil:
     settings.textRenderingHandler(rendering)
+  emit settings.settingsTextRenderingChanged(rendering)
   settings.noteSessionChange()
 
 proc textHintingDidChange(settings: MerendaSettingsController, sender: DynamicAgent) =
@@ -1005,6 +1043,7 @@ proc autoSaveDefaultsDidChange(
     settings.autoSaveDefaults = Button(sender).state == bsOn
     if not settings.autoSaveDefaultsHandler.isNil:
       settings.autoSaveDefaultsHandler(settings.autoSaveDefaults)
+    emit settings.settingsAutoSaveChanged(settings.autoSaveDefaults)
     if settings.saveDefaultsHandler.isNil:
       settings.updateStatus()
     else:
@@ -1044,16 +1083,21 @@ proc resetToDefaults*(settings: MerendaSettingsController) =
   )
   if not settings.themeHandler.isNil:
     settings.themeHandler(settings.committedThemeIdentifier())
+  emit settings.settingsThemeChanged(settings.committedThemeIdentifier())
   # Appearance observers need the newly selected identifier.
   settings.applyAppearance()
   if not settings.invertScrollingHandler.isNil:
     settings.invertScrollingHandler(settings.invertScrolling)
+  emit settings.settingsInvertScrollingChanged(settings.invertScrolling)
   if not settings.uiScaleHandler.isNil:
     settings.uiScaleHandler(settings.appliedUiScale)
+  emit settings.settingsUiScaleChanged(settings.appliedUiScale)
   if not settings.textRenderingHandler.isNil:
     settings.textRenderingHandler(settings.textRendering)
+  emit settings.settingsTextRenderingChanged(settings.textRendering)
   if not settings.autoSaveDefaultsHandler.isNil:
     settings.autoSaveDefaultsHandler(settings.autoSaveDefaults)
+  emit settings.settingsAutoSaveChanged(settings.autoSaveDefaults)
   settings.settingsMessage = "Restored saved defaults."
   settings.updateStatus()
 
@@ -1091,12 +1135,23 @@ proc close*(settings: MerendaSettingsController) =
   if not settings.isNil:
     settings.stopFontLoading()
 
-protocol MerendaSettingsWindowDelegate of WindowDelegateProtocol:
-  method windowDidClose(settings: MerendaSettingsWindow, window: Window) =
-    discard window
+protocol MerendaSettingsWindowLifecycle of WindowLifecycleEvents:
+  proc didClose(settings: MerendaSettingsWindow) {.slot.} =
     settings.stopFontLoading()
 
 proc startFontLoading(settings: MerendaSettingsController)
+
+proc updateSelectedSettingsFont(
+    settings: MerendaSettingsController, font: SelectedFont
+) {.slot.} =
+  settings.previewFonts[settings.activeFontRole] = font
+  settings.updatePreview()
+
+proc updateSettingsFontProgress(
+    settings: MerendaSettingsController, message: string
+) {.slot.} =
+  settings.fontLoadingStatus = message
+  settings.updateStatus()
 
 proc initMerendaSettingsController(
     settings: MerendaSettingsController,
@@ -1243,40 +1298,30 @@ proc initMerendaSettingsController(
 
   themePicker.selectedIndex = result.themePickerIndex()
   themePicker.identifier = SettingsThemePickerIdentifier
-  themePicker.target = newActionTarget(
-    themeChanged,
-    proc(sender: DynamicAgent) =
-      settings.themeDidChange(sender),
-  )
+  themePicker.target = newActionTarget(themeChanged, settings, themeDidChange)
   themePicker.action = themeChanged
   interfaceFontButton.identifier = SettingsUIFontButtonIdentifier
   interfaceFontButton.accessibilityLabel = "Interface font"
-  interfaceFontButton.target = newActionTarget(
-    interfaceFontSelected,
-    proc(sender: DynamicAgent) =
-      settings.fontRoleDidClick(frUI, sender),
-  )
+  interfaceFontButton.target =
+    newActionTarget(interfaceFontSelected, settings, frUI, fontRoleDidClick)
   interfaceFontButton.action = interfaceFontSelected
   monospaceFontButton.identifier = SettingsMonospaceFontButtonIdentifier
   monospaceFontButton.accessibilityLabel = "Monospace font"
-  monospaceFontButton.target = newActionTarget(
-    monospaceFontSelected,
-    proc(sender: DynamicAgent) =
-      settings.fontRoleDidClick(frMonospace, sender),
-  )
+  monospaceFontButton.target =
+    newActionTarget(monospaceFontSelected, settings, frMonospace, fontRoleDidClick)
   monospaceFontButton.action = monospaceFontSelected
   fontPicker.columnWidth = 180.0
   fontPicker.minColumnWidth = 140.0
   fontPicker.fitsColumnsToWidth = true
   fontPicker.accessibilityLabel = "Font"
   fontPicker.identifier = SettingsFontPickerIdentifier
-  result.fontPickerController.fontPicker = fontPicker
-  result.fontPickerController.selectionHandler = proc(font: SelectedFont) =
-    settings.previewFonts[settings.activeFontRole] = font
-    settings.updatePreview()
-  result.fontPickerController.progressHandler = proc(message: string) =
-    settings.fontLoadingStatus = message
-    settings.updateStatus()
+  result.fontPickerController.fontPicker.target = fontPicker
+  result.fontPickerController.connect(
+    settingsFontSelected, settings, updateSelectedSettingsFont
+  )
+  result.fontPickerController.connect(
+    settingsFontProgressChanged, settings, updateSettingsFontProgress
+  )
   fontPicker.dataSource = result.fontPickerController
   fontPicker.delegate = result.fontPickerController
   for entry in supplementalFonts:
@@ -1285,18 +1330,13 @@ proc initMerendaSettingsController(
   fontPicker.selectedPath = defaultFontPickerPath()
   onlyMonospaceFontsCheckbox.identifier = SettingsOnlyMonospaceFontsIdentifier
   onlyMonospaceFontsCheckbox.accessibilityLabel = "Show monospace fonts"
-  onlyMonospaceFontsCheckbox.target = newActionTarget(
-    onlyMonospaceFontsChanged,
-    proc(sender: DynamicAgent) =
-      settings.onlyMonospaceFontsDidChange(sender),
-  )
+  onlyMonospaceFontsCheckbox.target =
+    newActionTarget(onlyMonospaceFontsChanged, settings, onlyMonospaceFontsDidChange)
   onlyMonospaceFontsCheckbox.action = onlyMonospaceFontsChanged
   onlyDisplayableFontsCheckbox.identifier = SettingsOnlyDisplayableFontsIdentifier
   onlyDisplayableFontsCheckbox.accessibilityLabel = "Only displayable fonts"
   onlyDisplayableFontsCheckbox.target = newActionTarget(
-    onlyDisplayableFontsChanged,
-    proc(sender: DynamicAgent) =
-      settings.onlyDisplayableFontsDidChange(sender),
+    onlyDisplayableFontsChanged, settings, onlyDisplayableFontsDidChange
   )
   onlyDisplayableFontsCheckbox.action = onlyDisplayableFontsChanged
   fontFilterControl.spacing = 6.0
@@ -1309,27 +1349,16 @@ proc initMerendaSettingsController(
   fontSizeStepper.accessibilityLabel = "Font size"
   fontSizeStepper.valueFormatter = proc(value: float32): string =
     value.fontSizeTitle()
-  fontSizeStepper.target = newActionTarget(
-    fontSizeChanged,
-    proc(sender: DynamicAgent) =
-      settings.fontSizeDidChange(sender),
-  )
+  fontSizeStepper.target = newActionTarget(fontSizeChanged, settings, fontSizeDidChange)
   fontSizeStepper.action = fontSizeChanged
   fontSizeControl.addArrangedSubview(fontSizeValue, fontSizeStepper)
   fontSizeStepper.identifier = "settings-font-size-stepper"
   fontSizeControl.addFlexibleSpacer()
-  applyFontButton.target = newActionTarget(
-    applyFont,
-    proc(sender: DynamicAgent) =
-      settings.applyFontDidClick(sender),
-  )
+  applyFontButton.target = newActionTarget(applyFont, settings, applyFontDidClick)
   applyFontButton.action = applyFont
   refreshThemeButton.identifier = SettingsRefreshThemeIdentifier
-  refreshThemeButton.target = newActionTarget(
-    refreshTheme,
-    proc(sender: DynamicAgent) =
-      settings.refreshThemeDidClick(sender),
-  )
+  refreshThemeButton.target =
+    newActionTarget(refreshTheme, settings, refreshThemeDidClick)
   refreshThemeButton.action = refreshTheme
 
   uiScaleControl.spacing = 8.0
@@ -1338,11 +1367,7 @@ proc initMerendaSettingsController(
   uiScaleStepper.accessibilityLabel = "Scale UI"
   uiScaleStepper.valueFormatter = proc(value: float32): string =
     value.uiScaleTitle()
-  uiScaleStepper.target = newActionTarget(
-    uiScaleChanged,
-    proc(sender: DynamicAgent) =
-      settings.uiScaleDidChange(sender),
-  )
+  uiScaleStepper.target = newActionTarget(uiScaleChanged, settings, uiScaleDidChange)
   uiScaleStepper.action = uiScaleChanged
   uiScaleStepper.identifier = SettingsUiScaleIdentifier
   uiScaleControl.addArrangedSubview(uiScaleValue, uiScaleStepper)
@@ -1353,10 +1378,12 @@ proc initMerendaSettingsController(
   invertScrollingButton.state = if invertScrolling: bsOn else: bsOff
   invertScrollingButton.target = newActionTarget(
     invertScrollingChanged,
-    proc(sender: DynamicAgent) =
+    settings,
+    proc(settings: MerendaSettingsController, sender: DynamicAgent) =
       discard sender
       if not settings.invertScrollingHandler.isNil:
         settings.invertScrollingHandler(settings.invertScrolling())
+      emit settings.settingsInvertScrollingChanged(settings.invertScrolling())
       settings.noteSessionChange(),
   )
   invertScrollingButton.action = invertScrollingChanged
@@ -1365,11 +1392,8 @@ proc initMerendaSettingsController(
   lcdFilteringButton.accessibilityLabel = "Soften edges with LCD filter"
   lcdFilteringButton.state =
     if result.appliedTextRendering.lcdFiltering: bsOn else: bsOff
-  lcdFilteringButton.target = newActionTarget(
-    lcdFilteringChanged,
-    proc(sender: DynamicAgent) =
-      settings.lcdFilteringDidChange(sender),
-  )
+  lcdFilteringButton.target =
+    newActionTarget(lcdFilteringChanged, settings, lcdFilteringDidChange)
   lcdFilteringButton.action = lcdFilteringChanged
   textRenderingDisplay.identifier = SettingsTextRenderingDisplayIdentifier
   textRenderingOptions.spacing = 6.0
@@ -1379,11 +1403,8 @@ proc initMerendaSettingsController(
   autoSaveDefaultsButton.identifier = SettingsAutoSaveDefaultsIdentifier
   autoSaveDefaultsButton.accessibilityLabel = "Remember changes for future launches"
   autoSaveDefaultsButton.state = if result.autoSaveDefaults: bsOn else: bsOff
-  autoSaveDefaultsButton.target = newActionTarget(
-    autoSaveDefaultsChanged,
-    proc(sender: DynamicAgent) =
-      settings.autoSaveDefaultsDidChange(sender),
-  )
+  autoSaveDefaultsButton.target =
+    newActionTarget(autoSaveDefaultsChanged, settings, autoSaveDefaultsDidChange)
   autoSaveDefaultsButton.action = autoSaveDefaultsChanged
   autoSaveDefaultsButton.setHiddenFromLayout(saveDefaultsHandler.isNil)
 
@@ -1399,11 +1420,8 @@ proc initMerendaSettingsController(
       hintingPicker.identifier = SettingsTextHintingIdentifier
       hintingPicker.accessibilityLabel = "Font hinting"
       hintingPicker.selectedIndex = result.appliedTextRendering.hinting.ord
-      hintingPicker.target = newActionTarget(
-        hintingChanged,
-        proc(sender: DynamicAgent) =
-          settings.textHintingDidChange(sender),
-      )
+      hintingPicker.target =
+        newActionTarget(hintingChanged, settings, textHintingDidChange)
       hintingPicker.action = hintingChanged
       appearanceForm.addRow(newFormLabel("Font Hinting"), hintingPicker)
     appearanceForm.addRow(nil, textRenderingOptions)
@@ -1583,9 +1601,8 @@ proc newMerendaSettingsWindow*(
     themeHandler,
     initialDefaults,
   )
-  discard result.withProtocol(MerendaSettingsWindowDelegate)
   let
-    settings = result
+    settings = MerendaSettingsController(result)
     layout = newStackView(laVertical)
     tabs = newTabView()
     resetButton = newButton("Reset")
@@ -1595,18 +1612,11 @@ proc newMerendaSettingsWindow*(
     saveDefaults = actionSelector(sig"saveDefaults")
 
   resetButton.identifier = SettingsResetIdentifier
-  resetButton.target = newActionTarget(
-    reset,
-    proc(sender: DynamicAgent) =
-      settings.resetDidClick(sender),
-  )
+  resetButton.target = newActionTarget(reset, settings, resetDidClick)
   resetButton.action = reset
   saveDefaultsButton.identifier = SettingsSaveDefaultsIdentifier
-  saveDefaultsButton.target = newActionTarget(
-    saveDefaults,
-    proc(sender: DynamicAgent) =
-      settings.saveDefaultsDidClick(sender),
-  )
+  saveDefaultsButton.target =
+    newActionTarget(saveDefaults, settings, saveDefaultsDidClick)
   saveDefaultsButton.action = saveDefaults
   saveDefaultsButton.setHiddenFromLayout(saveDefaultsHandler.isNil)
 
@@ -1633,7 +1643,7 @@ proc newMerendaSettingsWindow*(
   )
   result.xWindow.styleMask = result.xWindow.styleMask + {wsmResizable}
   result.xWindow.automaticallyAdjustsContentMinSize = true
-  result.xWindow.delegate = result
+  result.observeProtocol(result.xWindow, MerendaSettingsWindowLifecycle)
 
 proc tabViewItems*(settings: MerendaSettingsController): seq[TabViewItem] =
   ## The settings pages, in presentation order, for a host tab view.

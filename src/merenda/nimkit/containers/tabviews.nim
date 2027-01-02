@@ -4,6 +4,7 @@ from figdraw import DirectionCorners, dcBottomLeft, dcBottomRight, dcTopLeft, dc
 
 import sigils/core
 
+import ../../foundation/backrefs
 import ../accessibility/accessibilityprotocols
 import ../drawing
 import ../core/events
@@ -22,7 +23,7 @@ type
     tpBottom
 
   TabBarView = ref object of View
-    xTabView: TabView
+    xTabView: BackRef[TabView]
 
   TabViewItemChangeKind = enum
     tvickMetrics
@@ -790,7 +791,9 @@ protocol TabBarDrawing of ViewDrawingProtocol:
     true
 
   method draw(tabBar: TabBarView, context: DrawContext) =
-    let tabView = tabBar.xTabView
+    let tabView = tabBar.xTabView.target
+    if tabView.isNil:
+      return
     for index in 0 ..< tabView.xItems.len:
       if index != tabView.xSelectedIndex:
         tabView.drawTab(context, index)
@@ -799,8 +802,8 @@ protocol TabBarDrawing of ViewDrawingProtocol:
 
 protocol TabBarEvents of ResponderEventProtocol:
   method mouseDown(tabBar: TabBarView, event: MouseEvent): bool =
-    let tabView = tabBar.xTabView
-    if event.button != mbPrimary:
+    let tabView = tabBar.xTabView.target
+    if tabView.isNil or event.button != mbPrimary:
       return false
     let index = tabView.tabIndexAtBarPoint(event.location)
     if index >= 0 and tabView.xItems[index].enabled():
@@ -812,8 +815,8 @@ protocol TabBarEvents of ResponderEventProtocol:
     false
 
   method mouseDragged(tabBar: TabBarView, event: MouseEvent): bool =
-    let tabView = tabBar.xTabView
-    if tabView.xPressedIndex < 0:
+    let tabView = tabBar.xTabView.target
+    if tabView.isNil or tabView.xPressedIndex < 0:
       return false
     if tabView.allowsTabDragging():
       let
@@ -835,7 +838,9 @@ protocol TabBarEvents of ResponderEventProtocol:
     true
 
   method mouseUp(tabBar: TabBarView, event: MouseEvent): bool =
-    let tabView = tabBar.xTabView
+    let tabView = tabBar.xTabView.target
+    if tabView.isNil:
+      return false
     let pressed = tabView.xPressedIndex
     let wasDragging = tabView.xDraggingTab
     tabView.xDraggingTab = false
@@ -980,7 +985,8 @@ proc canHandleTabKeyNavigation(tabView: TabView): bool =
   tabView.window().isNil or tabView.isFocused()
 
 proc newTabBarView(tabView: TabView): TabBarView =
-  result = TabBarView(xTabView: tabView)
+  result = TabBarView()
+  result.xTabView.target = tabView
   initViewFields(result)
   result.background = color(0.0, 0.0, 0.0, 0.0)
   discard result.withProtocol(TabBarDrawing)

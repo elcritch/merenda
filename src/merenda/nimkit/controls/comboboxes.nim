@@ -1631,6 +1631,12 @@ proc clearPopupState(comboBox: ComboBox, host: PopupHost = nil) =
   comboBox.xPopupViewport.reset()
   comboBox.needsDisplay = true
 
+protocol ComboBoxPopupBehavior of PopupHostBehavior:
+  method popupHostDismissed(
+      comboBox: ComboBox, host: PopupHost, reason: DismissReason
+  ) =
+    comboBox.dismissPopupFromSession(host, reason)
+
 proc openPopupHost(comboBox: ComboBox) =
   if not comboBox.popupOpen():
     return
@@ -1643,6 +1649,7 @@ proc openPopupHost(comboBox: ComboBox) =
   let
     size = comboBox.popupWindowSize()
     popupView = comboBox.popupList()
+  discard comboBox.withProtocol(ComboBoxPopupBehavior)
   let host = newPopupHost(
     owner,
     comboBox,
@@ -1652,8 +1659,7 @@ proc openPopupHost(comboBox: ComboBox) =
     presentation = comboBox.xPopupPresentation,
     restoreResponder = Responder(comboBox),
     transientOwner = Responder(comboBox),
-    onDismiss = proc(host: PopupHost, reason: DismissReason) =
-      comboBox.dismissPopupFromSession(host, reason),
+    behaviorDelegate = comboBox,
   )
   comboBox.xPopupHost = host
   if not host.presentPopup():

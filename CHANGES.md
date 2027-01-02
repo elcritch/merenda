@@ -1,7 +1,27 @@
 # Changes
 
-## Unreleased
+## 0.42.0
 
+- Avoid redrawing the same macOS Dock icon as each window opens.
+- Reuse search button icons so reopening search bars doesn't queue duplicate
+  images in idle windows.
+- Reduce memory use when redrawing terminals by combining adjacent cells with
+  the same background into one rectangle per span.
+- Stop retaining an empty resource manifest per redraw in the threaded renderer.
+- Keep Markdown disclosure buttons aligned with their headings during layout.
+- Require FigDraw 0.56.2 to release Metal drawables after window resizes,
+  clean up Cocoa surfaces on close and reduce render-target memory.
+- Release windows and their view trees after a native window close.
+- Break ownership cycles in window controllers, collections, tab bars, file
+  browsers, dialogs, color pickers, view inspectors and Tekton editor windows.
+- Let text storage and resource documents release their undo histories. Replaying
+  a snapshot after its owner has gone away consumes the entry without editing.
+- Release scheduled animations and hidden-window references when their windows
+  close.
+- Replace `setPopupDoneHandler` with `PopupWindowDelegateProtocol` and a weak
+  `popupDelegate` assignment.
+- Use weak delegates and protocol events for native window input, popup
+  behavior, settings controls, search bars, and calendar and time pickers.
 - On Linux and the BSDs, the main menu goes to the desktop's global menu (the
   KDE, Xfce and MATE appmenu panels, and Wayland panels with an AppMenu
   registrar). The menu is served as `com.canonical.dbusmenu`, so items and

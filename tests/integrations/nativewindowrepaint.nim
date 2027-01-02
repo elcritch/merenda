@@ -21,6 +21,9 @@ elif defined(windows):
   import siwin/platforms/winapi/winapi as nativeWinapi
 
   privateAccess winapiWindow.WindowWinapi
+elif defined(macosx) and not defined(ios):
+  from figdraw/figbackend import RendererBackendKind
+  from figdraw/figrender import backendKind
 
 proc pumpUntilClean(
     app: Application, windows: openArray[nimkitWindows.Window], minimumFrames = 1
@@ -132,6 +135,21 @@ suite "NimKit native window repaint":
     require app.pumpUntilClean([window, otherWindow])
     check window.nativeRenderCount() > before
     check otherWindow.nativeRenderCount() == otherBefore
+
+  when defined(macosx) and not defined(ios):
+    test "Metal windows render each resize before the native resize returns":
+      let renderer = window.rendererOrNil()
+      require not renderer.isNil
+      if renderer.backendKind() != RendererBackendKind.rbMetal:
+        skip()
+      else:
+        require nativeWindow.rendersResizeSynchronously()
+        for width in [280.0'f32, 320.0'f32, 240.0'f32]:
+          let frames = window.nativeRenderCount()
+          window.frame = rect(80, 80, width, 140)
+          check window.nativeRenderCount() > frames
+          require app.pumpUntilClean([window], minimumFrames = frames + 1)
+          check abs(window.frame().size.width - width) <= 1.0'f32
 
   when defined(linux) or defined(bsd) or defined(windows):
     test "unhandled native activity does not request a repaint":

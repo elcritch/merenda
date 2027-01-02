@@ -1,5 +1,6 @@
 import std/[options, os, strutils, unittest]
 
+import merenda/foundation/backrefs
 import merenda/nimkit
 import tekton/tekton
 
@@ -341,3 +342,21 @@ suite "Tekton resource editor":
     check Button(editor.previewInstance().view(buttonId)).title() == "Original"
     check document.undoManagerFor().isAtCleanState()
     check not document.isDocumentEdited()
+
+  test "the window owns its editor until close and retired actions do nothing":
+    let document = newResourceEditorDocument(editorBundle())
+    var weakEditor: BackRef[ResourceEditor]
+    var window: Window
+    var palette: Button
+    block:
+      let editor = newResourceEditor(document)
+      weakEditor.target = editor
+      palette = editor.paletteButton("button")
+      window = editor.newResourceEditorWindow()
+    let controller = newWindowController(window)
+    require not weakEditor.isNil
+    check controller.close()
+    check weakEditor.isNil
+    let revision = document.resources().revision()
+    check palette.sendAction()
+    check document.resources().revision() == revision

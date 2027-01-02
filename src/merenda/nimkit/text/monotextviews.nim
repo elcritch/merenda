@@ -122,7 +122,8 @@ type
   MonoTextRowDrawing = object
     firstColumn, stopColumn: int
     lastDraw: uint64
-    runs: seq[MonoTextRowRun]
+    backgrounds: seq[tuple[firstColumn, stopColumn: int, color: nimkitTypes.Color]]
+    decorations: seq[MonoTextRowRun]
     glyphs: seq[tuple[layout: GlyphArrangement, bold: bool]]
     resources: RenderResourceManifest
 
@@ -1676,8 +1677,16 @@ proc buildMonoTextRow(
     inc column
     while column < lastColumn and style.sameRunStyle(line.styleAt(column), textColor):
       inc column
-    if style.hasBackgroundColor or style.decorations != {}:
-      result.runs.add MonoTextRowRun(
+    # A terminal row often changes foreground every cell while its background
+    # stays solid. Keep the fill independent of glyph and decoration boundaries.
+    if style.hasBackgroundColor:
+      if result.backgrounds.len > 0 and result.backgrounds[^1].stopColumn == startColumn and
+          result.backgrounds[^1].color == style.backgroundColor:
+        result.backgrounds[^1].stopColumn = column
+      else:
+        result.backgrounds.add (startColumn, column, style.backgroundColor)
+    if style.decorations != {}:
+      result.decorations.add MonoTextRowRun(
         firstColumn: startColumn, stopColumn: column, style: style
       )
     if mttHidden notin style.traits:
@@ -1720,17 +1729,16 @@ proc drawMonoTextRow(
     textColor: nimkitTypes.Color,
 ) =
   let y = textInsets.top + row.float32 * metrics.lineHeight
-  for run in drawing.runs:
-    if run.style.hasBackgroundColor:
-      discard context.addRectangle(
-        rect(
-          textInsets.left + run.firstColumn.float32 * metrics.cellWidth,
-          y,
-          (run.stopColumn - run.firstColumn).float32 * metrics.cellWidth,
-          metrics.lineHeight,
-        ),
-        fill(run.style.backgroundColor.rgba),
-      )
+  for run in drawing.backgrounds:
+    discard context.addRectangle(
+      rect(
+        textInsets.left + run.firstColumn.float32 * metrics.cellWidth,
+        y,
+        (run.stopColumn - run.firstColumn).float32 * metrics.cellWidth,
+        metrics.lineHeight,
+      ),
+      fill(run.color.rgba),
+    )
   let rowRect = rect(
     textInsets.left + drawing.firstColumn.float32 * metrics.cellWidth,
     y,
@@ -1743,9 +1751,8 @@ proc drawMonoTextRow(
       var boldRect = rowRect
       boldRect.x += min(metrics.cellWidth * 0.06'f32, 0.75'f32)
       discard context.addText(boldRect, batch.layout)
-  for run in drawing.runs:
-    if run.style.decorations != {}:
-      context.drawRunDecoration(run, row, metrics, textInsets, textColor)
+  for run in drawing.decorations:
+    context.drawRunDecoration(run, row, metrics, textInsets, textColor)
 
 proc drawMonoTextSurface(
     view: MonoTextView, context: DrawContext, style: MonoTextStyle

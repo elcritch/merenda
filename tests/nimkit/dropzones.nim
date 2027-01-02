@@ -7,14 +7,16 @@ import merenda/nimkit
 
 var pasteboardCount = 0
 
-proc fileDrag(paths: openArray[string]): DraggingSession =
+proc fileDrag(
+    paths: openArray[string], operations = {dgoCopy, dgoMove}
+): DraggingSession =
   ## A drag of files on its own pasteboard, as a file manager would start.
   inc pasteboardCount
   var items: seq[DraggingItem]
   for path in paths:
     items.add initDraggingItem(PasteboardTypeFile, initPasteboardFileItem(path))
   beginDraggingSession(
-    nil, items, {dgoCopy, dgoMove}, "nimkit.test.dropzone." & $pasteboardCount
+    nil, items, operations, "nimkit.test.dropzone." & $pasteboardCount
   )
 
 suite "NimKit drop zones":
@@ -93,3 +95,21 @@ suite "NimKit drop zones":
     check window.mouseDownAt(initPoint(100, 80))
     check window.mouseUpAt(initPoint(100, 80))
     check clicks == 1
+
+  test "a drop zone cannot move or delete the source files":
+    let zone = newDropZone("Drop files")
+    for operation in [dgoMove, dgoDelete]:
+      let session = fileDrag(["/papers/a.pdf"], {operation})
+      check session.updateDraggingSession(initPoint(10, 10), zone) == NoDragOperations
+      check not zone.targeted
+      check not session.performDraggingOperation(zone)
+    check zone.droppedFiles().len == 0
+
+  test "disabling a zone mid-drag clears its highlight on rejection":
+    let zone = newDropZone("Drop files")
+    let session = fileDrag(["/papers/a.pdf"])
+    require session.updateDraggingSession(initPoint(10, 10), zone) == {dgoCopy}
+    zone.enabled = false
+    check not session.performDraggingOperation(zone)
+    check not zone.targeted
+    check zone.droppedFiles().len == 0

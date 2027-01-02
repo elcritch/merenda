@@ -194,6 +194,18 @@ proc replaceMatch*(search: TextSearchController, all = false): int =
   except CatchableError as error:
     search.bar.errorMessage = "Replacement error: " & error.msg
 
+proc refreshFromSearchBar(search: TextSearchController, query: string) {.slot.} =
+  search.refreshSearch(reset = true)
+
+proc navigateFromSearchBar(search: TextSearchController, backwards: bool) {.slot.} =
+  search.findNext(backwards = backwards)
+
+proc dismissFromSearchBar(search: TextSearchController) {.slot.} =
+  search.dismissSearch()
+
+proc replaceFromSearchBar(search: TextSearchController, all: bool) {.slot.} =
+  discard search.replaceMatch(all = all)
+
 proc initTextSearchController(
     host: View,
     subject: string,
@@ -203,39 +215,15 @@ proc initTextSearchController(
   result =
     TextSearchController(adapter: adapter, caseSensitive: caseSensitive, selected: -1)
   result.host.target = host
-  let search = result.unsafeWeakRef()
-  result.bar = newSearchBar(
-    subject,
-    proc(query: string) =
-      if not search.isNil:
-        search[].refreshSearch(reset = true)
-    ,
-    proc() =
-      if not search.isNil:
-        search[].findNext(backwards = true)
-    ,
-    proc() =
-      if not search.isNil:
-        search[].findNext()
-    ,
-    proc() =
-      if not search.isNil:
-        search[].dismissSearch()
-    ,
-  )
+  result.bar = newSearchBar(subject)
+  result.bar.connect(searchQueryChanged, result, refreshFromSearchBar)
+  result.bar.connect(searchNavigate, result, navigateFromSearchBar)
+  result.bar.connect(searchDismissRequested, result, dismissFromSearchBar)
   result.bar.enableExpressions()
   result.bar.backwardsSearch = backwardsSearch
   if not adapter.replace.isNil:
-    result.bar.enableReplacement(
-      proc() =
-        if not search.isNil:
-          discard search[].replaceMatch()
-      ,
-      proc() =
-        if not search.isNil:
-          discard search[].replaceMatch(all = true)
-      ,
-    )
+    result.bar.enableReplacement()
+    result.bar.connect(searchReplaceRequested, result, replaceFromSearchBar)
   host.addSubview(result.bar)
   let
     bar = result.bar
@@ -299,6 +287,10 @@ proc close*(search: TextSearchController) =
   search.clearSearchMatch()
   deactivate(search.floatingConstraints)
   search.floatingConstraints.setLen(0)
+  search.bar.disconnect(searchQueryChanged, search, refreshFromSearchBar)
+  search.bar.disconnect(searchNavigate, search, navigateFromSearchBar)
+  search.bar.disconnect(searchDismissRequested, search, dismissFromSearchBar)
+  search.bar.disconnect(searchReplaceRequested, search, replaceFromSearchBar)
   search.bar.close()
   search.adapter = TextSearchAdapter()
   search.host.clear()
@@ -333,22 +325,28 @@ proc textViewSearchAdapter*(
   ## supplied by an editing adapter so it can preserve its own undo contract.
   if textView.isNil:
     raise newException(ValueError, "Text search requires a text view")
-  let view = textView.unsafeWeakRef()
-  let scroller = scroll.unsafeWeakRef()
+  var viewRef: BackRef[TextView]
+  var scrollRef: BackRef[ScrollView]
+  viewRef.target = textView
+  scrollRef.target = scroll
   TextSearchAdapter(
     sources: proc(): seq[string] =
+      let view = viewRef.target
       if not view.isNil:
-        result = @[view[].stringValue()]
+        result = @[view.stringValue()]
     ,
     reveal: proc(match: TextSearchLocation) =
+      let view = viewRef.target
       if not view.isNil:
+        let scroller = scrollRef.target
         if scroller.isNil:
-          view[].selectedRange = match.range
+          view.selectedRange = match.range
         else:
-          discard revealTextMatch(view[], scroller[], match.range)
+          discard revealTextMatch(view, scroller, match.range)
     ,
     clear: proc() =
+      let view = viewRef.target
       if not view.isNil:
-        view[].selectedRange = initTextRange(0, 0)
+        view.selectedRange = initTextRange(0, 0)
     ,
   )

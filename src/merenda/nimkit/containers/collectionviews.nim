@@ -22,7 +22,7 @@ import ../drawing
 import ../core/events
 import ../core/objectvalues
 import ../core/selectors
-import ../../foundation/sourcedispatch
+import ../../foundation/[backrefs, sourcedispatch]
 import ../core/types
 import ../../foundation/undomanagers
 import ../themes
@@ -109,7 +109,7 @@ type
     xUsesAutomaticItemHeights: bool
 
   CollectionItemView* = ref object of View
-    xCollectionView: CollectionView
+    xCollectionView: BackRef[CollectionView]
     xReuseIdentifier: string
     xItemIdentifier: string
     xItemIndex: int
@@ -118,13 +118,13 @@ type
     xItemStates: set[WidgetState]
 
   CollectionSupplementaryView* = ref object of View
-    xCollectionView: CollectionView
+    xCollectionView: BackRef[CollectionView]
     xKind: CollectionSupplementaryKind
     xReuseIdentifier: string
     xElementIdentifier: string
 
   CollectionContentView = ref object of View
-    xCollectionView: CollectionView
+    xCollectionView: BackRef[CollectionView]
 
   CollectionView* = ref object of Control
     xDataSource: DynamicAgent
@@ -444,7 +444,7 @@ func initCollectionMoveUpdate*(
   )
 
 proc collectionView*(contentView: CollectionContentView): CollectionView =
-  contentView.xCollectionView
+  contentView.xCollectionView.target
 
 proc scrollView*(collectionView: CollectionView): ScrollView =
   collectionView.xScrollView
@@ -1083,7 +1083,7 @@ proc reuseIdentifier*(itemView: CollectionItemView): string =
   itemView.xReuseIdentifier
 
 proc collectionView*(itemView: CollectionItemView): CollectionView =
-  itemView.xCollectionView
+  itemView.xCollectionView.target
 
 proc itemIdentifier*(itemView: CollectionItemView): string =
   itemView.xItemIdentifier
@@ -1136,7 +1136,7 @@ proc elementIdentifier*(view: CollectionSupplementaryView): string =
   view.xElementIdentifier
 
 proc collectionView*(view: CollectionSupplementaryView): CollectionView =
-  view.xCollectionView
+  view.xCollectionView.target
 
 proc initCollectionBaseChild(view: View, clipsToBounds: bool) =
   initViewFields(view, rect(0.0, 0.0, 0.0, 0.0))
@@ -1148,7 +1148,7 @@ proc initCollectionBaseChild(view: View, clipsToBounds: bool) =
 proc initCollectionContentView(collectionView: CollectionView): CollectionContentView =
   result = CollectionContentView()
   initCollectionBaseChild(result, false)
-  result.xCollectionView = collectionView
+  result.xCollectionView.target = collectionView
   result.installDefaultCollectionContentProtocols()
 
 proc initCollectionScrollView(collectionView: CollectionView): ScrollView =
@@ -1193,7 +1193,7 @@ proc applyCollectionItemStateToView(
   applyCollectionItemAccessibility(collectionView, state, view)
   if view of CollectionItemView:
     let itemView = CollectionItemView(view)
-    itemView.xCollectionView = collectionView
+    itemView.xCollectionView.target = collectionView
     itemView.xItemIndex = state.index
     itemView.xItemIdentifier = state.identifier
     itemView.xObjectValue = state.objectValue
@@ -1381,7 +1381,7 @@ proc applyCollectionSupplementaryMetadata(
     view.accessibilityRole = arGroup
   if view of CollectionSupplementaryView:
     let supplementary = CollectionSupplementaryView(view)
-    supplementary.xCollectionView = collectionView
+    supplementary.xCollectionView.target = collectionView
     supplementary.xKind = kind
     supplementary.xReuseIdentifier = reuseIdentifier
     supplementary.xElementIdentifier = identifier
@@ -1480,6 +1480,8 @@ proc configureCollectionItemSlot(
 
 proc syncVisibleItemViews(contentView: CollectionContentView) =
   let collectionView = contentView.collectionView()
+  if collectionView.isNil:
+    return
   let visible = collectionView.materializationItemIndexes()
   var visibleLookup = initTable[int, bool]()
   for index in visible:

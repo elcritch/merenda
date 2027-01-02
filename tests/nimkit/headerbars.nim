@@ -2,6 +2,7 @@ import std/unittest
 
 import sigils/selectors
 
+import merenda/foundation/backrefs
 import merenda/nimkit
 
 type FixedItem = ref object of View
@@ -113,3 +114,17 @@ suite "NimKit header bars":
     check window.isZoomed()
     check window.mouseDownAt(empty, clickCount = 2)
     check not window.isZoomed()
+
+  test "moving and removing a header item releases the old slot":
+    let bar = newHeaderBar(decorationLayout = ":")
+    var weakItem: BackRef[View]
+    block:
+      let item = newView()
+      weakItem.target = item
+      bar.addStartView(item)
+      bar.addEndView(item)
+      check bar.startViews().len == 0
+      check bar.endViews() == @[item]
+      item.removeFromSuperview()
+    check bar.endViews().len == 0
+    check weakItem.isNil

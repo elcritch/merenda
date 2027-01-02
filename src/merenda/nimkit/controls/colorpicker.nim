@@ -34,7 +34,7 @@ type
 
   ColorPicker* = ref object of TabView
     xSource: ColorWell
-    xPaletteButtons: seq[Button]
+    xPalette: ColorPaletteView
     xWheelView: ColorWheelView
     xValuesView: ColorValuesView
     xOkayButton: Button
@@ -48,7 +48,6 @@ type
     xPopupPresentation: PopupPresentation
 
   ColorPaletteView = ref object of View
-    xPicker: ColorPicker
 
   ColorPaletteButton = ref object of Button
     xSource: ColorWell
@@ -349,18 +348,16 @@ proc newColorPaletteButton(
   result.toolTip = well.xChoices[index].title
   discard result.withProtocol(ColorPaletteButtonDrawing)
   let action = actionSelector("colorPickerPalette" & $index)
-  result.target = newActionTarget(
-    action,
-    proc(sender: DynamicAgent) =
-      discard sender
-      discard well.activateColorAtIndex(index),
-  )
+  result.target = newActionTarget(action, well, index) do(
+    well: ColorWell, index: int, sender: DynamicAgent
+  ):
+    discard well.activateColorAtIndex(index)
   result.action = action
 
 protocol ColorPaletteLayout of ViewLayoutProtocol:
   method layoutSubviews(palette: ColorPaletteView) =
     let
-      count = palette.xPicker.xPaletteButtons.len
+      count = palette.subviews.len
       columns = min(max(count, 1), ColorPaletteColumns)
       rows = max((count + columns - 1) div columns, 1)
       totalWidth =
@@ -374,7 +371,7 @@ protocol ColorPaletteLayout of ViewLayoutProtocol:
       startY =
         palette.bounds().origin.y +
         max((palette.bounds().size.height - totalHeight) * 0.5'f32, 0.0'f32)
-    for index, button in palette.xPicker.xPaletteButtons:
+    for index, button in palette.subviews:
       let
         column = index mod columns
         row = index div columns
@@ -386,7 +383,7 @@ protocol ColorPaletteLayout of ViewLayoutProtocol:
       )
 
 proc newColorPaletteView(picker: ColorPicker): ColorPaletteView =
-  result = ColorPaletteView(xPicker: picker)
+  result = ColorPaletteView()
   initViewFields(result)
   result.backgroundColor = color(0.0, 0.0, 0.0, 0.0)
   result.accessibilityRole = arGroup
@@ -394,7 +391,6 @@ proc newColorPaletteView(picker: ColorPicker): ColorPaletteView =
   discard result.withProtocol(ColorPaletteLayout)
   for index in 0 ..< picker.xSource.xChoices.len:
     let button = picker.xSource.newColorPaletteButton(index)
-    picker.xPaletteButtons.add button
     result.addSubview(button)
 
 func colorAtHsv(hue, saturation, value, alpha: float32): Color =
@@ -470,7 +466,7 @@ proc synchronizeFromSource(wheel: ColorWheelView) =
 proc synchronizePicker(well: ColorWell) =
   if well.xPicker.isNil:
     return
-  well.xPicker.xPaletteButtons.sendEachTo(`needsDisplay=`(true))
+  well.xPicker.xPalette.subviews.sendEachTo(`needsDisplay=`(true))
   well.xPicker.xWheelView.synchronizeFromSource()
   well.xPicker.xValuesView.synchronizeFromSource()
 
@@ -740,22 +736,17 @@ proc newColorValuesView(well: ColorWell): ColorValuesView =
   result.xCssField.textFieldCell().sendsActionOnEndEditing = true
   result.xStatusLabel = newStatusLabel(CssColorHelp)
   let
-    values = result
     cssAction = actionSelector(sig"colorPickerCssChanged")
     sliderAction = actionSelector(sig"colorPickerRgbaChanged")
-  result.xCssField.target = newActionTarget(
-    cssAction,
-    proc(sender: DynamicAgent) =
-      discard sender
-      discard values.applyCssColor(),
-  )
+  result.xCssField.target = newActionTarget(cssAction, result) do(
+    values: ColorValuesView, sender: DynamicAgent
+  ):
+    discard values.applyCssColor()
   result.xCssField.action = cssAction
-  let sliderTarget = newActionTarget(
-    sliderAction,
-    proc(sender: DynamicAgent) =
-      discard sender
-      values.applySliderColor(),
-  )
+  let sliderTarget = newActionTarget(sliderAction, result) do(
+    values: ColorValuesView, sender: DynamicAgent
+  ):
+    values.applySliderColor()
   result.addSubview(result.xCssLabel)
   result.addSubview(result.xCssField)
   result.addSubview(result.xStatusLabel)
@@ -791,12 +782,10 @@ proc newColorPickerOkayButton(picker: ColorPicker): Button =
       ColorPickerOkayHeight,
     ),
   )
-  result.target = newActionTarget(
-    action,
-    proc(sender: DynamicAgent) =
-      discard sender
-      picker.xSource.closePopup(),
-  )
+  result.target = newActionTarget(action, picker) do(
+    picker: ColorPicker, sender: DynamicAgent
+  ):
+    picker.xSource.closePopup()
   result.action = action
 
 proc initColorPickerFields*(picker: ColorPicker, source: ColorWell, frame = AutoRect) =
@@ -806,6 +795,7 @@ proc initColorPickerFields*(picker: ColorPicker, source: ColorWell, frame = Auto
     palette = newColorPaletteView(picker)
     wheel = newColorWheelView(source)
     values = newColorValuesView(source)
+  picker.xPalette = palette
   picker.xWheelView = wheel
   picker.xValuesView = values
   picker.accessibilityLabel = "Color picker"
@@ -841,6 +831,10 @@ proc dismissPopup(well: ColorWell, host: PopupHost, reason: DismissReason) =
   discard reason
   well.clearPopupState(host)
 
+protocol ColorWellPopupBehavior of PopupHostBehavior:
+  method popupHostDismissed(well: ColorWell, host: PopupHost, reason: DismissReason) =
+    well.dismissPopup(host, reason)
+
 proc openPopup*(well: ColorWell) =
   if well.xPopupOpen or not well.isEnabled():
     return
@@ -851,6 +845,7 @@ proc openPopup*(well: ColorWell) =
     size = initSize(ColorPickerWidth, ColorPickerHeight)
     picker = newColorPicker(well, rect(0.0, 0.0, size.width, size.height))
   well.xPicker = picker
+  discard well.withProtocol(ColorWellPopupBehavior)
   let host = newPopupHost(
     owner,
     well,
@@ -859,8 +854,7 @@ proc openPopup*(well: ColorWell) =
     title = "Color Picker",
     presentation = well.xPopupPresentation,
     restoreResponder = Responder(well),
-    onDismiss = proc(host: PopupHost, reason: DismissReason) =
-      well.dismissPopup(host, reason),
+    behaviorDelegate = well,
   )
   well.xPopupHost = host
   if not host.presentPopup():
@@ -1053,12 +1047,10 @@ proc newColorChoiceMenuItem(well: PopupColorWell, index: int): MenuItem =
   result = newMenuItem(well.xChoices[index].title, action)
   result.identifier = "color." & $index
   result.validates = false
-  result.target = newActionTarget(
-    action,
-    proc(sender: DynamicAgent) =
-      discard sender
-      discard well.activateColorAtIndex(index),
-  )
+  result.target = newActionTarget(action, well, index) do(
+    well: PopupColorWell, index: int, sender: DynamicAgent
+  ):
+    discard well.activateColorAtIndex(index)
 
 proc rebuildMenu(well: PopupColorWell) =
   let menu = newMenu("Colors")

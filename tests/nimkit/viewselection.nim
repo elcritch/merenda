@@ -151,3 +151,25 @@ suite "nimkit view selection":
     check inspector.selectsViewsOnMouseDown
     check window.mouseDownAt(initPoint(25, 25), timestamp = 30.0)
     check inspector.selectedView == child
+
+  test "only the last selection handle removes the mouse hooks":
+    let window = newWindow("Scoped selection", frame = rect(0, 0, 120, 100))
+    let root = newSelectionSpyView("root", rect(0, 0, 120, 100), true)
+    window.setContentView(root)
+    var calls = 0
+    block:
+      var copy: ViewSelection
+      block:
+        let original = installViewSelection(
+          root,
+          proc(view: View, event: MouseEvent) =
+            inc calls
+          ,
+        )
+        copy = original
+        check original.installed
+      check copy.installed
+      check window.mouseDownAt(initPoint(10, 10), timestamp = 10.0)
+      check calls == 1
+    check window.mouseDownAt(initPoint(10, 10), timestamp = 11.0)
+    check calls == 1

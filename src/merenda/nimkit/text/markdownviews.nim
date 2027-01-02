@@ -716,6 +716,8 @@ proc newMarkdownHeadingDisclosureButton(
   result.initButtonFields(
     "", rect(0, 0, MarkdownHeadingDisclosureSize, MarkdownHeadingDisclosureSize)
   )
+  # The first line's geometry owns placement, including after a reflow.
+  result.autoresizingMaskConstraints = false
   discard result.withProtocol(MarkdownHeadingDisclosureDrawing)
   discard result.withProtocol(MarkdownHeadingDisclosureAccessibility)
   let weakButton = result.unsafeWeakRef()

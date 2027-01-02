@@ -63,19 +63,22 @@ proc metrics(bar: HeaderBar): HeaderMetrics =
       appearance.resolveLength(context, StyleIndicatorSize, DefaultWindowButtonSize),
   )
 
-proc ownedViews(bar: HeaderBar, views: seq[View]): seq[View] =
-  ## The views still in the bar; a view removed from it drops out here.
-  for view in views:
-    if view.superview() == bar:
-      result.add view
+protocol HeaderBarLifecycleSlots of ViewLifecycleProtocol:
+  proc removeHeaderItem(bar: HeaderBar, child: View) {.slotFor: willRemoveSubview.} =
+    let start = bar.xStartViews.find(child)
+    if start >= 0:
+      bar.xStartViews.delete(start)
+    let finish = bar.xEndViews.find(child)
+    if finish >= 0:
+      bar.xEndViews.delete(finish)
 
 proc startItems(bar: HeaderBar): seq[View] =
   for button in bar.xStartButtons:
     result.add button
-  result.add bar.ownedViews(bar.xStartViews)
+  result.add bar.xStartViews
 
 proc endItems(bar: HeaderBar): seq[View] =
-  result = bar.ownedViews(bar.xEndViews)
+  result = bar.xEndViews
   for button in bar.xEndButtons:
     result.add button
 
@@ -263,28 +266,26 @@ proc windowButtons*(bar: HeaderBar): seq[Button] =
   bar.xStartButtons & bar.xEndButtons
 
 proc startViews*(bar: HeaderBar): seq[View] =
-  bar.ownedViews(bar.xStartViews)
+  bar.xStartViews
 
 proc endViews*(bar: HeaderBar): seq[View] =
-  bar.ownedViews(bar.xEndViews)
+  bar.xEndViews
 
 proc addStartView*(bar: HeaderBar, view: View) =
   ## Adds `view` at the bar's start, after the window buttons there and the
   ## views added before it. Its size is its fitting size, or its frame's size
   ## for a view without one, such as a pop-up button.
   view.autoresizingMaskConstraints = false
-  bar.xStartViews = bar.ownedViews(bar.xStartViews)
-  bar.xStartViews.add view
   bar.addSubview(view)
+  bar.xStartViews.add view
   bar.needsLayout = true
 
 proc addEndView*(bar: HeaderBar, view: View) =
   ## Adds `view` at the bar's end, before the window buttons there and to the
   ## left of the views added before it.
   view.autoresizingMaskConstraints = false
-  bar.xEndViews = bar.ownedViews(bar.xEndViews)
-  bar.xEndViews.insert(view, 0)
   bar.addSubview(view)
+  bar.xEndViews.insert(view, 0)
   bar.needsLayout = true
 
 proc moveOwnWindow(bar: HeaderBar): bool =
@@ -376,6 +377,8 @@ proc initHeaderBarFields*(
     label.autoresizingMaskConstraints = false
     label.alignment = taCenter
     bar.addSubview(label)
+  discard bar.withProtocol(HeaderBarLifecycleSlots)
+  bar.observeProtocol(bar, HeaderBarLifecycleSlots)
   discard bar.withProtocol(DefaultHeaderBarEvents)
   discard bar.withProtocol(DefaultHeaderBarLayout)
   discard bar.withProtocol(DefaultHeaderBarDrawing)

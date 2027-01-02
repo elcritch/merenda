@@ -861,6 +861,7 @@ suite "NimKit render fragments":
     check document.overlayDrawCount == 1
     check update.capturedRenderSlotCount() == 1
     retainedScenes.apply(replica, update)
+    check replica.retiredResourceCount() == 0
     let retained = scene.materialize().canonicalNodes()
     check replica.materialize().canonicalNodes() == retained
     root.invalidateRenderCache()

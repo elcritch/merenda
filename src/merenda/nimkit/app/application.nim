@@ -21,6 +21,8 @@ import ./notifications
 import ../controls/menus
 import ../controls/fontpickers
 import ../controls/nativemenus as nativeMenus
+when (defined(linux) or defined(bsd)) and not defined(android):
+  import ../controls/globalmenu
 import ../drawing/images
 import ../drawing/textrendering
 import ../responder/keybindings
@@ -69,6 +71,7 @@ type
     msmWindowModal
 
   ModalSession* = ref object
+    panelOwner: Responder
     window*: Window
     parentWindow*: Window
     previousKeyWindow*: Window
@@ -633,6 +636,8 @@ proc noteWindowOrderedOut(app: Application, window: Window) =
 proc noteWindowClosed(app: Application, window: Window) =
   if window.isNil:
     return
+  if not app.xMerendaSettingsWindow.isNil and app.xMerendaSettingsWindow.window == window:
+    app.xMerendaSettingsWindow = nil
   # Closing via native chrome or a dialog button must unblock the application,
   # including sessions below the currently active modal window.
   for index in countdown(app.xModalSessions.high, 0):
@@ -699,8 +704,10 @@ proc exportsNativeMainMenu(app: Application): bool =
   when defined(macosx) and not defined(ios):
     result = true
   elif (defined(linux) or defined(bsd)) and not defined(android):
+    if app.xMainMenu.isNil or not globalMenuEnabled():
+      return false
     for window in app.xWindows:
-      if not window.isNil and window.nativeReady:
+      if not window.isNil and not window.isClosed and window.nativeReady:
         return true
 
 proc syncMenuBarPresenters(view: View, menu: Menu, presentedNatively: bool) =
@@ -717,7 +724,6 @@ proc syncMenuBarPresenters(app: Application) =
       window.contentView().syncMenuBarPresenters(app.xMainMenu, presentedNatively)
 
 proc syncMainMenuPresentation(app: Application) =
-  app.xMainMenu.presentedNatively = app.usesNativeMainMenu()
   if app.exportsNativeMainMenu():
     when (defined(linux) or defined(bsd)) and not defined(android):
       nimkitBackend.prepareAnyThreadWake()
@@ -732,10 +738,12 @@ proc syncMainMenuPresentation(app: Application) =
         if not app.isNil:
           result = app.keyEquivalentDispatchStart()
     )
-    app.xWindowsMenu.installNativeWindowsMenu()
-    app.xServicesMenu.installNativeServicesMenu()
+    when defined(macosx) and not defined(ios):
+      app.xWindowsMenu.installNativeWindowsMenu()
+      app.xServicesMenu.installNativeServicesMenu()
   else:
     Menu(nil).installNativeMainMenu()
+  app.xMainMenu.presentedNatively = app.usesNativeMainMenu()
   app.syncMenuBarPresenters()
 
 proc `mainMenuPresentation=`*(app: Application, presentation: MainMenuPresentation) =
@@ -1089,6 +1097,31 @@ proc showWindow*(
   app.activateWindow(window)
   window
 
+protocol ApplicationSettingsObserver of MerendaSettingsEvents:
+  proc settingsAppearanceChanged(app: Application, value: Appearance) {.slot.} =
+    app.setAppearance(value)
+
+  proc settingsInvertScrollingChanged(app: Application, value: bool) {.slot.} =
+    app.invertScrolling = value
+
+  proc settingsUiScaleChanged(app: Application, value: float32) {.slot.} =
+    app.uiScale = value
+
+  proc settingsTextRenderingChanged(
+      app: Application, value: TextRenderingSettings
+  ) {.slot.} =
+    app.textRendering = value
+
+  proc settingsThemeChanged(app: Application, value: string) {.slot.} =
+    app.merendaSettingsThemeIdentifier = value
+
+  proc settingsAutoSaveChanged(app: Application, value: bool) {.slot.} =
+    app.merendaSettingsAutoSaveDefaults = value
+
+  proc settingsDefaultsSaved(app: Application, values: MerendaSettings) {.slot.} =
+    app.xMerendaSettingsDefaults = values
+    app.xHasMerendaSettingsDefaults = true
+
 proc showMerendaSettings*(app: Application) =
   ## Opens Merenda's built-in appearance, typography, and behavior settings panel.
   if app.xMerendaSettingsWindow.isNil or app.xMerendaSettingsWindow.window.isClosed:
@@ -1098,41 +1131,22 @@ proc showMerendaSettings*(app: Application) =
         supplementalFonts = app.xSupplementalFontCatalogProvider()
       except CatchableError:
         discard
-    var panelSaveHandler: SettingsSaveHandler
-    let configuredSaveHandler = app.xMerendaSettingsSaveHandler
-    if not configuredSaveHandler.isNil:
-      panelSaveHandler = proc(values: MerendaSettings): bool =
-        result = configuredSaveHandler(values)
-        if result:
-          app.xMerendaSettingsDefaults = values
-          app.xHasMerendaSettingsDefaults = true
     app.xMerendaSettingsWindow = newMerendaSettingsWindow(
-      proc(appearance: Appearance) =
-        app.setAppearance(appearance),
       initialAppearance = app.effectiveAppearance(),
       supplementalFonts = supplementalFonts,
       invertScrolling = app.invertScrolling(),
-      invertScrollingHandler = proc(inverted: bool) =
-        app.invertScrolling = inverted,
       initialUiScale = app.uiScale(),
-      uiScaleHandler = proc(scale: float32) =
-        app.uiScale = scale,
       initialTextRendering = app.textRendering(),
-      textRenderingHandler = proc(settings: TextRenderingSettings) =
-        app.textRendering = settings,
       initialTheme = app.merendaSettingsThemeIdentifier(),
-      saveDefaultsHandler = panelSaveHandler,
+      saveDefaultsHandler = app.xMerendaSettingsSaveHandler,
       autoSaveDefaults = app.merendaSettingsAutoSaveDefaults(),
-      autoSaveDefaultsHandler = proc(enabled: bool) =
-        app.merendaSettingsAutoSaveDefaults = enabled,
-      themeHandler = proc(theme: string) =
-        app.merendaSettingsThemeIdentifier = theme,
       initialDefaults =
         if app.xHasMerendaSettingsDefaults:
           app.xMerendaSettingsDefaults
         else:
           MerendaSettings(),
     )
+    app.observeProtocol(app.xMerendaSettingsWindow, ApplicationSettingsObserver)
     if not app.xHasMerendaSettingsDefaults:
       app.xMerendaSettingsDefaults = app.xMerendaSettingsWindow.currentSettings()
       app.xHasMerendaSettingsDefaults = true
@@ -1270,6 +1284,7 @@ proc beginModalSession*(
     raise newException(ValueError, "UIKit does not support a nested modal event loop")
   else:
     result = ModalSession(
+      panelOwner: window.panelOwner(),
       window: window,
       parentWindow: parentWindow,
       previousKeyWindow: app.xKeyWindow,
@@ -1318,6 +1333,7 @@ proc endModalSession*(app: Application, session: ModalSession) =
   if session.state == mssRunning:
     session.state = mssAborted
   app.xModalSessions.delete(idx)
+  session.panelOwner = nil
   if session.mode == msmWindowModal and not session.parentWindow.isNil:
     session.parentWindow.endSheet(session.window)
   elif not session.window.isNil:
@@ -1366,31 +1382,30 @@ proc runModalForWindow*(
 proc runModalSheet*(app: Application, parentWindow: Window, sheet: Window): int =
   app.runModalForWindow(sheet, msmWindowModal, parentWindow)
 
+proc modalResponseHandler(app: Application): proc(response: int) {.closure.} =
+  var receiver: BackRef[Application]
+  receiver.target = app
+  result = proc(response: int) =
+    let current = receiver.target
+    if not current.isNil:
+      current.stopModal(response)
+
 proc runModal*(app: Application, alert: Alert): int =
   if alert.isNil:
     return 0
-  alert.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  alert.prepareForModal(app.modalResponseHandler())
   app.runModalForWindow(alert.window)
 
 proc runModal*(app: Application, panel: OpenPanel): int =
   if panel.isNil:
     return 0
-  panel.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  panel.prepareForModal(app.modalResponseHandler())
   app.runModalForWindow(panel.window)
 
 proc runModal*(app: Application, panel: SavePanel): int =
   if panel.isNil:
     return 0
-  panel.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  panel.prepareForModal(app.modalResponseHandler())
   app.runModalForWindow(panel.window)
 
 proc beginModalSheet*(
@@ -1398,10 +1413,7 @@ proc beginModalSheet*(
 ): ModalSession =
   if alert.isNil:
     return nil
-  alert.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  alert.prepareForModal(app.modalResponseHandler())
   app.beginModalSheet(parentWindow, alert.window)
 
 proc beginModalSheet*(
@@ -1409,10 +1421,7 @@ proc beginModalSheet*(
 ): ModalSession =
   if panel.isNil:
     return nil
-  panel.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  panel.prepareForModal(app.modalResponseHandler())
   app.beginModalSheet(parentWindow, panel.window)
 
 proc beginModalSheet*(
@@ -1420,10 +1429,7 @@ proc beginModalSheet*(
 ): ModalSession =
   if panel.isNil:
     return nil
-  panel.prepareForModal(
-    proc(response: int) =
-      app.stopModal(response)
-  )
+  panel.prepareForModal(app.modalResponseHandler())
   app.beginModalSheet(parentWindow, panel.window)
 
 proc runModal*(alert: Alert, app = sharedApplication()): int =
@@ -1507,6 +1513,7 @@ proc runApplicationFrame(app: Application): int =
         window.clearNextResponder()
       if not window.isNil:
         discard app.xOrderedWindows.removeWindow(window)
+        discard app.xHiddenWindows.removeWindow(window)
         app.restoreFocusAfterWindowClosed(window)
       app.xWindows.delete(idx)
       removedWindow = true
@@ -1524,6 +1531,10 @@ proc runApplicationFrame(app: Application): int =
   app.xRenderThreads.reapFinishedThreads()
   if removedWindow:
     app.updateWindowsMenu()
+    when (defined(linux) or defined(bsd)) and not defined(android):
+      if not hostWindowCreated and globalMenuRunning() and
+          not app.exportsNativeMainMenu():
+        app.syncMainMenuPresentation()
   if hostWindowCreated:
     app.syncMainMenuPresentation()
 
@@ -1684,6 +1695,10 @@ proc run*(app: Application) =
           window.useRenderThreads(app.xRenderThreads)
 
     app.xRunning = true
+    when (defined(linux) or defined(bsd)) and not defined(android):
+      # A previous run may have stopped with a native window still open.
+      if app.exportsNativeMainMenu():
+        app.syncMainMenuPresentation()
     when defined(ios):
       app.runUIKitScene()
     else:
@@ -1707,6 +1722,11 @@ proc run*(app: Application) =
       app.xRenderThreads = nil
       app.xRunning = false
       app.stopAnimationClock()
+      when (defined(linux) or defined(bsd)) and not defined(android):
+        if globalMenuRunning():
+          Menu(nil).installNativeMainMenu()
+          app.xMainMenu.presentedNatively = false
+          app.syncMenuBarPresenters()
       when devControlAvailable:
         app.stopDevControl()
       if noVisibleWindows:

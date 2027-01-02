@@ -130,6 +130,8 @@ proc targetedTitle*(zone: DropZone): string =
 proc `targetedTitle=`*(zone: DropZone, title: string) =
   ## The title while files are over the zone; empty keeps `title`.
   zone.xTargetedTitle = title
+  if zone.xTargeted:
+    zone.invalidateIntrinsicContentSize()
   zone.needsDisplay = true
 
 proc hint*(zone: DropZone): string =
@@ -158,6 +160,7 @@ proc `targeted=`*(zone: DropZone, targeted: bool) =
   ## Shows or clears the highlight, for drops the app receives itself.
   if zone.xTargeted != targeted:
     zone.xTargeted = targeted
+    zone.invalidateIntrinsicContentSize()
     zone.setWidgetState(ssHighlighted, targeted)
     zone.needsDisplay = true
 
@@ -177,8 +180,9 @@ proc receiveFiles*(zone: DropZone, files: seq[string]) =
   zone.targeted = false
   if files.len > 0:
     zone.xDroppedFiles = files
-    if not zone.xOnDrop.isNil:
-      zone.xOnDrop(zone, files)
+    let handler = zone.onDrop()
+    if not handler.isNil:
+      handler(zone, files)
 
 proc draggedFiles(info: DraggingInfo): seq[string] =
   if not info.session.isNil:
@@ -192,14 +196,12 @@ proc draggedFiles(info: DraggingInfo): seq[string] =
       result.add path
 
 proc acceptsDrag(zone: DropZone, info: DraggingInfo): bool =
-  zone.isEnabled() and not info.pasteboard.isNil and
+  zone.isEnabled() and dgoCopy in info.allowedOperations and not info.pasteboard.isNil and
     info.pasteboard.availableTypeFromArray(zone.registeredDraggedTypes()).len > 0
 
 proc dropOperation(zone: DropZone, info: DraggingInfo): DragOperations =
   if zone.acceptsDrag(info):
-    result =
-      (if dgoCopy in info.allowedOperations: {dgoCopy}
-      else: info.allowedOperations)
+    result = {dgoCopy}
   zone.targeted = result != NoDragOperations
 
 proc addDashes(
@@ -361,7 +363,7 @@ protocol DefaultDropZoneEvents of ResponderEventProtocol:
       zone.xPressed = false
       zone.setWidgetState(ssPressed, false)
       zone.needsDisplay = true
-      if zone.pointInside(event.location):
+      if zone.isEnabled() and zone.pointInside(event.location):
         discard zone.sendAction()
       result = true
 
@@ -381,7 +383,11 @@ protocol DefaultDropZoneDragging of DraggingDestinationProtocol:
     zone.targeted = false
 
   method prepareForDragOperation(zone: DropZone, info: DraggingInfo): bool =
-    zone.acceptsDrag(info) and info.draggedFiles().len > 0
+    result =
+      zone.acceptsDrag(info) and dgoCopy in info.selectedOperations and
+      info.draggedFiles().len > 0
+    if not result:
+      zone.targeted = false
 
   method performDragOperation(zone: DropZone, info: DraggingInfo): bool =
     let files = info.draggedFiles()

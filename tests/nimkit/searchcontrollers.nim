@@ -2,8 +2,18 @@ import std/[options, strutils, unittest]
 
 import merenda/foundation/backrefs
 import merenda/nimkit
+from merenda/nimkit/controls/searchbuttons import newSearchButton
 
 suite "NimKit reusable search":
+  test "search buttons reuse the image for each toolbar symbol":
+    for symbol in ["›", "⌄", "↑", "↓", "×"]:
+      let first = newSearchButton(symbol, symbol = true).icon()
+      let second = newSearchButton(symbol, symbol = true).icon()
+      require first.layers.len == 1
+      require second.layers.len == 1
+      require not first.layers[0].image.isNil
+      check first.layers[0].image == second.layers[0].image
+
   test "search buttons use a zeroing reference to their owning bar":
     proc actionButtons(view: View): seq[Button] =
       if view of Button:

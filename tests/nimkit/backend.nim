@@ -1,8 +1,12 @@
 import std/[options, os, unittest]
 
 import figdraw/windowing/siwinshim as figdrawSiwin
+import sigils/selectors
+import merenda/foundation/backrefs
 import merenda/nimkit/app/backend as nimkitBackend
+from merenda/nimkit/core/types import rect
 import merenda/nimkit/core/events
+import merenda/nimkit/responder/responders
 
 when defined(linux) or defined(bsd):
   import std/importutils
@@ -37,6 +41,12 @@ type EnvSnapshot = object
   existed: bool
   value: string
 
+type HostCloseVeto = ref object of Responder
+
+protocol HostCloseVetoEvents of HostWindowEventDelegate:
+  method hostShouldClose(delegate: HostCloseVeto): bool =
+    false
+
 proc withCleanUiScaleEnv(body: proc() {.closure.}) =
   var snapshot: seq[EnvSnapshot]
   for name in nimkitBackend.UiScaleEnvVars:
@@ -53,6 +63,30 @@ proc withCleanUiScaleEnv(body: proc() {.closure.}) =
         delEnv(item.name)
 
 suite "nimkit backend":
+  test "a native host uses its close delegate while the delegate is alive":
+    var host: nimkitBackend.HostWindow
+    var delegateRef: BackRef[Responder]
+    defer:
+      if not host.isNil:
+        host.close()
+    block:
+      let delegate = HostCloseVeto()
+      initResponder(delegate)
+      discard delegate.withProtocol(HostCloseVetoEvents)
+      delegateRef.target = Responder(delegate)
+      host = nimkitBackend.createHostWindow(
+        rect(20, 20, 80, 60), "Weak close delegate", eventDelegate = delegate
+      )
+      let native = host.nativeWindowOrNil()
+      check not native.eventsHandler.onCloseRequest(
+        figdrawSiwin.CloseRequestEvent(window: native)
+      )
+    check delegateRef.isNil
+    let native = host.nativeWindowOrNil()
+    check native.eventsHandler.onCloseRequest(
+      figdrawSiwin.CloseRequestEvent(window: native)
+    )
+
   when defined(merenda.softwareRenderer) or
       (defined(windows) and defined(merendaTestGpuFailure)):
     test "software renderer presents a native window frame":

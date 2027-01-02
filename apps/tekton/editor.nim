@@ -5,7 +5,7 @@ import std/[algorithm, options, os, sets, strutils, tables]
 import sigils/[core, selectors]
 
 import merenda/nimkit
-import merenda/foundation/[atomicfiles, urls]
+import merenda/foundation/[atomicfiles, backrefs, urls]
 import ./[preview, recordediting, valueediting]
 
 export valueediting
@@ -89,11 +89,16 @@ type
     xDragStartFrame: Rect
     xDragDidMove: bool
 
+  ResourceEditorWindowOwner = ref object of Responder
+    editor: ResourceEditor
+
+  PropertyActionContext = tuple[viewId: ResourceId, name: string]
+
   ResourceEditorPreviewSurface = ref object of View
-    xEditor: ResourceEditor
+    xEditor: BackRef[ResourceEditor]
 
   ResourceEditorHierarchyView = ref object of OutlineView
-    xEditor: ResourceEditor
+    xEditor: BackRef[ResourceEditor]
 
 const
   ResourceEditorDocumentType* = "nimkit-resource"
@@ -749,16 +754,17 @@ protocol ResourceEditorPreviewSurfacePicking of ViewProtocol:
   method hitTest(surface: ResourceEditorPreviewSurface, point: Point): View =
     if surface.isHidden() or not nimkit.pointInside(surface, point):
       return
-    if not surface.xEditor.isNil and surface.xEditor.xInteractivePreview:
-      let hit = surface.xEditor.previewHitTest(point)
+    let editor = surface.xEditor.target
+    if not editor.isNil and editor.xInteractivePreview:
+      let hit = editor.previewHitTest(point)
       if hit.found:
         return hit.hitView
     surface
 
 protocol ResourceEditorPreviewSurfaceLayout of ViewLayoutProtocol:
   method layout(surface: ResourceEditorPreviewSurface) =
-    if not surface.xEditor.isNil:
-      let editor = surface.xEditor
+    let editor = surface.xEditor.target
+    if not editor.isNil:
       let diagnostics = editor.xPreview.layoutDiagnostics(surface)
       if diagnostics != editor.xLayoutDiagnostics:
         editor.xLayoutDiagnostics = diagnostics
@@ -766,31 +772,36 @@ protocol ResourceEditorPreviewSurfaceLayout of ViewLayoutProtocol:
 
 protocol ResourceEditorPreviewSurfaceEvents of ResponderEventProtocol:
   method mouseDown(surface: ResourceEditorPreviewSurface, event: MouseEvent): bool =
-    if not surface.xEditor.isNil and event.button == mbPrimary:
-      let hit = surface.xEditor.previewHitTest(event.location)
+    let editor = surface.xEditor.target
+    if not editor.isNil and event.button == mbPrimary:
+      let hit = editor.previewHitTest(event.location)
       if hit.found:
-        discard surface.xEditor.selectResource(hit.resourceId)
-        discard surface.xEditor.beginPreviewDrag(hit.resourceView, event.location)
+        discard editor.selectResource(hit.resourceId)
+        discard editor.beginPreviewDrag(hit.resourceView, event.location)
       return true
 
   method mouseDragged(surface: ResourceEditorPreviewSurface, event: MouseEvent): bool =
-    if not surface.xEditor.isNil and event.button == mbPrimary:
-      return surface.xEditor.updatePreviewDrag(event.location)
+    let editor = surface.xEditor.target
+    if not editor.isNil and event.button == mbPrimary:
+      return editor.updatePreviewDrag(event.location)
 
   method mouseUp(surface: ResourceEditorPreviewSurface, event: MouseEvent): bool =
-    if not surface.xEditor.isNil and event.button == mbPrimary:
-      discard surface.xEditor.endPreviewDrag()
+    let editor = surface.xEditor.target
+    if not editor.isNil and event.button == mbPrimary:
+      discard editor.endPreviewDrag()
       return true
 
   method mouseMoved(surface: ResourceEditorPreviewSurface, event: MouseEvent): bool =
-    if not surface.xEditor.isNil:
-      discard surface.xEditor.updatePreviewHover(event.location)
+    let editor = surface.xEditor.target
+    if not editor.isNil:
+      discard editor.updatePreviewHover(event.location)
     false
 
   method mouseExited(surface: ResourceEditorPreviewSurface, event: MouseEvent): bool =
     discard event
-    if not surface.xEditor.isNil:
-      surface.xEditor.clearPreviewHover()
+    let editor = surface.xEditor.target
+    if not editor.isNil:
+      editor.clearPreviewHover()
     false
 
 proc freeformParent(document: ResourceDocument, id: ResourceId): bool =
@@ -872,23 +883,23 @@ proc endPreviewDrag*(editor: ResourceEditor): bool =
 
 protocol ResourceEditorHierarchyEvents of ResponderEventProtocol:
   method keyDown(hierarchy: ResourceEditorHierarchyView, event: KeyEvent): bool =
-    if not hierarchy.xEditor.isNil:
+    let editor = hierarchy.xEditor.target
+    if not editor.isNil:
       if event.key == keyS and
           event.modifiers in [shortcutModifiers(), shortcutModifiers() + {kmShift}]:
-        discard
-          hierarchy.xEditor.saveEditorDocument(choosePath = kmShift in event.modifiers)
+        discard editor.saveEditorDocument(choosePath = kmShift in event.modifiers)
         return true
       elif event.key in {keyBackspace, keyDelete} and event.modifiers == {}:
-        if hierarchy.xEditor.removeSelectedView().applied:
+        if editor.removeSelectedView().applied:
           return true
       elif event.key == keyD and event.modifiers == shortcutModifiers():
-        discard hierarchy.xEditor.duplicateSelectedView()
+        discard editor.duplicateSelectedView()
         return true
       elif event.key == keyArrowUp and event.modifiers == shortcutModifiers():
-        discard hierarchy.xEditor.reorderSelectedView(rvsdEarlier)
+        discard editor.reorderSelectedView(rvsdEarlier)
         return true
       elif event.key == keyArrowDown and event.modifiers == shortcutModifiers():
-        discard hierarchy.xEditor.reorderSelectedView(rvsdLater)
+        discard editor.reorderSelectedView(rvsdLater)
         return true
       elif event.key in {keyArrowLeft, keyArrowRight, keyArrowUp, keyArrowDown} and
           event.modifiers in
@@ -906,7 +917,7 @@ protocol ResourceEditorHierarchyEvents of ResponderEventProtocol:
             initSize(0, amount)
           else:
             Size()
-        discard hierarchy.xEditor.resizeSelectedView(delta)
+        discard editor.resizeSelectedView(delta)
         return true
       elif event.key in {keyArrowLeft, keyArrowRight, keyArrowUp, keyArrowDown} and
           kmOption in event.modifiers and event.modifiers <= {kmOption, kmShift}:
@@ -923,7 +934,7 @@ protocol ResourceEditorHierarchyEvents of ResponderEventProtocol:
             initPoint(0, amount)
           else:
             Point()
-        discard hierarchy.xEditor.nudgeSelectedView(delta)
+        discard editor.nudgeSelectedView(delta)
         return true
     let next = hierarchy.performNext(keyDown, event)
     if next.isSome:
@@ -1720,10 +1731,14 @@ proc newPropertyCheckBox(
     action = nimkit.actionSelector("resourceEditorToggle" & propertyName)
   checkBox.target = newActionTarget(
     action,
-    proc(sender: DynamicAgent) =
-      discard sender
-      discard
-        editor.commitPropertyText(viewId, propertyName, $(checkBox.state() == bsOn)),
+    editor,
+    (viewId, propertyName),
+    proc(
+        editor: ResourceEditor, property: PropertyActionContext, sender: DynamicAgent
+    ) =
+      discard editor.commitPropertyText(
+        property.viewId, property.name, $(Button(sender).state() == bsOn)
+      ),
   )
   checkBox.action = action
 
@@ -1742,12 +1757,17 @@ proc newPropertyComboBox(
     action = nimkit.actionSelector("resourceEditorChoose" & propertyName)
   comboBox.target = newActionTarget(
     action,
-    proc(sender: DynamicAgent) =
-      discard sender
-      let index = comboBox.indexOfSelectedItem()
+    editor,
+    (viewId, propertyName),
+    proc(
+        editor: ResourceEditor, property: PropertyActionContext, sender: DynamicAgent
+    ) =
+      let combo = ComboBox(sender)
+      let index = combo.indexOfSelectedItem()
       if index >= 0:
-        discard
-          editor.commitPropertyText(viewId, propertyName, comboBox.itemAtIndex(index))
+        discard editor.commitPropertyText(
+          property.viewId, property.name, combo.itemAtIndex(index)
+        )
     ,
   )
   comboBox.action = action
@@ -1774,10 +1794,15 @@ proc newPropertyColorWell(
     action = nimkit.actionSelector("resourceEditorChoose" & propertyName)
   colorWell.target = newActionTarget(
     action,
-    proc(sender: DynamicAgent) =
-      discard sender
+    editor,
+    (viewId, propertyName),
+    proc(
+        editor: ResourceEditor, property: PropertyActionContext, sender: DynamicAgent
+    ) =
       discard editor.commitPropertyText(
-        viewId, propertyName, resourceValue(colorWell.color()).formatResourceValue()
+        property.viewId,
+        property.name,
+        resourceValue(PopupColorWell(sender).color()).formatResourceValue(),
       ),
   )
   colorWell.action = action
@@ -1955,8 +1980,9 @@ proc newPaletteButton(editor: ResourceEditor, kind: string): Button =
   result = newButton(title)
   result.target = newActionTarget(
     action,
-    proc(sender: DynamicAgent) =
-      discard sender
+    editor,
+    kind,
+    proc(editor: ResourceEditor, kind: string, sender: DynamicAgent) =
       discard editor.insertViewKind(kind),
   )
   result.action = action
@@ -2012,35 +2038,40 @@ proc configureToolbar(
     moveLaterAction = nimkit.actionSelector(sig"resourceEditorMoveLater")
   saveButton.target = newActionTarget(
     saveAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       discard sender
       discard editor.saveEditorDocument(),
   )
   saveButton.action = saveAction
   undoButton.target = newActionTarget(
     undoAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       discard sender
       discard editor.xDocument.undoManagerFor().performUndo(),
   )
   undoButton.action = undoAction
   redoButton.target = newActionTarget(
     redoAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       discard sender
       discard editor.xDocument.undoManagerFor().performRedo(),
   )
   redoButton.action = redoAction
   deleteButton.target = newActionTarget(
     deleteAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       discard sender
       discard editor.removeSelectedView(),
   )
   deleteButton.action = deleteAction
   duplicateButton.target = newActionTarget(
     duplicateAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       discard sender
       discard editor.duplicateSelectedView(),
   )
@@ -2048,7 +2079,8 @@ proc configureToolbar(
   duplicateButton.toolTip = "Duplicate the selected view (Shortcut-D)"
   moveEarlierButton.target = newActionTarget(
     moveEarlierAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       discard sender
       discard editor.reorderSelectedView(rvsdEarlier),
   )
@@ -2056,7 +2088,8 @@ proc configureToolbar(
   moveEarlierButton.toolTip = "Move the selected view earlier (Shortcut-Up)"
   moveLaterButton.target = newActionTarget(
     moveLaterAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       discard sender
       discard editor.reorderSelectedView(rvsdLater),
   )
@@ -2087,8 +2120,8 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
     xPreviewRevision: -1,
   )
   initResponder(result)
-  previewSurface.xEditor = result
-  hierarchyView.xEditor = result
+  previewSurface.xEditor.target = result
+  hierarchyView.xEditor.target = result
   discard previewSurface.withProtocol(ResourceEditorPreviewSurfaceEvents)
   discard previewSurface.withProtocol(ResourceEditorPreviewSurfacePicking)
   discard previewSurface.withProtocol(ResourceEditorPreviewSurfaceLayout)
@@ -2105,10 +2138,8 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
   result.xHierarchyView.configureHierarchy()
   result.xPropertyInspector.configurePropertyInspector()
   result.xDiagnosticsView.configureDiagnostics()
-  result.xPropertyInspector.dataSource = result
-  result.xPropertyInspector.delegate = result
-  result.xDiagnosticsView.dataSource = result
-  result.xDiagnosticsView.delegate = result
+  result.xPropertyInspector.setWeakTableReceiver(result)
+  result.xDiagnosticsView.setWeakTableReceiver(result)
   result.xPreviewSurface.backgroundColor = color(0.96, 0.97, 0.99, 1.0)
   result.xPreviewSurface.appearance = initAppearance(initAquaTheme())
   result.xPreviewSurface.clipsToBounds = true
@@ -2153,12 +2184,13 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
   let themeAction = nimkit.actionSelector(sig"resourceEditorPreviewTheme")
   themePicker.target = newActionTarget(
     themeAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       let names = [
         "aqua", "darkbsd", "macos", "macos-dark", "peachy", "seafoam", "seafoam-dark",
         "synthwave83", "windows11", "windows11-dark", "gtk4", "gtk4-dark",
       ]
-      let index = themePicker.indexOfSelectedItem()
+      let index = ComboBox(sender).indexOfSelectedItem()
       if index in 0 ..< names.len:
         editor.xPreviewSurface.appearance =
           initAppearance(initThemeByName(names[index]))
@@ -2168,7 +2200,8 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
   let interactAction = nimkit.actionSelector(sig"resourceEditorInteract")
   interactButton.target = newActionTarget(
     interactAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       editor.interactivePreview = Button(sender).state() == bsOn,
   )
   interactButton.action = interactAction
@@ -2178,7 +2211,9 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
   let addAction = nimkit.actionSelector(sig"resourceEditorAddResource")
   addResourceButton.target = newActionTarget(
     addAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    resourcePicker,
+    proc(editor: ResourceEditor, resourcePicker: ComboBox, sender: DynamicAgent) =
       let kinds = [
         rnkLayoutGuide, rnkLayoutConstraint, rnkWindow, rnkCommand, rnkImage,
         rnkLocalization, rnkKeyBindings, rnkTheme,
@@ -2192,7 +2227,8 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
   let pinAction = nimkit.actionSelector(sig"resourceEditorPin")
   pinButton.target = newActionTarget(
     pinAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       let edit = editor.pinSelectedView()
       if not edit.applied:
         editor.xStatusLabel.text = edit.message
@@ -2202,14 +2238,16 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
   let saveAsAction = nimkit.actionSelector(sig"resourceEditorSaveAs")
   saveAsButton.target = newActionTarget(
     saveAsAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       discard editor.saveEditorDocument(choosePath = true),
   )
   saveAsButton.action = saveAsAction
   let openAction = nimkit.actionSelector(sig"resourceEditorOpen")
   openButton.target = newActionTarget(
     openAction,
-    proc(sender: DynamicAgent) =
+    editor,
+    proc(editor: ResourceEditor, sender: DynamicAgent) =
       let panel = newOpenPanel()
       panel.allowedFileTypes = @["cbor"]
       if sharedApplication().runModal(panel) == PanelResponseOk:
@@ -2370,7 +2408,17 @@ proc newResourceEditor*(document: ResourceEditorDocument): ResourceEditor =
   document.connect(resourcesDidChange, result, resourceEditorDocumentDidChange)
   result.synchronize()
 
+protocol ResourceEditorWindowLifetime of WindowDelegateProtocol:
+  method windowDidClose(owner: ResourceEditorWindowOwner, window: Window) =
+    owner.editor = nil
+
 proc newResourceEditorWindow*(editor: ResourceEditor): Window =
+  # Document-created editors have no caller to retain them. The window owns the
+  # editor through close, including when a WindowController forwards its delegate.
+  let owner = ResourceEditorWindowOwner(editor: editor)
+  initResponder(owner)
+  discard owner.withProtocol(ResourceEditorWindowLifetime)
   result = newWindow(editor.xDocument.displayName(), frame = rect(90, 80, 1260, 760))
+  result.delegate = owner
   result.setContentView(editor.xRootView)
   discard result.makeFirstResponder(editor.xHierarchyView)
