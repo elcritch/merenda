@@ -1,7 +1,7 @@
 import std/unittest
 
 when (defined(linux) or defined(bsd)) and not defined(android):
-  import std/[monotimes, os, osproc, re, streams, strutils, times]
+  import std/[monotimes, os, osproc, streams, strutils, times]
 
 import merenda/nimkit/controls/globalmenu
 import merenda/nimkit/controls/nativemenus as nativeMenus
@@ -120,13 +120,11 @@ suite "nimkit global menu":
         check "'New'" in layout
         check "'separator'" in layout
         check "'Control', 'n'" in layout
-        var found: array[1, string]
-        require layout.find(re"\((\d+), \{'label': <'Hidden'>", found) >= 0
-        discard
-          menuCall("com.canonical.dbusmenu.Event", found[0], "clicked", "<0>", "0")
-        require layout.find(re"\((\d+), \{'label': <'New'>", found) >= 0
-        discard
-          menuCall("com.canonical.dbusmenu.Event", found[0], "clicked", "<0>", "0")
+        # Match the IDs in GetLayout before sending clicks for the sample items.
+        require "(5, {'label': <'Hidden'>" in layout
+        require "(2, {'label': <'New'>" in layout
+        discard menuCall("com.canonical.dbusmenu.Event", "5", "clicked", "<0>", "0")
+        discard menuCall("com.canonical.dbusmenu.Event", "2", "clicked", "<0>", "0")
 
         let deadline = getMonoTime() + initDuration(seconds = 60)
         while runs == 0 and getMonoTime() < deadline:
