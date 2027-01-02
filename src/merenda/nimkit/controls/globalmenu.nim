@@ -762,8 +762,7 @@ else:
     false
 
   proc startGlobalMenu*(nodes: sink seq[GlobalMenuNode], wake: GlobalMenuWake): bool =
-    discard nodes
-    discard wake
+    false
 
   proc updateGlobalMenu*(nodes: sink seq[GlobalMenuNode]) =
     discard nodes

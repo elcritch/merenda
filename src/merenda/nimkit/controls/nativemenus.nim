@@ -486,7 +486,7 @@ when defined(macosx) and not defined(ios):
       nativeRoot.release()
 
   proc installNativeMenuWaker*(wake: GlobalMenuWake) =
-    discard wake
+    discard
 
   proc nativeMenusShown*(): bool =
     ## The macOS menu bar always shows the installed main menu.
@@ -672,7 +672,7 @@ else:
     discard servicesMenu
 
   proc installNativeMenuWaker*(wake: GlobalMenuWake) =
-    discard wake
+    discard
 
   proc nativeMenusShown*(): bool =
     false

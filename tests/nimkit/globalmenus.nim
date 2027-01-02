@@ -123,3 +123,11 @@ suite "nimkit global menu":
         check runs == 1
         # No registrar runs on this bus, so the menu stays in the window.
         check not nativeMenus.nativeMenusShown()
+  else:
+    test "platforms without dbusmenu leave the event loop alone":
+      proc unexpectedWake() {.nimcall, gcsafe, raises: [].} =
+        doAssert false, "an inactive global menu woke the event loop"
+
+      nativeMenus.installNativeMenuWaker(unexpectedWake)
+      check not startGlobalMenu(@[globalMenuRoot()], unexpectedWake)
+      check not globalMenuRunning()
