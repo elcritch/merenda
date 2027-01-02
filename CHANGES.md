@@ -2,6 +2,7 @@
 
 ## 0.42.0
 
+- Avoid redrawing the same macOS Dock icon as each window opens.
 - Reuse search button icons so reopening search bars doesn't queue duplicate
   images in idle windows.
 - Reduce memory use when redrawing terminals by combining adjacent cells with

@@ -1917,9 +1917,18 @@ proc setTitle*(host: HostWindow, title: string) =
   if host.isReady:
     host.xNativeWindow.title = title
 
+when defined(macosx) and not defined(ios):
+  # Cocoa has one Dock icon for the entire application. Keep its immutable
+  # resource identity, as distinct resources can have the same image name.
+  var dockIcon {.threadvar.}: ImageResource
+
 proc setIcon*(host: HostWindow, icon: ImageResource) =
   if not host.isReady:
     return
+  when defined(macosx) and not defined(ios):
+    if dockIcon == icon:
+      return
+    dockIcon = icon
   if icon.isNil:
     host.xNativeWindow.icon = nil
     return
