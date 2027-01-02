@@ -48,6 +48,7 @@
     {"source": "$pkg/merenda/nimkit/containers/listbasics.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/containers/scrollergeometry.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/controls/chips.nim", "name": "*"},
+    {"source": "$pkg/merenda/nimkit/controls/dropzones.nim", "name": "*"},
     {"source": "$pkg/merenda/nimkit/controls/popuplists.nim", "name": "*"},
     {"source": "$pkg/figdraw/common/imgutils.nim", "name": "hasImage"},
     {"source": "$pkg/figdraw/common/imgutils.nim", "name": "clearImageCache"},

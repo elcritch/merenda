@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add `DropZone`, a place to drop files: a dashed outline around an icon, a
+  title and a hint, which takes the accent colour while files are over it.
+  Drops call `onDrop` with the file paths and clicks send its action. Apps
+  that receive drops another way can set `targeted` and call `receiveFiles`.
+  Themes style it with the `drop-zone` role.
 - Add `HeaderBar`, a title bar that apps draw themselves, with a title,
   subtitle, views at either end and window buttons in the desktop's layout.
   Dragging it moves the window and a double click maximizes it. Themes style
