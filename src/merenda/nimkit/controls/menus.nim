@@ -15,6 +15,8 @@ import ../responder/keybindings
 import ../containers/listbasics
 import ../containers/stackviews
 import ./nativemenus as nativeMenus
+when (defined(linux) or defined(bsd)) and not defined(android):
+  import ./globalmenu
 import ./popuplists
 import ../responder/responders
 import ../core/selectors as nimkitSelectors
@@ -1118,6 +1120,11 @@ when (defined(macosx) and not defined(ios)) or
       nativeMenus.installNativeMenus(
         description, cast[pointer](nativeWindowsMenu), cast[pointer](nativeServicesMenu)
       )
+      when (defined(linux) or defined(bsd)) and not defined(android):
+        if not globalMenuRunning():
+          nativeMainMenuInstalled = false
+          nativeMainMenu = nil
+          nativeActionStart = nil
     finally:
       nativeSyncSuspended = false
 

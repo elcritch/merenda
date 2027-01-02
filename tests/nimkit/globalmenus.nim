@@ -1,4 +1,7 @@
-import std/[os, osproc, re, streams, strutils, times, unittest]
+import std/unittest
+
+when (defined(linux) or defined(bsd)) and not defined(android):
+  import std/[monotimes, os, osproc, re, streams, strutils, times]
 
 import merenda/nimkit/controls/globalmenu
 import merenda/nimkit/controls/nativemenus as nativeMenus
@@ -33,7 +36,13 @@ suite "nimkit global menu":
           ),
           NativeMenuItemDescription(separator: true, enabled: true),
           NativeMenuItemDescription(title: "Recent", enabled: true, state: nmisOn),
-          NativeMenuItemDescription(title: "Hidden", enabled: true, hidden: true),
+          NativeMenuItemDescription(
+            title: "Hidden",
+            enabled: true,
+            hidden: true,
+            activate: proc() =
+              runs[] += 100,
+          ),
         ],
       )
       NativeMenuDescription(
@@ -67,7 +76,7 @@ suite "nimkit global menu":
       check not startGlobalMenu(@[globalMenuRoot()], nil)
       check not globalMenuRunning()
 
-    test "a panel reads the menu and chooses an item over the session bus":
+    test "a panel can choose visible items until the global menu stops":
       if findExe("dbus-daemon").len == 0 or findExe("gdbus").len == 0:
         skip()
       else:
@@ -112,17 +121,24 @@ suite "nimkit global menu":
         check "'separator'" in layout
         check "'Control', 'n'" in layout
         var found: array[1, string]
-        check layout.find(re"\((\d+), \{'label': <'New'>", found) >= 0
+        require layout.find(re"\((\d+), \{'label': <'Hidden'>", found) >= 0
+        discard
+          menuCall("com.canonical.dbusmenu.Event", found[0], "clicked", "<0>", "0")
+        require layout.find(re"\((\d+), \{'label': <'New'>", found) >= 0
         discard
           menuCall("com.canonical.dbusmenu.Event", found[0], "clicked", "<0>", "0")
 
-        let deadline = epochTime() + 60
-        while runs == 0 and epochTime() < deadline:
+        let deadline = getMonoTime() + initDuration(seconds = 60)
+        while runs == 0 and getMonoTime() < deadline:
           discard nativeMenus.pollNativeMenus()
           sleep(10)
         check runs == 1
         # No registrar runs on this bus, so the menu stays in the window.
         check not nativeMenus.nativeMenusShown()
+        nativeMenus.installNativeMenus(nil, nil, nil)
+        check not globalMenuRunning()
+        check globalMenuBusName().len == 0
+        check takeGlobalMenuEvents().len == 0
   else:
     test "platforms without dbusmenu leave the event loop alone":
       proc unexpectedWake() {.nimcall, gcsafe, raises: [].} =

@@ -15,7 +15,10 @@
 ## The registrar is never started for the application. Set
 ## `MERENDA_GLOBAL_MENU=0` to keep the menu in the window.
 
-import std/[atomics, dynlib, locks, os, posix, strutils]
+import std/strutils
+
+when (defined(linux) or defined(bsd)) and not defined(android):
+  import std/[atomics, dynlib, locks, os, posix]
 
 type
   GlobalMenuNode* = object
@@ -476,7 +479,7 @@ when (defined(linux) or defined(bsd)) and not defined(android):
   ) =
     ## Queue a click on an item the application can choose.
     if id > 0 and id < nodes.len and not nodes[id].submenu and not nodes[id].separator and
-        nodes[id].enabled:
+        nodes[id].visible and nodes[id].enabled:
       events.add GlobalMenuEvent(kind: gmeClicked, id: id, revision: revision)
 
   proc handleCall(m: Msg): bool =
@@ -756,6 +759,14 @@ when (defined(linux) or defined(bsd)) and not defined(android):
       dbus_connection_unref(conn)
       conn = nil
       active.store(false)
+      # No further calls can reach the menu after the worker has joined.
+      withLock lock:
+        reset gNodes
+        reset gEvents
+        gLayoutChanged = false
+      gWake = nil
+      gBusName = ""
+      regSerial = 0
 
 else:
   proc globalMenuEnabled*(): bool =

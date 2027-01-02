@@ -602,19 +602,23 @@ elif (defined(linux) or defined(bsd)) and not defined(android):
     ## The windows and services menus have no special place there.
     discard windowsMenu
     discard servicesMenu
-    if menu.isNil:
-      exportedActions.setLen(0)
-      exportedMenus.setLen(0)
+    if menu.isNil or not globalMenuEnabled():
       stopGlobalMenu()
-    else:
-      var exported = globalMenuNodes(menu)
-      exportedActions = move exported.actions
-      exportedMenus = move exported.menus
-      if globalMenuRunning():
-        updateGlobalMenu(exported.nodes)
-      else:
-        discard startGlobalMenu(exported.nodes, globalMenuWake)
-      exportedRevision = globalMenuRevision()
+      reset exportedActions
+      reset exportedMenus
+      return
+
+    var exported = globalMenuNodes(menu)
+    if globalMenuRunning():
+      updateGlobalMenu(exported.nodes)
+    elif not startGlobalMenu(exported.nodes, globalMenuWake):
+      # A missing session bus must not keep the menu's action targets alive.
+      reset exportedActions
+      reset exportedMenus
+      return
+    exportedActions = move exported.actions
+    exportedMenus = move exported.menus
+    exportedRevision = globalMenuRevision()
 
   proc pollNativeMenus*(): tuple[shownChanged, handled: bool] =
     ## Run what the global menu asked for since the last poll: `shownChanged`

@@ -21,6 +21,8 @@ import ./notifications
 import ../controls/menus
 import ../controls/fontpickers
 import ../controls/nativemenus as nativeMenus
+when (defined(linux) or defined(bsd)) and not defined(android):
+  import ../controls/globalmenu
 import ../drawing/images
 import ../drawing/textrendering
 import ../responder/keybindings
@@ -702,8 +704,10 @@ proc exportsNativeMainMenu(app: Application): bool =
   when defined(macosx) and not defined(ios):
     result = true
   elif (defined(linux) or defined(bsd)) and not defined(android):
+    if app.xMainMenu.isNil or not globalMenuEnabled():
+      return false
     for window in app.xWindows:
-      if not window.isNil and window.nativeReady:
+      if not window.isNil and not window.isClosed and window.nativeReady:
         return true
 
 proc syncMenuBarPresenters(view: View, menu: Menu, presentedNatively: bool) =
@@ -720,7 +724,6 @@ proc syncMenuBarPresenters(app: Application) =
       window.contentView().syncMenuBarPresenters(app.xMainMenu, presentedNatively)
 
 proc syncMainMenuPresentation(app: Application) =
-  app.xMainMenu.presentedNatively = app.usesNativeMainMenu()
   if app.exportsNativeMainMenu():
     when (defined(linux) or defined(bsd)) and not defined(android):
       nimkitBackend.prepareAnyThreadWake()
@@ -735,10 +738,12 @@ proc syncMainMenuPresentation(app: Application) =
         if not app.isNil:
           result = app.keyEquivalentDispatchStart()
     )
-    app.xWindowsMenu.installNativeWindowsMenu()
-    app.xServicesMenu.installNativeServicesMenu()
+    when defined(macosx) and not defined(ios):
+      app.xWindowsMenu.installNativeWindowsMenu()
+      app.xServicesMenu.installNativeServicesMenu()
   else:
     Menu(nil).installNativeMainMenu()
+  app.xMainMenu.presentedNatively = app.usesNativeMainMenu()
   app.syncMenuBarPresenters()
 
 proc `mainMenuPresentation=`*(app: Application, presentation: MainMenuPresentation) =
@@ -1526,6 +1531,10 @@ proc runApplicationFrame(app: Application): int =
   app.xRenderThreads.reapFinishedThreads()
   if removedWindow:
     app.updateWindowsMenu()
+    when (defined(linux) or defined(bsd)) and not defined(android):
+      if not hostWindowCreated and globalMenuRunning() and
+          not app.exportsNativeMainMenu():
+        app.syncMainMenuPresentation()
   if hostWindowCreated:
     app.syncMainMenuPresentation()
 
@@ -1686,6 +1695,10 @@ proc run*(app: Application) =
           window.useRenderThreads(app.xRenderThreads)
 
     app.xRunning = true
+    when (defined(linux) or defined(bsd)) and not defined(android):
+      # A previous run may have stopped with a native window still open.
+      if app.exportsNativeMainMenu():
+        app.syncMainMenuPresentation()
     when defined(ios):
       app.runUIKitScene()
     else:
@@ -1709,6 +1722,11 @@ proc run*(app: Application) =
       app.xRenderThreads = nil
       app.xRunning = false
       app.stopAnimationClock()
+      when (defined(linux) or defined(bsd)) and not defined(android):
+        if globalMenuRunning():
+          Menu(nil).installNativeMainMenu()
+          app.xMainMenu.presentedNatively = false
+          app.syncMenuBarPresenters()
       when devControlAvailable:
         app.stopDevControl()
       if noVisibleWindows:
